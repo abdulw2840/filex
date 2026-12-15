@@ -1,0 +1,92 @@
+package com.filex.app.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class SortBy { NAME, SIZE, DATE, TYPE }
+
+data class SortOptions(val by: SortBy = SortBy.NAME, val ascending: Boolean = true, val foldersFirst: Boolean = true)
+
+data class Settings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = true,
+    val dualPane: Boolean = true,
+    val showHidden: Boolean = false,
+    val thumbnails: Boolean = true,
+    val confirmDelete: Boolean = true,
+    val sort: SortOptions = SortOptions(),
+    val leftPath: String? = null,
+    val rightPath: String? = null,
+    val bookmarks: List<String> = emptyList(),
+)
+
+private val Context.store by preferencesDataStore("settings")
+
+class SettingsRepository(private val context: Context) {
+    private object K {
+        val theme = stringPreferencesKey("theme")
+        val dynamic = booleanPreferencesKey("dynamic_color")
+        val dual = booleanPreferencesKey("dual_pane")
+        val hidden = booleanPreferencesKey("show_hidden")
+        val thumbs = booleanPreferencesKey("thumbnails")
+        val confirmDelete = booleanPreferencesKey("confirm_delete")
+        val sortBy = stringPreferencesKey("sort_by")
+        val sortAsc = booleanPreferencesKey("sort_asc")
+        val foldersFirst = booleanPreferencesKey("folders_first")
+        val left = stringPreferencesKey("left_path")
+        val right = stringPreferencesKey("right_path")
+        val bookmarks = stringSetPreferencesKey("bookmarks")
+    }
+
+    val settings: Flow<Settings> = context.store.data
+        .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
+        .map { it.toSettings() }
+
+    private fun Preferences.toSettings() = Settings(
+        themeMode = enumOr(this[K.theme], ThemeMode.SYSTEM),
+        dynamicColor = this[K.dynamic] ?: true,
+        dualPane = this[K.dual] ?: true,
+        showHidden = this[K.hidden] ?: false,
+        thumbnails = this[K.thumbs] ?: true,
+        confirmDelete = this[K.confirmDelete] ?: true,
+        sort = SortOptions(
+            by = enumOr(this[K.sortBy], SortBy.NAME),
+            ascending = this[K.sortAsc] ?: true,
+            foldersFirst = this[K.foldersFirst] ?: true,
+        ),
+        leftPath = this[K.left],
+        rightPath = this[K.right],
+        bookmarks = (this[K.bookmarks] ?: emptySet()).sorted(),
+    )
+
+    private inline fun <reified E : Enum<E>> enumOr(v: String?, def: E): E =
+        v?.let { runCatching { enumValueOf<E>(it) }.getOrNull() } ?: def
+
+    suspend fun setTheme(v: ThemeMode) = context.store.edit { it[K.theme] = v.name }
+    suspend fun setDynamicColor(v: Boolean) = context.store.edit { it[K.dynamic] = v }
+    suspend fun setDualPane(v: Boolean) = context.store.edit { it[K.dual] = v }
+    suspend fun setShowHidden(v: Boolean) = context.store.edit { it[K.hidden] = v }
+    suspend fun setThumbnails(v: Boolean) = context.store.edit { it[K.thumbs] = v }
+    suspend fun setConfirmDelete(v: Boolean) = context.store.edit { it[K.confirmDelete] = v }
+    suspend fun setSort(v: SortOptions) = context.store.edit {
+        it[K.sortBy] = v.by.name
+        it[K.sortAsc] = v.ascending
+        it[K.foldersFirst] = v.foldersFirst
+    }
+    suspend fun setPanePath(pane: Int, path: String) = context.store.edit {
+        it[if (pane == 0) K.left else K.right] = path
+    }
+    suspend fun toggleBookmark(path: String) = context.store.edit {
+        val cur = it[K.bookmarks] ?: emptySet()
+        it[K.bookmarks] = if (path in cur) cur - path else cur + path
+    }
+}

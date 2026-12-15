@@ -1,0 +1,69 @@
+package com.filex.app.ui.theme
+
+import android.os.Build
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.filex.app.data.ThemeMode
+
+private val Dark = darkColorScheme(
+    primary = Color(0xFFA8C7FA), onPrimary = Color(0xFF062E6F),
+    primaryContainer = Color(0xFF0842A0), onPrimaryContainer = Color(0xFFD3E3FD),
+    secondary = Color(0xFFBFC6DC), secondaryContainer = Color(0xFF3F4759),
+    tertiary = Color(0xFFDEBCDF), tertiaryContainer = Color(0xFF583E5B),
+    background = Color(0xFF111318), surface = Color(0xFF111318),
+    surfaceContainerLowest = Color(0xFF0C0E13), surfaceContainerLow = Color(0xFF191C20),
+    surfaceContainer = Color(0xFF1D2024), surfaceContainerHigh = Color(0xFF282A2F),
+    surfaceContainerHighest = Color(0xFF33353A),
+)
+
+private val Light = lightColorScheme(
+    primary = Color(0xFF0B57D0), onPrimary = Color.White,
+    primaryContainer = Color(0xFFD3E3FD), onPrimaryContainer = Color(0xFF041E49),
+    secondary = Color(0xFF565F71), secondaryContainer = Color(0xFFDAE2F9),
+    tertiary = Color(0xFF715573), tertiaryContainer = Color(0xFFFBD7FC),
+    background = Color(0xFFF9F9FF), surface = Color(0xFFF9F9FF),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF3F3FA),
+    surfaceContainer = Color(0xFFEDEDF4), surfaceContainerHigh = Color(0xFFE7E8EE),
+    surfaceContainerHighest = Color(0xFFE2E2E9),
+)
+
+private val ExpressiveShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(32.dp),
+)
+
+@Composable
+fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, content: @Composable () -> Unit) {
+    val dark = when (themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val ctx = LocalContext.current
+    val scheme = when {
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        dark -> Dark
+        else -> Light
+    }
+    MaterialExpressiveTheme(
+        colorScheme = scheme,
+        motionScheme = MotionScheme.expressive(),
+        shapes = ExpressiveShapes,
+        content = content,
+    )
+}

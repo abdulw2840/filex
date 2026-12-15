@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle folder drop shadow -->
+    <path
+        android:fillAlpha="0.28"
+        android:fillColor="#020814"
+        android:pathData="M29,43 L80,43 C84.4,43 87.2,46.8 86.2,51.2 L81.8,74.2 C81,78.1 77.6,81 73.6,81 L32.2,81 C27.8,81 24.4,77.6 24.4,73.2 L24.4,48 C24.4,45.2 26.5,43 29,43 Z" />
+
+    <!-- Back blue folder tab & layer -->
+    <path android:pathData="M24.5,35.5 C24.5,30.8 28.3,27 33,27 L46.2,27 C49.1,27 51.8,28.5 53.3,31 L54.6,33 C55.6,34.7 57.4,35.7 59.4,35.7 L75.2,35.7 C79.5,35.7 83,39.2 83,43.5 L83,70 C83,74.4 79.4,78 75,78 L31.5,78 C27.6,78 24.5,74.9 24.5,71 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="74"
+                android:endY="75"
+                android:startX="28"
+                android:startY="27"
+                android:type="linear">
+                <item android:color="#FF2AB4FF" android:offset="0.0" />
+                <item android:color="#FF0E74FF" android:offset="0.48" />
+                <item android:color="#FF0648C4" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Front crisp white-to-icy-blue tilted folder flap -->
+    <path android:pathData="M25.5,46 C25.5,41.6 29.1,38 33.5,38 L47.5,38 C49.6,38 51.6,39 52.8,40.8 L53.4,41.7 C54.3,43.1 55.9,44 57.6,44 L77.8,44 C82.4,44 85.7,48.3 84.6,52.8 L80.1,72.3 C79.2,76.2 75.7,79 71.7,79 L32.2,79 C27.8,79 24.2,75.4 24.2,71 L24.2,49.5 C24.2,47.5 24.8,46.6 25.5,46 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="78"
+                android:endY="79"
+                android:startX="32"
+                android:startY="38"
+                android:type="linear">
+                <item android:color="#FFFFFFFF" android:offset="0.0" />
+                <item android:color="#FFF0F7FF" android:offset="0.58" />
+                <item android:color="#FFCFE5FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Lower vertical/middle curve of stylized ribbon "F" -->
+    <path android:pathData="M43.2,73.5 L49.4,73.5 C51.2,73.5 52.8,72.4 53.5,70.7 L55.4,66.2 L62.0,66.2 C64.2,66.2 66.2,64.8 67.0,62.7 L68.6,58.6 L50.4,58.6 C48.2,58.6 46.2,60.0 45.4,62.1 L41.5,71.8 C41.1,72.8 41.9,73.5 43.2,73.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="68"
+                android:endY="58"
+                android:startX="42"
+                android:startY="73"
+                android:type="linear">
+                <item android:color="#FF003CB8" android:offset="0.0" />
+                <item android:color="#FF0077FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper sweeping ribbon wing of stylized "F" -->
+    <path android:pathData="M47.4,58.6 C48.4,53.2 52.8,49.5 58.3,49.5 L71.8,49.5 C72.9,49.5 73.7,50.5 73.3,51.6 L71.9,55.2 C71.1,57.3 69.1,58.6 66.9,58.6 L47.4,58.6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="73"
+                android:endY="50"
+                android:startX="47"
+                android:startY="59"
+                android:type="linear">
+                <item android:color="#FF0064F0" android:offset="0.0" />
+                <item android:color="#FF00C8FF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

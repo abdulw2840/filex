@@ -1,0 +1,154 @@
+package com.filex.app.ui.browser
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.filex.app.core.ops.ConflictChoice
+import com.filex.app.core.ops.ConflictRequest
+import com.filex.app.core.ops.OpKind
+import com.filex.app.core.ops.TaskState
+import com.filex.app.core.ops.TaskStatus
+import com.filex.app.util.Format
+
+@Composable
+fun TaskProgress(t: TaskState) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val p = t.progress
+        if (p == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+        else LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+        Text(
+            t.currentName.ifEmpty { if (t.status is TaskStatus.Preparing) "Counting files…" else " " },
+            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+        )
+        val counts = if (t.kind == OpKind.DELETE || t.totalBytes == 0L) "${t.doneItems} / ${t.totalItems} items"
+        else "${Format.size(t.doneBytes)} / ${Format.size(t.totalBytes)}  ·  ${t.doneItems} / ${t.totalItems} items"
+        Text(counts, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Foreground progress dialog for a running task. "Background" hides it; the task keeps going. */
+@Composable
+fun TaskDialog(t: TaskState, onBackground: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onBackground,
+        title = { Text("${t.kind.ing} ${t.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                t.destination?.let {
+                    Text("to $it", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                }
+                TaskProgress(t)
+            }
+        },
+        confirmButton = { TextButton(onClick = onBackground) { Text("Background") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun ConflictDialog(
+    req: ConflictRequest,
+    onAnswer: (ConflictChoice, Boolean) -> Unit,
+    onCancelTask: () -> Unit,
+) {
+    var all by remember { mutableStateOf(false) }
+    val mergeable = req.sourceIsDir && req.targetIsDir
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("\"${req.name}\" already exists") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("in ${req.targetDir}", style = MaterialTheme.typography.bodySmall)
+                if (!req.sourceIsDir && !req.targetIsDir) {
+                    Text("New: ${Format.size(req.sourceSize)}, ${Format.date(req.sourceModified)}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Existing: ${Format.size(req.targetSize)}, ${Format.date(req.targetModified)}", style = MaterialTheme.typography.bodyMedium)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(all, onCheckedChange = { all = it })
+                    Text("Do this for all conflicts")
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onCancelTask) { Text("Stop") }
+                    TextButton(onClick = { onAnswer(ConflictChoice.SKIP, all) }) { Text("Skip") }
+                    TextButton(onClick = { onAnswer(ConflictChoice.KEEP_BOTH, all) }) { Text("Keep both") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onAnswer(ConflictChoice.OVERWRITE, all) }) {
+                Text(if (mergeable) "Merge" else "Replace")
+            }
+        },
+    )
+}
+
+@Composable
+fun TasksSheet(
+    tasks: List<TaskState>,
+    onDismiss: () -> Unit,
+    onCancel: (Long) -> Unit,
+    onRemove: (Long) -> Unit,
+    onClearFinished: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Tasks", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            TextButton(onClick = onClearFinished) { Text("Clear finished") }
+        }
+        if (tasks.isEmpty()) {
+            Text("No tasks", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        LazyColumn(
+            Modifier.fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(tasks, key = { it.id }) { t ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${t.kind.verb} ${t.title}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        when (val s = t.status) {
+                            is TaskStatus.Done -> Text(if (t.errors.isEmpty()) "Done" else "Done with ${t.errors.size} problem(s)")
+                            is TaskStatus.Failed -> Text("Failed: ${s.message}", color = MaterialTheme.colorScheme.error)
+                            is TaskStatus.Cancelled -> Text("Cancelled")
+                            else -> TaskProgress(t)
+                        }
+                        t.errors.take(20).forEach {
+                            Text("• $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        if (t.errors.size > 20) Text("…and ${t.errors.size - 20} more", style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            if (t.isActive) TextButton(onClick = { onCancel(t.id) }) { Text("Cancel") }
+                            else TextButton(onClick = { onRemove(t.id) }) { Text("Remove") }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}

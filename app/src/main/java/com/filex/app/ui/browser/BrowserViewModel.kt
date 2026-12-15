@@ -1,0 +1,222 @@
+package com.filex.app.ui.browser
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.filex.app.FilexApp
+import com.filex.app.core.fs.FileItem
+import com.filex.app.core.fs.FsException
+import com.filex.app.core.fs.PathUtils
+import com.filex.app.core.fs.StorageRoot
+import com.filex.app.core.fs.StorageRoots
+import com.filex.app.core.ops.ConflictChoice
+import com.filex.app.core.ops.TaskStatus
+import com.filex.app.data.Settings
+import com.filex.app.data.SortOptions
+import com.filex.app.data.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class Clip(val paths: List<String>, val cut: Boolean)
+
+class BrowserViewModel(app: Application) : AndroidViewModel(app) {
+    private val graph = (app as FilexApp).graph
+    private val fs = graph.fs
+    val operations = graph.operations
+
+    val settings: StateFlow<Settings> =
+        graph.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
+
+    val panes: List<PaneController> = List(2) { index ->
+        PaneController(fs, viewModelScope, StorageRoots.internal) { path ->
+            viewModelScope.launch { graph.settings.setPanePath(index, path) }
+        }
+    }
+
+    private val _active = MutableStateFlow(0)
+    val active: StateFlow<Int> = _active.asStateFlow()
+
+    private val _clip = MutableStateFlow<Clip?>(null)
+    val clip: StateFlow<Clip?> = _clip.asStateFlow()
+
+    private val _roots = MutableStateFlow<List<StorageRoot>>(emptyList())
+    val roots: StateFlow<List<StorageRoot>> = _roots.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages = _messages.asSharedFlow()
+
+    val activePane: PaneController get() = panes[_active.value]
+    val otherPane: PaneController get() = panes[1 - _active.value]
+
+    private var started = false
+
+    /** Called once storage permission is granted. */
+    fun start() {
+        if (started) { refreshAll(); return }
+        started = true
+        viewModelScope.launch {
+            val s = graph.settings.settings.first()
+            val initial = listOf(s.leftPath, s.rightPath).map { p ->
+                p?.takeIf { withContext(Dispatchers.IO) { File(it).isDirectory } } ?: StorageRoots.internal
+            }
+            panes.forEachIndexed { i, pane -> pane.navigate(initial[i]) }
+            refreshRoots()
+        }
+        viewModelScope.launch {
+            settings.collect { s -> panes.forEach { it.setOptions(ViewOptions(s.sort, s.showHidden)) } }
+        }
+        viewModelScope.launch {
+            operations.finished.collect { task ->
+                // Cheap enough to always refresh both panes; covers deleted/moved current folders too.
+                panes.forEach { it.refresh() }
+                refreshRoots()
+                when (val st = task.status) {
+                    is TaskStatus.Failed -> _messages.tryEmit("${task.kind.verb} failed: ${st.message}")
+                    is TaskStatus.Cancelled -> _messages.tryEmit("${task.kind.verb} cancelled")
+                    is TaskStatus.Done -> if (task.errors.isNotEmpty()) {
+                        _messages.tryEmit("${task.kind.verb} finished with ${task.errors.size} problem(s) — see Tasks")
+                    } else {
+                        operations.dismiss(task.id)
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    fun refreshAll() {
+        panes.forEach { it.refresh() }
+        refreshRoots()
+    }
+
+    fun refreshRoots() {
+        viewModelScope.launch {
+            _roots.value = withContext(Dispatchers.IO) { StorageRoots.list(getApplication()) }
+        }
+    }
+
+    fun setActive(i: Int) { _active.value = i }
+
+    /** Single-pane mode: flip which pane is visible. */
+    fun swapActive() { _active.value = 1 - _active.value }
+
+    fun open(paneIndex: Int, item: FileItem): Boolean {
+        _active.value = paneIndex
+        if (item.isDirectory) {
+            panes[paneIndex].navigate(item.path)
+            return true
+        }
+        return false // caller hands the file to a viewer / other app
+    }
+
+    fun navigateActive(path: String) = activePane.navigate(path)
+
+    fun syncOtherToActive() = otherPane.navigate(activePane.path)
+
+    // ---------------------------------------------------------------- simple ops (instant)
+
+    fun createFolder(name: String) = quickOp("Folder created") {
+        fs.mkdirs(PathUtils.join(activePane.path, name).also { requireAbsent(it) })
+    }
+
+    fun createFile(name: String) = quickOp("File created") {
+        fs.createFile(PathUtils.join(activePane.path, name))
+    }
+
+    fun rename(item: FileItem, newName: String) = quickOp(null) {
+        if (newName == item.name) return@quickOp
+        val parent = PathUtils.parent(item.path) ?: throw FsException("Cannot rename this item")
+        val dest = PathUtils.join(parent, newName)
+        if (newName.equals(item.name, ignoreCase = true)) {
+            // Case-only rename on case-insensitive storage needs a hop through a temp name.
+            val tmp = PathUtils.join(parent, ".filex_rename_${System.nanoTime()}")
+            if (!fs.rename(item.path, tmp)) throw FsException("Cannot rename \"${item.name}\"")
+            if (!fs.rename(tmp, dest)) {
+                fs.rename(tmp, item.path)
+                throw FsException("Cannot rename \"${item.name}\"")
+            }
+        } else {
+            requireAbsent(dest)
+            if (!fs.rename(item.path, dest)) throw FsException("Cannot rename \"${item.name}\"")
+        }
+    }
+
+    private fun requireAbsent(path: String) {
+        if (fs.exists(path)) throw FsException("\"${PathUtils.name(path)}\" already exists")
+    }
+
+    private fun quickOp(success: String?, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { block() }
+                success?.let { _messages.tryEmit(it) }
+            } catch (e: FsException) {
+                _messages.tryEmit(e.message ?: "Operation failed")
+            } catch (e: Exception) {
+                _messages.tryEmit("Error: ${e.message ?: e.javaClass.simpleName}")
+            }
+            panes.forEach { it.refresh() }
+        }
+    }
+
+    // ---------------------------------------------------------------- long ops (OperationManager)
+
+    fun selectedPaths(): List<String> = activePane.state.value.selection.toList()
+
+    fun transferToOther(move: Boolean) {
+        val paths = selectedPaths().ifEmpty { return }
+        activePane.clearSelection()
+        val dest = otherPane.path
+        if (move) operations.move(paths, dest) else operations.copy(paths, dest)
+    }
+
+    fun clipSelection(cut: Boolean) {
+        val paths = selectedPaths().ifEmpty { return }
+        _clip.value = Clip(paths, cut)
+        activePane.clearSelection()
+        _messages.tryEmit("${paths.size} item(s) ${if (cut) "cut" else "copied"} — open a folder and tap Paste")
+    }
+
+    fun clearClip() { _clip.value = null }
+
+    fun paste() {
+        val c = _clip.value ?: return
+        val dest = activePane.path
+        if (c.cut) operations.move(c.paths, dest) else operations.copy(c.paths, dest)
+        _clip.value = null
+    }
+
+    fun delete(paths: List<String>) {
+        if (paths.isEmpty()) return
+        panes.forEach { it.clearSelection() }
+        operations.delete(paths)
+    }
+
+    fun cancelTask(id: Long) = operations.cancel(id)
+    fun answerConflict(id: Long, choice: ConflictChoice, all: Boolean) = operations.answerConflict(id, choice, all)
+
+    // ---------------------------------------------------------------- settings
+
+    private fun saveSetting(block: suspend (com.filex.app.data.SettingsRepository) -> Unit) {
+        viewModelScope.launch { block(graph.settings) }
+    }
+
+    fun setDualPane(v: Boolean) = saveSetting { it.setDualPane(v) }
+    fun setShowHidden(v: Boolean) = saveSetting { it.setShowHidden(v) }
+    fun setSort(v: SortOptions) = saveSetting { it.setSort(v) }
+    fun setTheme(v: ThemeMode) = saveSetting { it.setTheme(v) }
+    fun setDynamicColor(v: Boolean) = saveSetting { it.setDynamicColor(v) }
+    fun setThumbnails(v: Boolean) = saveSetting { it.setThumbnails(v) }
+    fun setConfirmDelete(v: Boolean) = saveSetting { it.setConfirmDelete(v) }
+    fun toggleBookmark(path: String) = saveSetting { it.toggleBookmark(path) }
+}

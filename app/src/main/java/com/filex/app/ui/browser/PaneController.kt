@@ -1,0 +1,151 @@
+package com.filex.app.ui.browser
+
+import com.filex.app.core.fs.FileItem
+import com.filex.app.core.fs.FileSystem
+import com.filex.app.core.fs.FileTypes
+import com.filex.app.core.fs.FsException
+import com.filex.app.core.fs.NaturalOrder
+import com.filex.app.core.fs.PathUtils
+import com.filex.app.data.SortBy
+import com.filex.app.data.SortOptions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class ViewOptions(val sort: SortOptions = SortOptions(), val showHidden: Boolean = false)
+
+data class PaneState(
+    val path: String,
+    val items: List<FileItem> = emptyList(),
+    val loading: Boolean = true,
+    val error: String? = null,
+    val selection: Set<String> = emptySet(),
+    val filter: String = "",
+    val folderCount: Int = 0,
+    val fileCount: Int = 0,
+    val free: Long = 0,
+    val total: Long = 0,
+) {
+    val selectionMode: Boolean get() = selection.isNotEmpty()
+    val selectedItems: List<FileItem> get() = items.filter { it.path in selection }
+}
+
+/**
+ * State of one file pane. Owns loading, sorting, filtering and selection.
+ * Knows nothing about Compose so it can be unit tested and reused (e.g. pickers).
+ */
+class PaneController(
+    private val fs: FileSystem,
+    private val scope: CoroutineScope,
+    initialPath: String,
+    private val onPathChanged: (String) -> Unit,
+) {
+    private val _state = MutableStateFlow(PaneState(initialPath))
+    val state: StateFlow<PaneState> = _state.asStateFlow()
+
+    private var raw: List<FileItem> = emptyList()
+    private var options = ViewOptions()
+    private var loadJob: Job? = null
+
+    /** Scroll position per folder, so going back up lands where you were. */
+    val scrollMemory = HashMap<String, Pair<Int, Int>>()
+
+    val path: String get() = _state.value.path
+
+    fun setOptions(o: ViewOptions) {
+        if (o == options) return
+        options = o
+        _state.update { rebuild(it) }
+    }
+
+    fun navigate(path: String) {
+        if (path != this.path) {
+            _state.update { it.copy(path = path, selection = emptySet(), filter = "", items = emptyList(), error = null) }
+            raw = emptyList()
+            onPathChanged(path)
+        }
+        load(keepSelection = false)
+    }
+
+    fun refresh() = load(keepSelection = true)
+
+    /** Goes to the parent folder; returns false when already at "/". */
+    fun up(): Boolean {
+        val parent = PathUtils.parent(path) ?: return false
+        navigate(parent)
+        return true
+    }
+
+    private fun load(keepSelection: Boolean) {
+        loadJob?.cancel()
+        val target = path
+        _state.update { it.copy(loading = true) }
+        loadJob = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    Result.success(Triple(fs.list(target), fs.freeSpace(target), fs.totalSpace(target)))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: FsException) {
+                    Result.failure(e)
+                } catch (e: Exception) {
+                    Result.failure(FsException(e.message ?: "Cannot open folder", e))
+                }
+            }
+            if (target != path) return@launch
+            result.fold(
+                onSuccess = { (list, free, total) ->
+                    raw = list
+                    _state.update { s ->
+                        val sel = if (keepSelection) s.selection.filterTo(HashSet()) { p -> list.any { it.path == p } } else emptySet()
+                        rebuild(s.copy(loading = false, error = null, free = free, total = total, selection = sel))
+                    }
+                },
+                onFailure = { e ->
+                    raw = emptyList()
+                    _state.update { rebuild(it.copy(loading = false, error = e.message ?: "Cannot open folder", selection = emptySet())) }
+                },
+            )
+        }
+    }
+
+    fun setFilter(text: String) = _state.update { rebuild(it.copy(filter = text)) }
+
+    fun toggleSelect(item: FileItem) = _state.update {
+        it.copy(selection = if (item.path in it.selection) it.selection - item.path else it.selection + item.path)
+    }
+
+    fun selectAll() = _state.update { s -> s.copy(selection = s.items.mapTo(HashSet()) { it.path }) }
+    fun invertSelection() = _state.update { s -> s.copy(selection = s.items.map { it.path }.filterNot { it in s.selection }.toSet()) }
+    fun clearSelection() = _state.update { it.copy(selection = emptySet()) }
+
+    private fun rebuild(s: PaneState): PaneState {
+        val q = s.filter.trim()
+        val visible = raw.asSequence()
+            .filter { options.showHidden || !it.isHidden }
+            .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
+            .sortedWith(comparator(options.sort))
+            .toList()
+        val folders = visible.count { it.isDirectory }
+        return s.copy(items = visible, folderCount = folders, fileCount = visible.size - folders)
+    }
+
+    private fun comparator(o: SortOptions): Comparator<FileItem> {
+        val byName = Comparator<FileItem> { a, b -> NaturalOrder.compare(a.name, b.name) }
+        var c: Comparator<FileItem> = when (o.by) {
+            SortBy.NAME -> byName
+            SortBy.SIZE -> compareBy<FileItem> { it.size }.then(byName)
+            SortBy.DATE -> compareBy<FileItem> { it.lastModified }.then(byName)
+            SortBy.TYPE -> compareBy<FileItem> { FileTypes.kindOf(it).ordinal }.thenBy { it.extension }.then(byName)
+        }
+        if (!o.ascending) c = c.reversed()
+        return if (o.foldersFirst) compareBy<FileItem> { !it.isDirectory }.then(c) else c
+    }
+}

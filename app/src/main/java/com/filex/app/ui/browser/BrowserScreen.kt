@@ -1,0 +1,455 @@
+package com.filex.app.ui.browser
+
+import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.VerticalSplit
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.BottomAppBar
+import androidx.compose.material3.Button
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.filex.app.FilexApp
+import com.filex.app.core.fs.PathUtils
+import com.filex.app.core.fs.StorageRoots
+import com.filex.app.core.ops.TaskStatus
+import com.filex.app.util.Format
+import com.filex.app.util.Intents
+import kotlinx.coroutines.launch
+
+@Composable
+fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
+    val context = LocalContext.current
+    val settings by vm.settings.collectAsState()
+    val activeIndex by vm.active.collectAsState()
+    val left by vm.panes[0].state.collectAsState()
+    val right by vm.panes[1].state.collectAsState()
+    val clip by vm.clip.collectAsState()
+    val roots by vm.roots.collectAsState()
+    val tasks by vm.operations.tasks.collectAsState()
+    val states = listOf(left, right)
+    val active = states[activeIndex]
+    val dual = settings.dualPane
+
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var dialog by remember { mutableStateOf<BrowserDialog?>(null) }
+    var showTasks by remember { mutableStateOf(false) }
+    var backgrounded by remember { mutableStateOf(setOf<Long>()) }
+    var searching by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+
+    // ---- Back: selection → search → parent folder (until a storage root) → exit
+    val atRoot = active.path == "/" || roots.any { it.path == active.path } || active.path == StorageRoots.internal
+    BackHandler(enabled = active.selectionMode || searching || !atRoot) {
+        when {
+            active.selectionMode -> vm.activePane.clearSelection()
+            searching -> { searching = false; vm.activePane.setFilter("") }
+            else -> vm.activePane.up()
+        }
+    }
+
+    fun openItem(pane: Int, item: com.filex.app.core.fs.FileItem) {
+        if (!vm.open(pane, item)) Intents.open(context, item.path)
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        drawerContent = {
+            BrowserDrawer(roots, settings.bookmarks, active.path, onNavigate = {
+                vm.navigateActive(it); scope.launch { drawer.close() }
+            }, onSettings = { scope.launch { drawer.close() }; onOpenSettings() })
+        },
+    ) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
+            topBar = {
+                if (active.selectionMode) {
+                    SelectionTopBar(
+                        count = active.selection.size,
+                        onClose = { vm.activePane.clearSelection() },
+                        onSelectAll = { vm.activePane.selectAll() },
+                        onInvert = { vm.activePane.invertSelection() },
+                    )
+                } else {
+                    MainTopBar(
+                        state = active,
+                        dual = dual,
+                        searching = searching,
+                        activeTasks = tasks.count { it.isActive },
+                        totalTasks = tasks.size,
+                        showHidden = settings.showHidden,
+                        bookmarked = active.path in settings.bookmarks,
+                        onMenu = { scope.launch { drawer.open() } },
+                        onSearch = { searching = !searching; if (!searching) vm.activePane.setFilter("") },
+                        onToggleDual = { vm.setDualPane(!dual) },
+                        onTasks = { showTasks = true },
+                        onSort = { dialog = BrowserDialog.Sort },
+                        onToggleHidden = { vm.setShowHidden(!settings.showHidden) },
+                        onBookmark = { vm.toggleBookmark(active.path) },
+                        onSettings = onOpenSettings,
+                    )
+                }
+            },
+            bottomBar = {
+                Column {
+                    clip?.let { c ->
+                        PasteBar(c, onCancel = vm::clearClip, onPaste = vm::paste)
+                    }
+                    if (active.selectionMode) {
+                        SelectionBottomBar(
+                            count = active.selection.size,
+                            dual = dual,
+                            isSingleDir = active.selectedItems.singleOrNull()?.isDirectory == true,
+                            onCopy = { if (dual) dialog = BrowserDialog.Transfer(false, active.selection.size, vm.otherPane.path) else vm.clipSelection(false) },
+                            onMove = { if (dual) dialog = BrowserDialog.Transfer(true, active.selection.size, vm.otherPane.path) else vm.clipSelection(true) },
+                            onDelete = {
+                                val items = active.selectedItems
+                                if (settings.confirmDelete) dialog = BrowserDialog.Delete(items) else vm.delete(items.map { it.path })
+                            },
+                            onRename = { active.selectedItems.singleOrNull()?.let { dialog = BrowserDialog.Rename(it) } },
+                            onShare = { Intents.share(context, active.selectedItems.filter { !it.isDirectory }.map { it.path }) },
+                            onProperties = { dialog = BrowserDialog.Properties(active.selectedItems) },
+                            onCopyPath = { Intents.copyText(context, "path", active.selectedItems.joinToString("\n") { it.path }) },
+                            onOpenWith = { active.selectedItems.singleOrNull()?.let { Intents.open(context, it.path, forceChooser = true, mimeOverride = "*/*") } },
+                            onClipCopy = { vm.clipSelection(false) },
+                            onClipCut = { vm.clipSelection(true) },
+                            onBookmark = { active.selectedItems.singleOrNull()?.let { vm.toggleBookmark(it.path); vm.activePane.clearSelection() } },
+                        )
+                    } else {
+                        MainBottomBar(
+                            dual = dual,
+                            onUp = { vm.activePane.up() },
+                            onHome = { vm.navigateActive(StorageRoots.internal) },
+                            onNewFolder = { dialog = BrowserDialog.NewFolder },
+                            onNewFile = { dialog = BrowserDialog.NewFile },
+                            onRefresh = { vm.refreshAll() },
+                            onSyncOrSwap = { if (dual) vm.syncOtherToActive() else vm.swapActive() },
+                        )
+                    }
+                }
+            },
+        ) { padding ->
+            Column(Modifier.padding(padding).fillMaxSize()) {
+                if (searching) {
+                    OutlinedTextField(
+                        value = active.filter,
+                        onValueChange = { vm.activePane.setFilter(it) },
+                        placeholder = { Text("Filter this folder") },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
+                    )
+                }
+                val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+                val gap = if (landscape) 6.dp else 4.dp
+                if (dual) {
+                    Row(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        for (i in 0..1) {
+                            PaneView(
+                                controller = vm.panes[i],
+                                state = states[i],
+                                isActive = activeIndex == i,
+                                dual = true,
+                                thumbnails = settings.thumbnails,
+                                onActivate = { vm.setActive(i) },
+                                onOpen = { openItem(i, it) },
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
+                    }
+                } else {
+                    PaneView(
+                        controller = vm.panes[activeIndex],
+                        state = active,
+                        isActive = true,
+                        dual = false,
+                        thumbnails = settings.thumbnails,
+                        onActivate = {},
+                        onOpen = { openItem(activeIndex, it) },
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    // ---- Dialogs
+    when (val d = dialog) {
+        null -> Unit
+        BrowserDialog.NewFolder -> NameDialog("New folder", "", "Create", { dialog = null }) { vm.createFolder(it); dialog = null }
+        BrowserDialog.NewFile -> NameDialog("New file", "", "Create", { dialog = null }) { vm.createFile(it); dialog = null }
+        is BrowserDialog.Rename -> NameDialog("Rename", d.item.name, "Rename", { dialog = null }) {
+            vm.rename(d.item, it); vm.activePane.clearSelection(); dialog = null
+        }
+        is BrowserDialog.Delete -> DeleteDialog(d.items, { dialog = null }) { vm.delete(d.items.map { it.path }); dialog = null }
+        is BrowserDialog.Transfer -> TransferDialog(
+            d, onDismiss = { dialog = null },
+            onConfirm = { vm.transferToOther(d.move); dialog = null },
+            onClipboard = { vm.clipSelection(d.move); dialog = null },
+        )
+        is BrowserDialog.Properties -> PropertiesDialog((context.applicationContext as FilexApp).graph.fs, d.items) { dialog = null }
+        BrowserDialog.Sort -> SortDialog(settings.sort, { dialog = null }) { vm.setSort(it); dialog = null }
+    }
+
+    // ---- Task UI: conflicts always surface; progress dialog until sent to background.
+    val conflict = tasks.firstOrNull { it.status is TaskStatus.Conflict }
+    val foreground = tasks.firstOrNull { it.isActive && it.id !in backgrounded }
+    when {
+        conflict != null -> ConflictDialog(
+            (conflict.status as TaskStatus.Conflict).request,
+            onAnswer = { choice, all -> vm.answerConflict(conflict.id, choice, all) },
+            onCancelTask = { vm.cancelTask(conflict.id) },
+        )
+        foreground != null && dialog == null -> TaskDialog(
+            foreground,
+            onBackground = { backgrounded = backgrounded + foreground.id },
+            onCancel = { vm.cancelTask(foreground.id) },
+        )
+    }
+    if (showTasks) {
+        TasksSheet(
+            tasks = tasks,
+            onDismiss = { showTasks = false },
+            onCancel = vm::cancelTask,
+            onRemove = { vm.operations.dismiss(it) },
+            onClearFinished = { vm.operations.clearFinished() },
+        )
+    }
+}
+
+@Composable
+private fun MainTopBar(
+    state: PaneState,
+    dual: Boolean,
+    searching: Boolean,
+    activeTasks: Int,
+    totalTasks: Int,
+    showHidden: Boolean,
+    bookmarked: Boolean,
+    onMenu: () -> Unit,
+    onSearch: () -> Unit,
+    onToggleDual: () -> Unit,
+    onTasks: () -> Unit,
+    onSort: () -> Unit,
+    onToggleHidden: () -> Unit,
+    onBookmark: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    TopAppBar(
+        navigationIcon = { IconButton(onClick = onMenu) { Icon(Icons.Rounded.Menu, "Menu") } },
+        title = {
+            Column {
+                Text(
+                    if (state.path == StorageRoots.internal) "Internal storage" else PathUtils.name(state.path),
+                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                val free = if (state.total > 0) " · ${Format.size(state.free)} free of ${Format.size(state.total)}" else ""
+                Text(
+                    "${state.folderCount} folders, ${state.fileCount} files$free",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        actions = {
+            IconButton(onClick = onSearch) { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, "Filter") }
+            IconButton(onClick = onToggleDual) {
+                Icon(
+                    Icons.Rounded.VerticalSplit, if (dual) "Single pane" else "Dual pane",
+                    tint = if (dual) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (totalTasks > 0) {
+                IconButton(onClick = onTasks) {
+                    BadgedBox(badge = { if (activeTasks > 0) Badge { Text("$activeTasks") } }) {
+                        Icon(Icons.Rounded.TaskAlt, "Tasks")
+                    }
+                }
+            }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Sort…") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Sort, null) }, onClick = { menu = false; onSort() })
+                    DropdownMenuItem(text = { Text(if (showHidden) "Hide hidden files" else "Show hidden files") }, onClick = { menu = false; onToggleHidden() })
+                    DropdownMenuItem(text = { Text(if (bookmarked) "Remove bookmark" else "Bookmark this folder") }, onClick = { menu = false; onBookmark() })
+                    DropdownMenuItem(text = { Text("Tasks") }, onClick = { menu = false; onTasks() })
+                    DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
+                }
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    )
+}
+
+@Composable
+private fun SelectionTopBar(count: Int, onClose: () -> Unit, onSelectAll: () -> Unit, onInvert: () -> Unit) {
+    TopAppBar(
+        navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Clear selection") } },
+        title = { Text("$count selected") },
+        actions = {
+            IconButton(onClick = onSelectAll) { Icon(Icons.Rounded.SelectAll, "Select all") }
+            TextButton(onClick = onInvert) { Text("Invert") }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+    )
+}
+
+@Composable
+private fun BarButton(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = enabled, contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, null)
+            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun MainBottomBar(
+    dual: Boolean,
+    onUp: () -> Unit,
+    onHome: () -> Unit,
+    onNewFolder: () -> Unit,
+    onNewFile: () -> Unit,
+    onRefresh: () -> Unit,
+    onSyncOrSwap: () -> Unit,
+) {
+    var newMenu by remember { mutableStateOf(false) }
+    BottomAppBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            BarButton(Icons.Rounded.ArrowUpward, "Up", onClick = onUp)
+            BarButton(Icons.Rounded.Home, "Home", onClick = onHome)
+            Box {
+                BarButton(Icons.Rounded.CreateNewFolder, "New") { newMenu = true }
+                DropdownMenu(expanded = newMenu, onDismissRequest = { newMenu = false }) {
+                    DropdownMenuItem(text = { Text("Folder") }, onClick = { newMenu = false; onNewFolder() })
+                    DropdownMenuItem(text = { Text("File") }, onClick = { newMenu = false; onNewFile() })
+                }
+            }
+            BarButton(Icons.Rounded.Refresh, "Refresh", onClick = onRefresh)
+            if (dual) BarButton(Icons.Rounded.Sync, "Same dir", onClick = onSyncOrSwap)
+            else BarButton(Icons.Rounded.SwapHoriz, "Other tab", onClick = onSyncOrSwap)
+        }
+    }
+}
+
+@Composable
+private fun SelectionBottomBar(
+    count: Int,
+    dual: Boolean,
+    isSingleDir: Boolean,
+    onCopy: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
+    onRename: () -> Unit,
+    onShare: () -> Unit,
+    onProperties: () -> Unit,
+    onCopyPath: () -> Unit,
+    onOpenWith: () -> Unit,
+    onClipCopy: () -> Unit,
+    onClipCut: () -> Unit,
+    onBookmark: () -> Unit,
+) {
+    var more by remember { mutableStateOf(false) }
+    BottomAppBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            BarButton(Icons.Rounded.ContentCopy, "Copy", onClick = onCopy)
+            BarButton(Icons.Rounded.ContentCut, "Move", onClick = onMove)
+            BarButton(Icons.Rounded.Delete, "Delete", onClick = onDelete)
+            BarButton(Icons.Rounded.DriveFileRenameOutline, "Rename", enabled = count == 1, onClick = onRename)
+            Box {
+                BarButton(Icons.Rounded.MoreVert, "More") { more = true }
+                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    DropdownMenuItem(text = { Text("Share") }, onClick = { more = false; onShare() })
+                    DropdownMenuItem(text = { Text("Properties") }, onClick = { more = false; onProperties() })
+                    DropdownMenuItem(text = { Text("Copy path") }, onClick = { more = false; onCopyPath() })
+                    if (count == 1 && !isSingleDir) DropdownMenuItem(text = { Text("Open with…") }, onClick = { more = false; onOpenWith() })
+                    if (count == 1 && isSingleDir) DropdownMenuItem(text = { Text("Bookmark") }, onClick = { more = false; onBookmark() })
+                    if (dual) {
+                        DropdownMenuItem(text = { Text("Copy to clipboard") }, onClick = { more = false; onClipCopy() })
+                        DropdownMenuItem(text = { Text("Cut to clipboard") }, onClick = { more = false; onClipCut() })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PasteBar(clip: Clip, onCancel: () -> Unit, onPaste: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${clip.paths.size} item(s) to ${if (clip.cut) "move" else "copy"}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onCancel) { Text("Cancel") }
+            Button(onClick = onPaste) { Text("Paste here") }
+        }
+    }
+}
+

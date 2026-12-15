@@ -1,0 +1,236 @@
+package com.filex.app.ui.browser
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.filex.app.core.fs.FileItem
+import com.filex.app.core.fs.PathUtils
+import com.filex.app.core.fs.StorageRoots
+
+@Composable
+fun PaneView(
+    controller: PaneController,
+    state: PaneState,
+    isActive: Boolean,
+    dual: Boolean,
+    thumbnails: Boolean,
+    onActivate: () -> Unit,
+    onOpen: (FileItem) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    val highlight = dual && isActive
+    val activate by rememberUpdatedState(onActivate)
+    Column(
+        modifier
+            .clip(MaterialTheme.shapes.large)
+            .background(if (highlight) cs.surfaceContainerLow else cs.surfaceContainerLowest)
+            .border(
+                width = if (highlight) 1.5.dp else 0.dp,
+                color = if (highlight) cs.primary.copy(alpha = 0.6f) else Color.Transparent,
+                shape = MaterialTheme.shapes.large,
+            )
+            // Observe (not consume) the first touch anywhere in the pane to make it active.
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    activate()
+                }
+            },
+    ) {
+        PathBar(state.path, isActive) { controller.navigate(it) }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                state.loading && state.items.isEmpty() && state.error == null ->
+                    LoadingIndicator(Modifier.align(Alignment.Center))
+
+                else -> FileList(controller, state, dual, thumbnails, onOpen)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileList(
+    controller: PaneController,
+    state: PaneState,
+    dual: Boolean,
+    thumbnails: Boolean,
+    onOpen: (FileItem) -> Unit,
+) {
+    val path = state.path
+    val listState = remember(path) {
+        val m = controller.scrollMemory[path]
+        LazyListState(m?.first ?: 0, m?.second ?: 0)
+    }
+    DisposableEffect(path) {
+        onDispose {
+            controller.scrollMemory[path] = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        }
+    }
+    val parent = PathUtils.parent(path)
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
+        if (parent != null && !state.selectionMode) {
+            item(key = "..") { UpRow(dual) { controller.up() } }
+        }
+        if (state.error != null || state.items.isEmpty()) {
+            item(key = "empty") {
+                EmptyState(
+                    error = state.error,
+                    filtered = state.filter.isNotBlank(),
+                )
+            }
+        }
+        items(state.items, key = { it.path }) { item ->
+            val selected = item.path in state.selection
+            FileRow(
+                item = item,
+                selected = selected,
+                compact = dual,
+                thumbnails = thumbnails,
+                onClick = { if (state.selectionMode) controller.toggleSelect(item) else onOpen(item) },
+                onLongClick = { controller.toggleSelect(item) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpRow(dual: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 1.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (dual) 6.dp else 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(if (dual) 36.dp else 42.dp).clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.ArrowUpward, "Up", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Spacer(Modifier.width(if (dual) 8.dp else 12.dp))
+        Text("..", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun EmptyState(error: String?, filtered: Boolean) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 48.dp, start = 16.dp, end = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            if (error != null) Icons.Rounded.Lock else Icons.Rounded.FolderOff, null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp),
+        )
+        Text(
+            error ?: if (filtered) "No matches" else "Empty folder",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+private data class Crumb(val label: String, val path: String)
+
+private fun crumbs(path: String): List<Crumb> {
+    val internal = StorageRoots.internal
+    val out = ArrayList<Crumb>()
+    val rest: String
+    if (PathUtils.isSameOrInside(path, internal)) {
+        out += Crumb("Internal", internal)
+        rest = path.removePrefix(internal)
+        var acc = internal
+        rest.split('/').filter { it.isNotEmpty() }.forEach { acc = "$acc/$it"; out += Crumb(it, acc) }
+    } else {
+        out += Crumb("/", "/")
+        var acc = ""
+        path.split('/').filter { it.isNotEmpty() }.forEach { acc = "$acc/$it"; out += Crumb(it, acc) }
+    }
+    return out
+}
+
+@Composable
+private fun PathBar(path: String, isActive: Boolean, onNavigate: (String) -> Unit) {
+    val list = remember(path) { crumbs(path) }
+    val state = rememberLazyListState()
+    LaunchedEffect(path) { state.scrollToItem((list.size - 1).coerceAtLeast(0)) }
+    val cs = MaterialTheme.colorScheme
+    LazyRow(
+        state = state,
+        modifier = Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        itemsIndexed(list, key = { _, c -> c.path }) { i, c ->
+            val last = i == list.lastIndex
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    c.label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (last) (if (isActive) cs.primary else cs.onSurface) else cs.onSurfaceVariant,
+                    fontWeight = if (last) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onNavigate(c.path) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+                if (!last) Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
+                    tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
