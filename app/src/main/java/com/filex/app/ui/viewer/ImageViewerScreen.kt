@@ -1,0 +1,73 @@
+package com.filex.app.ui.viewer
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import com.filex.app.core.fs.PathUtils
+import com.filex.app.util.Intents
+import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
+import java.io.File
+
+/** Pinch/double-tap zoom (Telephoto), swipe between the images of the folder. Tap toggles the toolbar. */
+@Composable
+fun ImageViewerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    val context = LocalContext.current
+    val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, (paths.size - 1).coerceAtLeast(0))) { paths.size }
+    var chrome by remember { mutableStateOf(true) }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(state = pager, beyondViewportPageCount = 1, modifier = Modifier.fillMaxSize()) { page ->
+            ZoomableAsyncImage(
+                model = File(paths[page]),
+                contentDescription = PathUtils.name(paths[page]),
+                modifier = Modifier.fillMaxSize(),
+                onClick = { chrome = !chrome },
+            )
+        }
+        AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+            val current = paths.getOrNull(pager.currentPage) ?: ""
+            Row(
+                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).statusBarsPadding(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
+                Column(Modifier.weight(1f)) {
+                    Text(PathUtils.name(current), color = Color.White, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleSmall)
+                    if (paths.size > 1) Text("${pager.currentPage + 1} / ${paths.size}", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+                }
+                IconButton(onClick = { Intents.share(context, listOf(current)) }) { Icon(Icons.Rounded.Share, "Share", tint = Color.White) }
+                IconButton(onClick = { Intents.open(context, current, forceChooser = true) }) {
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open with", tint = Color.White)
+                }
+            }
+        }
+    }
+}

@@ -14,11 +14,16 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.filex.app.ui.Screen
 import com.filex.app.ui.browser.BrowserScreen
+import com.filex.app.ui.editor.EditorScreen
+import com.filex.app.ui.viewer.ImageViewerScreen
+import com.filex.app.ui.viewer.MediaPlayerScreen
 import com.filex.app.ui.browser.BrowserViewModel
 import com.filex.app.ui.permission.PermissionScreen
 import com.filex.app.ui.permission.StoragePermission
@@ -35,7 +40,10 @@ class MainActivity : ComponentActivity() {
             val settings by vm.settings.collectAsState()
             FilexTheme(settings.themeMode, settings.dynamicColor) {
                 var granted by remember { mutableStateOf(StoragePermission.granted(this)) }
-                var showSettings by rememberSaveable { mutableStateOf(false) }
+                // Screens stacked over the browser (settings, editor, viewers). Browser = empty stack.
+                val stack = remember { mutableStateListOf<Screen>() }
+                val pop: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+                LaunchedEffect(Unit) { vm.nav.collect { stack.add(it) } }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                     granted = StoragePermission.granted(this@MainActivity)
                     if (granted) vm.start()
@@ -46,10 +54,15 @@ class MainActivity : ComponentActivity() {
                         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
                     ) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
-                when {
-                    !granted -> PermissionScreen { granted = StoragePermission.granted(this); if (granted) vm.start() }
-                    showSettings -> SettingsScreen(vm) { showSettings = false }
-                    else -> BrowserScreen(vm) { showSettings = true }
+                val fs = (application as FilexApp).graph.fs
+                if (!granted) {
+                    PermissionScreen { granted = StoragePermission.granted(this); if (granted) vm.start() }
+                } else when (val top = stack.lastOrNull()) {
+                    null -> BrowserScreen(vm) { stack.add(Screen.Settings) }
+                    Screen.Settings -> SettingsScreen(vm, pop)
+                    is Screen.Editor -> key(top) { EditorScreen(fs, top.path, top.dir) { pop(); vm.refreshAll() } }
+                    is Screen.Images -> key(top) { ImageViewerScreen(top.paths, top.index, pop) }
+                    is Screen.Media -> key(top) { MediaPlayerScreen(top.paths, top.index, top.video, pop) }
                 }
             }
         }

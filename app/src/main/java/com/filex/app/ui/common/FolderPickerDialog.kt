@@ -1,0 +1,76 @@
+package com.filex.app.ui.common
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.filex.app.core.fs.FileSystem
+import com.filex.app.core.fs.PathUtils
+import com.filex.app.ui.browser.PaneController
+
+/** In-app folder chooser (no system picker). Reuses [PaneController] for loading/sorting. */
+@Composable
+fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val pane = remember { PaneController(fs, scope, start) {} }
+    LaunchedEffect(Unit) { pane.navigate(start) }
+    val state by pane.state.collectAsState()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Choose folder") },
+        text = {
+            Column {
+                Text(state.path, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                LazyColumn(Modifier.fillMaxWidth().height(360.dp)) {
+                    if (PathUtils.parent(state.path) != null) {
+                        item { Row1(Icons.Rounded.ArrowUpward, "..") { pane.up() } }
+                    }
+                    items(state.items.filter { it.isDirectory }, key = { it.path }) { d ->
+                        Row1(Icons.Rounded.Folder, d.name) { pane.navigate(d.path) }
+                    }
+                    if (state.error != null) item { Text(state.error!!, color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onPick(state.path) }) { Text("Select") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun Row1(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(12.dp))
+        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}

@@ -44,11 +44,63 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
     private val indexes = object : LinkedHashMap<String, Index>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Index>?) = size > 6
     }
-    private val passwords = ConcurrentHashMap<String, String>()
+    /** archive path -> (password, file stamp). A password is forgotten as soon as the file changes. */
+    private val passwords = ConcurrentHashMap<String, Pair<String, Long>>()
 
+    private fun stampOf(file: File) = file.lastModified() xor file.length()
+
+    private fun passwordFor(archive: String, stamp: Long): String? {
+        val p = passwords[archive] ?: return null
+        if (p.second != stamp) { passwords.remove(archive); return null }
+        return p.first
+    }
+
+    /** Only call after [checkPassword] returned true. */
     fun setPassword(archive: String, password: String) {
-        passwords[archive] = password
+        passwords[archive] = password to stampOf(File(archive))
         synchronized(indexes) { indexes.remove(archive) }
+    }
+
+    /** True when the archive (as it is now) can't be read without a password we don't have. Blocking. */
+    fun needsPassword(archive: String): Boolean = try {
+        index(archive); false
+    } catch (e: ArchivePasswordException) {
+        true
+    }
+
+    /**
+     * Verifies [password] by actually decrypting the smallest encrypted entry. Blocking.
+     * Never stores anything.
+     */
+    fun checkPassword(archive: String, password: String): Boolean {
+        val file = File(archive)
+        val sink = ByteArray(64 * 1024)
+        fun drain(input: InputStream) = input.use { while (it.read(sink) >= 0) Unit }
+        return try {
+            when (ArchivePaths.formatOf(file.name)) {
+                Format.ZIP -> ZipFile(file, password.toCharArray()).use { zf ->
+                    val h = zf.fileHeaders.filter { it.isEncrypted && !it.isDirectory }.minByOrNull { it.compressedSize }
+                        ?: return true
+                    drain(zf.getInputStream(h))
+                }
+                Format.SEVEN_Z -> sevenZ(file, password).use { sz ->
+                    var e = sz.nextEntry
+                    while (e != null && (e.isDirectory || !e.hasStream())) e = sz.nextEntry
+                    if (e != null) while (sz.read(sink) >= 0) Unit
+                }
+                Format.RAR -> rar(file, password).use { arch ->
+                    val h = arch.fileHeaders.filter { !it.isDirectory }.minByOrNull { it.fullUnpackSize } ?: return true
+                    arch.extractFile(h, object : OutputStream() {
+                        override fun write(b: Int) = Unit
+                        override fun write(b: ByteArray, off: Int, len: Int) = Unit
+                    })
+                }
+                else -> Unit
+            }
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 
     // ------------------------------------------------------------------ index
@@ -58,12 +110,12 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
     private fun index(archive: String): Index {
         val file = File(archive)
         if (!file.canRead()) throw FsException("Cannot read archive (copy it to internal storage first)")
-        val stamp = file.lastModified() xor file.length()
+        val stamp = stampOf(file)
         synchronized(indexes) { indexes[archive]?.takeIf { it.stamp == stamp }?.let { return it } }
         val format = ArchivePaths.formatOf(file.name) ?: throw FsException("Unsupported archive")
         val raw = ArrayList<Entry>()
         var encrypted = false
-        val pw = passwords[archive]
+        val pw = passwordFor(archive, stamp)
         try {
             when (format) {
                 Format.ZIP -> ZipFile(file).use { zf ->
@@ -185,7 +237,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         val idx = index(archive)
         idx.entries[inner]?.takeIf { !it.isDir } ?: throw FsException("File not found in archive")
         val file = File(archive)
-        val pw = passwords[archive]
+        val pw = passwordFor(archive, stampOf(file))
         try {
             return when (idx.format) {
                 Format.ZIP -> {

@@ -6,6 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.filex.app.FilexApp
 import com.filex.app.core.archive.ArchivePaths
 import com.filex.app.core.fs.FileItem
+import com.filex.app.core.fs.FileKind
+import com.filex.app.core.fs.FileTypes
+import com.filex.app.core.text.TextFiles
+import com.filex.app.ui.Screen
 import com.filex.app.core.fs.FsException
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.fs.StorageRoot
@@ -114,42 +118,128 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** Single-pane mode: flip which pane is visible. */
     fun swapActive() { _active.value = 1 - _active.value }
 
-    /** Folder or archive → browse it. Anything else → open in a viewer / other app. */
+    private val _nav = MutableSharedFlow<Screen>(extraBufferCapacity = 4)
+    /** Full-screen destinations (editor, viewers) for the activity to show. */
+    val nav = _nav.asSharedFlow()
+
+    /** Folder or archive → browse it. Anything else → built-in viewer/editor, or another app. */
     fun open(paneIndex: Int, item: FileItem) {
         _active.value = paneIndex
         when {
             item.isDirectory -> panes[paneIndex].navigate(item.path)
             item.extension != "apk" && ArchivePaths.isArchive(item.name) && !ArchivePaths.isInside(item.path) ->
                 panes[paneIndex].navigate(ArchivePaths.root(item.path))
-            else -> openFile(item.path)
+            else -> openFile(item, panes[paneIndex].state.value.items)
         }
     }
 
     fun openAsArchive(item: FileItem) = activePane.navigate(ArchivePaths.root(item.path))
 
-    /** Files inside archives or root-only folders are copied to cache so other apps can read them. */
-    fun openFile(path: String, chooser: Boolean = false) {
+    fun openEditor(path: String?) {
+        _nav.tryEmit(Screen.Editor(path, path?.let { PathUtils.parent(it) } ?: activePane.path.takeUnless { ArchivePaths.isInside(it) } ?: StorageRoots.internal))
+    }
+
+    fun openFile(item: FileItem, siblings: List<FileItem> = listOf(item)) {
+        val kind = FileTypes.kindOf(item)
+        viewModelScope.launch {
+            when (kind) {
+                FileKind.TEXT, FileKind.CODE -> openEditor(item.path)
+                FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO -> {
+                    val direct = withContext(Dispatchers.IO) { isDirectlyReadable(item.path) }
+                    val list: List<String>
+                    val index: Int
+                    if (direct) {
+                        val same = siblings.filter { FileTypes.kindOf(it) == kind }.map { it.path }.ifEmpty { listOf(item.path) }
+                        list = same
+                        index = same.indexOf(item.path).coerceAtLeast(0)
+                    } else {
+                        list = listOf(cacheCopy(item.path) ?: return@launch)
+                        index = 0
+                    }
+                    _nav.emit(if (kind == FileKind.IMAGE) Screen.Images(list, index) else Screen.Media(list, index, video = kind == FileKind.VIDEO))
+                }
+                FileKind.OTHER -> {
+                    val text = item.size <= 2L * 1024 * 1024 &&
+                        withContext(Dispatchers.IO) { TextFiles.looksLikeText(fs, item.path) }
+                    if (text) openEditor(item.path) else openExternal(item.path)
+                }
+                else -> openExternal(item.path)
+            }
+        }
+    }
+
+    private fun isDirectlyReadable(path: String) = !ArchivePaths.isInside(path) && File(path).canRead()
+
+    /** Copies a file out of an archive / root-only folder into cache so viewers and other apps can read it. */
+    private suspend fun cacheCopy(path: String): String? = try {
+        withContext(Dispatchers.IO) {
+            val dir = File(getApplication<Application>().cacheDir, "open/${System.nanoTime()}").apply { mkdirs() }
+            val out = File(dir, PathUtils.name(path))
+            fs.openRead(path).use { input -> out.outputStream().use { input.copyTo(it, 256 * 1024) } }
+            out.path
+        }
+    } catch (e: Exception) {
+        _messages.tryEmit(e.message ?: "Cannot open file")
+        null
+    }
+
+    /** Hand the file to another app (copying it to cache first if they couldn't read it). */
+    fun openExternal(path: String, chooser: Boolean = false) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
-            val readable = withContext(Dispatchers.IO) { !ArchivePaths.isInside(path) && File(path).canRead() }
-            val target = if (readable) path else try {
-                withContext(Dispatchers.IO) {
-                    val dir = File(ctx.cacheDir, "open/${System.nanoTime()}").apply { mkdirs() }
-                    val out = File(dir, PathUtils.name(path))
-                    fs.openRead(path).use { input -> out.outputStream().use { input.copyTo(it, 256 * 1024) } }
-                    out.path
-                }
-            } catch (e: Exception) {
-                _messages.tryEmit(e.message ?: "Cannot open file")
-                return@launch
-            }
+            val readable = withContext(Dispatchers.IO) { isDirectlyReadable(path) }
+            val target = if (readable) path else cacheCopy(path) ?: return@launch
             if (chooser) Intents.open(ctx, target, forceChooser = true, mimeOverride = "*/*") else Intents.open(ctx, target)
         }
     }
 
-    fun setArchivePassword(pane: PaneController, archive: String, password: String) {
-        graph.archives.setPassword(archive, password)
-        pane.refresh()
+    // ---------------------------------------------------------------- archive passwords
+
+    data class PasswordPrompt(
+        val archive: String,
+        val error: String? = null,
+        val checking: Boolean = false,
+        val onUnlocked: () -> Unit,
+        val onCancel: () -> Unit,
+    )
+
+    private val _passwordPrompt = MutableStateFlow<PasswordPrompt?>(null)
+    val passwordPrompt: StateFlow<PasswordPrompt?> = _passwordPrompt.asStateFlow()
+
+    fun askPassword(archive: String, onUnlocked: () -> Unit, onCancel: () -> Unit = {}) {
+        if (_passwordPrompt.value?.archive == archive) return
+        _passwordPrompt.value = PasswordPrompt(archive, onUnlocked = onUnlocked, onCancel = onCancel)
+    }
+
+    /** Pane hit an encrypted archive: prompt, then reload; cancel leaves the archive. */
+    fun onPanePasswordNeeded(pane: PaneController, archive: String) {
+        pane.dismissPassword()
+        askPassword(
+            archive,
+            onUnlocked = { pane.refresh() },
+            onCancel = { pane.navigate(PathUtils.parent(archive) ?: StorageRoots.internal) },
+        )
+    }
+
+    fun submitPassword(password: String) {
+        val p = _passwordPrompt.value ?: return
+        _passwordPrompt.value = p.copy(checking = true, error = null)
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { graph.archives.checkPassword(p.archive, password) }
+            if (ok) {
+                graph.archives.setPassword(p.archive, password)
+                _passwordPrompt.value = null
+                p.onUnlocked()
+            } else {
+                _passwordPrompt.value = p.copy(checking = false, error = "Wrong password")
+            }
+        }
+    }
+
+    fun cancelPassword() {
+        val p = _passwordPrompt.value ?: return
+        _passwordPrompt.value = null
+        p.onCancel()
     }
 
     private fun readOnlyGuard(vararg paths: String): Boolean {
@@ -167,7 +257,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (readOnlyGuard(dest)) return
         activePane.clearSelection()
         val folder = if (intoFolder) archiveBaseName(item.name) else null
-        operations.extract(ArchivePaths.root(item.path), dest, folder)
+        val start = { operations.extract(ArchivePaths.root(item.path), dest, folder); Unit }
+        viewModelScope.launch {
+            val locked = withContext(Dispatchers.IO) { graph.archives.needsPassword(item.path) }
+            if (locked) askPassword(item.path, onUnlocked = start) else start()
+        }
     }
 
     fun compress(paths: List<String>, zipName: String, password: String?) {
