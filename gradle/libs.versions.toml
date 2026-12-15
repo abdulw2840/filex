@@ -11,6 +11,10 @@ coroutines = "1.10.2"
 datastore = "1.1.2"
 coil = "3.3.0"
 libsu = "6.0.0"
+commonsCompress = "1.27.1"
+xz = "1.9"
+zip4j = "2.11.6"
+junrar = "8.1.2"
 junit = "4.13.2"
 
 [libraries]
@@ -37,6 +41,11 @@ coil-video = { group = "io.coil-kt.coil3", name = "coil-video", version.ref = "c
 # Root access (Phase 2+: RootFileSystem). Declared now so the architecture has one place for it.
 libsu-core = { group = "com.github.topjohnwu.libsu", name = "core", version.ref = "libsu" }
 libsu-io = { group = "com.github.topjohnwu.libsu", name = "io", version.ref = "libsu" }
+
+commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
+xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
+zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
+junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

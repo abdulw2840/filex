@@ -58,7 +58,7 @@ android {
 
     packaging {
         resources {
-            excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/LICENSE*", "META-INF/NOTICE*")
+            excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES", "META-INF/INDEX.LIST", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
         }
     }
 
@@ -99,6 +99,10 @@ dependencies {
     implementation(libs.coil.video)
     implementation(libs.libsu.core)
     implementation(libs.libsu.io)
+    implementation(libs.commons.compress)
+    implementation(libs.xz)
+    implementation(libs.zip4j)
+    implementation(libs.junrar)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)

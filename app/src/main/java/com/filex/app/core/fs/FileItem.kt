@@ -21,4 +21,4 @@ data class FileItem(
         get() = if (isDirectory) "" else name.substringAfterLast('.', "").lowercase()
 }
 
-class FsException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class FsException(message: String, cause: Throwable? = null) : Exception(message, cause)

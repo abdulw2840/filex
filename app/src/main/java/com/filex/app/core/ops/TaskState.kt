@@ -4,6 +4,8 @@ enum class OpKind(val verb: String, val ing: String) {
     COPY("Copy", "Copying"),
     MOVE("Move", "Moving"),
     DELETE("Delete", "Deleting"),
+    EXTRACT("Extract", "Extracting"),
+    COMPRESS("Compress", "Compressing"),
 }
 
 enum class ConflictChoice { OVERWRITE, SKIP, KEEP_BOTH }

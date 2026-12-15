@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.filex.app.FilexApp
+import com.filex.app.core.archive.ArchivePaths
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.FsException
 import com.filex.app.core.fs.PathUtils
@@ -14,6 +15,7 @@ import com.filex.app.core.ops.TaskStatus
 import com.filex.app.data.Settings
 import com.filex.app.data.SortOptions
 import com.filex.app.data.ThemeMode
+import com.filex.app.util.Intents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,9 +70,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val s = graph.settings.settings.first()
             graph.rootEnabled = s.rootEnabled
             val initial = listOf(s.leftPath, s.rightPath).map { p ->
-                p?.takeIf { withContext(Dispatchers.IO) { File(it).isDirectory } } ?: StorageRoots.internal
+                p?.takeIf { !ArchivePaths.isInside(it) && withContext(Dispatchers.IO) { File(it).isDirectory } } ?: StorageRoots.internal
             }
             panes.forEachIndexed { i, pane -> pane.navigate(initial[i]) }
+            withContext(Dispatchers.IO) { File(getApplication<Application>().cacheDir, "open").deleteRecursively() }
             refreshRoots()
         }
         viewModelScope.launch {
@@ -111,13 +114,68 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** Single-pane mode: flip which pane is visible. */
     fun swapActive() { _active.value = 1 - _active.value }
 
-    fun open(paneIndex: Int, item: FileItem): Boolean {
+    /** Folder or archive → browse it. Anything else → open in a viewer / other app. */
+    fun open(paneIndex: Int, item: FileItem) {
         _active.value = paneIndex
-        if (item.isDirectory) {
-            panes[paneIndex].navigate(item.path)
+        when {
+            item.isDirectory -> panes[paneIndex].navigate(item.path)
+            item.extension != "apk" && ArchivePaths.isArchive(item.name) && !ArchivePaths.isInside(item.path) ->
+                panes[paneIndex].navigate(ArchivePaths.root(item.path))
+            else -> openFile(item.path)
+        }
+    }
+
+    fun openAsArchive(item: FileItem) = activePane.navigate(ArchivePaths.root(item.path))
+
+    /** Files inside archives or root-only folders are copied to cache so other apps can read them. */
+    fun openFile(path: String, chooser: Boolean = false) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val readable = withContext(Dispatchers.IO) { !ArchivePaths.isInside(path) && File(path).canRead() }
+            val target = if (readable) path else try {
+                withContext(Dispatchers.IO) {
+                    val dir = File(ctx.cacheDir, "open/${System.nanoTime()}").apply { mkdirs() }
+                    val out = File(dir, PathUtils.name(path))
+                    fs.openRead(path).use { input -> out.outputStream().use { input.copyTo(it, 256 * 1024) } }
+                    out.path
+                }
+            } catch (e: Exception) {
+                _messages.tryEmit(e.message ?: "Cannot open file")
+                return@launch
+            }
+            if (chooser) Intents.open(ctx, target, forceChooser = true, mimeOverride = "*/*") else Intents.open(ctx, target)
+        }
+    }
+
+    fun setArchivePassword(pane: PaneController, archive: String, password: String) {
+        graph.archives.setPassword(archive, password)
+        pane.refresh()
+    }
+
+    private fun readOnlyGuard(vararg paths: String): Boolean {
+        if (paths.any { ArchivePaths.isInside(it) }) {
+            _messages.tryEmit("Archives are read-only — copy or extract files out instead")
             return true
         }
-        return false // caller hands the file to a viewer / other app
+        return false
+    }
+
+    // ---------------------------------------------------------------- archives
+
+    fun extract(item: FileItem, toOtherPane: Boolean, intoFolder: Boolean) {
+        val dest = if (toOtherPane) otherPane.path else activePane.path
+        if (readOnlyGuard(dest)) return
+        activePane.clearSelection()
+        val folder = if (intoFolder) archiveBaseName(item.name) else null
+        operations.extract(ArchivePaths.root(item.path), dest, folder)
+    }
+
+    fun compress(paths: List<String>, zipName: String, password: String?) {
+        val dir = activePane.path
+        if (readOnlyGuard(dir)) return
+        activePane.clearSelection()
+        val name = if (zipName.endsWith(".zip", true)) zipName else "$zipName.zip"
+        operations.compress(paths, PathUtils.join(dir, name), password)
     }
 
     fun navigateActive(path: String) = activePane.navigate(path)
@@ -126,15 +184,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- simple ops (instant)
 
-    fun createFolder(name: String) = quickOp("Folder created") {
+    fun createFolder(name: String) = if (readOnlyGuard(activePane.path)) Unit else quickOp("Folder created") {
         fs.mkdirs(PathUtils.join(activePane.path, name).also { requireAbsent(it) })
     }
 
-    fun createFile(name: String) = quickOp("File created") {
+    fun createFile(name: String) = if (readOnlyGuard(activePane.path)) Unit else quickOp("File created") {
         fs.createFile(PathUtils.join(activePane.path, name))
     }
 
-    fun rename(item: FileItem, newName: String) = quickOp(null) {
+    fun rename(item: FileItem, newName: String) = if (readOnlyGuard(item.path)) Unit else quickOp(null) {
         if (newName == item.name) return@quickOp
         val parent = PathUtils.parent(item.path) ?: throw FsException("Cannot rename this item")
         val dest = PathUtils.join(parent, newName)
@@ -178,11 +236,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val paths = selectedPaths().ifEmpty { return }
         activePane.clearSelection()
         val dest = otherPane.path
+        if (readOnlyGuard(dest) || (move && readOnlyGuard(*paths.toTypedArray()))) return
         if (move) operations.move(paths, dest) else operations.copy(paths, dest)
     }
 
     fun clipSelection(cut: Boolean) {
         val paths = selectedPaths().ifEmpty { return }
+        if (cut && readOnlyGuard(*paths.toTypedArray())) return
         _clip.value = Clip(paths, cut)
         activePane.clearSelection()
         _messages.tryEmit("${paths.size} item(s) ${if (cut) "cut" else "copied"} — open a folder and tap Paste")
@@ -193,12 +253,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun paste() {
         val c = _clip.value ?: return
         val dest = activePane.path
+        if (readOnlyGuard(dest) || (c.cut && readOnlyGuard(*c.paths.toTypedArray()))) return
         if (c.cut) operations.move(c.paths, dest) else operations.copy(c.paths, dest)
         _clip.value = null
     }
 
     fun delete(paths: List<String>) {
-        if (paths.isEmpty()) return
+        if (paths.isEmpty() || readOnlyGuard(*paths.toTypedArray())) return
         panes.forEach { it.clearSelection() }
         operations.delete(paths)
     }
@@ -237,4 +298,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun toggleBookmark(path: String) = saveSetting { it.toggleBookmark(path) }
+}
+
+/** "photos.tar.gz" -> "photos", "a.zip" -> "a". */
+fun archiveBaseName(name: String): String {
+    val lower = name.lowercase()
+    val double = listOf(".tar.gz", ".tar.bz2", ".tar.xz").firstOrNull { lower.endsWith(it) }
+    return if (double != null) name.dropLast(double.length) else name.substringBeforeLast('.').ifEmpty { name }
 }

@@ -1,6 +1,7 @@
 package com.filex.app
 
 import android.content.Context
+import com.filex.app.core.archive.ArchiveFileSystem
 import com.filex.app.core.fs.FileSystem
 import com.filex.app.core.fs.LocalFileSystem
 import com.filex.app.core.fs.RootFileSystem
@@ -27,7 +28,9 @@ class AppGraph(context: Context) {
     /** Mirrors the "Root access" setting; read on every routed call, so it must be cheap. */
     @Volatile var rootEnabled = false
 
-    val fs: FileSystem = RoutingFileSystem(LocalFileSystem(), root) { rootEnabled }
+    val archives = ArchiveFileSystem { app.cacheDir }
+
+    val fs: FileSystem = RoutingFileSystem(LocalFileSystem(), root, archives) { rootEnabled }
 
     init {
         appScope.launch { settings.settings.map { it.rootEnabled }.distinctUntilChanged().collect { rootEnabled = it } }

@@ -1,0 +1,50 @@
+package com.filex.app.core.archive
+
+/**
+ * Archive contents are addressed with a "!" after the archive file:
+ *   /sdcard/a.zip!           -> root of the archive
+ *   /sdcard/a.zip!/dir/f.txt -> an entry
+ * The normal path helpers (parent/join/name) keep working on these strings,
+ * and the parent of "/sdcard/a.zip!" is "/sdcard", so ".." leaves the archive.
+ */
+object ArchivePaths {
+    enum class Format { ZIP, SEVEN_Z, RAR, TAR, TAR_GZ, TAR_BZ2, TAR_XZ, GZ, BZ2, XZ }
+
+    private val zipLike = listOf(".zip", ".jar", ".apk", ".apks", ".apkm", ".xapk", ".aab", ".epub")
+
+    fun formatOf(name: String): Format? {
+        val n = name.lowercase()
+        return when {
+            zipLike.any { n.endsWith(it) } -> Format.ZIP
+            n.endsWith(".7z") -> Format.SEVEN_Z
+            n.endsWith(".rar") -> Format.RAR
+            n.endsWith(".tar") -> Format.TAR
+            n.endsWith(".tar.gz") || n.endsWith(".tgz") -> Format.TAR_GZ
+            n.endsWith(".tar.bz2") || n.endsWith(".tbz2") || n.endsWith(".tbz") -> Format.TAR_BZ2
+            n.endsWith(".tar.xz") || n.endsWith(".txz") -> Format.TAR_XZ
+            n.endsWith(".gz") -> Format.GZ
+            n.endsWith(".bz2") -> Format.BZ2
+            n.endsWith(".xz") -> Format.XZ
+            else -> null
+        }
+    }
+
+    fun isArchive(name: String) = formatOf(name) != null
+
+    /** Splits "/x/a.zip!/d/f" into ("/x/a.zip", "d/f"); null for normal paths. */
+    fun split(path: String): Pair<String, String>? {
+        var i = path.indexOf('!')
+        while (i > 0) {
+            val archive = path.substring(0, i)
+            val rest = path.substring(i + 1)
+            if ((rest.isEmpty() || rest.startsWith("/")) && isArchive(archive.substringAfterLast('/'))) {
+                return archive to rest.trim('/')
+            }
+            i = path.indexOf('!', i + 1)
+        }
+        return null
+    }
+
+    fun isInside(path: String) = split(path) != null
+    fun root(archive: String) = "$archive!"
+}

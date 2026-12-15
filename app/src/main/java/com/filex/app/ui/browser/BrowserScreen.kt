@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filex.app.FilexApp
+import com.filex.app.core.archive.ArchivePaths
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.fs.StorageRoots
 import com.filex.app.core.ops.TaskStatus
@@ -107,9 +108,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         }
     }
 
-    fun openItem(pane: Int, item: com.filex.app.core.fs.FileItem) {
-        if (!vm.open(pane, item)) Intents.open(context, item.path)
-    }
+    fun openItem(pane: Int, item: com.filex.app.core.fs.FileItem) = vm.open(pane, item)
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -169,7 +168,19 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             onShare = { Intents.share(context, active.selectedItems.filter { !it.isDirectory }.map { it.path }) },
                             onProperties = { dialog = BrowserDialog.Properties(active.selectedItems) },
                             onCopyPath = { Intents.copyText(context, "path", active.selectedItems.joinToString("\n") { it.path }) },
-                            onOpenWith = { active.selectedItems.singleOrNull()?.let { Intents.open(context, it.path, forceChooser = true, mimeOverride = "*/*") } },
+                            onOpenWith = { active.selectedItems.singleOrNull()?.let { vm.openFile(it.path, chooser = true) } },
+                            archiveItem = active.selectedItems.singleOrNull()
+                                ?.takeIf { !it.isDirectory && ArchivePaths.isArchive(it.name) && !ArchivePaths.isInside(it.path) },
+                            onArchive = { action ->
+                                val item = active.selectedItems.single()
+                                when (action) {
+                                    ArchiveAction.OPEN -> { vm.activePane.clearSelection(); vm.openAsArchive(item) }
+                                    ArchiveAction.EXTRACT_HERE -> vm.extract(item, toOtherPane = false, intoFolder = false)
+                                    ArchiveAction.EXTRACT_FOLDER -> vm.extract(item, toOtherPane = false, intoFolder = true)
+                                    ArchiveAction.EXTRACT_OTHER -> vm.extract(item, toOtherPane = true, intoFolder = true)
+                                }
+                            },
+                            onCompress = { dialog = BrowserDialog.Compress(active.selectedItems) },
                             onClipCopy = { vm.clipSelection(false) },
                             onClipCut = { vm.clipSelection(true) },
                             onBookmark = { active.selectedItems.singleOrNull()?.let { vm.toggleBookmark(it.path); vm.activePane.clearSelection() } },
@@ -247,7 +258,22 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             onClipboard = { vm.clipSelection(d.move); dialog = null },
         )
         is BrowserDialog.Properties -> PropertiesDialog((context.applicationContext as FilexApp).graph.fs, d.items) { dialog = null }
+        is BrowserDialog.Compress -> CompressDialog(d.items, { dialog = null }) { name, pw ->
+            vm.compress(d.items.map { it.path }, name, pw); dialog = null
+        }
         BrowserDialog.Sort -> SortDialog(settings.sort, { dialog = null }) { vm.setSort(it); dialog = null }
+    }
+
+    // ---- Encrypted archive: ask once, then reload the pane.
+    vm.panes.forEachIndexed { i, pane ->
+        val archive = states[i].passwordFor
+        if (archive != null && dialog == null) {
+            PasswordDialog(
+                archive = archive,
+                onDismiss = { pane.dismissPassword(); pane.up() },
+                onConfirm = { pw -> pane.dismissPassword(); vm.setArchivePassword(pane, archive, pw) },
+            )
+        }
     }
 
     // ---- Task UI: conflicts always surface; progress dialog until sent to background.
@@ -405,6 +431,9 @@ private fun SelectionBottomBar(
     onClipCopy: () -> Unit,
     onClipCut: () -> Unit,
     onBookmark: () -> Unit,
+    archiveItem: com.filex.app.core.fs.FileItem?,
+    onArchive: (ArchiveAction) -> Unit,
+    onCompress: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -421,6 +450,13 @@ private fun SelectionBottomBar(
                     DropdownMenuItem(text = { Text("Copy path") }, onClick = { more = false; onCopyPath() })
                     if (count == 1 && !isSingleDir) DropdownMenuItem(text = { Text("Open with…") }, onClick = { more = false; onOpenWith() })
                     if (count == 1 && isSingleDir) DropdownMenuItem(text = { Text("Bookmark") }, onClick = { more = false; onBookmark() })
+                    if (archiveItem != null) {
+                        DropdownMenuItem(text = { Text("Open as archive") }, onClick = { more = false; onArchive(ArchiveAction.OPEN) })
+                        DropdownMenuItem(text = { Text("Extract here") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_HERE) })
+                        DropdownMenuItem(text = { Text("Extract to folder") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_FOLDER) })
+                        if (dual) DropdownMenuItem(text = { Text("Extract to other pane") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_OTHER) })
+                    }
+                    DropdownMenuItem(text = { Text("Compress to ZIP…") }, onClick = { more = false; onCompress() })
                     if (dual) {
                         DropdownMenuItem(text = { Text("Copy to clipboard") }, onClick = { more = false; onClipCopy() })
                         DropdownMenuItem(text = { Text("Cut to clipboard") }, onClick = { more = false; onClipCut() })
@@ -447,3 +483,5 @@ private fun PasteBar(clip: Clip, onCancel: () -> Unit, onPaste: () -> Unit) {
     }
 }
 
+
+enum class ArchiveAction { OPEN, EXTRACT_HERE, EXTRACT_FOLDER, EXTRACT_OTHER }

@@ -1,23 +1,30 @@
 package com.filex.app.core.fs
 
+import com.filex.app.core.archive.ArchivePaths
 import java.io.InputStream
 import java.io.OutputStream
 
 /**
  * Picks a backend per path: shared storage (/storage, /sdcard, /mnt/media_rw) always uses the
  * fast local backend; everything else goes through root when root mode is on.
+ * Paths inside archives ("a.zip!/…") go to the archive backend.
  * Cross-backend copies work because OperationManager only uses streams + primitives.
  */
 class RoutingFileSystem(
     private val local: FileSystem,
     private val root: FileSystem,
+    private val archive: FileSystem,
     private val rootEnabled: () -> Boolean,
 ) : FileSystem {
 
     private fun isShared(p: String) =
         p.startsWith("/storage/") || p == "/storage" || p.startsWith("/sdcard")
 
-    private fun pick(path: String): FileSystem = if (!rootEnabled() || isShared(path)) local else root
+    private fun pick(path: String): FileSystem = when {
+        ArchivePaths.isInside(path) -> archive
+        !rootEnabled() || isShared(path) -> local
+        else -> root
+    }
 
     override fun list(dir: String) = pick(dir).list(dir)
     override fun stat(path: String) = pick(path).stat(path)
