@@ -1,6 +1,15 @@
 package com.filex.app.core.pdf
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import com.filex.app.core.ops.TaskContext
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -10,37 +19,103 @@ import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
-import com.filex.app.core.ops.TaskContext
+import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.util.Matrix
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
-/** PDF operations on pdfbox-android. All blocking; run inside a task. */
+/** The tool catalogue (same set as the old app's PDF workshop). */
+enum class PdfTool(val title: String, val subtitle: String, val suffix: String, val category: String) {
+    MERGE("Merge PDFs", "Combine several PDFs in order", "merged", "Edit"),
+    SPLIT("Split PDF", "Pick page ranges or split every N pages", "split", "Edit"),
+    ORGANIZE("Organize pages", "Reorder, rotate and delete pages", "edited", "Edit"),
+    SIGN("Sign PDF", "Draw a signature and stamp it on a page", "signed", "Edit"),
+    WATERMARK("Watermark", "Text or image stamp with live preview", "watermarked", "Edit"),
+    PAGE_NUMBERS("Page numbers", "Add a page counter to every page", "numbered", "Edit"),
+    COMPRESS("Compress PDF", "Shrink with DPI & JPEG quality presets", "compressed", "Optimize"),
+    GRAYSCALE("Grayscale", "Convert pages to black & white", "grayscale", "Optimize"),
+    PROTECT("Protect", "Encrypt with a password (AES-256)", "protected", "Secure"),
+    UNLOCK("Unlock", "Remove the password", "unlocked", "Secure"),
+    METADATA("Metadata & repair", "Edit title / author or re-save to repair", "repaired", "Secure"),
+    PDF_TO_IMAGES("PDF → images", "Export pages as PNG or JPG (folder or ZIP)", "pages", "Convert"),
+    IMAGES_TO_PDF("Images → PDF", "One image per page", "images", "Convert"),
+    PDF_TO_TEXT("PDF → text", "Extract all text to a .txt", "text", "Convert"),
+    ;
+    val multiInput get() = this == MERGE || this == IMAGES_TO_PDF
+    val imageInput get() = this == IMAGES_TO_PDF
+    /** Writes several files into a folder instead of one named file. */
+    val folderOutput get() = this == PDF_TO_IMAGES
+    val outputExt get() = when (this) { PDF_TO_TEXT -> "txt"; PDF_TO_IMAGES -> ""; else -> "pdf" }
+}
+
+enum class CompressPreset(val label: String, val dpi: Float, val quality: Int) {
+    HIGH("High quality · 150 dpi", 150f, 82),
+    BALANCED("Balanced · 110 dpi", 110f, 65),
+    SMALL("Smallest · 72 dpi", 72f, 45),
+}
+
+enum class Anchor(val label: String, val nx: Float, val ny: Float) {
+    BOTTOM_RIGHT("Bottom right", 0.8f, 0.92f), BOTTOM_CENTER("Bottom centre", 0.5f, 0.92f), BOTTOM_LEFT("Bottom left", 0.2f, 0.92f),
+    TOP_RIGHT("Top right", 0.8f, 0.06f), TOP_CENTER("Top centre", 0.5f, 0.06f), TOP_LEFT("Top left", 0.2f, 0.06f), CENTER("Centre", 0.5f, 0.5f),
+}
+
+data class WatermarkSpec(
+    val text: String = "CONFIDENTIAL",
+    val image: File? = null,
+    /** Position of the stamp centre, 0..1 from the top-left of the page. */
+    val nx: Float = 0.5f, val ny: Float = 0.5f,
+    val scale: Float = 1f, val rotation: Float = -45f, val opacity: Float = 0.3f,
+    val color: Int = 0xFF000000.toInt(), val tiled: Boolean = false, val pages: String = "",
+)
+
+/** Everything a single run needs. The UI builds one of these; [PdfTools.run] executes it. */
+sealed interface PdfJob {
+    /** Password of the (first) input if it's encrypted. */
+    val password: String?
+
+    data class Merge(val inputs: List<File>, val out: File, override val password: String? = null) : PdfJob
+    data class Extract(val input: File, val pages: String, val out: File, override val password: String?) : PdfJob
+    data class SplitEvery(val input: File, val every: Int, val outDir: File, val baseName: String, override val password: String?) : PdfJob
+    /** [order] 0-based original indices in their new order; [rotations] extra degrees per original index. */
+    data class Organize(val input: File, val order: List<Int>, val rotations: Map<Int, Int>, val out: File, override val password: String?) : PdfJob
+    data class Sign(val input: File, val signature: Bitmap, val page: Int, val anchor: Anchor, val scale: Float, val out: File, override val password: String?) : PdfJob
+    data class Watermark(val input: File, val spec: WatermarkSpec, val out: File, override val password: String?) : PdfJob
+    data class PageNumbers(val input: File, val format: String, val anchor: Anchor, val fontSize: Float, val skipFirst: Boolean, val out: File, override val password: String?) : PdfJob
+    data class Rasterize(val input: File, val preset: CompressPreset, val grayscale: Boolean, val out: File, override val password: String?) : PdfJob
+    data class Protect(val input: File, val newPassword: String, val ownerPassword: String, val allowPrint: Boolean, val allowCopy: Boolean, val allowEdit: Boolean, val out: File, override val password: String?) : PdfJob
+    data class Unlock(val input: File, val out: File, override val password: String?) : PdfJob
+    data class Metadata(val input: File, val title: String, val author: String, val subject: String, val keywords: String, val out: File, override val password: String?) : PdfJob
+    data class ToImages(val input: File, val dpi: Int, val jpeg: Boolean, val zip: Boolean, val pages: String, val outDir: File, val baseName: String, override val password: String?) : PdfJob
+    data class FromImages(val images: List<File>, val pageSize: String, val margin: Int, val out: File, override val password: String? = null) : PdfJob
+    data class ToText(val input: File, val out: File, override val password: String?) : PdfJob
+}
+
+data class PdfInfo(val pages: Int, val encrypted: Boolean, val title: String, val author: String, val subject: String, val keywords: String)
+
+/** PDF engine on pdfbox-android + the platform PdfRenderer. All functions block; run them inside a task. */
 object PdfTools {
 
-    enum class Tool(val title: String, val subtitle: String, val multi: Boolean, val images: Boolean = false) {
-        MERGE("Merge", "Join PDFs in order", true),
-        EXTRACT("Extract pages", "Copy chosen pages to a new PDF", false),
-        SPLIT("Split", "One PDF per N pages", false),
-        DELETE("Delete pages", "Remove chosen pages", false),
-        ROTATE("Rotate", "Turn pages 90° / 180°", false),
-        PROTECT("Protect", "Add a password (AES-256)", false),
-        UNLOCK("Unlock", "Remove the password", false),
-        IMAGES("Images → PDF", "One image per page", true, images = true),
-    }
+    class WrongPassword : Exception("This PDF is password-protected: enter the correct password")
 
-    class WrongPassword : Exception("Wrong or missing password")
-
-    private fun load(file: File, password: String? = null): PDDocument = try {
-        if (password.isNullOrEmpty()) PDDocument.load(file) else PDDocument.load(file, password)
+    fun load(file: File, password: String? = null): PDDocument = try {
+        if (password.isNullOrEmpty()) PDDocument.load(file, MemoryUsageSetting.setupMixed(64L shl 20))
+        else PDDocument.load(file, password, MemoryUsageSetting.setupMixed(64L shl 20))
     } catch (e: InvalidPasswordException) {
         throw WrongPassword()
     }
 
-    fun pageCount(file: File, password: String? = null): Int = load(file, password).use { it.numberOfPages }
+    fun inspect(file: File, password: String? = null): PdfInfo = load(file, password).use { d ->
+        val i = d.documentInformation
+        PdfInfo(d.numberOfPages, d.isEncrypted, i.title.orEmpty(), i.author.orEmpty(), i.subject.orEmpty(), i.keywords.orEmpty())
+    }
 
-    /**
-     * "1-3, 5, 8-" -> [0,1,2,4,7,8,…] (0-based, in order, de-duplicated). Empty spec = all pages.
-     */
+    /** "1-3, 5, 8-" -> [0,1,2,4,7,8,…] (0-based, in order, de-duplicated). Empty spec = all pages. */
     fun parsePages(spec: String, count: Int): List<Int> {
         if (spec.isBlank()) return (0 until count).toList()
         val out = LinkedHashSet<Int>()
@@ -50,7 +125,9 @@ object PdfTools {
             val (a, b) = if ('-' in part) {
                 val s = part.substringBefore('-').trim()
                 val e = part.substringAfter('-').trim()
-                (s.toIntOrNull() ?: 1) to (e.toIntOrNull() ?: count)
+                val a = if (s.isEmpty()) 1 else s.toIntOrNull() ?: throw IllegalArgumentException("Bad page \"$part\"")
+                val b = if (e.isEmpty()) count else e.toIntOrNull() ?: throw IllegalArgumentException("Bad page \"$part\"")
+                a to b
             } else {
                 val n = part.toIntOrNull() ?: throw IllegalArgumentException("Bad page \"$part\"")
                 n to n
@@ -62,44 +139,64 @@ object PdfTools {
         return out.toList()
     }
 
-    fun merge(inputs: List<File>, out: File, task: TaskContext) {
-        task.setTotals(inputs.size + 1, 0)
+    /** Runs [job]; returns the files it created. */
+    fun run(job: PdfJob, task: TaskContext): List<File> = when (job) {
+        is PdfJob.Merge -> listOf(merge(job, task))
+        is PdfJob.Extract -> listOf(extract(job, task))
+        is PdfJob.SplitEvery -> splitEvery(job, task)
+        is PdfJob.Organize -> listOf(organize(job, task))
+        is PdfJob.Sign -> listOf(sign(job, task))
+        is PdfJob.Watermark -> listOf(watermark(job, task))
+        is PdfJob.PageNumbers -> listOf(pageNumbers(job, task))
+        is PdfJob.Rasterize -> listOf(rasterize(job, task))
+        is PdfJob.Protect -> listOf(protect(job, task))
+        is PdfJob.Unlock -> listOf(simpleResave(job.input, job.password, job.out, task) { it.isAllSecurityToBeRemoved = true })
+        is PdfJob.Metadata -> listOf(simpleResave(job.input, job.password, job.out, task) { d ->
+            d.isAllSecurityToBeRemoved = true
+            val i = d.documentInformation
+            i.title = job.title.ifBlank { null }; i.author = job.author.ifBlank { null }
+            i.subject = job.subject.ifBlank { null }; i.keywords = job.keywords.ifBlank { null }
+            d.documentInformation = i
+        })
+        is PdfJob.ToImages -> toImages(job, task)
+        is PdfJob.FromImages -> listOf(fromImages(job, task))
+        is PdfJob.ToText -> listOf(toText(job, task))
+    }
+
+    // ---------------------------------------------------------------- edit
+
+    private fun merge(j: PdfJob.Merge, task: TaskContext): File {
+        if (j.inputs.size < 2) throw IllegalArgumentException("Choose at least 2 PDFs")
+        task.setTotals(j.inputs.size + 1, 0)
         val merger = PDFMergerUtility()
-        inputs.forEach { merger.addSource(it); task.step(it.name) }
-        merger.destinationFileName = out.path
-        task.status("Writing ${out.name}")
+        j.inputs.forEach { merger.addSource(it); task.step(it.name) }
+        merger.destinationFileName = j.out.path
+        task.status("Writing ${j.out.name}")
         merger.mergeDocuments(MemoryUsageSetting.setupTempFileOnly())
-        task.step(out.name)
+        task.step(j.out.name)
+        return j.out
     }
 
-    fun extract(input: File, pages: List<Int>, out: File, task: TaskContext, password: String? = null) {
-        load(input, password).use { src ->
-            src.isAllSecurityToBeRemoved = true
-            PDDocument().use { dst ->
-                task.setTotals(pages.size, 0)
-                pages.forEach { i -> dst.importPage(src.getPage(i)); task.step("Page ${i + 1}") }
-                dst.save(out)
-            }
+    private fun extract(j: PdfJob.Extract, task: TaskContext): File = load(j.input, j.password).use { src ->
+        src.isAllSecurityToBeRemoved = true
+        val pages = parsePages(j.pages, src.numberOfPages)
+        PDDocument().use { dst ->
+            task.setTotals(pages.size, 0)
+            pages.forEach { i -> dst.importPage(src.getPage(i)); task.step("Page ${i + 1}") }
+            dst.save(j.out)
         }
+        j.out
     }
 
-    fun delete(input: File, pages: List<Int>, out: File, task: TaskContext, password: String? = null) {
-        load(input, password).use { src ->
-            val keep = (0 until src.numberOfPages).filter { it !in pages.toSet() }
-            if (keep.isEmpty()) throw IllegalArgumentException("Can't delete every page")
-            extract(input, keep, out, task, password)
-        }
-    }
-
-    fun split(input: File, every: Int, outDir: File, task: TaskContext, password: String? = null): List<File> {
+    private fun splitEvery(j: PdfJob.SplitEvery, task: TaskContext): List<File> {
         val outs = ArrayList<File>()
-        load(input, password).use { src ->
+        j.outDir.mkdirs()
+        load(j.input, j.password).use { src ->
             src.isAllSecurityToBeRemoved = true
-            val n = src.numberOfPages
-            val chunks = (0 until n).chunked(every.coerceAtLeast(1))
+            val chunks = (0 until src.numberOfPages).chunked(j.every.coerceAtLeast(1))
             task.setTotals(chunks.size, 0)
             chunks.forEachIndexed { idx, chunk ->
-                val f = unique(outDir, "${input.nameWithoutExtension}_part${idx + 1}.pdf")
+                val f = unique(j.outDir, "${j.baseName}_part${idx + 1}.pdf")
                 PDDocument().use { dst -> chunk.forEach { dst.importPage(src.getPage(it)) }; dst.save(f) }
                 outs += f
                 task.step(f.name)
@@ -108,70 +205,297 @@ object PdfTools {
         return outs
     }
 
-    fun rotate(input: File, pages: List<Int>, degrees: Int, out: File, task: TaskContext, password: String? = null) {
-        load(input, password).use { doc ->
-            doc.isAllSecurityToBeRemoved = true
-            task.setTotals(pages.size, 0)
-            pages.forEach { i ->
-                val p = doc.getPage(i)
-                p.rotation = ((p.rotation + degrees) % 360 + 360) % 360
+    private fun organize(j: PdfJob.Organize, task: TaskContext): File = load(j.input, j.password).use { src ->
+        if (j.order.isEmpty()) throw IllegalArgumentException("At least one page must remain")
+        src.isAllSecurityToBeRemoved = true
+        PDDocument().use { dst ->
+            task.setTotals(j.order.size, 0)
+            for (i in j.order) {
+                val page = dst.importPage(src.getPage(i))
+                val extra = j.rotations[i] ?: 0
+                if (extra != 0) page.rotation = ((page.rotation + extra) % 360 + 360) % 360
                 task.step("Page ${i + 1}")
             }
-            doc.save(out)
+            dst.save(j.out)
         }
+        j.out
     }
 
-    fun protect(input: File, password: String, out: File, task: TaskContext) {
+    private fun sign(j: PdfJob.Sign, task: TaskContext): File = load(j.input, j.password).use { doc ->
         task.setTotals(1, 0)
-        load(input).use { doc ->
-            val policy = StandardProtectionPolicy(password, password, AccessPermission()).apply { encryptionKeyLength = 256 }
-            doc.protect(policy)
-            doc.save(out)
-        }
-        task.step(out.name)
+        doc.isAllSecurityToBeRemoved = true
+        val page = doc.getPage(j.page.coerceIn(0, doc.numberOfPages - 1))
+        val box = page.mediaBox
+        val img = LosslessFactory.createFromImage(doc, j.signature)
+        val w = (box.width * 0.3f * j.scale).coerceIn(60f, box.width * 0.9f)
+        val h = w * j.signature.height / j.signature.width.coerceAtLeast(1)
+        val cx = box.lowerLeftX + box.width * j.anchor.nx
+        val cy = box.lowerLeftY + box.height * (1f - j.anchor.ny)
+        val x = (cx - w / 2).coerceIn(box.lowerLeftX + 12f, box.upperRightX - w - 12f)
+        val y = (cy - h / 2).coerceIn(box.lowerLeftY + 12f, box.upperRightY - h - 12f)
+        PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { it.drawImage(img, x, y, w, h) }
+        doc.save(j.out)
+        task.step(j.out.name)
+        j.out
     }
 
-    fun unlock(input: File, password: String, out: File, task: TaskContext) {
+    private fun watermark(j: PdfJob.Watermark, task: TaskContext): File = load(j.input, j.password).use { doc ->
+        val s = j.spec
+        if (s.image == null && s.text.isBlank()) throw IllegalArgumentException("Enter watermark text or pick an image")
+        doc.isAllSecurityToBeRemoved = true
+        val targets = parsePages(s.pages, doc.numberOfPages)
+        task.setTotals(targets.size, 0)
+        val gs = PDExtendedGraphicsState().apply { nonStrokingAlphaConstant = s.opacity.coerceIn(0.05f, 1f) }
+        val stamp: PDImageXObject? = s.image?.let { f ->
+            val bmp = decodeSampled(f, 1600) ?: throw IllegalArgumentException("Can't read ${f.name}")
+            LosslessFactory.createFromImage(doc, bmp).also { bmp.recycle() }
+        }
+        val textStamp: PDImageXObject? = if (stamp == null && !canEncode(s.text)) LosslessFactory.createFromImage(doc, textBitmap(s.text, s.color, 96f)) else null
+        val font = PDType1Font.HELVETICA_BOLD
+        for (idx in targets) {
+            val page = doc.getPage(idx)
+            val box = page.mediaBox
+            val anchors = if (s.tiled) listOf(0.2f, 0.5f, 0.8f).flatMap { x -> listOf(0.2f, 0.5f, 0.8f).map { y -> x to y } } else listOf(s.nx to s.ny)
+            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                cs.setGraphicsStateParameters(gs)
+                for ((ax, ay) in anchors) {
+                    val px = box.lowerLeftX + box.width * ax
+                    val py = box.lowerLeftY + box.height * (1f - ay)
+                    val img = stamp ?: textStamp
+                    if (img != null) {
+                        val base = if (stamp != null) minOf(box.width, box.height) * 0.3f else minOf(box.width, box.height) * 0.06f * s.text.length.coerceAtMost(30) / 2f
+                        val w = (base * s.scale * if (s.tiled) 0.55f else 1f).coerceAtLeast(24f)
+                        val h = w * img.height / img.width.coerceAtLeast(1)
+                        cs.saveGraphicsState()
+                        cs.transform(Matrix().apply { translate(px, py); rotate(Math.toRadians(s.rotation.toDouble())); translate(-w / 2, -h / 2) })
+                        cs.drawImage(img, 0f, 0f, w, h)
+                        cs.restoreGraphicsState()
+                    } else {
+                        val size = (minOf(box.width, box.height) / 14f * s.scale * if (s.tiled) 0.65f else 1f).coerceIn(8f, 120f)
+                        val tw = font.getStringWidth(s.text) / 1000f * size
+                        cs.setNonStrokingColor(android.graphics.Color.red(s.color), android.graphics.Color.green(s.color), android.graphics.Color.blue(s.color))
+                        cs.beginText()
+                        cs.setFont(font, size)
+                        cs.setTextMatrix(Matrix().apply { translate(px, py); rotate(Math.toRadians(s.rotation.toDouble())); translate(-tw / 2, -size / 3) })
+                        cs.showText(s.text)
+                        cs.endText()
+                    }
+                }
+            }
+            task.step("Page ${idx + 1}")
+        }
+        doc.save(j.out)
+        j.out
+    }
+
+    private fun pageNumbers(j: PdfJob.PageNumbers, task: TaskContext): File = load(j.input, j.password).use { doc ->
+        doc.isAllSecurityToBeRemoved = true
+        val font = PDType1Font.HELVETICA
+        val total = doc.numberOfPages
+        task.setTotals(total, 0)
+        doc.pages.forEachIndexed { idx, page ->
+            if (j.skipFirst && idx == 0) { task.step("Page 1"); return@forEachIndexed }
+            val label = j.format.replace("{n}", "${idx + 1}").replace("{total}", "$total")
+            val safe = label.filter { canEncode(it.toString()) }
+            val box = page.mediaBox
+            val tw = font.getStringWidth(safe) / 1000f * j.fontSize
+            val cx = box.lowerLeftX + box.width * j.anchor.nx
+            val baseY = box.lowerLeftY + box.height * (1f - j.anchor.ny)
+            val x = (cx - tw / 2).coerceIn(box.lowerLeftX + 18f, box.upperRightX - tw - 18f)
+            val y = baseY.coerceIn(box.lowerLeftY + 18f, box.upperRightY - j.fontSize - 12f)
+            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                cs.beginText(); cs.setFont(font, j.fontSize); cs.setNonStrokingColor(70, 70, 70)
+                cs.newLineAtOffset(x, y); cs.showText(safe); cs.endText()
+            }
+            task.step("Page ${idx + 1}")
+        }
+        doc.save(j.out)
+        j.out
+    }
+
+    // ---------------------------------------------------------------- optimize
+
+    /** Compress / grayscale: re-renders every page with PdfRenderer and rebuilds the PDF from JPEGs. */
+    private fun rasterize(j: PdfJob.Rasterize, task: TaskContext): File {
+        val plain = decryptedCopy(j.input, j.password)
+        try {
+            PDDocument().use { dst ->
+                ParcelFileDescriptor.open(plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { r ->
+                        task.setTotals(r.pageCount, 0)
+                        val scale = j.preset.dpi / 72f
+                        for (i in 0 until r.pageCount) {
+                            r.openPage(i).use { p ->
+                                val bmp = Bitmap.createBitmap((p.width * scale).toInt().coerceAtLeast(50), (p.height * scale).toInt().coerceAtLeast(50), Bitmap.Config.ARGB_8888)
+                                bmp.eraseColor(android.graphics.Color.WHITE)
+                                p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                val fin = if (j.grayscale) grayscale(bmp).also { bmp.recycle() } else bmp
+                                val img = JPEGFactory.createFromImage(dst, fin, j.preset.quality / 100f)
+                                fin.recycle()
+                                val rect = PDRectangle(p.width.toFloat(), p.height.toFloat())
+                                val page = PDPage(rect)
+                                dst.addPage(page)
+                                PDPageContentStream(dst, page).use { it.drawImage(img, 0f, 0f, rect.width, rect.height) }
+                            }
+                            task.step("Page ${i + 1}")
+                        }
+                    }
+                }
+                dst.save(j.out)
+            }
+        } finally {
+            if (plain != j.input) plain.delete()
+        }
+        if (!j.grayscale && j.out.length() >= j.input.length()) task.warn("Result isn't smaller than the original (${j.input.length() / 1024} KB → ${j.out.length() / 1024} KB); try a smaller preset")
+        return j.out
+    }
+
+    // ---------------------------------------------------------------- secure
+
+    private fun protect(j: PdfJob.Protect, task: TaskContext): File = load(j.input, j.password).use { doc ->
+        if (j.newPassword.isEmpty()) throw IllegalArgumentException("Enter a password")
         task.setTotals(1, 0)
-        load(input, password).use { doc ->
-            doc.isAllSecurityToBeRemoved = true
-            doc.save(out)
+        doc.isAllSecurityToBeRemoved = true
+        val perms = AccessPermission().apply {
+            setCanPrint(j.allowPrint); setCanPrintFaithful(j.allowPrint)
+            setCanExtractContent(j.allowCopy)
+            setCanModify(j.allowEdit); setCanModifyAnnotations(j.allowEdit); setCanFillInForm(j.allowEdit); setCanAssembleDocument(j.allowEdit)
         }
-        task.step(out.name)
+        doc.protect(StandardProtectionPolicy(j.ownerPassword.ifEmpty { j.newPassword }, j.newPassword, perms).apply { encryptionKeyLength = 256 })
+        doc.save(j.out)
+        task.step(j.out.name)
+        j.out
     }
 
-    fun imagesToPdf(images: List<File>, out: File, task: TaskContext) {
-        task.setTotals(images.size, 0)
+    private fun simpleResave(input: File, password: String?, out: File, task: TaskContext, edit: (PDDocument) -> Unit): File =
+        load(input, password).use { d -> task.setTotals(1, 0); edit(d); d.save(out); task.step(out.name); out }
+
+    // ---------------------------------------------------------------- convert
+
+    private fun toImages(j: PdfJob.ToImages, task: TaskContext): List<File> {
+        val plain = decryptedCopy(j.input, j.password)
+        val ext = if (j.jpeg) "jpg" else "png"
+        val outs = ArrayList<File>()
+        val folder = if (j.zip) File(j.outDir, ".${j.baseName}_tmp${System.nanoTime()}") else unique(j.outDir, j.baseName)
+        folder.mkdirs()
+        try {
+            ParcelFileDescriptor.open(plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { r ->
+                    val pages = parsePages(j.pages, r.pageCount)
+                    task.setTotals(pages.size + if (j.zip) 1 else 0, 0)
+                    val scale = j.dpi / 72f
+                    for (i in pages) {
+                        r.openPage(i).use { p ->
+                            val bmp = Bitmap.createBitmap((p.width * scale).toInt().coerceAtLeast(50), (p.height * scale).toInt().coerceAtLeast(50), Bitmap.Config.ARGB_8888)
+                            bmp.eraseColor(android.graphics.Color.WHITE)
+                            p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            val f = File(folder, "${j.baseName}_page_${(i + 1).toString().padStart(3, '0')}.$ext")
+                            f.outputStream().use { bmp.compress(if (j.jpeg) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG, 92, it) }
+                            bmp.recycle()
+                            outs += f
+                        }
+                        task.step("Page ${i + 1}")
+                    }
+                }
+            }
+            if (!j.zip) return listOf(folder)
+            val zip = unique(j.outDir, "${j.baseName}.zip")
+            task.status("Writing ${zip.name}")
+            ZipOutputStream(zip.outputStream().buffered()).use { z ->
+                outs.forEach { f -> z.putNextEntry(ZipEntry(f.name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry() }
+            }
+            task.step(zip.name)
+            return listOf(zip)
+        } finally {
+            if (j.zip) folder.deleteRecursively()
+            if (plain != j.input) plain.delete()
+        }
+    }
+
+    private fun fromImages(j: PdfJob.FromImages, task: TaskContext): File {
+        if (j.images.isEmpty()) throw IllegalArgumentException("Choose at least one image")
+        task.setTotals(j.images.size, 0)
         PDDocument().use { doc ->
-            for (img in images) {
-                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(img.path, opts)
-                // Keep memory sane on huge photos: downsample to <= ~3000 px.
-                var sample = 1
-                while (opts.outWidth / sample > 3000 || opts.outHeight / sample > 3000) sample *= 2
-                val bmp = BitmapFactory.decodeFile(img.path, BitmapFactory.Options().apply { inSampleSize = sample })
-                if (bmp == null) { task.warn("${img.name}: not an image"); continue }
+            for (f in j.images) {
+                val bmp = decodeSampled(f, 3000)
+                if (bmp == null) { task.warn("${f.name}: not a readable image"); continue }
                 try {
-                    val page = PDPage(PDRectangle(bmp.width.toFloat(), bmp.height.toFloat()))
+                    val iw = bmp.width.toFloat(); val ih = bmp.height.toFloat()
+                    val rect = when (j.pageSize) {
+                        "A4" -> if (iw > ih) PDRectangle(PDRectangle.A4.height, PDRectangle.A4.width) else PDRectangle.A4
+                        "Letter" -> if (iw > ih) PDRectangle(PDRectangle.LETTER.height, PDRectangle.LETTER.width) else PDRectangle.LETTER
+                        else -> PDRectangle(iw + 2 * j.margin, ih + 2 * j.margin)
+                    }
+                    val page = PDPage(rect)
                     doc.addPage(page)
-                    val x = JPEGFactory.createFromImage(doc, bmp, 0.9f)
-                    PDPageContentStream(doc, page).use { cs -> cs.drawImage(x, 0f, 0f, bmp.width.toFloat(), bmp.height.toFloat()) }
+                    val img = JPEGFactory.createFromImage(doc, bmp, 0.9f)
+                    val m = j.margin.toFloat()
+                    val fit = minOf((rect.width - 2 * m) / iw, (rect.height - 2 * m) / ih)
+                    val w = iw * fit; val h = ih * fit
+                    PDPageContentStream(doc, page).use { it.drawImage(img, (rect.width - w) / 2, (rect.height - h) / 2, w, h) }
                 } finally {
                     bmp.recycle()
                 }
-                task.step(img.name)
+                task.step(f.name)
             }
-            if (doc.numberOfPages == 0) throw IllegalArgumentException("No readable images")
-            doc.save(out)
+            if (doc.numberOfPages == 0) throw IllegalArgumentException("None of the images could be read")
+            doc.save(j.out)
         }
+        return j.out
+    }
+
+    private fun toText(j: PdfJob.ToText, task: TaskContext): File = load(j.input, j.password).use { d ->
+        task.setTotals(1, 0)
+        task.status("Reading ${d.numberOfPages} pages")
+        val text = PDFTextStripper().getText(d)
+        if (text.isBlank()) task.warn("No text found: the PDF is probably scanned images")
+        j.out.writeText(text)
+        task.step(j.out.name)
+        j.out
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /** PdfRenderer can't open encrypted files: write a decrypted temp copy when needed. */
+    fun decryptedCopy(input: File, password: String?): File = load(input, password).use { d ->
+        if (!d.isEncrypted) input
+        else File(System.getProperty("java.io.tmpdir") ?: input.parent, "filex_dec_${System.nanoTime()}.pdf").also {
+            d.isAllSecurityToBeRemoved = true
+            d.save(it)
+        }
+    }
+
+    private fun grayscale(src: Bitmap): Bitmap {
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        Canvas(out).drawBitmap(src, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) })
+        return out
+    }
+
+    fun decodeSampled(f: File, maxSide: Int): Bitmap? {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, o)
+        if (o.outWidth <= 0) return null
+        var s = 1
+        while (o.outWidth / s > maxSide || o.outHeight / s > maxSide) s *= 2
+        return BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })
+    }
+
+    private fun canEncode(s: String) = runCatching { PDType1Font.HELVETICA_BOLD.encode(s); true }.getOrDefault(false)
+
+    /** Unicode text (emoji, Arabic, Urdu…) the built-in PDF fonts can't encode is drawn as an image instead. */
+    private fun textBitmap(text: String, color: Int, size: Float): Bitmap {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; textSize = size; typeface = Typeface.DEFAULT_BOLD }
+        val w = p.measureText(text).toInt().coerceAtLeast(16) + 8
+        val h = (p.fontMetrics.descent - p.fontMetrics.ascent).toInt() + 8
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { Canvas(it).drawText(text, 4f, -p.fontMetrics.ascent + 4, p) }
     }
 
     fun unique(dir: File, name: String): File {
         var f = File(dir, name)
         var i = 1
-        val base = name.substringBeforeLast('.')
-        val ext = name.substringAfterLast('.', "")
-        while (f.exists()) f = File(dir, "$base (${i++})${if (ext.isNotEmpty()) ".$ext" else ""}")
+        val base = if ('.' in name) name.substringBeforeLast('.') else name
+        val ext = if ('.' in name) "." + name.substringAfterLast('.') else ""
+        while (f.exists()) f = File(dir, "$base (${i++})$ext")
         return f
     }
 }
