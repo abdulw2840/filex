@@ -1,0 +1,139 @@
+package com.filex.app.ui.apps
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.filex.app.FilexApp
+import com.filex.app.core.apps.ApkExport
+import com.filex.app.core.apps.AppActions
+import com.filex.app.core.apps.AppEntry
+import com.filex.app.core.apps.AppRepository
+import com.filex.app.core.apps.AppState
+import com.filex.app.core.apps.RootShell
+import com.filex.app.core.fs.NaturalOrder
+import com.filex.app.core.fs.StorageRoots
+import com.filex.app.core.ops.OpKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class AppFilter(val label: String) { USER("User"), SYSTEM("System"), FROZEN("Frozen"), HIDDEN("Hidden & removed") }
+enum class AppSort(val label: String) { NAME("Name"), SIZE("Size"), INSTALLED("Install date"), UPDATED("Update date") }
+
+data class AppListUi(
+    val loading: Boolean = true,
+    val apps: List<AppEntry> = emptyList(),
+    val filter: AppFilter = AppFilter.USER,
+    val sort: AppSort = AppSort.NAME,
+    val query: String = "",
+    val selection: Set<String> = emptySet(),
+    val root: Boolean = false,
+    val counts: Map<AppFilter, Int> = emptyMap(),
+)
+
+class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
+    private val graph = (app as FilexApp).graph
+    private val all = MutableStateFlow<List<AppEntry>>(emptyList())
+    private val opts = MutableStateFlow(AppListUi())
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages = _messages.asSharedFlow()
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    val exportDir: String get() = "${StorageRoots.internal}/filex/apks"
+
+    val ui: StateFlow<AppListUi> = combine(all, opts) { list, o ->
+        val q = o.query.trim()
+        fun matches(a: AppEntry, f: AppFilter) = when (f) {
+            AppFilter.USER -> a.state == AppState.INSTALLED && !a.system
+            AppFilter.SYSTEM -> a.state == AppState.INSTALLED && a.system
+            AppFilter.FROZEN -> a.state == AppState.INSTALLED && a.frozen
+            AppFilter.HIDDEN -> a.state != AppState.INSTALLED
+        }
+        val shown = list.asSequence()
+            .filter { matches(it, o.filter) }
+            .filter { q.isEmpty() || it.label.contains(q, true) || it.pkg.contains(q, true) }
+            .sortedWith(
+                when (o.sort) {
+                    AppSort.NAME -> Comparator { a, b -> NaturalOrder.compare(a.label, b.label) }
+                    AppSort.SIZE -> compareByDescending<AppEntry> { it.apkSize }
+                    AppSort.INSTALLED -> compareByDescending<AppEntry> { it.installed }
+                    AppSort.UPDATED -> compareByDescending<AppEntry> { it.updated }
+                },
+            ).toList()
+        o.copy(apps = shown, counts = AppFilter.entries.associateWith { f -> list.count { matches(it, f) } })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, AppListUi())
+
+    init {
+        reload()
+        viewModelScope.launch { opts.value = opts.value.copy(root = withContext(Dispatchers.IO) { RootShell.available() }) }
+    }
+
+    fun reload() {
+        viewModelScope.launch {
+            opts.value = opts.value.copy(loading = true)
+            all.value = withContext(Dispatchers.IO) { AppRepository.load(getApplication()) }
+            opts.value = opts.value.copy(loading = false, selection = opts.value.selection.filterTo(HashSet()) { p -> all.value.any { it.pkg == p } })
+        }
+    }
+
+    fun setFilter(f: AppFilter) { opts.value = opts.value.copy(filter = f, selection = emptySet()) }
+    fun setSort(s: AppSort) { opts.value = opts.value.copy(sort = s) }
+    fun setQuery(q: String) { opts.value = opts.value.copy(query = q) }
+    fun toggle(pkg: String) {
+        val s = opts.value.selection
+        opts.value = opts.value.copy(selection = if (pkg in s) s - pkg else s + pkg)
+    }
+    fun selectAll() { opts.value = opts.value.copy(selection = ui.value.apps.mapTo(HashSet()) { it.pkg }) }
+    fun clearSelection() { opts.value = opts.value.copy(selection = emptySet()) }
+
+    fun selectedApps(): List<AppEntry> = all.value.filter { it.pkg in opts.value.selection }
+    fun find(pkg: String): AppEntry? = all.value.firstOrNull { it.pkg == pkg }
+
+    /** Runs a root action on each app, then reloads. */
+    fun act(apps: List<AppEntry>, name: String, action: (AppEntry) -> String) {
+        if (!opts.value.root) { _messages.tryEmit("Root access is required for \"$name\""); return }
+        viewModelScope.launch {
+            _busy.value = true
+            val results = withContext(Dispatchers.IO) { apps.map { it.label to action(it) } }
+            _busy.value = false
+            _messages.tryEmit(
+                if (results.size == 1) "${results[0].first}: ${results[0].second}"
+                else "$name: ${results.size} apps — ${results.groupingBy { it.second }.eachCount().entries.joinToString { "${it.value}× ${it.key}" }}",
+            )
+            clearSelection()
+            reload()
+        }
+    }
+
+    fun freeze(apps: List<AppEntry>) = act(apps, "Freeze") { AppActions.freeze(it.pkg) }
+    fun unfreeze(apps: List<AppEntry>) = act(apps, "Unfreeze") { AppActions.unfreeze(it.pkg) }
+    fun hide(apps: List<AppEntry>) = act(apps, "Hide") { AppActions.hide(it.pkg) }
+    fun unhide(apps: List<AppEntry>) = act(apps, "Unhide") { AppActions.unhide(it.pkg) }
+    fun clearCache(apps: List<AppEntry>) = act(apps, "Clear cache") { AppActions.clearCache(it.pkg) }
+    fun clearData(apps: List<AppEntry>) = act(apps, "Clear data") { AppActions.clearData(it.pkg) }
+    fun forceStop(apps: List<AppEntry>) = act(apps, "Force stop") { AppActions.forceStop(it.pkg) }
+    fun uninstall(apps: List<AppEntry>, keepData: Boolean) = act(apps, "Uninstall") { AppActions.uninstall(it, keepData) }
+    fun restore(apps: List<AppEntry>) = act(apps, "Restore") {
+        if (it.state == AppState.HIDDEN) AppActions.unhide(it.pkg) else AppActions.restore(it.pkg)
+    }
+
+    /** Copies APKs (or .apks bundles for split apps) to [exportDir] as a background task. */
+    fun export(apps: List<AppEntry>) {
+        if (apps.isEmpty()) return
+        val dest = exportDir
+        clearSelection()
+        graph.operations.custom(OpKind.EXPORT, if (apps.size == 1) apps[0].label else "${apps.size} apps", dest) {
+            ApkExport.export(graph.fs, apps, dest, this)
+        }
+        _messages.tryEmit("Exporting to $dest")
+    }
+}

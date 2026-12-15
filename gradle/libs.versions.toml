@@ -18,6 +18,8 @@ junrar = "8.1.2"
 media3 = "1.11.1"
 telephoto = "0.19.0"
 sora = "0.23.6"
+arsclib = "1.4.0"
+apksig = "9.5.3"
 junit = "4.13.2"
 
 [libraries]
@@ -55,6 +57,8 @@ telephoto-coil3 = { group = "me.saket.telephoto", name = "zoomable-image-coil3",
 sora-bom = { group = "io.github.Rosemoe.sora-editor", name = "bom", version.ref = "sora" }
 sora-editor = { group = "io.github.Rosemoe.sora-editor", name = "editor" }
 sora-textmate = { group = "io.github.Rosemoe.sora-editor", name = "language-textmate" }
+arsclib = { group = "io.github.reandroid", name = "ARSCLib", version.ref = "arsclib" }
+apksig = { group = "com.android.tools.build", name = "apksig", version.ref = "apksig" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

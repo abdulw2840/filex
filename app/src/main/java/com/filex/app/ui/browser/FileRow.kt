@@ -47,6 +47,7 @@ import coil3.request.ImageRequest
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.FileKind
 import com.filex.app.core.fs.FileTypes
+import com.filex.app.ui.apps.AppIcons
 import com.filex.app.util.Format
 import java.io.File
 
@@ -131,6 +132,11 @@ fun FileIcon(item: FileItem, size: Dp, thumbnails: Boolean) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(iconFor(kind), null, tint = fg, modifier = Modifier.size(size * 0.55f))
+        if (thumbnails && kind == FileKind.APK && !item.path.contains('!')) {
+            AppIcons.forApk(item.path, item.lastModified)?.let {
+                androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize().background(cs.surfaceContainerLowest))
+            }
+        }
         if (thumbnails && (kind == FileKind.IMAGE || kind == FileKind.VIDEO)) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)

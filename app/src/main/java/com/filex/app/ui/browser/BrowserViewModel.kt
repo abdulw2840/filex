@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.filex.app.FilexApp
+import com.filex.app.core.apps.ApkBundle
+import com.filex.app.core.apps.Installer
 import com.filex.app.core.archive.ArchivePaths
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.FileKind
@@ -80,6 +82,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { File(getApplication<Application>().cacheDir, "open").deleteRecursively() }
             refreshRoots()
         }
+        viewModelScope.launch { Installer.results.collect { _messages.tryEmit(it) } }
         viewModelScope.launch {
             settings.collect { s -> panes.forEach { it.setOptions(ViewOptions(s.sort, s.showHidden)) } }
         }
@@ -127,11 +130,21 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         _active.value = paneIndex
         when {
             item.isDirectory -> panes[paneIndex].navigate(item.path)
-            item.extension != "apk" && ArchivePaths.isArchive(item.name) && !ArchivePaths.isInside(item.path) ->
+            item.extension == "apk" || ApkBundle.isBundleName(item.name) -> openInstaller(item.path)
+            ArchivePaths.isArchive(item.name) && !ArchivePaths.isInside(item.path) ->
                 panes[paneIndex].navigate(ArchivePaths.root(item.path))
             else -> openFile(item, panes[paneIndex].state.value.items)
         }
     }
+
+    fun openInstaller(path: String) {
+        viewModelScope.launch {
+            val local = if (withContext(Dispatchers.IO) { isDirectlyReadable(path) }) path else cacheCopy(path) ?: return@launch
+            _nav.emit(Screen.Installer(local))
+        }
+    }
+
+    fun openAppManager() { _nav.tryEmit(Screen.AppManager) }
 
     fun openAsArchive(item: FileItem) = activePane.navigate(ArchivePaths.root(item.path))
 

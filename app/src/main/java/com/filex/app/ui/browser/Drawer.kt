@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EditNote
@@ -46,6 +47,7 @@ fun BrowserDrawer(
     onNavigate: (String) -> Unit,
     onSettings: () -> Unit,
     onTextEditor: () -> Unit,
+    onAppManager: () -> Unit,
 ) {
     ModalDrawerSheet {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
@@ -99,6 +101,7 @@ fun BrowserDrawer(
             }
 
             Section("Tools")
+            Item(Icons.Rounded.Apps, "App manager", false, onAppManager)
             Item(Icons.Rounded.EditNote, "Text editor", false, onTextEditor)
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))

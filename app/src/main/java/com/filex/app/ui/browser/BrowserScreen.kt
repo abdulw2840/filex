@@ -116,7 +116,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             BrowserDrawer(roots, settings.bookmarks, active.path, onNavigate = {
                 vm.navigateActive(it); scope.launch { drawer.close() }
             }, onSettings = { scope.launch { drawer.close() }; onOpenSettings() },
-                onTextEditor = { scope.launch { drawer.close() }; vm.openEditor(null) })
+                onTextEditor = { scope.launch { drawer.close() }; vm.openEditor(null) },
+                onAppManager = { scope.launch { drawer.close() }; vm.openAppManager() })
         },
     ) {
         Scaffold(

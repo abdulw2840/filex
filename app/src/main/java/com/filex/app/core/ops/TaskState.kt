@@ -6,6 +6,9 @@ enum class OpKind(val verb: String, val ing: String) {
     DELETE("Delete", "Deleting"),
     EXTRACT("Extract", "Extracting"),
     COMPRESS("Compress", "Compressing"),
+    INSTALL("Install", "Installing"),
+    EXPORT("Export", "Exporting"),
+    CONVERT("Convert", "Converting"),
 }
 
 enum class ConflictChoice { OVERWRITE, SKIP, KEEP_BOTH }
@@ -56,4 +59,18 @@ data class TaskState(
             totalItems > 0 -> (doneItems.toFloat() / totalItems).coerceIn(0f, 1f)
             else -> null
         }
+}
+
+/** What a custom task body ([OperationManager.custom]) may report. */
+interface TaskContext {
+    fun setTotals(items: Int, bytes: Long)
+    fun progressBytes(n: Long)
+    /** Marks one item finished. */
+    fun step(name: String)
+    /** Changes the status line without counting an item. */
+    fun status(text: String)
+    /** A non-fatal problem; the task continues and finishes "with problems". */
+    fun warn(message: String)
+    /** A folder whose contents changed, so panes showing it refresh. */
+    fun touched(dir: String)
 }

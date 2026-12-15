@@ -26,3 +26,9 @@
 -dontwarn org.joni.**
 -dontwarn org.snakeyaml.**
 -dontwarn com.google.errorprone.annotations.**
+
+# APKS -> APK merge (ARSCLib) and signing (apksig) use reflection/service loading.
+-keep class com.reandroid.** { *; }
+-keep class com.android.apksig.** { *; }
+-dontwarn com.reandroid.**
+-dontwarn com.android.apksig.**
