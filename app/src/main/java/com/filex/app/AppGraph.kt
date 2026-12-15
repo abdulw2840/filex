@@ -3,11 +3,16 @@ package com.filex.app
 import android.content.Context
 import com.filex.app.core.fs.FileSystem
 import com.filex.app.core.fs.LocalFileSystem
+import com.filex.app.core.fs.RootFileSystem
+import com.filex.app.core.fs.RoutingFileSystem
 import com.filex.app.core.ops.OperationManager
 import com.filex.app.core.ops.OperationService
 import com.filex.app.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * Hand-written dependency container (no DI framework needed at this size).
@@ -15,8 +20,17 @@ import kotlinx.coroutines.SupervisorJob
  */
 class AppGraph(context: Context) {
     private val app = context.applicationContext
-    val appScope = CoroutineScope(SupervisorJob())
+    val appScope = CoroutineScope(SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
     val settings = SettingsRepository(app)
-    val fs: FileSystem = LocalFileSystem()
+    val root = RootFileSystem()
+
+    /** Mirrors the "Root access" setting; read on every routed call, so it must be cheap. */
+    @Volatile var rootEnabled = false
+
+    val fs: FileSystem = RoutingFileSystem(LocalFileSystem(), root) { rootEnabled }
+
+    init {
+        appScope.launch { settings.settings.map { it.rootEnabled }.distinctUntilChanged().collect { rootEnabled = it } }
+    }
     val operations = OperationManager(fs, appScope) { OperationService.start(app) }
 }

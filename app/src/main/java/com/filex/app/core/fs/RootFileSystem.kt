@@ -1,0 +1,116 @@
+package com.filex.app.core.fs
+
+import android.os.StatFs
+import com.topjohnwu.superuser.Shell
+import com.topjohnwu.superuser.io.SuFile
+import com.topjohnwu.superuser.io.SuFileInputStream
+import com.topjohnwu.superuser.io.SuFileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Root backend on top of libsu. Directory listings use ONE shell command per folder
+ * (toybox `stat` on every entry) instead of one command per file, so big folders stay fast.
+ * Streams go through libsu's SuFileInputStream/SuFileOutputStream.
+ */
+class RootFileSystem : FileSystem {
+
+    /** Blocking. Asks Magisk/KernelSU for root the first time. */
+    fun isAvailable(): Boolean = runCatching { Shell.getShell().isRoot }.getOrDefault(false)
+
+    private fun q(p: String) = "'" + p.replace("'", "'\\''") + "'"
+
+    private fun sh(vararg cmd: String): Shell.Result {
+        if (!isAvailable()) throw FsException("Root access not granted")
+        return Shell.cmd(*cmd).exec()
+    }
+
+    override fun list(dir: String): List<FileItem> {
+        val base = dir.trimEnd('/')
+        // Runs in a subshell: `cd`/`exit` must never touch libsu's persistent shell.
+        val res = sh(
+            "( cd -- ${q(dir)} 2>/dev/null || { echo '__ERR__'; exit 0; }; " +
+                // %F type | %s size | %Y mtime | %n name  (globs matching nothing just error to /dev/null)
+                "stat -c '%F|%s|%Y|%n' -- * .[!.]* ..?* 2>/dev/null; " +
+                "echo '__LINKDIRS__'; " +
+                "for f in * .[!.]* ..?*; do [ -L \"\$f\" ] && [ -d \"\$f\" ] && echo \"\$f\"; done 2>/dev/null; true )",
+        )
+        val out = res.out
+        if (out.firstOrNull() == "__ERR__") throw FsException("Folder does not exist or cannot be opened")
+        val split = out.indexOf("__LINKDIRS__").let { if (it < 0) out.size else it }
+        val linkDirs = out.subList((split + 1).coerceAtMost(out.size), out.size).toHashSet()
+        return out.subList(0, split).mapNotNull { line -> parse(line, base, linkDirs) }
+    }
+
+    private fun parse(line: String, base: String, linkDirs: Set<String>): FileItem? {
+        val parts = line.split('|', limit = 4)
+        if (parts.size < 4) return null
+        val (type, size, mtime, name) = parts
+        if (name == "." || name == "..") return null
+        val link = type == "symbolic link"
+        val dir = type == "directory" || (link && name in linkDirs)
+        return FileItem(
+            path = "$base/$name",
+            name = name,
+            isDirectory = dir,
+            size = if (dir) 0 else size.toLongOrNull() ?: 0,
+            lastModified = (mtime.toLongOrNull() ?: 0) * 1000,
+            isSymlink = link,
+        )
+    }
+
+    override fun stat(path: String): FileItem? {
+        val res = sh("( stat -c '%F|%s|%Y' -- ${q(path)} 2>/dev/null && { [ -d ${q(path)} ] && echo __DIR__ || true; } )")
+        val parts = res.out.firstOrNull { it.contains('|') }?.split('|') ?: return null
+        if (parts.size < 3) return null
+        val dir = "__DIR__" in res.out
+        return FileItem(
+            path = path,
+            name = PathUtils.name(path),
+            isDirectory = dir,
+            size = if (dir) 0 else parts[1].toLongOrNull() ?: 0,
+            lastModified = (parts[2].toLongOrNull() ?: 0) * 1000,
+            isSymlink = parts[0] == "symbolic link",
+        )
+    }
+
+    private fun ok(res: Shell.Result, msg: String) { if (!res.isSuccess) throw FsException(msg + (res.err.firstOrNull()?.let { ": $it" } ?: "")) }
+
+    override fun mkdirs(path: String) = ok(sh("mkdir -p -- ${q(path)}"), "Cannot create folder \"${PathUtils.name(path)}\"")
+
+    override fun createFile(path: String) {
+        if (exists(path)) throw FsException("\"${PathUtils.name(path)}\" already exists")
+        ok(sh("touch -- ${q(path)}"), "Cannot create \"${PathUtils.name(path)}\"")
+    }
+
+    override fun deleteSingle(path: String) = ok(
+        sh("( if [ -d ${q(path)} ] && [ ! -L ${q(path)} ]; then rmdir -- ${q(path)}; else rm -f -- ${q(path)}; fi )"),
+        "Cannot delete \"${PathUtils.name(path)}\"",
+    )
+
+    override fun rename(from: String, to: String): Boolean =
+        sh("( if [ -e ${q(to)} ] || [ -L ${q(to)} ]; then exit 1; fi; mv -- ${q(from)} ${q(to)} )").isSuccess
+
+    override fun openRead(path: String): InputStream = try {
+        SuFileInputStream.open(SuFile(path))
+    } catch (e: Exception) {
+        throw FsException("Cannot read \"${PathUtils.name(path)}\": ${e.message}", e)
+    }
+
+    override fun openWrite(path: String): OutputStream = try {
+        SuFileOutputStream.open(SuFile(path))
+    } catch (e: Exception) {
+        throw FsException("Cannot write \"${PathUtils.name(path)}\": ${e.message}", e)
+    }
+
+    override fun setLastModified(path: String, time: Long) {
+        val stamp = SimpleDateFormat("yyyyMMddHHmm.ss", Locale.US).format(Date(time))
+        runCatching { sh("touch -m -t $stamp -- ${q(path)}") }
+    }
+
+    override fun freeSpace(path: String): Long = runCatching { StatFs(path).availableBytes }.getOrDefault(0L)
+    override fun totalSpace(path: String): Long = runCatching { StatFs(path).totalBytes }.getOrDefault(0L)
+}

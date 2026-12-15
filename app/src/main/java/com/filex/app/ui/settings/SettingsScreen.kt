@@ -66,6 +66,12 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
             Toggle("Show hidden files", "Files and folders starting with a dot", s.showHidden, vm::setShowHidden)
             Toggle("Thumbnails", "Previews for images and videos", s.thumbnails, vm::setThumbnails)
             Toggle("Confirm before deleting", null, s.confirmDelete, vm::setConfirmDelete)
+            Header("Advanced")
+            Toggle(
+                "Root access",
+                "Browse and edit system folders like /data and /system (needs Magisk, KernelSU or APatch)",
+                s.rootEnabled, vm::setRootEnabled,
+            )
             Header("About")
             Text(
                 "filex ${BuildConfig.VERSION_NAME}",

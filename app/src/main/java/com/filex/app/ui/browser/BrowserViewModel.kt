@@ -66,6 +66,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         started = true
         viewModelScope.launch {
             val s = graph.settings.settings.first()
+            graph.rootEnabled = s.rootEnabled
             val initial = listOf(s.leftPath, s.rightPath).map { p ->
                 p?.takeIf { withContext(Dispatchers.IO) { File(it).isDirectory } } ?: StorageRoots.internal
             }
@@ -218,5 +219,22 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setDynamicColor(v: Boolean) = saveSetting { it.setDynamicColor(v) }
     fun setThumbnails(v: Boolean) = saveSetting { it.setThumbnails(v) }
     fun setConfirmDelete(v: Boolean) = saveSetting { it.setConfirmDelete(v) }
+
+    /** Turning root on first asks the root manager; the setting only sticks if granted. */
+    fun setRootEnabled(v: Boolean) {
+        viewModelScope.launch {
+            if (v) {
+                val ok = withContext(Dispatchers.IO) { graph.root.isAvailable() }
+                if (!ok) {
+                    _messages.tryEmit("Root access was not granted")
+                    return@launch
+                }
+                _messages.tryEmit("Root access enabled")
+            }
+            graph.rootEnabled = v
+            graph.settings.setRootEnabled(v)
+            refreshAll()
+        }
+    }
     fun toggleBookmark(path: String) = saveSetting { it.toggleBookmark(path) }
 }

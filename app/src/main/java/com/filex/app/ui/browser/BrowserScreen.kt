@@ -1,6 +1,5 @@
 package com.filex.app.ui.browser
 
-import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,13 +24,15 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material3.Badge
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -61,7 +62,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -200,11 +200,10 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         shape = MaterialTheme.shapes.extraLarge,
                     )
                 }
-                val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-                val gap = if (landscape) 6.dp else 4.dp
                 if (dual) {
-                    Row(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    Row(Modifier.fillMaxSize()) {
                         for (i in 0..1) {
+                            if (i == 1) VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             PaneView(
                                 controller = vm.panes[i],
                                 state = states[i],
@@ -226,7 +225,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         thumbnails = settings.thumbnails,
                         onActivate = {},
                         onOpen = { openItem(activeIndex, it) },
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 2.dp),
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
@@ -358,12 +357,7 @@ private fun SelectionTopBar(count: Int, onClose: () -> Unit, onSelectAll: () -> 
 
 @Composable
 private fun BarButton(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    TextButton(onClick = onClick, enabled = enabled, contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, null)
-            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-        }
-    }
+    IconButton(onClick = onClick, enabled = enabled) { Icon(icon, contentDescription = label) }
 }
 
 @Composable
@@ -377,8 +371,8 @@ private fun MainBottomBar(
     onSyncOrSwap: () -> Unit,
 ) {
     var newMenu by remember { mutableStateOf(false) }
-    BottomAppBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(52.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             BarButton(Icons.Rounded.ArrowUpward, "Up", onClick = onUp)
             BarButton(Icons.Rounded.Home, "Home", onClick = onHome)
             Box {
@@ -389,8 +383,8 @@ private fun MainBottomBar(
                 }
             }
             BarButton(Icons.Rounded.Refresh, "Refresh", onClick = onRefresh)
-            if (dual) BarButton(Icons.Rounded.Sync, "Same dir", onClick = onSyncOrSwap)
-            else BarButton(Icons.Rounded.SwapHoriz, "Other tab", onClick = onSyncOrSwap)
+            if (dual) BarButton(Icons.Rounded.SyncAlt, "Open same folder in other pane", onClick = onSyncOrSwap)
+            else BarButton(Icons.Rounded.SwapHoriz, "Switch to other pane", onClick = onSyncOrSwap)
         }
     }
 }
@@ -413,8 +407,8 @@ private fun SelectionBottomBar(
     onBookmark: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
-    BottomAppBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(52.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             BarButton(Icons.Rounded.ContentCopy, "Copy", onClick = onCopy)
             BarButton(Icons.Rounded.ContentCut, "Move", onClick = onMove)
             BarButton(Icons.Rounded.Delete, "Delete", onClick = onDelete)
