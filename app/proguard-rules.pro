@@ -32,3 +32,10 @@
 -keep class com.android.apksig.** { *; }
 -dontwarn com.reandroid.**
 -dontwarn com.android.apksig.**
+
+# pdfbox-android loads fonts/resources and some classes reflectively.
+-keep class com.tom_roush.pdfbox.** { *; }
+-keep class com.tom_roush.fontbox.** { *; }
+-dontwarn com.tom_roush.**
+-dontwarn com.gemalto.jp2.**
+-dontwarn org.bouncycastle.**

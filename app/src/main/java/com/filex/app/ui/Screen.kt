@@ -8,5 +8,10 @@ sealed interface Screen {
     data class Images(val paths: List<String>, val index: Int) : Screen
     data object AppManager : Screen
     data class Installer(val path: String) : Screen
+    /** [dir] = real folder the PDF lives in (tools write output there even if [path] is a cache copy). */
+    data class Pdf(val path: String, val dir: String) : Screen
+    data class PdfTools(val paths: List<String>, val dir: String) : Screen
+    data object Qr : Screen
+    data object Cleaner : Screen
     data class Media(val paths: List<String>, val index: Int, val video: Boolean) : Screen
 }

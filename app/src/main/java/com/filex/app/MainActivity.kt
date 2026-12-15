@@ -20,8 +20,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.filex.app.ui.Screen
+import com.filex.app.ui.cleaner.CleanerScreen
+import com.filex.app.ui.pdf.PdfToolsScreen
+import com.filex.app.ui.pdf.PdfViewerScreen
+import com.filex.app.ui.qr.QrScreen
 import com.filex.app.ui.apps.AppManagerScreen
-import com.filex.app.ui.apps.InstallerScreen
+import com.filex.app.ui.apps.InstallerDialog
 import com.filex.app.ui.browser.BrowserScreen
 import com.filex.app.ui.editor.EditorScreen
 import com.filex.app.ui.viewer.ImageViewerScreen
@@ -66,7 +70,15 @@ class MainActivity : ComponentActivity() {
                     is Screen.Images -> key(top) { ImageViewerScreen(top.paths, top.index, pop) }
                     is Screen.Media -> key(top) { MediaPlayerScreen(top.paths, top.index, top.video, pop) }
                     Screen.AppManager -> AppManagerScreen(pop)
-                    is Screen.Installer -> key(top) { InstallerScreen(top.path, pop) }
+                    is Screen.Pdf -> key(top) { PdfViewerScreen(top.path, pop) { stack.add(Screen.PdfTools(listOf(top.path), top.dir)) } }
+                    is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir) { pop(); vm.refreshAll() } }
+                    Screen.Qr -> QrScreen(pop)
+                    Screen.Cleaner -> CleanerScreen { pop(); vm.refreshAll() }
+                    is Screen.Installer -> {
+                        // Installer is a compact dialog floating over the file browser.
+                        BrowserScreen(vm) { stack.add(Screen.Settings) }
+                        key(top) { InstallerDialog(top.path, pop) }
+                    }
                 }
             }
         }

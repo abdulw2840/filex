@@ -12,7 +12,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
@@ -48,6 +51,9 @@ fun BrowserDrawer(
     onSettings: () -> Unit,
     onTextEditor: () -> Unit,
     onAppManager: () -> Unit,
+    onPdfTools: () -> Unit,
+    onQr: () -> Unit,
+    onCleaner: () -> Unit,
 ) {
     ModalDrawerSheet {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
@@ -103,6 +109,9 @@ fun BrowserDrawer(
             Section("Tools")
             Item(Icons.Rounded.Apps, "App manager", false, onAppManager)
             Item(Icons.Rounded.EditNote, "Text editor", false, onTextEditor)
+            Item(Icons.Rounded.CleaningServices, "Storage cleaner", false, onCleaner)
+            Item(Icons.Rounded.PictureAsPdf, "PDF tools", false, onPdfTools)
+            Item(Icons.Rounded.QrCode2, "QR generator", false, onQr)
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Item(Icons.Rounded.Settings, "Settings", false, onSettings)

@@ -111,6 +111,9 @@ dependencies {
     implementation(libs.sora.textmate)
     implementation(libs.arsclib)
     implementation(libs.apksig)
+    implementation(libs.pdfbox.android)
+    implementation(libs.zxing.core)
+    implementation(libs.telephoto.zoomable)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)

@@ -9,6 +9,8 @@ enum class OpKind(val verb: String, val ing: String) {
     INSTALL("Install", "Installing"),
     EXPORT("Export", "Exporting"),
     CONVERT("Convert", "Converting"),
+    PDF("PDF", "Processing PDF"),
+    CLEAN("Clean", "Cleaning"),
 }
 
 enum class ConflictChoice { OVERWRITE, SKIP, KEEP_BOTH }

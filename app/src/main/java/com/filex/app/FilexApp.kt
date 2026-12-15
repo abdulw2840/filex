@@ -21,6 +21,7 @@ class FilexApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         graph = AppGraph(this)
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(applicationContext)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

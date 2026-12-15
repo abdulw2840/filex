@@ -117,7 +117,10 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 vm.navigateActive(it); scope.launch { drawer.close() }
             }, onSettings = { scope.launch { drawer.close() }; onOpenSettings() },
                 onTextEditor = { scope.launch { drawer.close() }; vm.openEditor(null) },
-                onAppManager = { scope.launch { drawer.close() }; vm.openAppManager() })
+                onAppManager = { scope.launch { drawer.close() }; vm.openAppManager() },
+                onPdfTools = { scope.launch { drawer.close() }; vm.openPdfTools() },
+                onQr = { scope.launch { drawer.close() }; vm.openQr() },
+                onCleaner = { scope.launch { drawer.close() }; vm.openCleaner() })
         },
     ) {
         Scaffold(
@@ -184,6 +187,11 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                 }
                             },
                             onCompress = { dialog = BrowserDialog.Compress(active.selectedItems) },
+                            pdfCapable = active.selectedItems.isNotEmpty() && active.selectedItems.all {
+                                val k = com.filex.app.core.fs.FileTypes.kindOf(it)
+                                k == com.filex.app.core.fs.FileKind.PDF || k == com.filex.app.core.fs.FileKind.IMAGE
+                            },
+                            onPdfTools = { val paths = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openPdfTools(paths) },
                             onClipCopy = { vm.clipSelection(false) },
                             onClipCut = { vm.clipSelection(true) },
                             onBookmark = { active.selectedItems.singleOrNull()?.let { vm.toggleBookmark(it.path); vm.activePane.clearSelection() } },
@@ -439,6 +447,8 @@ private fun SelectionBottomBar(
     onArchive: (ArchiveAction) -> Unit,
     onCompress: () -> Unit,
     onOpenInEditor: () -> Unit,
+    pdfCapable: Boolean,
+    onPdfTools: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -465,6 +475,7 @@ private fun SelectionBottomBar(
                         if (dual) DropdownMenuItem(text = { Text("Extract to other pane") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_OTHER) })
                     }
                     DropdownMenuItem(text = { Text("Compress to ZIP…") }, onClick = { more = false; onCompress() })
+                    if (pdfCapable) DropdownMenuItem(text = { Text("PDF tools…") }, onClick = { more = false; onPdfTools() })
                     if (dual) {
                         DropdownMenuItem(text = { Text("Copy to clipboard") }, onClick = { more = false; onClipCopy() })
                         DropdownMenuItem(text = { Text("Cut to clipboard") }, onClick = { more = false; onClipCut() })
