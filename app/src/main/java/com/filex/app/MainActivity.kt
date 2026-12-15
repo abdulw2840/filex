@@ -20,6 +20,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.filex.app.ui.Screen
+import com.filex.app.ui.apps.AppManagerScreen
+import com.filex.app.ui.apps.InstallerScreen
 import com.filex.app.ui.browser.BrowserScreen
 import com.filex.app.ui.editor.EditorScreen
 import com.filex.app.ui.viewer.ImageViewerScreen
@@ -63,6 +65,8 @@ class MainActivity : ComponentActivity() {
                     is Screen.Editor -> key(top) { EditorScreen(fs, top.path, top.dir) { pop(); vm.refreshAll() } }
                     is Screen.Images -> key(top) { ImageViewerScreen(top.paths, top.index, pop) }
                     is Screen.Media -> key(top) { MediaPlayerScreen(top.paths, top.index, top.video, pop) }
+                    Screen.AppManager -> AppManagerScreen(pop)
+                    is Screen.Installer -> key(top) { InstallerScreen(top.path, pop) }
                 }
             }
         }

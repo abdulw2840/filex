@@ -97,9 +97,19 @@ class OperationManager(
     fun dismiss(id: Long) = _tasks.update { list -> list.filterNot { it.id == id && !it.isActive } }
     fun clearFinished() = _tasks.update { list -> list.filter { it.isActive } }
 
-    private fun start(kind: OpKind, sources: List<String>, dest: String?, body: suspend Run.() -> Unit): Long {
+    /** Any long-running job (install, export, convert…) with the standard progress/cancel UI. */
+    fun custom(kind: OpKind, title: String, destination: String?, body: suspend TaskContext.() -> Unit): Long =
+        start(kind, emptyList(), destination, titleOverride = title) { body(this) }
+
+    private fun start(
+        kind: OpKind,
+        sources: List<String>,
+        dest: String?,
+        titleOverride: String? = null,
+        body: suspend Run.() -> Unit,
+    ): Long {
         val id = ids.incrementAndGet()
-        val title = when (sources.size) {
+        val title = titleOverride ?: when (sources.size) {
             1 -> PathUtils.name(sources.first()).removeSuffix("!")
             else -> "${sources.size} items"
         }
@@ -124,7 +134,7 @@ class OperationManager(
     }
 
     /** Mutable working state of one task; published to [tasks] at most every 120 ms. */
-    private inner class Run(val id: Long) {
+    private inner class Run(val id: Long) : TaskContext {
         var state: TaskState = _tasks.value.first { it.id == id }
         private var lastPublish = 0L
         private var applyToAll: ConflictChoice? = null
@@ -148,6 +158,19 @@ class OperationManager(
         private fun error(msg: String) {
             if (errors.size < 200) errors += msg
         }
+
+        override fun setTotals(items: Int, bytes: Long) {
+            state = state.copy(status = TaskStatus.Running, totalItems = items, totalBytes = bytes)
+            publish(force = true)
+        }
+        override fun progressBytes(n: Long) = addBytes(n)
+        override fun step(name: String) = itemDone(name)
+        override fun status(text: String) {
+            state = state.copy(status = TaskStatus.Running, currentName = text)
+            publish(force = true)
+        }
+        override fun warn(message: String) = error(message)
+        override fun touched(dir: String) { touched += dir }
 
         private fun touch(path: String) {
             PathUtils.parent(path)?.let { touched += it }

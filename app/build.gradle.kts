@@ -109,6 +109,8 @@ dependencies {
     implementation(platform(libs.sora.bom))
     implementation(libs.sora.editor)
     implementation(libs.sora.textmate)
+    implementation(libs.arsclib)
+    implementation(libs.apksig)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)
