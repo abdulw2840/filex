@@ -63,7 +63,7 @@ import java.io.File
 
 private enum class QrType(val label: String) { TEXT("Text"), URL("Link"), WIFI("Wi-Fi"), PHONE("Phone"), EMAIL("Email"), SMS("SMS") }
 
-private fun esc(s: String) = s.replace("\\", "\\\\").replace(";", "\;").replace(",", "\\,").replace(":", "\\:").replace("\"", "\\\"")
+private fun esc(s: String) = s.replace("\\", "\\\\").replace("\;", "\;").replace(",", "\\,").replace(":", "\\:").replace("\"", "\\\"")
 
 object QrCodes {
     /** zxing matrix -> crisp bitmap (1 px per module + quiet zone; scaled without smoothing in UI). */
