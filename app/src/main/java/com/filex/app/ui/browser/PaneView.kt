@@ -37,6 +37,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -68,13 +71,7 @@ fun PaneView(
     val activate by rememberUpdatedState(onActivate)
     Column(
         modifier
-            .clip(MaterialTheme.shapes.large)
-            .background(if (highlight) cs.surfaceContainerLow else cs.surfaceContainerLowest)
-            .border(
-                width = if (highlight) 1.5.dp else 0.dp,
-                color = if (highlight) cs.primary.copy(alpha = 0.6f) else Color.Transparent,
-                shape = MaterialTheme.shapes.large,
-            )
+            .background(if (highlight || !dual) cs.surface else cs.surfaceContainerLow)
             // Observe (not consume) the first touch anywhere in the pane to make it active.
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -83,13 +80,18 @@ fun PaneView(
                 }
             },
     ) {
-        PathBar(state.path, isActive) { controller.navigate(it) }
+        PathBar(state.path, isActive && dual) { controller.navigate(it) }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            val waiting = state.loading && state.items.isEmpty() && state.error == null
+            // Most folders list in a few ms: only show a spinner if loading is actually slow.
+            var showSpinner by remember { mutableStateOf(false) }
+            LaunchedEffect(waiting) {
+                showSpinner = false
+                if (waiting) { delay(350); showSpinner = true }
+            }
             when {
-                state.loading && state.items.isEmpty() && state.error == null ->
-                    LoadingIndicator(Modifier.align(Alignment.Center))
-
+                waiting -> if (showSpinner) LoadingIndicator(Modifier.align(Alignment.Center))
                 else -> FileList(controller, state, dual, thumbnails, onOpen)
             }
         }
@@ -116,8 +118,8 @@ private fun FileList(
     }
     val parent = PathUtils.parent(path)
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
-        if (parent != null && !state.selectionMode) {
-            item(key = "..") { UpRow(dual) { controller.up() } }
+        if (parent != null) {
+            item(key = "..") { UpRow(dual) { controller.up() } }  // stays put in selection mode (no list jump)
         }
         if (state.error != null || state.items.isEmpty()) {
             item(key = "empty") {
@@ -146,19 +148,18 @@ private fun UpRow(dual: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 1.dp)
-            .clip(MaterialTheme.shapes.medium)
+            .then(if (dual) Modifier else Modifier.padding(horizontal = 4.dp, vertical = 1.dp).clip(MaterialTheme.shapes.medium))
             .clickable(onClick = onClick)
-            .padding(horizontal = if (dual) 6.dp else 10.dp, vertical = 8.dp),
+            .padding(horizontal = if (dual) 6.dp else 10.dp, vertical = if (dual) 5.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(if (dual) 36.dp else 42.dp).clip(RoundedCornerShape(12.dp))
+            Modifier.size(if (dual) 34.dp else 42.dp).clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Rounded.ArrowUpward, "Up", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         Spacer(Modifier.width(if (dual) 8.dp else 12.dp))
-        Text("..", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+        Text("..", style = if (dual) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -209,7 +210,9 @@ private fun PathBar(path: String, isActive: Boolean, onNavigate: (String) -> Uni
     val cs = MaterialTheme.colorScheme
     LazyRow(
         state = state,
-        modifier = Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 4.dp),
+        modifier = Modifier.fillMaxWidth().height(34.dp)
+            .background(if (isActive) cs.secondaryContainer else cs.surfaceContainer)
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         itemsIndexed(list, key = { _, c -> c.path }) { i, c ->
@@ -218,7 +221,7 @@ private fun PathBar(path: String, isActive: Boolean, onNavigate: (String) -> Uni
                 Text(
                     c.label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (last) (if (isActive) cs.primary else cs.onSurface) else cs.onSurfaceVariant,
+                    color = if (last) (if (isActive) cs.onSecondaryContainer else cs.onSurface) else cs.onSurfaceVariant,
                     fontWeight = if (last) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     modifier = Modifier

@@ -23,6 +23,7 @@ data class Settings(
     val showHidden: Boolean = false,
     val thumbnails: Boolean = true,
     val confirmDelete: Boolean = true,
+    val rootEnabled: Boolean = false,
     val sort: SortOptions = SortOptions(),
     val leftPath: String? = null,
     val rightPath: String? = null,
@@ -39,6 +40,7 @@ class SettingsRepository(private val context: Context) {
         val hidden = booleanPreferencesKey("show_hidden")
         val thumbs = booleanPreferencesKey("thumbnails")
         val confirmDelete = booleanPreferencesKey("confirm_delete")
+        val root = booleanPreferencesKey("root_enabled")
         val sortBy = stringPreferencesKey("sort_by")
         val sortAsc = booleanPreferencesKey("sort_asc")
         val foldersFirst = booleanPreferencesKey("folders_first")
@@ -58,6 +60,7 @@ class SettingsRepository(private val context: Context) {
         showHidden = this[K.hidden] ?: false,
         thumbnails = this[K.thumbs] ?: true,
         confirmDelete = this[K.confirmDelete] ?: true,
+        rootEnabled = this[K.root] ?: false,
         sort = SortOptions(
             by = enumOr(this[K.sortBy], SortBy.NAME),
             ascending = this[K.sortAsc] ?: true,
@@ -76,6 +79,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setDualPane(v: Boolean) = context.store.edit { it[K.dual] = v }
     suspend fun setShowHidden(v: Boolean) = context.store.edit { it[K.hidden] = v }
     suspend fun setThumbnails(v: Boolean) = context.store.edit { it[K.thumbs] = v }
+    suspend fun setRootEnabled(v: Boolean) = context.store.edit { it[K.root] = v }
     suspend fun setConfirmDelete(v: Boolean) = context.store.edit { it[K.confirmDelete] = v }
     suspend fun setSort(v: SortOptions) = context.store.edit {
         it[K.sortBy] = v.by.name

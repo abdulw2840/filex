@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.filex.app.core.fs.FileItem
@@ -62,15 +63,14 @@ fun FileRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 1.dp)
-            .clip(MaterialTheme.shapes.medium)
+            .then(if (compact) Modifier else Modifier.padding(horizontal = 4.dp, vertical = 1.dp).clip(MaterialTheme.shapes.medium))
             .background(if (selected) cs.secondaryContainer else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 6.dp else 8.dp),
+            .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 5.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            FileIcon(item, if (compact) 36.dp else 42.dp, thumbnails)
+            FileIcon(item, if (compact) 34.dp else 42.dp, thumbnails)
             if (selected) {
                 Icon(
                     Icons.Rounded.CheckCircle, null,
@@ -83,13 +83,13 @@ fun FileRow(
         Column(Modifier.weight(1f)) {
             Text(
                 item.name,
-                style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                style = if (compact) MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp) else MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis,
                 color = if (item.isHidden) cs.onSurfaceVariant else cs.onSurface,
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                val meta = MaterialTheme.typography.labelSmall
+                val meta = if (compact) MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp) else MaterialTheme.typography.labelSmall
                 Text(Format.date(item.lastModified), style = meta, color = cs.onSurfaceVariant, maxLines = 1)
                 val right = when {
                     item.isDirectory && item.childCount >= 0 -> "${item.childCount} items"
