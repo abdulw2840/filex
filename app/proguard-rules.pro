@@ -15,3 +15,14 @@
 -keep class org.apache.commons.compress.archivers.** { *; }
 -keep class org.apache.commons.compress.compressors.** { *; }
 -keep class com.github.junrar.** { *; }
+
+# sora-editor TextMate: grammars/themes are parsed reflectively (gson) at runtime.
+-keep class org.eclipse.tm4e.** { *; }
+-keep class io.github.rosemoe.sora.langs.textmate.** { *; }
+-keep class org.joni.** { *; }
+-keep class org.jcodings.** { *; }
+-dontwarn org.eclipse.tm4e.**
+-dontwarn org.jcodings.**
+-dontwarn org.joni.**
+-dontwarn org.snakeyaml.**
+-dontwarn com.google.errorprone.annotations.**

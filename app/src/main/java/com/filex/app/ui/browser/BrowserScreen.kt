@@ -115,7 +115,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         drawerContent = {
             BrowserDrawer(roots, settings.bookmarks, active.path, onNavigate = {
                 vm.navigateActive(it); scope.launch { drawer.close() }
-            }, onSettings = { scope.launch { drawer.close() }; onOpenSettings() })
+            }, onSettings = { scope.launch { drawer.close() }; onOpenSettings() },
+                onTextEditor = { scope.launch { drawer.close() }; vm.openEditor(null) })
         },
     ) {
         Scaffold(
@@ -168,7 +169,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             onShare = { Intents.share(context, active.selectedItems.filter { !it.isDirectory }.map { it.path }) },
                             onProperties = { dialog = BrowserDialog.Properties(active.selectedItems) },
                             onCopyPath = { Intents.copyText(context, "path", active.selectedItems.joinToString("\n") { it.path }) },
-                            onOpenWith = { active.selectedItems.singleOrNull()?.let { vm.openFile(it.path, chooser = true) } },
+                            onOpenWith = { active.selectedItems.singleOrNull()?.let { vm.openExternal(it.path, chooser = true) } },
+                            onOpenInEditor = { active.selectedItems.singleOrNull()?.let { vm.activePane.clearSelection(); vm.openEditor(it.path) } },
                             archiveItem = active.selectedItems.singleOrNull()
                                 ?.takeIf { !it.isDirectory && ArchivePaths.isArchive(it.name) && !ArchivePaths.isInside(it.path) },
                             onArchive = { action ->
@@ -264,16 +266,17 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         BrowserDialog.Sort -> SortDialog(settings.sort, { dialog = null }) { vm.setSort(it); dialog = null }
     }
 
-    // ---- Encrypted archive: ask once, then reload the pane.
-    vm.panes.forEachIndexed { i, pane ->
+    // ---- Encrypted archives: panes report it, the ViewModel owns the single prompt.
+    for (i in 0..1) {
         val archive = states[i].passwordFor
-        if (archive != null && dialog == null) {
-            PasswordDialog(
-                archive = archive,
-                onDismiss = { pane.dismissPassword(); pane.up() },
-                onConfirm = { pw -> pane.dismissPassword(); vm.setArchivePassword(pane, archive, pw) },
-            )
-        }
+        LaunchedEffect(archive) { if (archive != null) vm.onPanePasswordNeeded(vm.panes[i], archive) }
+    }
+    val prompt by vm.passwordPrompt.collectAsState()
+    prompt?.let { p ->
+        PasswordDialog(
+            archive = p.archive, error = p.error, checking = p.checking,
+            onDismiss = vm::cancelPassword, onConfirm = vm::submitPassword,
+        )
     }
 
     // ---- Task UI: conflicts always surface; progress dialog until sent to background.
@@ -434,6 +437,7 @@ private fun SelectionBottomBar(
     archiveItem: com.filex.app.core.fs.FileItem?,
     onArchive: (ArchiveAction) -> Unit,
     onCompress: () -> Unit,
+    onOpenInEditor: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -448,7 +452,10 @@ private fun SelectionBottomBar(
                     DropdownMenuItem(text = { Text("Share") }, onClick = { more = false; onShare() })
                     DropdownMenuItem(text = { Text("Properties") }, onClick = { more = false; onProperties() })
                     DropdownMenuItem(text = { Text("Copy path") }, onClick = { more = false; onCopyPath() })
-                    if (count == 1 && !isSingleDir) DropdownMenuItem(text = { Text("Open with…") }, onClick = { more = false; onOpenWith() })
+                    if (count == 1 && !isSingleDir) {
+                        DropdownMenuItem(text = { Text("Open with…") }, onClick = { more = false; onOpenWith() })
+                        DropdownMenuItem(text = { Text("Open in text editor") }, onClick = { more = false; onOpenInEditor() })
+                    }
                     if (count == 1 && isSingleDir) DropdownMenuItem(text = { Text("Bookmark") }, onClick = { more = false; onBookmark() })
                     if (archiveItem != null) {
                         DropdownMenuItem(text = { Text("Open as archive") }, onClick = { more = false; onArchive(ArchiveAction.OPEN) })

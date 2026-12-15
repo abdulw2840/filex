@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
@@ -44,6 +45,7 @@ fun BrowserDrawer(
     currentPath: String,
     onNavigate: (String) -> Unit,
     onSettings: () -> Unit,
+    onTextEditor: () -> Unit,
 ) {
     ModalDrawerSheet {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
@@ -95,6 +97,9 @@ fun BrowserDrawer(
                 Section("Bookmarks")
                 bookmarks.forEach { p -> Item(Icons.Rounded.Bookmark, PathUtils.name(p), currentPath == p) { onNavigate(p) } }
             }
+
+            Section("Tools")
+            Item(Icons.Rounded.EditNote, "Text editor", false, onTextEditor)
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Item(Icons.Rounded.Settings, "Settings", false, onSettings)

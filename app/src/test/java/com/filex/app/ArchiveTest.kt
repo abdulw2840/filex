@@ -88,6 +88,30 @@ class ArchiveTest {
         assertEquals("secret", fs.openRead("$zipRoot/s.txt").use { it.readBytes().decodeToString() })
     }
 
+    @Test fun passwordIsVerifiedAndForgottenWhenFileChanges() {
+        file("s.txt", "secret")
+        val zip = File(root, "p.zip")
+        run { ops.compress(listOf(File(root, "s.txt").path), zip.path, "right") }
+        assertTrue(!archives.checkPassword(zip.path, "wrong"))
+        assertTrue(archives.checkPassword(zip.path, "right"))
+        archives.setPassword(zip.path, "right")
+        assertTrue(!archives.needsPassword(zip.path))
+
+        // Re-create the same file name with a different password: the old one must not be reused.
+        zip.delete()
+        run { ops.compress(listOf(File(root, "s.txt").path), zip.path, "other") }
+        zip.setLastModified(zip.lastModified() + 5_000)
+        assertTrue(archives.needsPassword(zip.path))
+        assertTrue(archives.checkPassword(zip.path, "other"))
+    }
+
+    @Test fun textDecode() {
+        val utf8 = com.filex.app.core.text.TextFiles.decode("héllo".toByteArray())
+        assertEquals("héllo", utf8.text)
+        val latin = com.filex.app.core.text.TextFiles.decode(byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte()))
+        assertEquals("café", latin.text)
+    }
+
     @Test fun tarGzRead() {
         val tgz = File(root, "t.tar.gz")
         TarArchiveOutputStream(GzipCompressorOutputStream(tgz.outputStream())).use { out ->

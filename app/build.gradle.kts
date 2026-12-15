@@ -103,6 +103,12 @@ dependencies {
     implementation(libs.xz)
     implementation(libs.zip4j)
     implementation(libs.junrar)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
+    implementation(libs.telephoto.coil3)
+    implementation(platform(libs.sora.bom))
+    implementation(libs.sora.editor)
+    implementation(libs.sora.textmate)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)

@@ -1,0 +1,297 @@
+package com.filex.app.ui.editor
+
+import android.graphics.Typeface
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.filex.app.core.fs.FileSystem
+import com.filex.app.core.fs.PathUtils
+import com.filex.app.core.text.TextFiles
+import com.filex.app.ui.common.FolderPickerDialog
+import io.github.rosemoe.sora.event.ContentChangeEvent
+import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
+import io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry
+import io.github.rosemoe.sora.widget.CodeEditor
+import io.github.rosemoe.sora.widget.EditorSearcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.nio.charset.Charset
+
+/**
+ * Code/text editor on sora-editor (fast for big files, syntax highlighting via TextMate).
+ * "Save as" accepts any name + extension, so pasted code can be saved as .py, .kt, .sh, …
+ */
+@Composable
+fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
+    var path by remember { mutableStateOf(initialPath) }
+    var loading by remember { mutableStateOf(initialPath != null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var modified by remember { mutableStateOf(false) }
+    var ignoreChanges by remember { mutableStateOf(false) }
+    var charset by remember { mutableStateOf<Charset>(Charsets.UTF_8) }
+    var bom by remember { mutableStateOf<ByteArray?>(null) }
+    var wrap by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var replacement by remember { mutableStateOf("") }
+    var menu by remember { mutableStateOf(false) }
+    var showSaveAs by remember { mutableStateOf(false) }
+    var confirmExit by remember { mutableStateOf(false) }
+
+    val editor = remember {
+        SoraSetup.init(context)
+        CodeEditor(context).apply {
+            typefaceText = Typeface.MONOSPACE
+            setTextSize(14f)
+            isWordwrap = false
+            subscribeEvent(ContentChangeEvent::class.java) { _, _ -> if (!ignoreChanges) modified = true }
+        }
+    }
+    DisposableEffect(Unit) { onDispose { editor.release() } }
+    LaunchedEffect(dark) {
+        SoraSetup.setTheme(dark)
+        runCatching { editor.colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance()) }
+    }
+    LaunchedEffect(path) { editor.setEditorLanguage(SoraSetup.languageFor(path?.let { PathUtils.name(it) } ?: "")) }
+    LaunchedEffect(initialPath) {
+        if (initialPath == null) return@LaunchedEffect
+        try {
+            val loaded = withContext(Dispatchers.IO) { TextFiles.read(fs, initialPath) }
+            charset = loaded.charset
+            bom = loaded.bom
+            ignoreChanges = true
+            editor.setText(loaded.text)
+            ignoreChanges = false
+            modified = false
+        } catch (e: Exception) {
+            loadError = e.message ?: "Cannot open file"
+        }
+        loading = false
+    }
+
+    fun save(target: String, after: () -> Unit = {}) {
+        val text = editor.text.toString()
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { TextFiles.write(fs, target, text, charset, bom) }
+                path = target
+                modified = false
+                snackbar.showSnackbar("Saved ${PathUtils.name(target)}")
+                after()
+            } catch (e: Exception) {
+                snackbar.showSnackbar("Save failed: ${e.message}")
+            }
+        }
+    }
+
+    fun requestClose() { if (modified) confirmExit = true else onClose() }
+    BackHandler { if (searching) searching = false else requestClose() }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            TopAppBar(
+                navigationIcon = { IconButton(onClick = ::requestClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                title = {
+                    Column {
+                        Text(
+                            (path?.let { PathUtils.name(it) } ?: "Untitled") + if (modified) " •" else "",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
+                        )
+                        path?.let { Text(PathUtils.parent(it) ?: "", maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall) }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { editor.undo() }) { Icon(Icons.AutoMirrored.Rounded.Undo, "Undo") }
+                    IconButton(onClick = { editor.redo() }) { Icon(Icons.AutoMirrored.Rounded.Redo, "Redo") }
+                    IconButton(onClick = { searching = !searching; if (!searching) runCatching { editor.searcher.stopSearch() } }) {
+                        Icon(Icons.Rounded.Search, "Find")
+                    }
+                    IconButton(onClick = { path?.let { save(it) } ?: run { showSaveAs = true } }) { Icon(Icons.Rounded.Save, "Save") }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Save as…") }, onClick = { menu = false; showSaveAs = true })
+                            DropdownMenuItem(
+                                text = { Text("Word wrap") },
+                                trailingIcon = { Checkbox(wrap, onCheckedChange = null) },
+                                onClick = { wrap = !wrap; editor.isWordwrap = wrap; menu = false },
+                            )
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize().imePadding()) {
+            if (searching) SearchBar(
+                query = query, replacement = replacement,
+                onQuery = {
+                    query = it
+                    runCatching {
+                        if (it.isEmpty()) editor.searcher.stopSearch()
+                        else editor.searcher.search(it, EditorSearcher.SearchOptions(true, false))
+                    }
+                },
+                onReplacement = { replacement = it },
+                onPrev = { runCatching { editor.searcher.gotoPrevious() } },
+                onNext = { runCatching { editor.searcher.gotoNext() } },
+                onReplace = { runCatching { editor.searcher.replaceCurrentMatch(replacement) } },
+                onReplaceAll = { runCatching { editor.searcher.replaceAll(replacement) } },
+                onClose = { searching = false; runCatching { editor.searcher.stopSearch() } },
+            )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AndroidView(factory = { editor }, modifier = Modifier.fillMaxSize())
+                when {
+                    loading -> LoadingIndicator(Modifier.align(Alignment.Center))
+                    loadError != null -> Surface(Modifier.fillMaxSize()) {
+                        Box(contentAlignment = Alignment.Center) { Text(loadError!!, color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSaveAs) {
+        SaveAsDialog(
+            fs = fs,
+            initialName = path?.let { PathUtils.name(it) } ?: "untitled.txt",
+            initialDir = path?.let { PathUtils.parent(it) } ?: defaultDir,
+            onDismiss = { showSaveAs = false },
+        ) { target -> showSaveAs = false; save(target) }
+    }
+    if (confirmExit) {
+        AlertDialog(
+            onDismissRequest = { confirmExit = false },
+            title = { Text("Unsaved changes") },
+            text = { Text("Save before closing?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmExit = false
+                    path?.let { save(it, onClose) } ?: run { showSaveAs = true }
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { confirmExit = false; onClose() }) { Text("Discard") }
+                    TextButton(onClick = { confirmExit = false }) { Text("Cancel") }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SearchBar(
+    query: String, replacement: String,
+    onQuery: (String) -> Unit, onReplacement: (String) -> Unit,
+    onPrev: () -> Unit, onNext: () -> Unit, onReplace: () -> Unit, onReplaceAll: () -> Unit, onClose: () -> Unit,
+) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(query, onQuery, Modifier.weight(1f), singleLine = true, placeholder = { Text("Find") })
+                IconButton(onClick = onPrev) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous") }
+                IconButton(onClick = onNext) { Icon(Icons.Rounded.KeyboardArrowDown, "Next") }
+                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Close") }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(replacement, onReplacement, Modifier.weight(1f), singleLine = true, placeholder = { Text("Replace") })
+                TextButton(onClick = onReplace) { Text("Replace") }
+                TextButton(onClick = onReplaceAll) { Text("All") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SaveAsDialog(fs: FileSystem, initialName: String, initialDir: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf(initialName) }
+    var dir by remember { mutableStateOf(initialDir) }
+    var picking by remember { mutableStateOf(false) }
+    var existsWarned by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val error = PathUtils.validateName(name)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save as") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    name, { name = it; existsWarned = null }, singleLine = true,
+                    label = { Text("File name (any extension)") },
+                    isError = error != null || existsWarned != null,
+                    supportingText = { Text(error ?: existsWarned?.let { "Already exists — tap Save again to replace" } ?: "e.g. script.py, Main.kt, notes.md") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("Folder", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text(dir, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                TextButton(onClick = { picking = true }) { Text("Change folder") }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = error == null, onClick = {
+                val target = PathUtils.join(dir, name.trim())
+                scope.launch {
+                    val exists = withContext(Dispatchers.IO) { runCatching { fs.exists(target) }.getOrDefault(false) }
+                    if (exists && existsWarned != target) existsWarned = target else onSave(target)
+                }
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+    if (picking) FolderPickerDialog(fs, dir, onDismiss = { picking = false }) { dir = it; picking = false; existsWarned = null }
+}
