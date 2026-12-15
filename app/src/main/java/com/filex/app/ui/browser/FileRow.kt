@@ -1,0 +1,149 @@
+package com.filex.app.ui.browser
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Article
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import com.filex.app.core.fs.FileItem
+import com.filex.app.core.fs.FileKind
+import com.filex.app.core.fs.FileTypes
+import com.filex.app.util.Format
+import java.io.File
+
+@Composable
+fun FileRow(
+    item: FileItem,
+    selected: Boolean,
+    compact: Boolean,
+    thumbnails: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 1.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .background(if (selected) cs.secondaryContainer else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 6.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            FileIcon(item, if (compact) 36.dp else 42.dp, thumbnails)
+            if (selected) {
+                Icon(
+                    Icons.Rounded.CheckCircle, null,
+                    tint = cs.primary,
+                    modifier = Modifier.align(Alignment.BottomEnd).size(16.dp).background(cs.surface, RoundedCornerShape(50)),
+                )
+            }
+        }
+        Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                item.name,
+                style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+                color = if (item.isHidden) cs.onSurfaceVariant else cs.onSurface,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                val meta = MaterialTheme.typography.labelSmall
+                Text(Format.date(item.lastModified), style = meta, color = cs.onSurfaceVariant, maxLines = 1)
+                val right = when {
+                    item.isDirectory && item.childCount >= 0 -> "${item.childCount} items"
+                    item.isDirectory -> ""
+                    else -> Format.size(item.size)
+                }
+                Text(right, style = meta, color = cs.onSurfaceVariant, maxLines = 1)
+            }
+        }
+    }
+}
+
+private fun iconFor(kind: FileKind): ImageVector = when (kind) {
+    FileKind.FOLDER -> Icons.Rounded.Folder
+    FileKind.IMAGE -> Icons.Rounded.Image
+    FileKind.VIDEO -> Icons.Rounded.Movie
+    FileKind.AUDIO -> Icons.Rounded.MusicNote
+    FileKind.APK -> Icons.Rounded.Android
+    FileKind.ARCHIVE -> Icons.Rounded.FolderZip
+    FileKind.PDF -> Icons.Rounded.PictureAsPdf
+    FileKind.DOCUMENT -> Icons.Rounded.Description
+    FileKind.TEXT -> Icons.AutoMirrored.Rounded.Article
+    FileKind.CODE -> Icons.Rounded.Code
+    FileKind.OTHER -> Icons.AutoMirrored.Rounded.InsertDriveFile
+}
+
+@Composable
+fun FileIcon(item: FileItem, size: Dp, thumbnails: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    val kind = FileTypes.kindOf(item)
+    val (bg, fg) = when (kind) {
+        FileKind.FOLDER -> cs.primaryContainer to cs.onPrimaryContainer
+        FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO -> cs.tertiaryContainer to cs.onTertiaryContainer
+        FileKind.APK, FileKind.ARCHIVE -> cs.secondaryContainer to cs.onSecondaryContainer
+        else -> cs.surfaceContainerHighest to cs.onSurfaceVariant
+    }
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(iconFor(kind), null, tint = fg, modifier = Modifier.size(size * 0.55f))
+        if (thumbnails && (kind == FileKind.IMAGE || kind == FileKind.VIDEO)) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(File(item.path))
+                    .size(160)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (item.isSymlink) {
+            Icon(Icons.Rounded.Link, null, tint = fg, modifier = Modifier.align(Alignment.BottomStart).size(size * 0.35f))
+        }
+    }
+}

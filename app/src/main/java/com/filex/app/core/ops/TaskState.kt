@@ -1,0 +1,57 @@
+package com.filex.app.core.ops
+
+enum class OpKind(val verb: String, val ing: String) {
+    COPY("Copy", "Copying"),
+    MOVE("Move", "Moving"),
+    DELETE("Delete", "Deleting"),
+}
+
+enum class ConflictChoice { OVERWRITE, SKIP, KEEP_BOTH }
+
+data class ConflictRequest(
+    val name: String,
+    val targetDir: String,
+    val sourceIsDir: Boolean,
+    val targetIsDir: Boolean,
+    val sourceSize: Long,
+    val targetSize: Long,
+    val sourceModified: Long,
+    val targetModified: Long,
+)
+
+sealed interface TaskStatus {
+    data object Preparing : TaskStatus
+    data object Running : TaskStatus
+    data class Conflict(val request: ConflictRequest) : TaskStatus
+    data object Done : TaskStatus
+    data class Failed(val message: String) : TaskStatus
+    data object Cancelled : TaskStatus
+}
+
+data class TaskState(
+    val id: Long,
+    val kind: OpKind,
+    val title: String,
+    val destination: String?,
+    val status: TaskStatus = TaskStatus.Preparing,
+    val currentName: String = "",
+    val doneBytes: Long = 0,
+    val totalBytes: Long = 0,
+    val doneItems: Int = 0,
+    val totalItems: Int = 0,
+    val errors: List<String> = emptyList(),
+    /** Folders whose listing changed; the UI refreshes panes showing these. */
+    val touchedDirs: Set<String> = emptySet(),
+) {
+    val isActive: Boolean
+        get() = status is TaskStatus.Preparing || status is TaskStatus.Running || status is TaskStatus.Conflict
+
+    /** 0..1, or null while still counting. Bytes for transfers, items for delete. */
+    val progress: Float?
+        get() = when {
+            status is TaskStatus.Preparing -> null
+            kind != OpKind.DELETE && totalBytes > 0 -> (doneBytes.toDouble() / totalBytes).toFloat().coerceIn(0f, 1f)
+            totalItems > 0 -> (doneItems.toFloat() / totalItems).coerceIn(0f, 1f)
+            else -> null
+        }
+}
