@@ -39,7 +39,7 @@ jobs:
       - name: Unit tests + release APK
         run: |
           chmod +x gradlew
-          ./gradlew testReleaseUnitTest assembleRelease --console=plain
+          ./gradlew testDebugUnitTest assembleRelease --console=plain
 
       - uses: actions/upload-artifact@v4
         with:
