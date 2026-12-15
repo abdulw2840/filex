@@ -6,13 +6,12 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,37 +21,43 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -70,12 +75,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -95,19 +106,18 @@ fun AppManagerScreen(onClose: () -> Unit) {
     val busy by vm.busy.collectAsState()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
-    var searching by remember { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     val selecting = ui.selection.isNotEmpty()
+    val cs = MaterialTheme.colorScheme
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
-    // Coming back from the system uninstall / app-info screens: refresh.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.reload() }
     BackHandler {
         when {
             selecting -> vm.clearSelection()
-            searching -> { searching = false; vm.setQuery("") }
+            ui.query.isNotEmpty() -> vm.setQuery("")
             else -> onClose()
         }
     }
@@ -118,62 +128,50 @@ fun AppManagerScreen(onClose: () -> Unit) {
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
+        containerColor = cs.surface,
         topBar = {
-            if (selecting) {
-                TopAppBar(
-                    navigationIcon = { IconButton(onClick = vm::clearSelection) { Icon(Icons.Rounded.Close, "Clear") } },
-                    title = { Text("${ui.selection.size} selected") },
-                    actions = { IconButton(onClick = vm::selectAll) { Icon(Icons.Rounded.SelectAll, "Select all") } },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                )
-            } else {
-                TopAppBar(
-                    navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-                    title = {
-                        Column {
-                            Text("App manager")
-                            Text(
-                                "${ui.apps.size} apps" + if (!ui.root) " · no root (limited)" else "",
-                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { searching = !searching; if (!searching) vm.setQuery("") }) { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, "Search") }
-                        Box {
-                            IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Rounded.Sort, "Sort") }
-                            DropdownMenu(sortMenu, { sortMenu = false }) {
-                                AppSort.entries.forEach { s ->
-                                    DropdownMenuItem(
-                                        text = { Text(s.label, fontWeight = if (s == ui.sort) FontWeight.Bold else null) },
-                                        onClick = { vm.setSort(s); sortMenu = false },
-                                    )
-                                }
-                            }
-                        }
-                        IconButton(onClick = vm::reload) { Icon(Icons.Rounded.Refresh, "Refresh") }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                )
-            }
+            TopAppBar(
+                navigationIcon = {
+                    if (selecting) IconButton(onClick = vm::clearSelection) { Icon(Icons.Rounded.Close, "Clear selection") }
+                    else IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                },
+                title = {
+                    if (selecting) Text("${ui.selection.size} selected")
+                    else Column {
+                        Text("Apps", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${ui.apps.size} shown" + if (!ui.root) " · no root, limited" else " · root",
+                            style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+                        )
+                    }
+                },
+                actions = {
+                    if (selecting) IconButton(onClick = vm::selectAll) { Icon(Icons.Rounded.SelectAll, "Select all") }
+                    else IconButton(onClick = vm::reload) { Icon(Icons.Rounded.Refresh, "Refresh") }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = if (selecting) cs.secondaryContainer else cs.surface),
+            )
         },
         bottomBar = {
             if (selecting) {
                 val apps = vm.selectedApps()
                 var more by remember { mutableStateOf(false) }
-                Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Row(Modifier.fillMaxWidth().navigationBarsPadding().height(52.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                Surface(color = cs.surfaceContainer) {
+                    Row(
+                        Modifier.fillMaxWidth().navigationBarsPadding().height(56.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         IconButton(onClick = { vm.export(apps) }) { Icon(Icons.Rounded.Unarchive, "Export APKs") }
                         IconButton(onClick = { if (apps.all { it.frozen }) vm.unfreeze(apps) else vm.freeze(apps) }) { Icon(Icons.Rounded.AcUnit, "Freeze / unfreeze") }
                         IconButton(onClick = { vm.clearCache(apps) }) { Icon(Icons.Rounded.CleaningServices, "Clear cache") }
-                        IconButton(onClick = { confirm = Confirm.Uninstall(apps) }) { Icon(Icons.Rounded.Delete, "Uninstall") }
+                        IconButton(onClick = { confirm = Confirm.Uninstall(apps) }) { Icon(Icons.Rounded.Delete, "Uninstall", tint = cs.error) }
                         Box {
                             IconButton(onClick = { more = true }) { Icon(Icons.Rounded.MoreVert, "More") }
                             DropdownMenu(more, { more = false }) {
-                                DropdownMenuItem(text = { Text("Hide") }, onClick = { more = false; vm.hide(apps) })
-                                DropdownMenuItem(text = { Text("Unhide / restore") }, onClick = { more = false; vm.restore(apps) })
-                                DropdownMenuItem(text = { Text("Force stop") }, onClick = { more = false; vm.forceStop(apps) })
-                                DropdownMenuItem(text = { Text("Clear data") }, onClick = { more = false; confirm = Confirm.ClearData(apps) })
+                                DropdownMenuItem(text = { Text("Hide") }, leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null) }, onClick = { more = false; vm.hide(apps) })
+                                DropdownMenuItem(text = { Text("Unhide / restore") }, leadingIcon = { Icon(Icons.Rounded.Restore, null) }, onClick = { more = false; vm.restore(apps) })
+                                DropdownMenuItem(text = { Text("Force stop") }, leadingIcon = { Icon(Icons.Rounded.Block, null) }, onClick = { more = false; vm.forceStop(apps) })
+                                DropdownMenuItem(text = { Text("Clear data") }, leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) }, onClick = { more = false; confirm = Confirm.ClearData(apps) })
                             }
                         }
                     }
@@ -182,24 +180,60 @@ fun AppManagerScreen(onClose: () -> Unit) {
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            if (searching) {
-                OutlinedTextField(
-                    ui.query, vm::setQuery, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                    singleLine = true, placeholder = { Text("Name or package") }, shape = MaterialTheme.shapes.extraLarge,
-                )
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppFilter.entries.forEach { f ->
-                    FilterChip(selected = ui.filter == f, onClick = { vm.setFilter(f) }, label = { Text("${f.label} ${ui.counts[f] ?: 0}") })
+            // Search pill with sort on the right.
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().height(48.dp)
+                    .clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh).padding(start = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Search, null, tint = cs.onSurfaceVariant)
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.weight(1f)) {
+                    if (ui.query.isEmpty()) Text("Search name or package", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                    BasicTextField(
+                        ui.query, vm::setQuery, singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
+                        cursorBrush = SolidColor(cs.primary), modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (ui.query.isNotEmpty()) IconButton(onClick = { vm.setQuery("") }) { Icon(Icons.Rounded.Close, "Clear") }
+                Box {
+                    IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Rounded.Sort, "Sort") }
+                    DropdownMenu(sortMenu, { sortMenu = false }) {
+                        AppSort.entries.forEach { s ->
+                            DropdownMenuItem(
+                                text = { Text(s.label) },
+                                trailingIcon = { if (s == ui.sort) Icon(Icons.Rounded.CheckCircle, null, tint = cs.primary) },
+                                onClick = { vm.setSort(s); sortMenu = false },
+                            )
+                        }
+                    }
                 }
             }
-            if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(AppFilter.entries) { _, f ->
+                    FilterChip(
+                        selected = ui.filter == f, onClick = { vm.setFilter(f) },
+                        label = { Text("${f.label}  ${ui.counts[f] ?: 0}") },
+                    )
+                }
+            }
+            if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (ui.loading && ui.apps.isEmpty()) LoadingIndicator(Modifier.align(Alignment.Center))
-                LazyColumn(Modifier.fillMaxSize()) {
-                    items(ui.apps, key = { it.pkg }) { app ->
+                else if (ui.apps.isEmpty()) Text("No apps here", Modifier.align(Alignment.Center), color = cs.onSurfaceVariant)
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    itemsIndexed(ui.apps, key = { _, a -> a.pkg }) { i, app ->
                         AppRow(
                             app, selected = app.pkg in ui.selection,
+                            first = i == 0, last = i == ui.apps.lastIndex,
                             onClick = { if (selecting) vm.toggle(app.pkg) else details = app.pkg },
                             onLongClick = { vm.toggle(app.pkg) },
                         )
@@ -211,12 +245,11 @@ fun AppManagerScreen(onClose: () -> Unit) {
 
     details?.let { pkg ->
         val app = vm.find(pkg)
-        if (app != null) AppDetailsSheet(
+        if (app != null) AppDetailsDialog(
             app = app, root = ui.root,
             onDismiss = { details = null },
             onLaunch = {
                 context.packageManager.getLaunchIntentForPackage(app.pkg)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    ?: run { details = null }
             },
             onInfo = {
                 runCatching {
@@ -240,20 +273,19 @@ fun AppManagerScreen(onClose: () -> Unit) {
             onDismissRequest = { confirm = null },
             title = { Text("Clear data of ${names(c.apps)}?") },
             text = { Text("All app data (accounts, settings, databases) is deleted. This can't be undone.") },
-            confirmButton = { TextButton(onClick = { vm.clearData(c.apps); confirm = null }) { Text("Clear data", color = MaterialTheme.colorScheme.error) } },
+            confirmButton = { TextButton(onClick = { vm.clearData(c.apps); confirm = null }) { Text("Clear data", color = cs.error) } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
         )
         is Confirm.Uninstall -> {
             var keep by remember { mutableStateOf(false) }
-            val sys = c.apps.any { it.system }
             AlertDialog(
                 onDismissRequest = { confirm = null },
                 title = { Text("Uninstall ${names(c.apps)}?") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (sys) Text("System apps are removed for your user only — restore them any time from \"Hidden & removed\".")
-                        if (!ui.root) Text("Without root, Android will ask to confirm each app.")
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (c.apps.any { it.system }) Text("System apps are removed for your user only — restore them any time from \"Hidden & removed\".")
+                        if (!ui.root) Text("Without root, Android asks to confirm each app.")
+                        Row(Modifier.clickable { keep = !keep }, verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(keep, { keep = it }); Text("Keep app data")
                         }
                     }
@@ -263,7 +295,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                         confirm = null
                         if (ui.root) vm.uninstall(c.apps, keep) else c.apps.filter { !it.system }.forEach(::uninstallNoRoot)
                         details = null
-                    }) { Text("Uninstall", color = MaterialTheme.colorScheme.error) }
+                    }) { Text("Uninstall", color = cs.error) }
                 },
                 dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
             )
@@ -277,91 +309,172 @@ private fun names(apps: List<AppEntry>) = if (apps.size == 1) apps[0].label else
 private fun AppIcon(pkg: String, size: Int) {
     val icon = AppIcons.forPackage(pkg)
     if (icon != null) Image(icon, null, Modifier.size(size.dp))
-    else Box(Modifier.size(size.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-        Icon(Icons.Rounded.Android, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-    }
+    else Box(
+        Modifier.size(size.dp).clip(RoundedCornerShape(size.dp * 0.3f)).background(MaterialTheme.colorScheme.secondaryContainer),
+        contentAlignment = Alignment.Center,
+    ) { Icon(Icons.Rounded.Android, null, tint = MaterialTheme.colorScheme.onSecondaryContainer) }
 }
 
 @Composable
-private fun AppRow(app: AppEntry, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun Pill(text: String, color: Color) {
+    Text(
+        text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun statusPills(app: AppEntry) {
     val cs = MaterialTheme.colorScheme
+    when {
+        app.state == AppState.REMOVED -> Pill("Removed", cs.error)
+        app.state == AppState.HIDDEN -> Pill("Hidden", cs.tertiary)
+        app.frozen -> Pill("Frozen", cs.primary)
+    }
+}
+
+/** Grouped list: rows share one rounded container (big outer corners, small inner ones). */
+@Composable
+private fun AppRow(app: AppEntry, selected: Boolean, first: Boolean, last: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val big = 20.dp; val small = 6.dp
+    val shape = RoundedCornerShape(
+        topStart = if (first) big else small, topEnd = if (first) big else small,
+        bottomStart = if (last) big else small, bottomEnd = if (last) big else small,
+    )
     Row(
-        Modifier.fillMaxWidth()
-            .background(if (selected) cs.secondaryContainer else Color.Transparent)
+        Modifier.fillMaxWidth().clip(shape)
+            .background(if (selected) cs.secondaryContainer else cs.surfaceContainerLow)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            AppIcon(app.pkg, 42)
-            if (selected) Icon(Icons.Rounded.CheckCircle, null, tint = cs.primary, modifier = Modifier.align(Alignment.BottomEnd).size(16.dp).background(cs.surface, RoundedCornerShape(50)))
+            AppIcon(app.pkg, 44)
+            if (selected) Icon(
+                Icons.Rounded.CheckCircle, null, tint = cs.primary,
+                modifier = Modifier.align(Alignment.BottomEnd).size(18.dp).background(cs.surface, RoundedCornerShape(50)),
+            )
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(app.label, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                badge(app)?.let { (t, c) ->
-                    Spacer(Modifier.width(6.dp))
-                    Text(t, style = MaterialTheme.typography.labelSmall, color = c, modifier = Modifier.background(c.copy(alpha = 0.12f), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
-                }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    app.label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+                statusPills(app)
             }
             Text(app.pkg, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${app.versionName} · ${Format.size(app.apkSize)}" + if (app.isSplit) " · split" else "", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(Format.size(app.apkSize), style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
+            Text(app.versionName.take(14), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1)
         }
     }
 }
 
-@Composable
-private fun badge(app: AppEntry): Pair<String, Color>? = when {
-    app.state == AppState.REMOVED -> "Removed" to MaterialTheme.colorScheme.error
-    app.state == AppState.HIDDEN -> "Hidden" to MaterialTheme.colorScheme.tertiary
-    app.frozen -> "Frozen" to MaterialTheme.colorScheme.primary
-    else -> null
-}
+private data class Action(val icon: ImageVector, val label: String, val enabled: Boolean, val danger: Boolean = false, val onClick: () -> Unit)
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AppDetailsSheet(
+private fun AppDetailsDialog(
     app: AppEntry, root: Boolean,
     onDismiss: () -> Unit, onLaunch: () -> Unit, onInfo: () -> Unit, onExport: () -> Unit,
     onForceStop: () -> Unit, onClearCache: () -> Unit, onClearData: () -> Unit,
     onFreeze: () -> Unit, onHide: () -> Unit, onUninstall: () -> Unit, onRestore: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AppIcon(app.pkg, 56)
-                Spacer(Modifier.width(14.dp))
-                Column {
-                    Text(app.label, style = MaterialTheme.typography.titleLarge)
-                    Text(app.pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val cs = MaterialTheme.colorScheme
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp)) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AppIcon(app.pkg, 52)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(app.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(app.pkg, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Pill(if (app.system) "System" else "User", cs.secondary)
+                            if (app.isSplit) Pill("Split", cs.secondary)
+                            statusPills(app)
+                        }
+                    }
+                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close") }
                 }
+                // Info: two aligned columns.
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHighest).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    InfoRow("Version", "${app.versionName} (${app.versionCode})", "Size", Format.size(app.apkSize))
+                    InfoRow("Target SDK", "${app.targetSdk}", "APKs", "${app.apks.size}")
+                    InfoRow("Installed", Format.date(app.installed), "Updated", Format.date(app.updated))
+                }
+                val installed = app.state == AppState.INSTALLED
+                val actions = if (installed) listOf(
+                    Action(Icons.AutoMirrored.Rounded.OpenInNew, "Launch", true, onClick = onLaunch),
+                    Action(Icons.Rounded.Info, "App info", true, onClick = onInfo),
+                    Action(Icons.Rounded.Unarchive, if (app.isSplit) "Export APKS" else "Export APK", true, onClick = onExport),
+                    Action(Icons.Rounded.Block, "Force stop", root, onClick = onForceStop),
+                    Action(Icons.Rounded.CleaningServices, "Clear cache", root, onClick = onClearCache),
+                    Action(Icons.Rounded.DeleteSweep, "Clear data", root, danger = true, onClick = onClearData),
+                    Action(Icons.Rounded.AcUnit, if (app.frozen) "Unfreeze" else "Freeze", root, onClick = onFreeze),
+                    Action(Icons.Rounded.VisibilityOff, "Hide", root, onClick = onHide),
+                    Action(Icons.Rounded.Delete, "Uninstall", root || !app.system, danger = true, onClick = onUninstall),
+                ) else listOf(
+                    Action(if (app.state == AppState.HIDDEN) Icons.Rounded.Visibility else Icons.Rounded.Restore,
+                        if (app.state == AppState.HIDDEN) "Unhide" else "Restore", root, onClick = onRestore),
+                    Action(Icons.Rounded.Unarchive, "Export APK", true, onClick = onExport),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    actions.chunked(3).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { a -> ActionTile(a, Modifier.weight(1f)) }
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+                if (!root) Text(
+                    "Freeze, hide, clear and system-app removal need root.",
+                    style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+                )
             }
-            Text(
-                "Version ${app.versionName} (${app.versionCode}) · target SDK ${app.targetSdk}\n" +
-                    "${Format.size(app.apkSize)} in ${app.apks.size} APK${if (app.isSplit) "s" else ""} · ${if (app.system) "System" else "User"} app\n" +
-                    "Installed ${Format.fullDate(app.installed)} · Updated ${Format.fullDate(app.updated)}",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            val installed = app.state == AppState.INSTALLED
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (installed) {
-                    FilledTonalButton(onClick = onLaunch) { Text("Launch") }
-                    FilledTonalButton(onClick = onInfo) { Text("App info") }
-                }
-                FilledTonalButton(onClick = onExport) { Text(if (app.isSplit) "Export .apks" else "Export APK") }
-                if (installed) {
-                    FilledTonalButton(onClick = onForceStop, enabled = root) { Text("Force stop") }
-                    FilledTonalButton(onClick = onClearCache, enabled = root) { Text("Clear cache") }
-                    FilledTonalButton(onClick = onClearData, enabled = root) { Text("Clear data") }
-                    FilledTonalButton(onClick = onFreeze, enabled = root) { Text(if (app.frozen) "Unfreeze" else "Freeze") }
-                    FilledTonalButton(onClick = onHide, enabled = root) { Text("Hide") }
-                    FilledTonalButton(onClick = onUninstall, enabled = root || !app.system) { Text("Uninstall") }
-                } else {
-                    FilledTonalButton(onClick = onRestore, enabled = root) { Text(if (app.state == AppState.HIDDEN) "Unhide" else "Restore") }
-                }
-            }
-            if (!root) Text("Freeze, hide, clear data/cache and system-app removal need root.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun InfoRow(l1: String, v1: String, l2: String, v2: String) {
+    Row(Modifier.fillMaxWidth()) {
+        InfoCell(l1, v1, Modifier.weight(1f))
+        InfoCell(l2, v2, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun InfoCell(label: String, value: String, modifier: Modifier) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ActionTile(a: Action, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val tint = if (a.danger) cs.error else cs.onSecondaryContainer
+    Column(
+        modifier.height(76.dp).clip(RoundedCornerShape(18.dp))
+            .background(if (a.danger) cs.errorContainer.copy(alpha = 0.45f) else cs.secondaryContainer)
+            .clickable(enabled = a.enabled, onClick = a.onClick)
+            .alpha(if (a.enabled) 1f else 0.38f)
+            .padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(a.icon, null, tint = tint)
+        Spacer(Modifier.height(6.dp))
+        Text(a.label, style = MaterialTheme.typography.labelMedium, color = tint, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -145,6 +145,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openAppManager() { _nav.tryEmit(Screen.AppManager) }
+    fun openQr() { _nav.tryEmit(Screen.Qr) }
+    fun openCleaner() { _nav.tryEmit(Screen.Cleaner) }
+
+    private fun realDir(path: String?) =
+        path?.let { PathUtils.parent(it) }?.takeUnless { ArchivePaths.isInside(it) }
+            ?: activePane.path.takeUnless { ArchivePaths.isInside(it) } ?: StorageRoots.internal
+
+    /** PDF tools, optionally pre-filled with the selected PDFs / images (copied out of archives if needed). */
+    fun openPdfTools(paths: List<String> = emptyList()) {
+        viewModelScope.launch {
+            val local = paths.mapNotNull { p -> if (withContext(Dispatchers.IO) { isDirectlyReadable(p) }) p else cacheCopy(p) }
+            _nav.emit(Screen.PdfTools(local, realDir(paths.firstOrNull())))
+        }
+    }
 
     fun openAsArchive(item: FileItem) = activePane.navigate(ArchivePaths.root(item.path))
 
@@ -170,6 +184,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                         index = 0
                     }
                     _nav.emit(if (kind == FileKind.IMAGE) Screen.Images(list, index) else Screen.Media(list, index, video = kind == FileKind.VIDEO))
+                }
+                FileKind.PDF -> {
+                    val direct = withContext(Dispatchers.IO) { isDirectlyReadable(item.path) }
+                    val local = if (direct) item.path else cacheCopy(item.path) ?: return@launch
+                    _nav.emit(Screen.Pdf(local, realDir(item.path)))
                 }
                 FileKind.OTHER -> {
                     val text = item.size <= 2L * 1024 * 1024 &&

@@ -1,0 +1,149 @@
+package com.filex.app.ui.pdf
+
+import android.graphics.Bitmap
+import android.graphics.Color as AColor
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import android.util.LruCache
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.filex.app.core.fs.PathUtils
+import com.filex.app.util.Intents
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import me.saket.telephoto.zoomable.rememberZoomableState
+import me.saket.telephoto.zoomable.zoomable
+import java.io.File
+
+/** One PdfRenderer per open document; it isn't thread-safe, so every page render takes the lock. */
+private class PdfDoc(file: File) : AutoCloseable {
+    private val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+    private val renderer = PdfRenderer(fd)
+    private val lock = Mutex()
+    private val cache = LruCache<Int, ImageBitmap>(8)
+    val count = renderer.pageCount
+    /** width/height per page, read once up front so the list can lay out before rendering. */
+    val ratios: List<Float> = (0 until count).map { i -> renderer.openPage(i).use { it.width.toFloat() / it.height.coerceAtLeast(1) } }
+
+    suspend fun render(index: Int, widthPx: Int): ImageBitmap = cache.get(index) ?: lock.withLock {
+        withContext(Dispatchers.IO) {
+            renderer.openPage(index).use { page ->
+                val w = widthPx.coerceIn(200, 2400)
+                val h = (w / (page.width.toFloat() / page.height)).toInt().coerceAtLeast(1)
+                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(AColor.WHITE) }
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bmp.asImageBitmap().also { cache.put(index, it) }
+            }
+        }
+    }
+
+    override fun close() { runCatching { renderer.close() }; runCatching { fd.close() } }
+}
+
+@Composable
+fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
+    BackHandler(onBack = onClose)
+    val context = LocalContext.current
+    var doc by remember { mutableStateOf<PdfDoc?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(path) {
+        try {
+            doc = withContext(Dispatchers.IO) { PdfDoc(File(path)) }
+        } catch (e: SecurityException) {
+            error = "This PDF is password-protected. Use PDF tools → Unlock first."
+        } catch (e: Exception) {
+            error = "Can't open PDF: ${e.message}"
+        }
+    }
+    DisposableEffect(Unit) { onDispose { doc?.close() } }
+    val list = rememberLazyListState()
+    val page by remember { derivedStateOf { list.firstVisibleItemIndex + 1 } }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                title = {
+                    Column {
+                        Text(PathUtils.name(path), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleMedium)
+                        doc?.let { Text("Page $page of ${it.count}", style = MaterialTheme.typography.labelSmall) }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onTools) { Icon(Icons.Rounded.Build, "PDF tools") }
+                    IconButton(onClick = { Intents.share(context, listOf(path)) }) { Icon(Icons.Rounded.Share, "Share") }
+                    IconButton(onClick = { Intents.open(context, path, forceChooser = true) }) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open with") }
+                },
+            )
+        },
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+            val d = doc
+            when {
+                error != null -> Text(error!!, Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.error)
+                d == null -> LoadingIndicator(Modifier.align(Alignment.Center))
+                else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val widthPx = with(LocalDensity.current) { maxWidth.toPx() * 1.5f }.toInt()
+                    // Pinch-zoom the whole document; scrolling passes through when not zoomed.
+                    LazyColumn(
+                        state = list,
+                        modifier = Modifier.fillMaxSize().zoomable(rememberZoomableState()),
+                        contentPadding = PaddingValues(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(d.count) { i ->
+                            val bmp by produceState<ImageBitmap?>(null, d, i) { value = runCatching { d.render(i, widthPx) }.getOrNull() }
+                            Box(Modifier.fillMaxWidth().aspectRatio(d.ratios[i]).background(Color.White)) {
+                                bmp?.let { Image(it, "Page ${i + 1}", Modifier.fillMaxSize()) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
