@@ -32,6 +32,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.FileSystem
@@ -52,6 +54,7 @@ sealed interface BrowserDialog {
     data class Transfer(val move: Boolean, val count: Int, val dest: String) : BrowserDialog
     data class Properties(val items: List<FileItem>) : BrowserDialog
     data object Sort : BrowserDialog
+    data class Compress(val items: List<FileItem>) : BrowserDialog
 }
 
 @Composable
@@ -203,4 +206,66 @@ private fun Prop(label: String, value: String) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         Text(value, style = MaterialTheme.typography.bodyMedium)
     }
+}
+
+@Composable
+fun CompressDialog(items: List<FileItem>, onDismiss: () -> Unit, onConfirm: (String, String?) -> Unit) {
+    val default = (items.singleOrNull()?.let { if (it.isDirectory) it.name else it.name.substringBeforeLast('.').ifEmpty { it.name } }
+        ?: PathUtils.name(PathUtils.parent(items.first().path) ?: "archive").ifEmpty { "archive" }) + ".zip"
+    var name by remember { mutableStateOf(default) }
+    var usePassword by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    val error = PathUtils.validateName(name)
+    val valid = error == null && (!usePassword || password.isNotEmpty())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Compress to ZIP") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it }, singleLine = true, label = { Text("File name") },
+                    isError = error != null, supportingText = { error?.let { Text(it) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                CheckRow("Password (AES-256)", usePassword) { usePassword = it }
+                if (usePassword) {
+                    OutlinedTextField(
+                        value = password, onValueChange = { password = it }, singleLine = true, label = { Text("Password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name.trim(), password.takeIf { usePassword }) }, enabled = valid) { Text("Compress") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun PasswordDialog(archive: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var password by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Password required") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(PathUtils.name(archive), style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (password.isNotEmpty()) onConfirm(password) }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(password) }, enabled = password.isNotEmpty()) { Text("Open") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

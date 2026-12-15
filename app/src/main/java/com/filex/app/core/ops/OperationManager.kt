@@ -19,6 +19,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.lingala.zip4j.io.outputstream.ZipOutputStream
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.AesKeyStrength
+import net.lingala.zip4j.model.enums.CompressionLevel
+import net.lingala.zip4j.model.enums.CompressionMethod
+import net.lingala.zip4j.model.enums.EncryptionMethod
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -50,9 +56,34 @@ class OperationManager(
     private val jobs = ConcurrentHashMap<Long, Job>()
     private val conflicts = ConcurrentHashMap<Long, CompletableDeferred<Pair<ConflictChoice, Boolean>>>()
 
-    fun copy(sources: List<String>, destDir: String) = start(OpKind.COPY, sources, destDir)
-    fun move(sources: List<String>, destDir: String) = start(OpKind.MOVE, sources, destDir)
-    fun delete(paths: List<String>) = start(OpKind.DELETE, paths, null)
+    fun copy(sources: List<String>, destDir: String) =
+        start(OpKind.COPY, sources, destDir) { transfer(sources, destDir, move = false) }
+
+    fun move(sources: List<String>, destDir: String) =
+        start(OpKind.MOVE, sources, destDir) { transfer(sources, destDir, move = true) }
+
+    fun delete(paths: List<String>) = start(OpKind.DELETE, paths, null) { this.delete(paths) }
+
+    /**
+     * Extracts everything in [archiveRoot] ("…/a.zip!") into [destDir], or into a new
+     * sub-folder [newFolder] (made unique) when given. Uses the normal copy path, so
+     * conflicts, cancel and progress behave exactly like a copy.
+     */
+    fun extract(archiveRoot: String, destDir: String, newFolder: String?) =
+        start(OpKind.EXTRACT, listOf(archiveRoot), destDir) {
+            var target = destDir
+            if (newFolder != null) {
+                val name = if (!fs.exists(PathUtils.join(destDir, newFolder))) newFolder
+                else PathUtils.uniqueName(destDir, newFolder, true) { fs.exists(it) }
+                target = PathUtils.join(destDir, name)
+                fs.mkdirs(target)
+            }
+            transfer(fs.list(archiveRoot).map { it.path }, target, move = false)
+        }
+
+    /** Creates a ZIP (AES-256 when [password] is set) at [destZip] from [sources]. */
+    fun compress(sources: List<String>, destZip: String, password: String?) =
+        start(OpKind.COMPRESS, sources, destZip) { this.compress(sources, destZip, password?.takeIf { it.isNotEmpty() }) }
 
     fun cancel(id: Long) {
         conflicts.remove(id)?.cancel()
@@ -66,10 +97,10 @@ class OperationManager(
     fun dismiss(id: Long) = _tasks.update { list -> list.filterNot { it.id == id && !it.isActive } }
     fun clearFinished() = _tasks.update { list -> list.filter { it.isActive } }
 
-    private fun start(kind: OpKind, sources: List<String>, dest: String?): Long {
+    private fun start(kind: OpKind, sources: List<String>, dest: String?, body: suspend Run.() -> Unit): Long {
         val id = ids.incrementAndGet()
         val title = when (sources.size) {
-            1 -> PathUtils.name(sources.first())
+            1 -> PathUtils.name(sources.first()).removeSuffix("!")
             else -> "${sources.size} items"
         }
         _tasks.update { it + TaskState(id, kind, title, dest) }
@@ -77,10 +108,7 @@ class OperationManager(
         val job = scope.launch(Dispatchers.IO) {
             val run = Run(id)
             try {
-                when (kind) {
-                    OpKind.DELETE -> run.delete(sources)
-                    else -> run.transfer(sources, dest!!, kind == OpKind.MOVE)
-                }
+                run.body()
                 run.finish(TaskStatus.Done)
             } catch (e: CancellationException) {
                 run.finish(TaskStatus.Cancelled)
@@ -342,6 +370,71 @@ class OperationManager(
             if (written != item.size) state = state.copy(doneBytes = state.doneBytes - written + item.size)
             fs.setLastModified(dest, item.lastModified)
             itemDone(item.name)
+        }
+
+        // ---------------------------------------------------------------- compress
+
+        suspend fun compress(sources: List<String>, destZip: String, password: String?) {
+            if (fs.exists(destZip)) throw FsException("\"${PathUtils.name(destZip)}\" already exists")
+            val items = sources.mapNotNull { fs.stat(it) }
+            val total = LongArray(2)
+            items.forEach { count(it, followDirs = false, acc = total) }
+            state = state.copy(status = TaskStatus.Running, totalItems = total[0].toInt(), totalBytes = total[1])
+            publish(force = true)
+            touch(destZip)
+            var ok = false
+            try {
+                val out = fs.openWrite(destZip)
+                val zos = if (password == null) ZipOutputStream(out) else ZipOutputStream(out, password.toCharArray())
+                zos.use { z -> for (item in items) zipItem(z, item, item.name, password != null) }
+                ok = true
+            } finally {
+                if (!ok) runCatching { fs.deleteSingle(destZip) }
+            }
+        }
+
+        private suspend fun zipItem(z: ZipOutputStream, item: FileItem, name: String, encrypt: Boolean) {
+            currentCoroutineContext().ensureActive()
+            if (item.isDirectory) {
+                if (item.isSymlink) { error("${item.name}: folder shortcuts (symlinks) are skipped"); return }
+                z.putNextEntry(zipParams("$name/", item, encrypt = false))
+                z.closeEntry()
+                itemDone(item.name)
+                val children = try { fs.list(item.path) } catch (e: FsException) { error("${item.name}: ${e.message}"); return }
+                for (c in children) zipItem(z, c, "$name/${c.name}", encrypt)
+            } else {
+                val input = try {
+                    fs.openRead(item.path)
+                } catch (e: FsException) {
+                    error(e.message ?: item.name); itemDone(item.name); return
+                }
+                state = state.copy(currentName = item.name)
+                z.putNextEntry(zipParams(name, item, encrypt))
+                input.use {
+                    val buf = ByteArray(256 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = it.read(buf)
+                        if (n < 0) break
+                        z.write(buf, 0, n)
+                        addBytes(n.toLong())
+                    }
+                }
+                z.closeEntry()
+                itemDone(item.name)
+            }
+        }
+
+        private fun zipParams(name: String, item: FileItem, encrypt: Boolean) = ZipParameters().apply {
+            fileNameInZip = name
+            compressionMethod = CompressionMethod.DEFLATE
+            compressionLevel = CompressionLevel.NORMAL
+            lastModifiedFileTime = item.lastModified.coerceAtLeast(315_532_800_000L) // zip can't store < 1980
+            if (encrypt) {
+                isEncryptFiles = true
+                encryptionMethod = EncryptionMethod.AES
+                aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+            }
         }
 
         private suspend fun askConflict(src: FileItem, existing: FileItem, targetDir: String): ConflictChoice {

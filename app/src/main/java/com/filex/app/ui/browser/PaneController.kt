@@ -1,5 +1,6 @@
 package com.filex.app.ui.browser
 
+import com.filex.app.core.archive.ArchivePasswordException
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.FileSystem
 import com.filex.app.core.fs.FileTypes
@@ -32,6 +33,8 @@ data class PaneState(
     val fileCount: Int = 0,
     val free: Long = 0,
     val total: Long = 0,
+    /** Set when the archive being opened needs a password. */
+    val passwordFor: String? = null,
 ) {
     val selectionMode: Boolean get() = selection.isNotEmpty()
     val selectedItems: List<FileItem> get() = items.filter { it.path in selection }
@@ -105,16 +108,19 @@ class PaneController(
                     raw = list
                     _state.update { s ->
                         val sel = if (keepSelection) s.selection.filterTo(HashSet()) { p -> list.any { it.path == p } } else emptySet()
-                        rebuild(s.copy(loading = false, error = null, free = free, total = total, selection = sel))
+                        rebuild(s.copy(loading = false, error = null, free = free, total = total, selection = sel, passwordFor = null))
                     }
                 },
                 onFailure = { e ->
                     raw = emptyList()
-                    _state.update { rebuild(it.copy(loading = false, error = e.message ?: "Cannot open folder", selection = emptySet())) }
+                    val pw = (e as? ArchivePasswordException)?.archive
+                    _state.update { rebuild(it.copy(loading = false, error = e.message ?: "Cannot open folder", selection = emptySet(), passwordFor = pw)) }
                 },
             )
         }
     }
+
+    fun dismissPassword() = _state.update { it.copy(passwordFor = null) }
 
     fun setFilter(text: String) = _state.update { rebuild(it.copy(filter = text)) }
 
