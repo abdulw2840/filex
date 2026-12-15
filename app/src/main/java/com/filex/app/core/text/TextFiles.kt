@@ -49,7 +49,21 @@ object TextFiles {
         val n = fs.openRead(path).use { it.read(buf) }
         if (n <= 0) return true
         if (buf.startsWith(UTF16LE_BOM) || buf.startsWith(UTF16BE_BOM)) return true
-        (0 until n).none { buf[it] == 0.toByte() }
+        // Binary files (PDFs, images, executables…) have NULs or lots of control bytes early on.
+        var control = 0
+        for (i in 0 until n) {
+            val c = buf[i].toInt() and 0xFF
+            if (c == 0) return false
+            if (c < 0x20 && c != 9 && c != 10 && c != 13 && c != 12 && c != 27) control++
+        }
+        if (control * 100 > n) return false
+        // Must decode mostly cleanly as UTF-8 (or be plain ASCII / Latin-1 text with few high bytes).
+        val decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+        val cut = (n downTo maxOf(0, n - 4)).firstOrNull { it == n || (buf[it].toInt() and 0xC0) != 0x80 } ?: n
+        if (runCatching { decoder.decode(java.nio.ByteBuffer.wrap(buf, 0, cut)) }.isSuccess) return true
+        (0 until n).count { (buf[it].toInt() and 0x80) != 0 } * 20 < n
     }.getOrDefault(false)
 
     /** Writes to a temp file next to [path], then swaps it in, so a failed save never truncates the original. */

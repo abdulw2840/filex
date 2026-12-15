@@ -9,6 +9,7 @@ import com.filex.app.core.apps.Installer
 import com.filex.app.core.archive.ArchivePaths
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.FileKind
+import com.filex.app.core.fs.FileSniffer
 import com.filex.app.core.fs.FileTypes
 import com.filex.app.core.text.TextFiles
 import com.filex.app.ui.Screen
@@ -167,8 +168,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openFile(item: FileItem, siblings: List<FileItem> = listOf(item)) {
-        val kind = FileTypes.kindOf(item)
         viewModelScope.launch {
+            // No / unknown extension: look at the content so e.g. a PDF named "vscodes" isn't opened as text.
+            val kind = FileTypes.kindOf(item).let { k ->
+                if (k != FileKind.OTHER) k
+                else withContext(Dispatchers.IO) { FileSniffer.kind(fs, item.path) }?.takeIf { it != FileKind.ARCHIVE } ?: k
+            }
             when (kind) {
                 FileKind.TEXT, FileKind.CODE -> openEditor(item.path)
                 FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO -> {
@@ -176,7 +181,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     val list: List<String>
                     val index: Int
                     if (direct) {
-                        val same = siblings.filter { FileTypes.kindOf(it) == kind }.map { it.path }.ifEmpty { listOf(item.path) }
+                        val same = if (FileTypes.kindOf(item) != kind) listOf(item.path)
+                            else siblings.filter { FileTypes.kindOf(it) == kind }.map { it.path }.ifEmpty { listOf(item.path) }
                         list = same
                         index = same.indexOf(item.path).coerceAtLeast(0)
                     } else {

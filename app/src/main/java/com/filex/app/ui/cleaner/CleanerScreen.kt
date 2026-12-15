@@ -22,7 +22,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.FileCopy
+import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.alpha
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
@@ -176,24 +186,7 @@ fun CleanerScreen(onClose: () -> Unit) {
                 Text(ui.progress, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 TextButton(onClick = vm::cancel) { Text("Cancel") }
             }
-            res == null -> Column(
-                Modifier.padding(padding).fillMaxSize().padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-            ) {
-                Box(Modifier.size(96.dp).clip(RoundedCornerShape(32.dp)).background(cs.primaryContainer), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.CleaningServices, null, Modifier.size(48.dp), tint = cs.onPrimaryContainer)
-                }
-                if (ui.total > 0) {
-                    Text("${Format.size(ui.total - ui.free)} used of ${Format.size(ui.total)}", style = MaterialTheme.typography.titleMedium)
-                    LinearProgressIndicator(progress = { ((ui.total - ui.free).toFloat() / ui.total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(0.7f))
-                }
-                Text(
-                    if (ui.root) "Root available: app caches and leftovers of uninstalled apps are included."
-                    else "No root: app caches and Android/data leftovers can't be scanned.",
-                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                )
-                Button(onClick = vm::scan) { Text("Scan") }
-            }
+            res == null -> IdleCleaner(ui, Modifier.padding(padding), vm::scan)
             else -> LazyColumn(
                 Modifier.padding(padding).fillMaxSize(),
                 contentPadding = PaddingValues(12.dp),
@@ -266,5 +259,86 @@ private fun CleanRow(item: CleanItem, checked: Boolean, onToggle: () -> Unit) {
             )
         }
         Text(Format.size(item.size), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+    }
+}
+
+private fun CleanCategory.icon() = when (this) {
+    CleanCategory.APP_CACHE -> Icons.Rounded.Apps
+    CleanCategory.JUNK -> Icons.Rounded.DeleteSweep
+    CleanCategory.EMPTY_DIRS -> Icons.Rounded.FolderOff
+    CleanCategory.LEFTOVERS -> Icons.Rounded.Inventory2
+    CleanCategory.DUPLICATES -> Icons.Rounded.FileCopy
+    CleanCategory.LARGE -> Icons.Rounded.Storage
+}
+
+/** Before the first scan: big storage ring, what will be scanned, and a large Scan button. */
+@Composable
+private fun IdleCleaner(ui: CleanerUi, modifier: Modifier, onScan: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val used = (ui.total - ui.free).coerceAtLeast(0)
+    val frac = if (ui.total > 0) used.toFloat() / ui.total else 0f
+    Column(modifier.fillMaxSize()) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    progress = { frac }, modifier = Modifier.fillMaxSize(), strokeWidth = 18.dp,
+                    trackColor = cs.surfaceContainerHighest, color = if (frac > 0.9f) cs.error else cs.primary,
+                    strokeCap = androidx.compose.ui.graphics.StrokeCap.Round, gapSize = 6.dp,
+                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("${(frac * 100).toInt()}%", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
+                    Text("used", style = MaterialTheme.typography.titleSmall, color = cs.onSurfaceVariant)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatTile("Used", Format.size(used), cs.primaryContainer, cs.onPrimaryContainer, Modifier.weight(1f))
+                StatTile("Free", Format.size(ui.free), cs.tertiaryContainer, cs.onTertiaryContainer, Modifier.weight(1f))
+                StatTile("Total", Format.size(ui.total), cs.secondaryContainer, cs.onSecondaryContainer, Modifier.weight(1f))
+            }
+            Text("What gets scanned", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
+            CleanCategory.entries.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pair.forEach { c ->
+                        val needsRoot = c == CleanCategory.APP_CACHE || c == CleanCategory.LEFTOVERS
+                        val off = needsRoot && !ui.root
+                        Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow, modifier = Modifier.weight(1f).height(132.dp).alpha(if (off) 0.5f else 1f)) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(cs.secondaryContainer), contentAlignment = Alignment.Center) {
+                                        Icon(c.icon(), null, tint = cs.onSecondaryContainer)
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    if (needsRoot) Text(if (off) "Needs root" else "Root", style = MaterialTheme.typography.labelSmall, color = if (off) cs.error else cs.primary)
+                                }
+                                Column {
+                                    Text(c.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(c.description, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        Surface(color = cs.surfaceContainer) {
+            Button(onClick = onScan, modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(60.dp)) {
+                Icon(Icons.Rounded.CleaningServices, null); Spacer(Modifier.width(10.dp))
+                Text("Scan storage", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatTile(label: String, value: String, bg: androidx.compose.ui.graphics.Color, fg: androidx.compose.ui.graphics.Color, modifier: Modifier) {
+    Surface(shape = RoundedCornerShape(20.dp), color = bg, modifier = modifier) {
+        Column(Modifier.padding(vertical = 14.dp, horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = fg)
+        }
     }
 }
