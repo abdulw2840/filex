@@ -38,10 +38,24 @@ import com.filex.app.ui.theme.FilexTheme
 
 class MainActivity : ComponentActivity() {
     private val vm: BrowserViewModel by viewModels()
+    private val openPlayer = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        checkPlayerIntent(intent)
+    }
+
+    private fun checkPlayerIntent(intent: android.content.Intent?) {
+        if (intent?.getBooleanExtra(com.filex.app.core.media.PlaybackService.EXTRA_OPEN_PLAYER, false) == true) {
+            intent.removeExtra(com.filex.app.core.media.PlaybackService.EXTRA_OPEN_PLAYER)
+            openPlayer.value = true
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) checkPlayerIntent(intent)
         setContent {
             val settings by vm.settings.collectAsState()
             FilexTheme(settings.themeMode, settings.dynamicColor) {
@@ -50,6 +64,10 @@ class MainActivity : ComponentActivity() {
                 val stack = remember { mutableStateListOf<Screen>() }
                 val pop: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
                 LaunchedEffect(Unit) { vm.nav.collect { stack.add(it) } }
+                // Tapping the music notification brings the player back.
+                LaunchedEffect(Unit) {
+                    openPlayer.collect { if (it && stack.lastOrNull() !is Screen.Music) stack.add(Screen.Music(emptyList(), 0)); openPlayer.value = false }
+                }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                     granted = StoragePermission.granted(this@MainActivity)
                     if (granted) vm.start()
@@ -69,10 +87,11 @@ class MainActivity : ComponentActivity() {
                     Screen.Settings -> SettingsScreen(vm, pop)
                     is Screen.Editor -> key(top) { EditorScreen(fs, top.path, top.dir) { pop(); vm.refreshAll() } }
                     is Screen.Images -> key(top) { ImageViewerScreen(top.paths, top.index, pop) }
+                    is Screen.Music -> key(top) { com.filex.app.ui.viewer.MusicPlayerScreen(top.paths, top.index, pop) }
                     is Screen.Media -> key(top) { MediaPlayerScreen(top.paths, top.index, top.video, pop) }
                     Screen.AppManager -> AppManagerScreen(pop)
                     is Screen.Pdf -> key(top) { PdfViewerScreen(top.path, pop) { stack.add(Screen.PdfTools(listOf(top.path), top.dir)) } }
-                    is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir) { pop(); vm.refreshAll() } }
+                    is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) }) }
                     Screen.Qr -> QrScreen(pop)
                     is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }

@@ -101,7 +101,7 @@ private enum class Pick { PRIMARY, MORE, STAMP, FOLDER }
  * Jobs run as normal background tasks; the result card offers Open / Share when done.
  */
 @Composable
-fun PdfToolsScreen(preselected: List<String>, startDir: String, onClose: () -> Unit) {
+fun PdfToolsScreen(preselected: List<String>, startDir: String, onClose: () -> Unit, onShowFolder: (String) -> Unit = {}) {
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     var ws by remember { mutableStateOf<PdfWorkspace?>(null) }
@@ -109,6 +109,9 @@ fun PdfToolsScreen(preselected: List<String>, startDir: String, onClose: () -> U
     var error by remember { mutableStateOf<String?>(null) }
     var runId by remember { mutableStateOf<Long?>(null) }
     var results by remember { mutableStateOf<List<File>>(emptyList()) }
+    var askSave by remember { mutableStateOf(false) }
+    /** The finished task whose result dialog is showing (cleared when dismissed). */
+    var shownResult by remember { mutableStateOf<Long?>(null) }
     val tasks by graph.operations.tasks.collectAsState()
     val running = runId?.let { id -> tasks.firstOrNull { it.id == id } }
 
@@ -146,28 +149,30 @@ fun PdfToolsScreen(preselected: List<String>, startDir: String, onClose: () -> U
             Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp)) }
-                    Button(
-                        enabled = running?.isActive != true,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                    val r = running
+                    if (r != null && r.isActive) {
+                        // Progress lives here, always visible, however long the page list is.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(r.currentName.ifEmpty { "Working…" }, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(6.dp))
+                                LinearWavyProgressIndicator(progress = { r.progress ?: 0f }, modifier = Modifier.fillMaxWidth())
+                            }
+                            TextButton(onClick = { graph.operations.cancel(r.id) }) { Text("Cancel") }
+                        }
+                    } else Button(
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
                         onClick = {
                             error = null
+                            // Validate the options first (same factory, throwaway target), then ask where to save.
                             try {
-                                w.nameError()?.let { throw IllegalArgumentException(it) }
-                                val dir = File(w.outDir)
-                                if (!dir.isDirectory) throw IllegalArgumentException("Save folder doesn't exist")
-                                val base = w.outName.trim().removeSuffix(".${w.tool.outputExt}")
-                                val job = (w.factory ?: throw IllegalArgumentException("Not ready")).invoke(w.outFile(), dir, base)
-                                results = emptyList()
-                                runId = graph.operations.custom(OpKind.PDF, "${w.tool.title}: ${w.primary?.name ?: base}", dir.path) {
-                                    val outs = PdfTools.run(job, this)
-                                    results = outs
-                                    touched(dir.path)
-                                }
+                                (w.factory ?: throw IllegalArgumentException("Not ready")).invoke(File(w.outDir, "check.pdf"), File(w.outDir), "check")
+                                askSave = true
                             } catch (e: IllegalArgumentException) {
                                 error = e.message
                             }
                         },
-                    ) { Text(if (running?.isActive == true) "Working…" else w.tool.title) }
+                    ) { Text(w.tool.title) }
                 }
             }
         } },
@@ -189,16 +194,44 @@ fun PdfToolsScreen(preselected: List<String>, startDir: String, onClose: () -> U
                 Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                running?.let { ResultCard(it.status, it.progress, it.currentName, it.errors, results, context) }
                 if (!w.tool.multiInput) SingleInputCard(w) { pick = Pick.PRIMARY }
                 ToolPanel(w) { pick = if (w.tool == PdfTool.WATERMARK) Pick.STAMP else Pick.MORE }
-                OutputCard(w, onBrowse = { pick = Pick.FOLDER }, folderMode = w.folderMode)
                 Spacer(Modifier.height(8.dp))
             }
         }
     }
 
     val w = ws
+    if (w != null && askSave) SaveAsDialog(w, onBrowse = { pick = Pick.FOLDER }, onDismiss = { askSave = false }) {
+        error = null
+        try {
+            w.nameError()?.let { throw IllegalArgumentException(it) }
+            val dir = File(w.outDir)
+            if (!dir.isDirectory) throw IllegalArgumentException("Save folder doesn't exist")
+            val base = w.outName.trim().removeSuffix(".${w.tool.outputExt}")
+            val job = (w.factory ?: throw IllegalArgumentException("Not ready")).invoke(w.outFile(), dir, base)
+            results = emptyList()
+            askSave = false
+            runId = graph.operations.custom(OpKind.PDF, "${w.tool.title}: ${w.primary?.name ?: base}", dir.path) {
+                results = PdfTools.run(job, this)
+                touched(dir.path)
+            }
+            shownResult = null
+        } catch (e: IllegalArgumentException) {
+            error = e.message; askSave = false
+        }
+    }
+    val r = running
+    if (r != null && !r.isActive && shownResult != r.id) {
+        LaunchedEffect(r.id) {
+            android.widget.Toast.makeText(context, when (r.status) {
+                TaskStatus.Done -> "Saved " + (results.singleOrNull()?.name ?: "${results.size} files")
+                is TaskStatus.Failed -> "Failed"
+                else -> "Cancelled"
+            }, android.widget.Toast.LENGTH_SHORT).show()
+        }
+        ResultDialog(r.status, r.errors, results, context, onShowFolder = { dir -> shownResult = r.id; onShowFolder(dir) }) { shownResult = r.id }
+    }
     when (pick) {
         Pick.PRIMARY, Pick.MORE -> if (w != null) FilePickerDialog(
             fs = graph.fs, start = w.primary?.parent ?: startDir,
@@ -206,12 +239,13 @@ fun PdfToolsScreen(preselected: List<String>, startDir: String, onClose: () -> U
             multiple = w.tool.multiInput,
             title = when { w.tool.imageInput -> "Choose images (tap in order)"; w.tool.multiInput -> "Choose PDFs (tap in order)"; else -> "Choose a PDF" },
             onDismiss = { pick = null; if (w.inputs.isEmpty()) ws = null },
+            memoryKey = if (w.tool.imageInput) "pdf.images" else "pdf.input",
         ) { paths ->
             val files = paths.map(::File)
             if (w.tool.multiInput) w.inputsChanged((w.inputs + files).distinct()) else w.inputsChanged(files.take(1))
             pick = null
         }
-        Pick.STAMP -> if (w != null) FilePickerDialog(graph.fs, w.primary?.parent ?: startDir, imageExt, false, "Choose stamp image", onDismiss = { pick = null }) {
+        Pick.STAMP -> if (w != null) FilePickerDialog(graph.fs, w.primary?.parent ?: startDir, imageExt, false, "Choose stamp image", onDismiss = { pick = null }, memoryKey = "pdf.stamp") {
             StampPick.image = it.firstOrNull()?.let(::File); pick = null
         }
         Pick.FOLDER -> if (w != null) FolderPickerDialog(graph.fs, w.outDir, onDismiss = { pick = null }) { w.outDir = it; pick = null }
@@ -240,36 +274,50 @@ private fun ToolCard(t: PdfTool, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ResultCard(status: TaskStatus, progress: Float?, current: String, errors: List<String>, results: List<File>, context: android.content.Context) {
+private fun ResultDialog(
+    status: TaskStatus, errors: List<String>, results: List<File>, context: android.content.Context,
+    onShowFolder: (String) -> Unit, onDismiss: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
     val failed = status as? TaskStatus.Failed
-    Surface(shape = RoundedCornerShape(20.dp), color = if (failed != null) cs.errorContainer else cs.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            when {
-                status == TaskStatus.Done -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.CheckCircle, null, tint = cs.primary); Spacer(Modifier.width(8.dp))
-                        Text(if (results.size == 1) "Saved ${results[0].name}" else "Saved ${results.size} files", fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-                    }
-                    results.firstOrNull()?.parent?.let { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
-                    errors.forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = cs.error) }
-                    Row {
-                        val single = results.singleOrNull()?.takeIf { it.isFile }
-                        if (single != null) TextButton(onClick = { Intents.open(context, single.path) }) { Text("Open") }
-                        val files = results.flatMap { if (it.isDirectory) it.listFiles()?.sorted().orEmpty() else listOf(it) }
-                        if (files.isNotEmpty()) TextButton(onClick = { Intents.share(context, files.map { it.path }) }) { Text("Share") }
+    val files = results.flatMap { if (it.isDirectory) it.listFiles()?.sorted().orEmpty() else listOf(it) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(if (failed != null) Icons.Rounded.Error else Icons.Rounded.CheckCircle, null, tint = if (failed != null) cs.error else cs.primary) },
+        title = { Text(when { failed != null -> "Failed"; status == TaskStatus.Done -> "Done"; else -> "Cancelled" }) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (failed != null) Text(failed.message)
+                else if (status == TaskStatus.Done) {
+                    Text(if (results.size == 1) "Saved ${results[0].name}" else "Saved ${files.size} files", fontWeight = FontWeight.SemiBold)
+                    results.firstOrNull()?.let { f ->
+                        Text((if (f.isDirectory) f.path else f.parent) ?: "", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        if (f.isFile) Text(com.filex.app.util.Format.size(f.length()), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                     }
                 }
-                failed != null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Error, null, tint = cs.error); Spacer(Modifier.width(8.dp))
-                    Text(failed.message, color = cs.onErrorContainer)
-                }
-                status == TaskStatus.Cancelled -> Text("Cancelled")
-                else -> {
-                    Text(current.ifEmpty { "Working…" }, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                    LinearWavyProgressIndicator(progress = { progress ?: 0f }, modifier = Modifier.fillMaxWidth())
-                }
+                errors.take(5).forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = cs.error) }
             }
-        }
-    }
+        },
+        confirmButton = {
+            if (status == TaskStatus.Done) Row {
+                val single = results.singleOrNull()?.takeIf { it.isFile }
+                if (single != null) TextButton(onClick = { Intents.open(context, single.path); onDismiss() }) { Text("Open") }
+                if (files.isNotEmpty()) TextButton(onClick = { Intents.share(context, files.map { it.path }) }) { Text("Share") }
+                results.firstOrNull()?.let { f -> TextButton(onClick = { onShowFolder(if (f.isDirectory) f.path else f.parent ?: "/") }) { Text("Show") } }
+            } else TextButton(onClick = onDismiss) { Text("OK") }
+        },
+        dismissButton = { if (status == TaskStatus.Done) TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+/** Name + folder, asked after the user taps the action (not buried under the options). */
+@Composable
+private fun SaveAsDialog(ws: PdfWorkspace, onBrowse: () -> Unit, onDismiss: () -> Unit, onSave: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save as") },
+        text = { OutputFields(ws, onBrowse) },
+        confirmButton = { TextButton(enabled = ws.nameError() == null, onClick = onSave) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

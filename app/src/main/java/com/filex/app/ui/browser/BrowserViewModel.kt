@@ -111,6 +111,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         refreshRoots()
     }
 
+    /** The Refresh button: same as [refreshAll] but with the visible refresh indicator. */
+    fun userRefreshAll() {
+        panes.forEach { it.userRefresh() }
+        refreshRoots()
+    }
+
     fun refreshRoots() {
         viewModelScope.launch {
             _roots.value = withContext(Dispatchers.IO) { StorageRoots.list(getApplication()) }
@@ -193,7 +199,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                         list = listOf(cacheCopy(item.path) ?: return@launch)
                         index = 0
                     }
-                    _nav.emit(if (kind == FileKind.IMAGE) Screen.Images(list, index) else Screen.Media(list, index, video = kind == FileKind.VIDEO))
+                    _nav.emit(when (kind) {
+                        FileKind.IMAGE -> Screen.Images(list, index)
+                        FileKind.AUDIO -> Screen.Music(list, index)
+                        else -> Screen.Media(list, index, video = true)
+                    })
                 }
                 FileKind.PDF -> {
                     val direct = withContext(Dispatchers.IO) { isDirectlyReadable(item.path) }

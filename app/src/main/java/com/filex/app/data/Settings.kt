@@ -11,6 +11,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
+/** Quick-access folders shown in the drawer until the user edits the list. */
+private val DEFAULT_FOLDERS: Set<String> = android.os.Environment.getExternalStorageDirectory().absolutePath.let { base ->
+    setOf("$base/Download", "$base/DCIM", "$base/Documents")
+}
+
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class SortBy { NAME, SIZE, DATE, TYPE }
 
@@ -68,7 +73,7 @@ class SettingsRepository(private val context: Context) {
         ),
         leftPath = this[K.left],
         rightPath = this[K.right],
-        bookmarks = (this[K.bookmarks] ?: emptySet()).sorted(),
+        bookmarks = (this[K.bookmarks] ?: DEFAULT_FOLDERS).sortedBy { it.substringAfterLast('/').lowercase() },
     )
 
     private inline fun <reified E : Enum<E>> enumOr(v: String?, def: E): E =
@@ -90,7 +95,7 @@ class SettingsRepository(private val context: Context) {
         it[if (pane == 0) K.left else K.right] = path
     }
     suspend fun toggleBookmark(path: String) = context.store.edit {
-        val cur = it[K.bookmarks] ?: emptySet()
+        val cur = it[K.bookmarks] ?: DEFAULT_FOLDERS
         it[K.bookmarks] = if (path in cur) cur - path else cur + path
     }
 }

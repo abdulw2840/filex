@@ -102,7 +102,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private data class Palette(val name: String, val fg: Color, val bg: Color, val fg2: Color? = null)
+private data class Palette(val name: String, val fg: Color, val bg: Color)
 
 private val palettes = listOf(
     Palette("Classic", Color(0xFF111111), Color.White),
@@ -112,9 +112,9 @@ private val palettes = listOf(
     Palette("Violet", Color(0xFF4C1D95), Color(0xFFF5F3FF)),
     Palette("Amber", Color(0xFF78350F), Color(0xFFFFFBEB)),
     Palette("Midnight", Color(0xFFE2E8F0), Color(0xFF0F172A)),
-    Palette("Sunset", Color(0xFFDB2777), Color.White, Color(0xFFF59E0B)),
-    Palette("Ocean", Color(0xFF0EA5E9), Color.White, Color(0xFF4F46E5)),
-    Palette("Forest", Color(0xFF16A34A), Color(0xFFF7FEE7), Color(0xFF065F46)),
+    Palette("Rose", Color(0xFFBE185D), Color(0xFFFDF2F8)),
+    Palette("Ocean", Color(0xFF0369A1), Color(0xFFF0F9FF)),
+    Palette("Forest", Color(0xFF166534), Color(0xFFF7FEE7)),
 )
 
 private val swatches = listOf(
@@ -142,7 +142,6 @@ fun QrScreen(onClose: () -> Unit) {
     var type by remember { mutableStateOf(QrType.URL) }
     var f by remember { mutableStateOf(QrFields()) }
     var style by remember { mutableStateOf(QrStyle()) }
-    var gradient by remember { mutableStateOf(false) }
     var logo by remember { mutableStateOf<File?>(null) }
     var sizePx by remember { mutableStateOf(1024) }
     var outDir by remember { mutableStateOf("${StorageRoots.internal}/Pictures") }
@@ -151,7 +150,7 @@ fun QrScreen(onClose: () -> Unit) {
 
     val payload = QrPayload.build(type, f)
     val logoBmp by produceState<Bitmap?>(null, logo) { value = logo?.let { withContext(Dispatchers.IO) { PdfTools.decodeSampled(it, 512) } } }
-    val effectiveStyle = if (gradient) style else style.copy(fg2 = null)
+    val effectiveStyle = style
     val preview by produceState<Result<Bitmap>?>(null, payload, effectiveStyle, logoBmp) {
         if (payload == null) { value = null; return@produceState }
         delay(120) // let typing settle
@@ -218,7 +217,7 @@ fun QrScreen(onClose: () -> Unit) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     palettes.forEach { p ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
-                            style = style.copy(fg = p.fg.toArgb(), bg = p.bg.toArgb(), fg2 = p.fg2?.toArgb(), eye = null); gradient = p.fg2 != null
+                            style = style.copy(fg = p.fg.toArgb(), bg = p.bg.toArgb(), eye = null)
                         }) {
                             Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(p.bg).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
                                 Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(p.fg))
@@ -228,11 +227,6 @@ fun QrScreen(onClose: () -> Unit) {
                     }
                 }
                 SwatchRow("Dots", style.fg) { style = style.copy(fg = it) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Gradient", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(gradient, { gradient = it; if (it && style.fg2 == null) style = style.copy(fg2 = 0xFF4F46E5.toInt()) })
-                }
-                if (gradient) SwatchRow("Gradient end", style.fg2 ?: style.fg) { style = style.copy(fg2 = it) }
                 SwatchRow("Corner eyes", style.eye ?: style.fg) { style = style.copy(eye = it) }
                 SwatchRow("Background", style.bg) { style = style.copy(bg = it) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -275,12 +269,12 @@ fun QrScreen(onClose: () -> Unit) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(enabled = payload != null, onClick = { export(svg = false, share = false) }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Save, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("PNG")
+                        Icon(Icons.Rounded.Save, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Save PNG", maxLines = 1)
                     }
-                    FilledTonalButton(enabled = payload != null, onClick = { export(svg = true, share = false) }, modifier = Modifier.weight(1f)) { Text("SVG") }
-                    OutlinedButton(enabled = payload != null, onClick = { export(svg = false, share = true) }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Share")
-                    }
+                    FilledTonalButton(enabled = payload != null, onClick = { export(svg = true, share = false) }, modifier = Modifier.weight(1f)) { Text("Save SVG", maxLines = 1) }
+                }
+                OutlinedButton(enabled = payload != null, onClick = { export(svg = false, share = true) }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Rounded.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Share image", maxLines = 1)
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -288,10 +282,10 @@ fun QrScreen(onClose: () -> Unit) {
     }
 
     when (picker) {
-        Picker.LOGO -> FilePickerDialog(fs, outDir, setOf("png", "jpg", "jpeg", "webp"), false, "Choose logo", onDismiss = { picker = null }) {
+        Picker.LOGO -> FilePickerDialog(fs, outDir, setOf("png", "jpg", "jpeg", "webp"), false, "Choose logo", onDismiss = { picker = null }, memoryKey = "qr.logo") {
             logo = it.firstOrNull()?.let(::File); picker = null
         }
-        Picker.FOLDER -> FolderPickerDialog(fs, outDir, onDismiss = { picker = null }) { outDir = it; picker = null }
+        Picker.FOLDER -> FolderPickerDialog(fs, outDir, onDismiss = { picker = null }, memoryKey = "qr.save") { outDir = it; picker = null }
         null -> Unit
     }
 }

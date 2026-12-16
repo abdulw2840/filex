@@ -92,7 +92,12 @@ fun PaneView(
             }
             when {
                 waiting -> if (showSpinner) LoadingIndicator(Modifier.align(Alignment.Center))
-                else -> FileList(controller, state, dual, thumbnails, onOpen)
+                // Pull down to refresh; the indicator also shows for the Refresh button.
+                else -> androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+                    isRefreshing = state.refreshing,
+                    onRefresh = { controller.userRefresh() },
+                    modifier = Modifier.fillMaxSize(),
+                ) { FileList(controller, state, dual, thumbnails, onOpen) }
             }
         }
     }

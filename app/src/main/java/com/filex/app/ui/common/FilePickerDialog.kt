@@ -51,11 +51,14 @@ fun FilePickerDialog(
     multiple: Boolean,
     title: String,
     onDismiss: () -> Unit,
+    memoryKey: String? = null,
     onPick: (List<String>) -> Unit,
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val begin = remember { PickerMemory.get(ctx, memoryKey) ?: start }
     val scope = rememberCoroutineScope()
-    val pane = remember { PaneController(fs, scope, start) {} }
-    LaunchedEffect(Unit) { pane.navigate(start) }
+    val pane = remember { PaneController(fs, scope, begin) {} }
+    LaunchedEffect(Unit) { pane.navigate(begin) }
     val state by pane.state.collectAsState()
     var picked by remember { mutableStateOf(listOf<String>()) }
     AlertDialog(
@@ -81,7 +84,7 @@ fun FilePickerDialog(
                             Modifier.fillMaxWidth().clickable {
                                 when {
                                     f.isDirectory -> pane.navigate(f.path)
-                                    !multiple -> onPick(listOf(f.path))
+                                    !multiple -> { PickerMemory.set(ctx, memoryKey, state.path); onPick(listOf(f.path)) }
                                     f.path in picked -> picked = picked - f.path
                                     else -> picked = picked + f.path
                                 }
@@ -105,7 +108,7 @@ fun FilePickerDialog(
                 }
             }
         },
-        confirmButton = { if (multiple) TextButton(onClick = { onPick(picked) }, enabled = picked.isNotEmpty()) { Text("Done") } },
+        confirmButton = { if (multiple) TextButton(onClick = { PickerMemory.set(ctx, memoryKey, state.path); onPick(picked) }, enabled = picked.isNotEmpty()) { Text("Done") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

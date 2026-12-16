@@ -1,5 +1,11 @@
 package com.filex.app.core.ops
 
+import kotlinx.coroutines.delay
+
+import com.filex.app.core.archive.ArchivePaths
+
+import com.filex.app.core.fs.VolumeInfo
+
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.FileSystem
 import com.filex.app.core.fs.FsException
@@ -260,6 +266,16 @@ class OperationManager(
             publish(force = true)
             touched += destDir
 
+            // Pre-flight: know the destination's limits before writing anything.
+            destVolume = if (ArchivePaths.isInside(destDir)) null else VolumeInfo.of(destDir)
+            val crossVolume = items.any { !VolumeInfo.sameVolume(it.path, destDir) || ArchivePaths.isInside(it.path) }
+            if (!move || crossVolume) {
+                val free = fs.freeSpace(destDir)
+                if (free > 0 && total[1] > free) {
+                    throw FsException("Not enough space: needs ${humanSize(total[1])}, only ${humanSize(free)} free on the destination")
+                }
+            }
+
             for (item in items) {
                 currentCoroutineContext().ensureActive()
                 val sameParent = PathUtils.parent(item.path) == destDir
@@ -269,7 +285,7 @@ class OperationManager(
                     skipProgress(acc)
                     continue
                 }
-                var target = PathUtils.join(destDir, item.name)
+                var target = PathUtils.join(destDir, targetName(item.name))
                 if (sameParent) {
                     target = PathUtils.join(destDir, PathUtils.uniqueName(destDir, item.name, item.isDirectory) { fs.exists(it) })
                 }
@@ -331,7 +347,7 @@ class OperationManager(
                     val children = fs.list(item.path)
                     var allOk = true
                     for (c in children) {
-                        if (!transferItem(c, PathUtils.join(dest, c.name), move)) allOk = false
+                        if (!transferItem(c, PathUtils.join(dest, targetName(c.name)), move)) allOk = false
                     }
                     if (move && allOk) fs.deleteSingle(item.path)
                     allOk
@@ -365,34 +381,84 @@ class OperationManager(
             }
         }
 
+        /** Destination filesystem of the running transfer (null = archive / unknown). */
+        private var destVolume: VolumeInfo? = null
+
+        /** Renames items whose names the destination filesystem (FAT/exFAT/NTFS) would reject. */
+        private fun targetName(name: String): String {
+            if (destVolume?.restrictsNames != true) return name
+            val safe = VolumeInfo.safeName(name)
+            if (safe != name) error("\"$name\" was saved as \"$safe\" (characters not allowed on this drive)")
+            return safe
+        }
+
+        /**
+         * Copies one file, built for flaky targets (USB OTG, SD cards):
+         *  - refuses files FAT32 can't hold, before writing a byte
+         *  - 1 MB buffer; data is forced to the device every 64 MB and at the end (fsync),
+         *    so "done" really means on the drive and progress isn't just filling RAM
+         *  - transient I/O errors are retried (up to 3 attempts) from a clean start
+         *  - the written size is verified; a partial file is never left behind
+         */
         private suspend fun copyFile(item: FileItem, dest: String) {
             state = state.copy(currentName = item.name)
             publish()
-            val buf = ByteArray(256 * 1024)
-            var written = 0L
-            try {
-                fs.openRead(item.path).use { input ->
-                    fs.openWrite(dest).use { out ->
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            written += n
-                            addBytes(n.toLong())
+            if (destVolume?.isFat32 == true && item.size > VolumeInfo.FAT32_MAX) {
+                throw FsException("${item.name}: ${humanSize(item.size)} is too large for this FAT32 drive (max 4 GB per file). Format it as exFAT to copy it.")
+            }
+            val buf = ByteArray(1024 * 1024)
+            var attempt = 0
+            while (true) {
+                attempt++
+                var written = 0L
+                try {
+                    fs.openRead(item.path).use { input ->
+                        fs.openWrite(dest).use { out ->
+                            var sinceSync = 0L
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                written += n
+                                sinceSync += n
+                                addBytes(n.toLong())
+                                if (sinceSync >= 64L * 1024 * 1024) { forceToDisk(out, full = false); sinceSync = 0 }
+                            }
+                            out.flush()
+                            forceToDisk(out, full = true)
                         }
                     }
+                    val actual = fs.stat(dest)?.size
+                    if (actual != null && actual != written) throw IOException("${item.name}: wrote $written bytes but the file has $actual")
+                    break
+                } catch (e: Throwable) {
+                    // Never leave a truncated file behind.
+                    runCatching { fs.deleteSingle(dest) }
+                    state = state.copy(doneBytes = state.doneBytes - written)
+                    publish()
+                    val retry = e is IOException && e !is FsException && attempt < 3 && !isFatal(e)
+                    if (!retry) throw e
+                    state = state.copy(currentName = "${item.name} (retry ${attempt + 1}/3)")
+                    publish(force = true)
+                    delay(1500L * attempt)
                 }
-            } catch (e: Throwable) {
-                // Never leave a truncated file behind.
-                runCatching { fs.deleteSingle(dest) }
-                state = state.copy(doneBytes = state.doneBytes - written)
-                throw e
             }
             // The size we counted may differ from what was actually read (file changed meanwhile).
-            if (written != item.size) state = state.copy(doneBytes = state.doneBytes - written + item.size)
+            fs.stat(dest)?.size?.let { if (it != item.size) state = state.copy(doneBytes = state.doneBytes - it + item.size) }
             fs.setLastModified(dest, item.lastModified)
             itemDone(item.name)
+        }
+
+        /** Out of space / read-only / permission problems won't fix themselves: don't retry those. */
+        private fun isFatal(e: Throwable): Boolean {
+            val m = (e.message ?: "").lowercase()
+            return listOf("enospc", "no space", "erofs", "read-only", "eacces", "permission", "efbig", "too large", "enametoolong").any { it in m }
+        }
+
+        private fun forceToDisk(out: java.io.OutputStream, full: Boolean) {
+            val fos = out as? java.io.FileOutputStream ?: return
+            runCatching { if (full) fos.fd.sync() else fos.channel.force(false) }
         }
 
         // ---------------------------------------------------------------- compress
@@ -483,4 +549,11 @@ class OperationManager(
             return choice
         }
     }
+}
+
+internal fun humanSize(b: Long): String = when {
+    b >= 1L shl 30 -> String.format(java.util.Locale.US, "%.2f GB", b / 1073741824.0)
+    b >= 1L shl 20 -> String.format(java.util.Locale.US, "%.1f MB", b / 1048576.0)
+    b >= 1L shl 10 -> String.format(java.util.Locale.US, "%.0f KB", b / 1024.0)
+    else -> "$b B"
 }

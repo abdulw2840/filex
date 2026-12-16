@@ -15,5 +15,7 @@ sealed interface Screen {
     data class Markdown(val path: String) : Screen
     data class Table(val path: String) : Screen
     data object Cleaner : Screen
+    /** Music: plays in the background service. Empty [paths] = show what is already playing. */
+    data class Music(val paths: List<String>, val index: Int) : Screen
     data class Media(val paths: List<String>, val index: Int, val video: Boolean) : Screen
 }

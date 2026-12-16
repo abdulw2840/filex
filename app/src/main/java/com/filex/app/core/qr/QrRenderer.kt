@@ -2,11 +2,9 @@ package com.filex.app.core.qr
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.google.zxing.qrcode.encoder.ByteMatrix
@@ -18,8 +16,6 @@ enum class EyeShape(val label: String) { SQUARE("Square"), ROUNDED("Rounded"), C
 data class QrStyle(
     val fg: Int = 0xFF111111.toInt(),
     val bg: Int = 0xFFFFFFFF.toInt(),
-    /** Second colour for a top-left → bottom-right gradient; null = solid. */
-    val fg2: Int? = null,
     /** Colour of the three corner eyes; null = same as [fg]. */
     val eye: Int? = null,
     val module: ModuleShape = ModuleShape.ROUNDED,
@@ -45,11 +41,8 @@ object QrRenderer {
         val bmp = Bitmap.createBitmap(sizePx, sizePx + captionH, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         if (!style.transparentBg) c.drawColor(style.bg)
-        val fg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = style.fg
-            style.fg2?.let { shader = LinearGradient(0f, 0f, sizePx.toFloat(), sizePx.toFloat(), style.fg, it, Shader.TileMode.CLAMP) }
-        }
-        val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style.eye ?: style.fg; if (style.eye == null) shader = fg.shader }
+        val fg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style.fg }
+        val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style.eye ?: style.fg }
         val clear = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = style.bg
             if (style.transparentBg) xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
@@ -112,11 +105,10 @@ object QrRenderer {
         val m = matrix(payload, style.ecc)
         val n = m.width; val q = style.quiet; val total = n + q * 2
         fun hex(c: Int) = String.format("#%06X", 0xFFFFFF and c)
-        val fill = if (style.fg2 != null) "url(#g)" else hex(style.fg)
+        val fill = hex(style.fg)
         val eyeFill = style.eye?.let(::hex) ?: fill
         return buildString {
             append("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $total $total\" width=\"1024\" height=\"1024\">\n")
-            if (style.fg2 != null) append("<defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"${hex(style.fg)}\"/><stop offset=\"1\" stop-color=\"${hex(style.fg2)}\"/></linearGradient></defs>\n")
             if (!style.transparentBg) append("<rect width=\"$total\" height=\"$total\" fill=\"${hex(style.bg)}\"/>\n")
             append("<g fill=\"$fill\">\n")
             for (y in 0 until n) for (x in 0 until n) {

@@ -61,7 +61,7 @@ import com.filex.app.core.fs.PathUtils
 import java.io.File
 
 /**
- * media3 player for video and audio, with a playlist of the folder's media of the same kind.
+ * media3 video player, with a playlist of the folder's videos. (Music uses MusicPlayerScreen + PlaybackService.)
  * The player lives exactly as long as this screen (released in onDispose) — no leaked players.
  */
 @OptIn(UnstableApi::class)
@@ -75,7 +75,10 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
     var playError by remember { mutableStateOf<String?>(null) }
 
     val player = remember {
-        ExoPlayer.Builder(context).build().apply {
+        ExoPlayer.Builder(context)
+            // Takes audio focus, so background music pauses while a video plays.
+            .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(androidx.media3.common.C.USAGE_MEDIA).setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .build().apply {
             setMediaItems(
                 paths.map { p -> MediaItem.Builder().setUri(Uri.fromFile(File(p))).setMediaId(p).build() },
                 startIndex.coerceIn(0, (paths.size - 1).coerceAtLeast(0)), 0L,
@@ -117,7 +120,7 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (video) player.pause() }
     BackHandler(onBack = onClose)
 
-    if (video) {
+    run {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -141,46 +144,6 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
             AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
                 TopRow(title, onClose, Modifier.background(Color.Black.copy(alpha = 0.45f)).statusBarsPadding())
             }
-        }
-    } else {
-        val cs = MaterialTheme.colorScheme
-        Column(Modifier.fillMaxSize().background(cs.surface)) {
-            TopRow(meta?.title?.toString() ?: title, onClose, Modifier.statusBarsPadding(), tint = cs.onSurface)
-            Column(
-                Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    Modifier.size(220.dp).clip(RoundedCornerShape(48.dp)).background(cs.tertiaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val art = remember(meta?.artworkData) {
-                        meta?.artworkData?.let { d -> runCatching { android.graphics.BitmapFactory.decodeByteArray(d, 0, d.size)?.asImageBitmap() }.getOrNull() }
-                    }
-                    if (art != null) androidx.compose.foundation.Image(art, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                    else Icon(Icons.Rounded.MusicNote, null, Modifier.size(96.dp), tint = cs.onTertiaryContainer)
-                }
-                Text(meta?.title?.toString() ?: title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                playError?.let { Text(it, color = cs.error, textAlign = TextAlign.Center) }
-                (meta?.artist ?: meta?.albumArtist)?.let {
-                    Text(it.toString(), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
-                }
-            }
-            AndroidView(
-                modifier = Modifier.fillMaxWidth().height(170.dp).navigationBarsPadding(),
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        this.player = player
-                        useArtwork = false
-                        controllerShowTimeoutMs = 0
-                        controllerHideOnTouch = false
-                        setShowNextButton(paths.size > 1)
-                        setShowPreviousButton(paths.size > 1)
-                        showController()
-                    }
-                },
-            )
         }
     }
 }

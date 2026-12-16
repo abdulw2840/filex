@@ -182,28 +182,28 @@ fun PasswordField(value: String, label: String, onChange: (String) -> Unit) {
     )
 }
 
-/** Output name + folder with Browse. [folderMode] = the tool writes several files, so the name is a base name. */
+/** Output name + folder with Browse (used inside the Save-as dialog). */
 @Composable
-fun OutputCard(ws: PdfWorkspace, onBrowse: () -> Unit, folderMode: Boolean = false, nameLabel: String? = null) {
-    SectionCard("Save as") {
+fun OutputFields(ws: PdfWorkspace, onBrowse: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val ext = ws.tool.outputExt
         val err = ws.nameError()
         OutlinedTextField(
             ws.outName, { ws.outName = it }, singleLine = true,
-            label = { Text(nameLabel ?: if (folderMode) "Base name" else "File name") },
-            suffix = { if (!folderMode && ext.isNotEmpty()) Text(".$ext") },
+            label = { Text(if (ws.folderMode) "Base name" else "File name") },
+            suffix = { if (!ws.folderMode && ext.isNotEmpty()) Text(".$ext") },
             isError = err != null, supportingText = err?.let { { Text(it) } },
             modifier = Modifier.fillMaxWidth(),
         )
+        Text("Folder", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Save, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(8.dp))
-            Text(ws.outDir, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+            Text(ws.outDir, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.MiddleEllipsis)
             Spacer(Modifier.width(8.dp))
             OutlinedButton(onClick = onBrowse) {
                 Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Browse")
             }
         }
+        if (ws.folderMode) Text("Several files will be created, named after this.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
