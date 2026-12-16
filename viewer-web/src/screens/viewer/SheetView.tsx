@@ -1089,7 +1089,11 @@ export default function SheetView({
 							setFiltering(null);
 						}}
 					>
-						<p className={shellStyles.meta}>
+						<p
+							className={shellStyles.meta}
+							// The shared .meta style is one ellipsised line; this sentence must wrap.
+							style={{ whiteSpace: "normal", overflow: "visible", textOverflow: "clip", marginBottom: 12, lineHeight: 1.4 }}
+						>
 							{t("Show only the rows whose cell in column {col} holds:", {
 								col: colName(sheet?.colOrigins[filtering.col] ?? filtering.col),
 							})}
@@ -1104,6 +1108,7 @@ export default function SheetView({
 								setFiltering((f) => (f ? { ...f, text: e.target.value } : f))
 							}
 							aria-label={t("Filter by this column")}
+							placeholder={t("A word or number, e.g. Female")}
 							data-testid="sheet-filter-input"
 						/>
 					</form>

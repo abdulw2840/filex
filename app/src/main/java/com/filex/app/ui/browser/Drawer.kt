@@ -71,6 +71,7 @@ fun BrowserDrawer(
     onPdfTools: () -> Unit,
     onQr: () -> Unit,
     onCleaner: () -> Unit,
+    onTeleDrive: () -> Unit = {},
     onRemoveFolder: (String) -> Unit = {},
 ) {
     var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
@@ -120,6 +121,7 @@ fun BrowserDrawer(
             }
 
             Section("Tools")
+            Item(Icons.Rounded.CloudQueue, "TeleDrive", false, onTeleDrive)
             Item(Icons.Rounded.Apps, "App manager", false, onAppManager)
             Item(Icons.Rounded.EditNote, "Text editor", false, onTextEditor)
             Item(Icons.Rounded.CleaningServices, "Storage cleaner", false, onCleaner)

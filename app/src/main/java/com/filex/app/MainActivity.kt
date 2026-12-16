@@ -83,10 +83,12 @@ class MainActivity : ComponentActivity() {
                     ) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 val fs = (application as FilexApp).graph.fs
+                // "Show in folder" from any viewer: back to the browser, file highlighted.
+                val locate: (String) -> Unit = { p -> stack.clear(); vm.locate(p) }
                 com.filex.app.ui.common.CrashReportDialog()
                 if (!granted) {
                     PermissionScreen { granted = StoragePermission.granted(this); if (granted) vm.start() }
-                } else when (val top = stack.lastOrNull()) {
+                } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate) { when (val top = stack.lastOrNull()) {
                     null -> BrowserScreen(vm) { stack.add(Screen.Settings) }
                     Screen.Settings -> SettingsScreen(vm, pop)
                     is Screen.Editor -> key(top) { EditorScreen(fs, top.path, top.dir) { pop(); vm.refreshAll() } }
@@ -101,12 +103,19 @@ class MainActivity : ComponentActivity() {
                     is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     Screen.Cleaner -> CleanerScreen { pop(); vm.refreshAll() }
+                    is Screen.TeleDrive -> key(top) {
+                        com.filex.app.ui.teledrive.TeleDriveScreen(
+                            top.request, onClose = { pop(); vm.refreshAll() },
+                            onOpenLocal = { vm.openPath(it) },
+                            onShowLocal = { p -> if (java.io.File(p).isDirectory) { stack.clear(); vm.navigateActive(p) } else locate(p) },
+                        )
+                    }
                     is Screen.Installer -> {
                         // Installer is a compact dialog floating over the file browser.
                         BrowserScreen(vm) { stack.add(Screen.Settings) }
                         key(top) { InstallerDialog(top.path, pop) }
                     }
-                }
+                } }
             }
         }
     }

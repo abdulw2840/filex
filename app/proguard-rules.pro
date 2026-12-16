@@ -49,3 +49,7 @@
 -keep class org.xmlpull.v1.** { *; }
 -dontwarn org.xmlpull.v1.**
 -keep class androidx.media3.ui.** { *; }
+
+# TDLib: the native side creates TdApi objects by class/field name (JNI).
+-keep class org.drinkless.tdlib.** { *; }
+-dontwarn org.drinkless.tdlib.**

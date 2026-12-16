@@ -164,6 +164,7 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
                     }
                 },
                 actions = {
+                    if (!modified) com.filex.app.ui.common.LocateButton(path)
                     IconButton(onClick = { editor.undo() }) { Icon(Icons.AutoMirrored.Rounded.Undo, "Undo") }
                     IconButton(onClick = { editor.redo() }) { Icon(Icons.AutoMirrored.Rounded.Redo, "Redo") }
                     IconButton(onClick = { searching = !searching; if (!searching) runCatching { editor.searcher.stopSearch() } }) {

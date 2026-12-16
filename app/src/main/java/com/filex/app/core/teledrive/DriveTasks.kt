@@ -1,0 +1,266 @@
+package com.filex.app.core.teledrive
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.filex.app.core.fs.PathUtils
+import com.filex.app.core.ops.OpKind
+import com.filex.app.core.ops.OperationManager
+import com.filex.app.core.ops.TaskContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.io.File
+
+/**
+ * TeleDrive work that runs as filex tasks: shown in Tasks and in the progress notification,
+ * cancellable, and kept alive by the operations service with the screen off.
+ */
+class DriveTasks(private val app: Context, private val drive: TeleDrive, private val ops: OperationManager) {
+
+    private fun label(folder: String) = if (DrivePaths.normalize(folder) == "/") "TeleDrive" else "TeleDrive${DrivePaths.normalize(folder)}"
+
+    /** Uploads local files and folders (folders keep their structure) into [folder]. */
+    fun uploadPaths(paths: List<String>, folder: String): Long {
+        val title = if (paths.size == 1) PathUtils.name(paths.first()) else "${paths.size} items"
+        return ops.custom(OpKind.UPLOAD, "$title to TeleDrive", label(folder)) {
+            drive.ensureStarted()
+            data class Job(val file: File, val folder: String)
+            val jobs = ArrayList<Job>()
+            val emptyDirs = ArrayList<String>()
+            status("Counting…")
+            for (p in paths) {
+                val f = File(p)
+                if (f.isDirectory) {
+                    val base = DrivePaths.join(folder, f.name)
+                    var any = false
+                    f.walkTopDown().forEach { c ->
+                        val rel = c.parentFile!!.path.removePrefix(f.path)
+                        if (c.isFile) { jobs += Job(c, DrivePaths.normalize(base + rel)); any = true }
+                        else if (c.isDirectory && c.list()?.isEmpty() == true) emptyDirs += DrivePaths.normalize(base + c.path.removePrefix(f.path))
+                    }
+                    if (!any) emptyDirs += base
+                } else if (f.isFile) jobs += Job(f, DrivePaths.normalize(folder))
+                else warn("Can't read ${f.name}")
+            }
+            setTotals(jobs.size, jobs.sumOf { it.file.length() })
+            for (d in emptyDirs.distinct()) runCatching { drive.createFolder(DrivePaths.parent(d) ?: "/", DrivePaths.name(d)) }
+            uploadAll(jobs.map { it.file to it.folder })
+        }
+    }
+
+    /** Files shared into filex from other apps (content:// URIs), or shared text. */
+    /**
+     * [onPrepared] runs once the shared files are copied: the sharing screen may close only then,
+     * because the read permission for the other app's files ends with it.
+     */
+    fun uploadShared(uris: List<Uri>, text: String?, subject: String?, folder: String, onPrepared: () -> Unit = {}): Long {
+        val title = when {
+            uris.size == 1 -> displayName(uris.first()) ?: "Shared file"
+            uris.size > 1 -> "${uris.size} files"
+            else -> "Shared text"
+        }
+        val prepared = java.util.concurrent.atomic.AtomicBoolean(false)
+        val ready = { if (prepared.compareAndSet(false, true)) onPrepared() }
+        return ops.custom(OpKind.UPLOAD, "$title to TeleDrive", label(folder)) {
+            drive.ensureStarted()
+            val dir = File(app.cacheDir, "teledrive-share/${System.nanoTime()}").apply { mkdirs() }
+            try {
+                status("Preparing…")
+                val files = ArrayList<File>()
+                val used = HashSet<String>()
+                fun unique(name: String): String {
+                    val clean = DrivePaths.cleanName(name).ifEmpty { "file" }
+                    val base = clean.substringBeforeLast('.', clean)
+                    val ext = if (clean.contains('.')) "." + clean.substringAfterLast('.') else ""
+                    var n = clean
+                    var i = 1
+                    while (!used.add(n.lowercase())) n = "$base (${i++})$ext"
+                    return n
+                }
+                for (u in uris) {
+                    currentCoroutineContext().ensureActive()
+                    val name = unique(displayName(u) ?: "file_${System.currentTimeMillis()}")
+                    val out = File(dir, name)
+                    try {
+                        app.contentResolver.openInputStream(u)?.use { input -> out.outputStream().use { input.copyTo(it, 256 * 1024) } }
+                            ?: throw IllegalStateException("no data")
+                        files += out
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        warn("Couldn't read $name from the sharing app")
+                    }
+                }
+                if (uris.isEmpty() && !text.isNullOrBlank()) {
+                    val base = subject?.takeIf { it.isNotBlank() }?.take(60)
+                        ?: "Shared ${java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US).format(java.util.Date())}"
+                    files += File(dir, unique("$base.txt")).apply { writeText(text) }
+                }
+                ready()
+                setTotals(files.size, files.sumOf { it.length() })
+                uploadAll(files.map { it to DrivePaths.normalize(folder) })
+            } catch (e: Throwable) {
+                ready()
+                throw e
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+    }
+
+    private suspend fun TaskContext.uploadAll(jobs: List<Pair<File, String>>) {
+        val m = Meter(this)
+        var before = 0L
+        for ((file, folder) in jobs) {
+            currentCoroutineContext().ensureActive()
+            status(file.name)
+            try {
+                drive.upload(file, folder) { sent -> m.to(before + sent) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                warn("${file.name}: ${e.message}")
+            }
+            before += file.length()
+            m.to(before)
+            step(file.name)
+        }
+    }
+
+    /** TDLib reports absolute bytes; [TaskContext.progressBytes] takes increments. */
+    private class Meter(private val ctx: TaskContext) {
+        private var last = 0L
+        fun to(now: Long) { if (now > last) { ctx.progressBytes(now - last); last = now } }
+    }
+
+    /**
+     * Downloads files and folders into the local folder [dest]. Folders are recreated;
+     * existing files are never overwritten (a "(1)" copy is made instead).
+     */
+    fun download(files: List<DriveFile>, folders: List<String>, dest: String, onDone: ((List<String>) -> Unit)? = null): Long {
+        val count = files.size + folders.size
+        val title = files.singleOrNull()?.name ?: folders.singleOrNull()?.let { DrivePaths.name(it) } ?: "$count items"
+        return ops.custom(OpKind.DOWNLOAD, title, dest) {
+            val idx = drive.index.value
+            val jobs = ArrayList<Pair<DriveFile, File>>()
+            files.forEach { jobs += it to File(dest) }
+            for (folder in folders) {
+                val base = File(dest, DrivePaths.name(folder))
+                idx?.filesUnder(folder)?.forEach { f ->
+                    val rel = f.folder.removePrefix(DrivePaths.normalize(folder)).trimStart('/')
+                    jobs += f to (if (rel.isEmpty()) base else File(base, rel))
+                }
+                idx?.folders?.filter { DrivePaths.isSameOrInside(it, folder) }?.forEach { sub ->
+                    File(base, sub.removePrefix(DrivePaths.normalize(folder)).trimStart('/')).mkdirs()
+                }
+                base.mkdirs()
+            }
+            setTotals(jobs.size, jobs.sumOf { it.first.size })
+            val saved = ArrayList<String>()
+            val m = Meter(this)
+            var before = 0L
+            for ((f, dir) in jobs) {
+                currentCoroutineContext().ensureActive()
+                status(f.name)
+                try {
+                    dir.mkdirs()
+                    val cached = drive.download(f) { got -> m.to(before + got) }
+                    val target = freeName(dir, f.name)
+                    copyAtomically(cached, target)
+                    saved += target.path
+                    touched(dir.path)
+                    drive.forget(f)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    warn("${f.name}: ${e.message}")
+                }
+                before += f.size
+                m.to(before)
+                step(f.name)
+            }
+            touched(dest)
+            onDone?.invoke(saved)
+        }
+    }
+
+    /** Downloads one file to the cache (re-used while it's still there) and hands back its path. */
+    fun fetchForViewing(f: DriveFile, onReady: (String) -> Unit): Long? {
+        val dir = File(app.cacheDir, "teledrive-open/${f.messageId}")
+        val out = File(dir, DrivePaths.cleanName(f.name))
+        if (out.isFile && out.length() == f.size) { onReady(out.path); return null }
+        return ops.custom(OpKind.DOWNLOAD, f.name, null) {
+            setTotals(1, f.size)
+            dir.mkdirs()
+            val m = Meter(this)
+            val cached = drive.download(f) { got -> m.to(got) }
+            copyAtomically(cached, out)
+            drive.forget(f)
+            step(f.name)
+            onReady(out.path)
+        }
+    }
+
+    fun delete(files: List<DriveFile>, folders: List<String>): Long {
+        val title = files.singleOrNull()?.name ?: folders.singleOrNull()?.let { DrivePaths.name(it) } ?: "${files.size + folders.size} items"
+        return ops.custom(OpKind.DELETE, "$title from TeleDrive", null) {
+            val idx = drive.index.value
+            val total = files.size + folders.sumOf { f -> idx?.filesUnder(f)?.size ?: 0 }
+            setTotals(total, 0)
+            var last = 0
+            drive.delete(files, folders) { done -> repeat(done - last) { step("") }; last = done }
+        }
+    }
+
+    /** Moves files and folders into [target] (rewrites captions; nothing is re-uploaded). */
+    fun move(files: List<DriveFile>, folders: List<String>, target: String): Long =
+        ops.custom(OpKind.MOVE, (files.singleOrNull()?.name ?: folders.singleOrNull()?.let { DrivePaths.name(it) } ?: "${files.size + folders.size} items"), label(target)) {
+            val idx = drive.index.value
+            setTotals(files.size + folders.sumOf { idx?.filesUnder(it)?.size ?: 0 }, 0)
+            for (f in files) {
+                try { drive.relocate(f, target, f.name) } catch (e: Exception) { if (e is CancellationException) throw e; warn("${f.name}: ${e.message}") }
+                step(f.name)
+            }
+            for (folder in folders) {
+                val dest = DrivePaths.join(target, DrivePaths.name(folder))
+                if (DrivePaths.isSameOrInside(dest, folder)) { warn("Can't move a folder into itself"); continue }
+                try { drive.relocateFolder(folder, dest) { step(it) } } catch (e: Exception) { if (e is CancellationException) throw e; warn("${DrivePaths.name(folder)}: ${e.message}") }
+            }
+        }
+
+    fun renameFolder(folder: String, newName: String): Long {
+        val dest = DrivePaths.join(DrivePaths.parent(folder) ?: "/", DrivePaths.cleanName(newName))
+        return ops.custom(OpKind.MOVE, DrivePaths.name(folder), label(dest)) {
+            setTotals(drive.index.value?.filesUnder(folder)?.size ?: 0, 0)
+            drive.relocateFolder(folder, dest) { step(it) }
+        }
+    }
+
+    private fun displayName(u: Uri): String? = runCatching {
+        app.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: u.lastPathSegment?.substringAfterLast('/')
+
+    companion object {
+        fun freeName(dir: File, name: String): File {
+            var f = File(dir, name)
+            if (!f.exists()) return f
+            val base = name.substringBeforeLast('.', name)
+            val ext = if (name.contains('.')) "." + name.substringAfterLast('.') else ""
+            var i = 1
+            while (f.exists()) f = File(dir, "$base (${i++})$ext")
+            return f
+        }
+
+        /** Writes to a temporary name first, so a cancelled copy never leaves half a file behind. */
+        fun copyAtomically(src: File, dest: File) {
+            val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+            try {
+                src.inputStream().use { i -> java.io.FileOutputStream(tmp).use { o -> i.copyTo(o, 512 * 1024); o.fd.sync() } }
+                if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = false); tmp.delete() }
+            } catch (e: Throwable) {
+                tmp.delete()
+                throw e
+            }
+        }
+    }
+}

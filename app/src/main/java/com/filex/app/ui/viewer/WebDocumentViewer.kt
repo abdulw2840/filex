@@ -49,6 +49,8 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val exit by rememberUpdatedState(onClose)
+    val locateFn by rememberUpdatedState(com.filex.app.ui.common.LocalLocate.current)
+    val locatable = com.filex.app.ui.common.rememberLocatable(path)
     var web by remember { mutableStateOf<WebView?>(null) }
     val token = remember(path) { UUID.randomUUID().toString() }
     val url = remember(path, cs) { viewerUrl(path, token, cs) }
@@ -121,6 +123,10 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
                             }
                             return true
                         }
+
+                        /** "Show in folder" is offered only for real files (not temporary copies). */
+                        @JavascriptInterface fun canLocate(): Boolean = locatable && locateFn != null
+                        @JavascriptInterface fun locate() { main.post { locateFn?.invoke(path) } }
 
                         /** Viewer full screen / slide show: hide or restore the status and navigation bars. */
                         @JavascriptInterface fun immersive(on: Boolean) { main.post { setImmersive(on) } }

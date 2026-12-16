@@ -81,6 +81,7 @@ private fun ViewerFrame(path: String, onClose: () -> Unit, onEdit: () -> Unit, a
                     }
                 },
                 actions = {
+                    com.filex.app.ui.common.LocateButton(path)
                     actions()
                     IconButton(onClick = onEdit) { Icon(Icons.Rounded.Edit, "Edit") }
                     IconButton(onClick = { Intents.share(context, listOf(path)) }) { Icon(Icons.Rounded.Share, "Share") }

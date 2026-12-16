@@ -59,13 +59,27 @@ fun FileRow(
     thumbnails: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    /** Flashes the row (after "Show in folder"). */
+    highlighted: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
+    // Three soft pulses, then it settles back.
+    val pulse = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(highlighted) {
+        if (highlighted) {
+            repeat(3) {
+                pulse.animateTo(1f, androidx.compose.animation.core.tween(380))
+                pulse.animateTo(0.35f, androidx.compose.animation.core.tween(380))
+            }
+            pulse.animateTo(1f, androidx.compose.animation.core.tween(300))
+        } else pulse.animateTo(0f, androidx.compose.animation.core.tween(600))
+    }
+    val base = if (selected) cs.secondaryContainer else Color.Transparent
     Row(
         Modifier
             .fillMaxWidth()
             .then(if (compact) Modifier else Modifier.padding(horizontal = 4.dp, vertical = 1.dp).clip(MaterialTheme.shapes.medium))
-            .background(if (selected) cs.secondaryContainer else Color.Transparent)
+            .background(androidx.compose.ui.graphics.lerp(base, cs.tertiaryContainer, pulse.value))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 5.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
