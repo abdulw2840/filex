@@ -106,6 +106,11 @@ class Vault(private val context: Context) {
 
     fun exists(): Boolean = keyFile.isFile
 
+    /** The "set a recovery question?" offer was shown once already. */
+    var recoveryOffered: Boolean
+        get() = prefs.getBoolean("recoveryOffered", false)
+        set(v) { prefs.edit().putBoolean("recoveryOffered", v).apply() }
+
     /** Hidden vault: no menu entry, opened by long-pressing "filex" in the side menu. */
     var hiddenFromMenu: Boolean
         get() = prefs.getBoolean("hidden", false)
@@ -134,46 +139,89 @@ class Vault(private val context: Context) {
         saveIndex()
     }
 
-    private fun writeKeys(pin: String, fileKeys: KeysetHandle, indexKeys: KeysetHandle) {
+    /** Keys wrapped with a secret (PIN or recovery answer). */
+    private fun wrap(secret: String, fileKeys: KeysetHandle, indexKeys: KeysetHandle): JSONObject {
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val k = kek(pin, salt, ROUNDS)
-        val json = JSONObject()
-            .put("v", 1)
+        val k = kek(secret, salt, ROUNDS)
+        return JSONObject()
             .put("salt", b64(salt))
             .put("rounds", ROUNDS)
             .put("files", b64(TinkProtoKeysetFormat.serializeEncryptedKeyset(fileKeys, k, AD_FILES)))
             .put("index", b64(TinkProtoKeysetFormat.serializeEncryptedKeyset(indexKeys, k, AD_INDEX)))
+    }
+
+    private fun unwrap(o: JSONObject, secret: String): Pair<KeysetHandle, KeysetHandle> {
+        val k = kek(secret, unb64(o.getString("salt")), o.getInt("rounds"))
+        return try {
+            TinkProtoKeysetFormat.parseEncryptedKeyset(unb64(o.getString("files")), k, AD_FILES) to
+                TinkProtoKeysetFormat.parseEncryptedKeyset(unb64(o.getString("index")), k, AD_INDEX)
+        } catch (e: GeneralSecurityException) {
+            throw WrongPinException()
+        }
+    }
+
+    private fun readKeyFile() = if (keyFile.isFile) JSONObject(keyFile.readText()) else JSONObject()
+
+    /** Rewrites the PIN part of vault.key, keeping the recovery part. */
+    private fun writeKeys(pin: String, fileKeys: KeysetHandle, indexKeys: KeysetHandle) {
+        val old = readKeyFile()
+        val json = wrap(pin, fileKeys, indexKeys).put("v", 1)
+        old.optJSONObject("recovery")?.let { json.put("recovery", it) }
         atomicWrite(keyFile, json.toString().toByteArray())
+    }
+
+    // ------------------------------------------------------------------ recovery question
+
+    /** The question set for "Forgot PIN?", or null. */
+    fun recoveryQuestion(): String? = readKeyFile().optJSONObject("recovery")?.optString("question")?.takeIf { it.isNotBlank() }
+
+    /** Answers are compared loosely: case, spaces and punctuation don't matter. */
+    private fun normalize(answer: String) = answer.lowercase().filter { it.isLetterOrDigit() }
+
+    /** Sets (or replaces) the recovery question. Needs the vault unlocked. */
+    fun setRecovery(question: String, answer: String) {
+        val fk = fileHandle ?: throw IllegalStateException("Unlock the vault first")
+        val ik = indexHandle ?: throw IllegalStateException("Unlock the vault first")
+        require(normalize(answer).length >= 3) { "The answer is too short" }
+        val json = readKeyFile()
+        json.put("recovery", wrap(normalize(answer), fk, ik).put("question", question.trim()))
+        atomicWrite(keyFile, json.toString().toByteArray())
+    }
+
+    fun removeRecovery() {
+        val json = readKeyFile(); json.remove("recovery")
+        atomicWrite(keyFile, json.toString().toByteArray())
+    }
+
+    /** Opens the vault with the recovery answer and sets [newPin]. Throws [WrongPinException] for a wrong answer. */
+    fun recover(answer: String, newPin: String) {
+        val r = readKeyFile().optJSONObject("recovery") ?: throw IllegalStateException("No recovery question was set")
+        val (fk, ik) = unwrap(r, normalize(answer))
+        writeKeys(newPin, fk, ik)
+        open(fk, ik)
+        loadIndex()
+        publish()
     }
 
     /** Opens the vault. Throws [WrongPinException] for a wrong PIN. Blocking. */
     fun unlock(pin: String) {
-        val json = JSONObject(keyFile.readText())
-        val k = kek(pin, unb64(json.getString("salt")), json.getInt("rounds"))
-        val (fileKeys, indexKeys) = try {
-            TinkProtoKeysetFormat.parseEncryptedKeyset(unb64(json.getString("files")), k, AD_FILES) to
-                TinkProtoKeysetFormat.parseEncryptedKeyset(unb64(json.getString("index")), k, AD_INDEX)
-        } catch (e: GeneralSecurityException) {
-            throw WrongPinException()
-        }
+        val (fileKeys, indexKeys) = unwrap(readKeyFile(), pin)
         open(fileKeys, indexKeys)
         loadIndex()
         publish()
     }
 
     fun changePin(old: String, new: String) {
-        val json = JSONObject(keyFile.readText())
-        val k = kek(old, unb64(json.getString("salt")), json.getInt("rounds"))
-        val (fileKeys, indexKeys) = try {
-            TinkProtoKeysetFormat.parseEncryptedKeyset(unb64(json.getString("files")), k, AD_FILES) to
-                TinkProtoKeysetFormat.parseEncryptedKeyset(unb64(json.getString("index")), k, AD_INDEX)
-        } catch (e: GeneralSecurityException) {
-            throw WrongPinException()
-        }
+        val (fileKeys, indexKeys) = unwrap(readKeyFile(), old)
         writeKeys(new, fileKeys, indexKeys)
     }
 
+    /** Kept while unlocked, so the recovery question can wrap the same keys. */
+    private var fileHandle: KeysetHandle? = null
+    private var indexHandle: KeysetHandle? = null
+
     private fun open(fileKeys: KeysetHandle, indexKeys: KeysetHandle) {
+        fileHandle = fileKeys; indexHandle = indexKeys
         val cfg = RegistryConfiguration.get()
         files = fileKeys.getPrimitive(cfg, StreamingAead::class.java)
         aead = indexKeys.getPrimitive(cfg, Aead::class.java)
@@ -195,7 +243,7 @@ class Vault(private val context: Context) {
     }
 
     @Synchronized
-    private fun wipeKeys() { files = null; aead = null; all = emptyList() }
+    private fun wipeKeys() { files = null; aead = null; fileHandle = null; indexHandle = null; all = emptyList() }
 
     /** Wraps a background task that needs the keys. */
     inline fun <T> working(block: () -> T): T {
@@ -278,11 +326,20 @@ class Vault(private val context: Context) {
         val out = File(dataDir, id)
         val tmp = File(dataDir, "$id.part")
         try {
-            FileOutputStream(tmp).use { fos ->
-                sa.newEncryptingStream(fos, id.toByteArray()).use { enc ->
+            val fos = FileOutputStream(tmp)
+            try {
+                // The encrypting stream would close fos when it closes; flushing to disk has to
+                // happen before that, so it gets a stream that ignores close().
+                val keepOpen = object : java.io.FilterOutputStream(fos) {
+                    override fun write(b: ByteArray, off: Int, len: Int) = fos.write(b, off, len)
+                    override fun close() = fos.flush()
+                }
+                sa.newEncryptingStream(keepOpen, id.toByteArray()).use { enc ->
                     src.inputStream().use { copy(it, enc, onBytes) }
                 }
-                fos.fd.sync()
+                runCatching { fos.fd.sync() }
+            } finally {
+                fos.close()
             }
             if (!tmp.renameTo(out)) throw java.io.IOException("Couldn't store ${src.name}")
         } catch (e: Throwable) {
@@ -308,7 +365,7 @@ class Vault(private val context: Context) {
         try {
             File(dataDir, item.id).inputStream().use { input ->
                 sa.newDecryptingStream(input, item.id.toByteArray()).use { dec ->
-                    FileOutputStream(tmp).use { o -> copy(dec, o, onBytes); o.fd.sync() }
+                    FileOutputStream(tmp).use { o -> copy(dec, o, onBytes); runCatching { o.fd.sync() } }
                 }
             }
             if (!tmp.renameTo(dest)) { tmp.copyTo(dest); tmp.delete() }
@@ -371,7 +428,7 @@ class Vault(private val context: Context) {
     private fun atomicWrite(f: File, bytes: ByteArray) {
         f.parentFile?.mkdirs()
         val tmp = File(f.parentFile, "${f.name}.tmp")
-        FileOutputStream(tmp).use { it.write(bytes); it.fd.sync() }
+        FileOutputStream(tmp).use { it.write(bytes); runCatching { it.fd.sync() } }
         if (!tmp.renameTo(f)) { f.delete(); if (!tmp.renameTo(f)) throw java.io.IOException("Couldn't write ${f.name}") }
     }
 
