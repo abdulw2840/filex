@@ -268,7 +268,8 @@ private fun SheetScreen(path: String, onClose: () -> Unit) {
     val reader by produceState<Result<XlsxReader>?>(null, path) {
         value = withContext(Dispatchers.IO) { runCatching { XlsxReader(File(path)) } }
     }
-    androidx.compose.runtime.DisposableEffect(reader) { onDispose { reader?.getOrNull()?.close() } }
+    val opened = reader
+    androidx.compose.runtime.DisposableEffect(opened) { onDispose { opened?.getOrNull()?.close() } }
     var tab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
