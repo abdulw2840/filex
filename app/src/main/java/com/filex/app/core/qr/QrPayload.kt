@@ -22,9 +22,9 @@ data class QrFields(
 
 object QrPayload {
     /** Escapes the characters MECARD / Wi-Fi strings treat specially. */
-    private fun esc(s: String) = buildString { s.forEach { c -> if (c in "\;,:\"") append('\\'); append(c) } }
+    private fun esc(s: String) = buildString { s.forEach { c -> if (c in "\\;,:\"") append('\\'); append(c) } }
     /** vCard text escaping. */
-    private fun vc(s: String) = s.replace("\\", "\\\\").replace("\n", "\\n").replace(",", "\\,").replace(";", "\;")
+    private fun vc(s: String) = s.replace("\\", "\\\\").replace("\n", "\\n").replace(",", "\\,").replace(";", "\\;")
 
     /** Null when the required fields are empty. */
     fun build(type: QrType, f: QrFields): String? = when (type) {
