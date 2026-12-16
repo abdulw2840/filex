@@ -486,7 +486,7 @@ private fun SelectionBottomBar(
                     if (count == 1 && !isSingleDir) {
                         DropdownMenuItem(text = { Text("Open with…") }, onClick = { more = false; onOpenWith() })
                         DropdownMenuItem(text = { Text("Open in text editor") }, onClick = { more = false; onOpenInEditor() })
-                        DropdownMenuItem(text = { Text("Checksum (MD5, SHA…)") }, onClick = { more = false; onChecksum() })
+                        DropdownMenuItem(text = { Text("Checksum") }, onClick = { more = false; onChecksum() })
                     }
                     if (count == 1 && isSingleDir) DropdownMenuItem(text = { Text("Bookmark") }, onClick = { more = false; onBookmark() })
                     if (archiveItem != null) {
@@ -496,7 +496,7 @@ private fun SelectionBottomBar(
                         if (dual) DropdownMenuItem(text = { Text("Extract to other pane") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_OTHER) })
                         DropdownMenuItem(text = { Text("Extract to…") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_PICK) })
                     }
-                    DropdownMenuItem(text = { Text("Compress (ZIP / 7z)…") }, onClick = { more = false; onCompress() })
+                    DropdownMenuItem(text = { Text("Compress") }, onClick = { more = false; onCompress() })
                     DropdownMenuItem(text = { Text("Upload to TeleDrive") }, onClick = { more = false; onTeleDrive() })
                     DropdownMenuItem(text = { Text("Move to vault") }, onClick = { more = false; onVault() })
                     if (pdfCapable) DropdownMenuItem(text = { Text("PDF tools…") }, onClick = { more = false; onPdfTools() })

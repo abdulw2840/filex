@@ -69,6 +69,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     val otherPane: PaneController get() = panes[1 - _active.value]
 
     private var started = false
+    /** Completes once the panes are back on their saved folders: incoming files wait for it,
+     *  otherwise the restore could land after "Locate" / "open zip" and undo it. */
+    private val restored = kotlinx.coroutines.CompletableDeferred<Unit>()
 
     /** Called once storage permission is granted. */
     fun start() {
@@ -81,6 +84,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 p?.takeIf { !ArchivePaths.isInside(it) && withContext(Dispatchers.IO) { File(it).isDirectory } } ?: StorageRoots.internal
             }
             panes.forEachIndexed { i, pane -> pane.navigate(initial[i]) }
+            restored.complete(Unit)
             withContext(Dispatchers.IO) { File(getApplication<Application>().cacheDir, "open").deleteRecursively() }
             refreshRoots()
         }
@@ -234,7 +238,37 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         candidates.firstOrNull { val f = java.io.File(it); f.isFile && f.canRead() }
+            ?: findByNameAndSize(ctx, uri)
     }.getOrNull()
+
+    /**
+     * Apps like WhatsApp share through their own link that hides the path. The file itself is
+     * on storage (e.g. Android/media/com.whatsapp/…), so look it up by name and exact size in
+     * Android's file index, then in the usual app media folders.
+     */
+    private fun findByNameAndSize(ctx: Application, uri: android.net.Uri): String? {
+        var name: String? = null
+        var size = -1L
+        ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) { name = c.getString(0); if (!c.isNull(1)) size = c.getLong(1) }
+        }
+        val n = name ?: return null
+        val ok = { f: java.io.File -> f.isFile && f.canRead() && (size < 0 || f.length() == size) }
+        runCatching {
+            ctx.contentResolver.query(
+                android.provider.MediaStore.Files.getContentUri("external"),
+                arrayOf("_data"), "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ?", arrayOf(n), null,
+            )?.use { c -> while (c.moveToNext()) c.getString(0)?.let { p -> if (ok(java.io.File(p))) return p } }
+        }
+        val roots = listOf(
+            "Android/media/com.whatsapp/WhatsApp/Media", "Android/media/com.whatsapp.w4b/WhatsApp Business/Media",
+            "WhatsApp/Media", "Telegram", "Android/media/org.telegram.messenger", "Download", "Documents",
+        ).map { java.io.File(StorageRoots.internal, it) }.filter { it.isDirectory }
+        for (r in roots) {
+            r.walkTopDown().maxDepth(4).firstOrNull { it.name == n && ok(it) }?.let { return it.path }
+        }
+        return null
+    }
 
     private val _home = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     /** Back to the file browser (closes viewers/tools on top). */
@@ -243,6 +277,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun openIncoming(uri: android.net.Uri, mode: IncomingMode = IncomingMode.OPEN) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
+            // Storage permission granted and startup restore done (a few ms normally).
+            kotlinx.coroutines.withTimeoutOrNull(15_000) { restored.await() }
+            _home.trySend(Unit)
             if (mode == IncomingMode.LOCATE) {
                 val real = withContext(Dispatchers.IO) { realPath(ctx, uri) ?: uri.takeIf { it.scheme == "file" }?.path }
                 if (real != null) { _home.trySend(Unit); locate(real); return@launch }

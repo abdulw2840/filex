@@ -3,6 +3,8 @@ package com.filex.app.ui.browser
 import android.os.StatFs
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -96,11 +98,19 @@ fun BrowserDrawer(
 
     ModalDrawerSheet {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-            Text(
-                "filex", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 12.dp)
-                    .combinedClickable(onClick = {}, onLongClick = onVault),
-            )
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "filex", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 16.dp).weight(1f)
+                        .combinedClickable(onClick = {}, onLongClick = onVault),
+                )
+                androidx.compose.material3.IconButton(onClick = onToggleTheme) {
+                    androidx.compose.material3.Icon(
+                        if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        if (dark) "Switch to light mode" else "Switch to dark mode",
+                    )
+                }
+            }
             Section("Storage")
             roots.forEach { r ->
                 VolumeItem(
@@ -117,7 +127,7 @@ fun BrowserDrawer(
                 onClick = { onNavigate("/") },
             )
 
-            Item(Icons.Rounded.CloudQueue, "TeleDrive", false, onTeleDrive)
+            VolumeItem(Icons.Rounded.CloudQueue, "TeleDrive", 0, 0, false, onTeleDrive, subtitle = "Your Telegram cloud")
 
             Section("Folders")
             if (bookmarks.isEmpty()) {
@@ -145,15 +155,7 @@ fun BrowserDrawer(
             Item(Icons.Rounded.QrCode2, "QR generator", false, onQr)
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { Item(Icons.Rounded.Settings, "Settings", false, onSettings) }
-                androidx.compose.material3.FilledTonalIconButton(onClick = onToggleTheme, modifier = Modifier.padding(end = 8.dp)) {
-                    androidx.compose.material3.Icon(
-                        if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                        if (dark) "Switch to light mode" else "Switch to dark mode",
-                    )
-                }
-            }
+            Item(Icons.Rounded.Settings, "Settings", false, onSettings)
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -181,28 +183,49 @@ private fun folderIcon(path: String): ImageVector = when (PathUtils.name(path).l
 }
 
 @Composable
-private fun VolumeItem(icon: ImageVector, label: String, total: Long, free: Long, selected: Boolean, onClick: () -> Unit) {
-    NavigationDrawerItem(
-        icon = { Icon(icon, null) },
-        label = {
-            Column {
-                Text(label)
-                if (total > 0) {
-                    Text(
-                        "${Format.size(total - free)} used of ${Format.size(total)}",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    LinearProgressIndicator(
-                        progress = { ((total - free).toFloat() / total).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 8.dp),
-                    )
-                }
+private fun VolumeItem(
+    icon: ImageVector, label: String, total: Long, free: Long, selected: Boolean, onClick: () -> Unit,
+    subtitle: String? = null,
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+            .background(if (selected) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+            .combinedClickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                .background(if (selected) cs.primary else cs.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, null, tint = if (selected) cs.onPrimary else cs.onSurfaceVariant, modifier = Modifier.size(22.dp)) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (total > 0) Text("${Format.size(free)} free", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             }
-        },
-        selected = selected,
-        onClick = onClick,
-        modifier = Modifier.height(72.dp),
-    )
+            if (total > 0) {
+                val used = ((total - free).toFloat() / total).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { used },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp),
+                    color = if (used > 0.9f) cs.error else cs.primary,
+                    trackColor = cs.surfaceContainerHighest,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                )
+                Text(
+                    "${Format.size(total - free)} of ${Format.size(total)} used",
+                    style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp),
+                )
+            } else if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            }
+        }
+    }
 }
 
 /** Same look as [NavigationDrawerItem], but supports long-press (to remove the pinned folder). */
@@ -211,7 +234,7 @@ private fun VolumeItem(icon: ImageVector, label: String, total: Long, free: Long
 private fun FolderItem(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        shape = CircleShape,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
         color = if (selected) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
         contentColor = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -240,5 +263,8 @@ private fun Section(title: String) {
 
 @Composable
 private fun Item(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
-    NavigationDrawerItem(icon = { Icon(icon, null) }, label = { Text(label) }, selected = selected, onClick = onClick)
+    NavigationDrawerItem(
+        icon = { Icon(icon, null) }, label = { Text(label) }, selected = selected, onClick = onClick,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+    )
 }

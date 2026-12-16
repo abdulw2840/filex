@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -14,6 +15,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -426,7 +430,8 @@ fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Checksums") },
+        icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Fingerprint, null) },
+        title = { Text("Checksum") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("${file.name} · ${Format.size(file.length())}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
@@ -440,28 +445,44 @@ fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
                     }
                     else -> {
                         val matched = com.filex.app.core.util.Checksums.match(r, compare)
-                        r.forEach { (algo, value) ->
-                            Column(
-                                Modifier.fillMaxWidth()
-                                    .background(if (algo == matched) cs.tertiaryContainer else androidx.compose.ui.graphics.Color.Transparent, MaterialTheme.shapes.small)
-                                    .clickable { Intents.copyText(ctx, algo, value); Intents.toast(ctx, "$algo copied") }
-                                    .padding(6.dp),
-                            ) {
-                                Text(algo, style = MaterialTheme.typography.labelMedium, color = cs.primary)
-                                SelectionContainer { Text(value, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
-                            }
-                        }
                         OutlinedTextField(
-                            compare, { compare = it.trim() }, singleLine = true, label = { Text("Paste a checksum to verify") },
+                            compare, { compare = it.trim() }, singleLine = true,
+                            label = { Text("Verify: paste a checksum") },
+                            shape = MaterialTheme.shapes.large,
                             modifier = Modifier.fillMaxWidth(),
                             supportingText = {
                                 if (compare.isNotBlank()) Text(
-                                    if (matched != null) "Matches $matched — the file is intact" else "Doesn't match any checksum above",
+                                    if (matched != null) "Matches $matched. The file is intact." else "Doesn't match. The file differs or is damaged.",
                                     color = if (matched != null) cs.tertiary else cs.error,
                                 )
-                                else Text("Tap a value to copy it")
                             },
                         )
+                        r.forEach { (algo, value) ->
+                            val hit = algo == matched
+                            androidx.compose.material3.Surface(
+                                shape = MaterialTheme.shapes.large,
+                                color = if (hit) cs.tertiaryContainer else cs.surfaceContainerHighest,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(algo, style = MaterialTheme.typography.labelLarge, color = if (hit) cs.onTertiaryContainer else cs.primary)
+                                            if (hit) androidx.compose.material3.Icon(
+                                                androidx.compose.material.icons.Icons.Rounded.CheckCircle, "Match",
+                                                tint = cs.tertiary, modifier = Modifier.padding(start = 6.dp).size(16.dp),
+                                            )
+                                        }
+                                        SelectionContainer {
+                                            Text(value, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 2.dp))
+                                        }
+                                    }
+                                    androidx.compose.material3.IconButton(onClick = { Intents.copyText(ctx, algo, value); Intents.toast(ctx, "$algo copied") }) {
+                                        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.ContentCopy, "Copy $algo", modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
