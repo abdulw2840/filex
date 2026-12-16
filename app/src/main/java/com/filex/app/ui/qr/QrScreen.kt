@@ -260,7 +260,7 @@ fun QrScreen(onClose: () -> Unit) {
                     if (logo != null) TextButton(onClick = { logo = null }) { Text("Remove") }
                     OutlinedButton(onClick = { picker = Picker.LOGO }) { Text(if (logo == null) "Add" else "Change") }
                 }
-                if (logo != null) Text("A logo needs "Max" scan reliability, so it is switched on automatically.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (logo != null) Text("A logo needs Max scan reliability, so it is switched on automatically.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(style.caption, { style = style.copy(caption = it.take(48)) }, singleLine = true, label = { Text("Caption under the code (optional)") }, modifier = Modifier.fillMaxWidth())
             }
             Card("Save") {
