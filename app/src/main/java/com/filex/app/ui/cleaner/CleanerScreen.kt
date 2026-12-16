@@ -54,6 +54,10 @@ import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.rounded.CheckCircle
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -93,7 +97,13 @@ data class CleanerUi(
     val root: Boolean = false,
     val free: Long = 0,
     val total: Long = 0,
+    /** Cleaning task running. */
+    val cleaning: Boolean = false,
+    /** Shown after cleaning finishes. */
+    val done: CleanResult? = null,
 )
+
+data class CleanResult(val freed: Long, val count: Int, val usedBefore: Long, val usedAfter: Long, val total: Long)
 
 class CleanerViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = (app as FilexApp).graph
@@ -103,11 +113,15 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
 
     init { refreshSpace() }
 
-    private fun refreshSpace() = viewModelScope.launch {
+    private fun refreshSpace() = viewModelScope.launch { updateSpace() }
+
+    private suspend fun updateSpace() {
         val f = File(StorageRoots.internal)
         val root = withContext(Dispatchers.IO) { RootShell.available() }
         _ui.value = _ui.value.copy(free = f.usableSpace, total = f.totalSpace, root = root)
     }
+
+    fun dismissDone() { _ui.value = _ui.value.copy(done = null) }
 
     fun scan() {
         job?.cancel()
@@ -138,9 +152,20 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clean() {
         val items = selectedItems().ifEmpty { return }
-        graph.operations.custom(OpKind.CLEAN, "${items.size} items", null) { Cleaner.clean(items, this) }
-        _ui.value = _ui.value.copy(results = null, selected = emptySet())
-        viewModelScope.launch { kotlinx.coroutines.delay(1500); refreshSpace() }
+        val f = File(StorageRoots.internal)
+        val usedBefore = f.totalSpace - f.usableSpace
+        val id = graph.operations.custom(OpKind.CLEAN, "${items.size} items", null) { Cleaner.clean(items, this) }
+        _ui.value = _ui.value.copy(results = null, selected = emptySet(), cleaning = true, done = null)
+        viewModelScope.launch {
+            graph.operations.tasks.first { list -> list.none { it.id == id && it.isActive } }
+            val gone = withContext(Dispatchers.IO) { items.filter { !File(it.path).exists() } }
+            updateSpace()
+            val u = _ui.value
+            _ui.value = u.copy(
+                cleaning = false,
+                done = CleanResult(gone.sumOf { it.size }, gone.size, usedBefore, (u.total - u.free).coerceAtMost(usedBefore), u.total),
+            )
+        }
     }
 }
 
@@ -186,6 +211,14 @@ fun CleanerScreen(onClose: () -> Unit) {
                 Text(ui.progress, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 TextButton(onClick = vm::cancel) { Text("Cancel") }
             }
+            ui.cleaning -> Column(
+                Modifier.padding(padding).fillMaxSize().padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            ) {
+                LoadingIndicator(Modifier.size(96.dp))
+                Text("Cleaning…", style = MaterialTheme.typography.titleMedium)
+            }
+            ui.done != null -> CleanDone(ui.done!!, Modifier.padding(padding), onScan = { vm.dismissDone(); vm.scan() }, onClose = onClose)
             res == null -> IdleCleaner(ui, Modifier.padding(padding), vm::scan)
             else -> LazyColumn(
                 Modifier.padding(padding).fillMaxSize(),
@@ -339,6 +372,68 @@ private fun StatTile(label: String, value: String, bg: androidx.compose.ui.graph
         Column(Modifier.padding(vertical = 14.dp, horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
             Text(label, style = MaterialTheme.typography.labelMedium, color = fg)
+        }
+    }
+}
+
+/** The "you freed X" moment: the storage ring shrinks from before to after while the number counts up. */
+@Composable
+private fun CleanDone(r: CleanResult, modifier: Modifier, onScan: () -> Unit, onClose: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val progress = remember(r) { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(r) {
+        kotlinx.coroutines.delay(200)
+        progress.animateTo(1f, androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
+    val p = progress.value
+    val pop by androidx.compose.animation.core.animateFloatAsState(
+        if (p > 0.85f) 1f else 0f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 300f), label = "pop",
+    )
+    val total = r.total.coerceAtLeast(1).toFloat()
+    val before = r.usedBefore / total
+    val after = r.usedAfter / total
+    val used = before + (after - before) * p
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
+    ) {
+        Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+            val track = cs.surfaceContainerHighest
+            val usedColor = cs.primary
+            val freedColor = cs.tertiary
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val stroke = 22.dp.toPx()
+                val inset = stroke / 2
+                val arcSize = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
+                val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+                val cap = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawArc(track, -90f, 360f, false, topLeft, arcSize, style = cap)
+                // What was freed: a fading tertiary slice just past the used part.
+                if (before > used) drawArc(freedColor.copy(alpha = 1f - p * 0.6f), -90f + used * 360f, (before - used) * 360f, false, topLeft, arcSize, style = cap)
+                drawArc(usedColor, -90f, used * 360f, false, topLeft, arcSize, style = cap)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    Icons.Rounded.CheckCircle, null, tint = cs.tertiary,
+                    modifier = Modifier.size(36.dp).graphicsLayer { scaleX = pop; scaleY = pop; alpha = pop.coerceIn(0f, 1f) },
+                )
+                Text(Format.size((r.freed * p).toLong()), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text("freed", style = MaterialTheme.typography.titleSmall, color = cs.onSurfaceVariant)
+            }
+        }
+        Text(
+            if (r.count == 0) "Nothing could be deleted" else "Cleaned ${r.count} item${if (r.count == 1) "" else "s"}",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            "${Format.size(r.total - r.usedAfter)} free of ${Format.size(r.total)}",
+            style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onScan) { Text("Scan again") }
+            Button(onClick = onClose) { Text("Done") }
         }
     }
 }

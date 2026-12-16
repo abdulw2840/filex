@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -87,12 +88,12 @@ fun NewItemDialog(onDismiss: () -> Unit, onFolder: (String) -> Unit, onFile: (St
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    androidx.compose.material3.SegmentedButton(
+                    SegmentedButton(
                         selected = folder, onClick = { folder = true },
                         shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(0, 2),
                         icon = {},
                     ) { Text("Folder") }
-                    androidx.compose.material3.SegmentedButton(
+                    SegmentedButton(
                         selected = !folder, onClick = { folder = false },
                         shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(1, 2),
                         icon = {},
