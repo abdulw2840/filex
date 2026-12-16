@@ -1,0 +1,58 @@
+package com.filex.app.ui.common
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.filex.app.util.CrashLog
+import com.filex.app.util.Intents
+import java.io.File
+
+/** Shown once after a crash: the report can be copied or shared, then it's deleted. */
+@Composable
+fun CrashReportDialog() {
+    val context = LocalContext.current
+    var report by remember { mutableStateOf(CrashLog.pending(context)) }
+    val text = report ?: return
+    fun done() { CrashLog.clear(context); report = null }
+    AlertDialog(
+        onDismissRequest = ::done,
+        title = { Text("filex crashed last time") },
+        text = {
+            Column {
+                Text("Copy or share this report so the problem can be fixed.", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text, fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp,
+                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val f = File(context.cacheDir, "share/filex-crash.txt").apply { parentFile?.mkdirs(); writeText(text) }
+                Intents.share(context, listOf(f.path)); done()
+            }) { Text("Share") }
+        },
+        dismissButton = {
+            Column {
+                TextButton(onClick = { Intents.copyText(context, "filex crash", text); done() }) { Text("Copy") }
+                TextButton(onClick = ::done) { Text("Close") }
+            }
+        },
+    )
+}

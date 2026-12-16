@@ -1,5 +1,13 @@
 package com.filex.app.ui.pdf
 
+import androidx.compose.material.icons.rounded.Lock
+
+import com.filex.app.core.pdf.PdfTools
+
+import kotlinx.coroutines.launch
+
+import androidx.compose.runtime.rememberCoroutineScope
+
 import android.graphics.Bitmap
 import android.graphics.Color as AColor
 import android.graphics.pdf.PdfRenderer
@@ -90,16 +98,41 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
     val context = LocalContext.current
     var doc by remember { mutableStateOf<PdfDoc?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var locked by remember { mutableStateOf(false) }
+    var pwError by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    /** Decrypted temp copy for password-protected files (PdfRenderer can't take a password). */
+    var plainCopy by remember { mutableStateOf<File?>(null) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(path) {
         try {
             doc = withContext(Dispatchers.IO) { PdfDoc(File(path)) }
         } catch (e: SecurityException) {
-            error = "This PDF is password-protected. Use PDF tools → Unlock first."
-        } catch (e: Exception) {
-            error = "Can't open PDF: ${e.message}"
+            // Encrypted. Many PDFs only restrict printing/copying and open with an empty password: try that silently.
+            val quiet = withContext(Dispatchers.IO) {
+                runCatching { PdfTools.decryptedCopy(File(path), null).let { c -> c to PdfDoc(c) } }
+            }
+            quiet.onSuccess { (c, d) -> plainCopy = c; doc = d }.onFailure { locked = true }
+        } catch (e: Throwable) {
+            error = "Can't open PDF: ${e.message ?: e.javaClass.simpleName}"
         }
     }
-    DisposableEffect(Unit) { onDispose { doc?.close() } }
+    DisposableEffect(Unit) { onDispose { doc?.close(); plainCopy?.delete() } }
+    fun unlock(pw: String) {
+        checking = true; pwError = null
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    val copy = PdfTools.decryptedCopy(File(path), pw)
+                    copy to PdfDoc(copy)
+                }
+            }
+            checking = false
+            r.onSuccess { (copy, d) -> plainCopy = copy; doc = d; locked = false }
+                .onFailure { pwError = if (it is PdfTools.WrongPassword) "Wrong password" else (it.message ?: "Can't open") }
+        }
+    }
+    if (locked) PdfPasswordDialog(PathUtils.name(path), pwError, checking, onDismiss = onClose, onSubmit = ::unlock)
     val list = rememberLazyListState()
     val page by remember { derivedStateOf { list.firstVisibleItemIndex + 1 } }
 
@@ -146,4 +179,31 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun PdfPasswordDialog(name: String, error: String?, checking: Boolean, onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
+    var pw by remember { mutableStateOf("") }
+    var show by remember { mutableStateOf(false) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(androidx.compose.material.icons.Icons.Rounded.Lock, null) },
+        title = { Text("Password required") },
+        text = {
+            Column {
+                Text("\"$name\" is protected. Enter its password to open it.", style = MaterialTheme.typography.bodyMedium)
+                androidx.compose.material3.OutlinedTextField(
+                    pw, { pw = it }, singleLine = true, label = { Text("Password") }, isError = error != null,
+                    supportingText = error?.let { { Text(it) } },
+                    visualTransformation = if (show) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    trailingIcon = { androidx.compose.material3.TextButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Show") } },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (pw.isNotEmpty()) onSubmit(pw) }),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                )
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(enabled = pw.isNotEmpty() && !checking, onClick = { onSubmit(pw) }) { Text(if (checking) "Checking…" else "Open") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

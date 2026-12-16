@@ -195,7 +195,7 @@ fun WatermarkPanel(ws: PdfWorkspace, onPickImage: () -> Unit) {
 @Composable
 private fun CenteredAt(x: Float, y: Float, content: @Composable () -> Unit) {
     Layout(content) { measurables, c ->
-        val p = measurables.first().measure(c.copy(minWidth = 0, minHeight = 0, maxWidth = Int.MAX_VALUE / 2, maxHeight = Int.MAX_VALUE / 2))
+        val p = measurables.first().measure(androidx.compose.ui.unit.Constraints())
         layout(c.maxWidth, c.maxHeight) { p.place(IntOffset((x - p.width / 2f).roundToInt(), (y - p.height / 2f).roundToInt())) }
     }
 }

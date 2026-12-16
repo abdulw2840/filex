@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
                     ) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 val fs = (application as FilexApp).graph.fs
+                com.filex.app.ui.common.CrashReportDialog()
                 if (!granted) {
                     PermissionScreen { granted = StoragePermission.granted(this); if (granted) vm.start() }
                 } else when (val top = stack.lastOrNull()) {
@@ -73,6 +74,8 @@ class MainActivity : ComponentActivity() {
                     is Screen.Pdf -> key(top) { PdfViewerScreen(top.path, pop) { stack.add(Screen.PdfTools(listOf(top.path), top.dir)) } }
                     is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir) { pop(); vm.refreshAll() } }
                     Screen.Qr -> QrScreen(pop)
+                    is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
+                    is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     Screen.Cleaner -> CleanerScreen { pop(); vm.refreshAll() }
                     is Screen.Installer -> {
                         // Installer is a compact dialog floating over the file browser.

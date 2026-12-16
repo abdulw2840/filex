@@ -175,7 +175,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 else withContext(Dispatchers.IO) { FileSniffer.kind(fs, item.path) }?.takeIf { it != FileKind.ARCHIVE } ?: k
             }
             when (kind) {
-                FileKind.TEXT, FileKind.CODE -> openEditor(item.path)
+                FileKind.TEXT, FileKind.CODE -> when (item.extension) {
+                    "md", "markdown", "mdown", "mkd" -> _nav.emit(Screen.Markdown(item.path))
+                    "csv", "tsv" -> _nav.emit(Screen.Table(item.path))
+                    else -> openEditor(item.path)
+                }
                 FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO -> {
                     val direct = withContext(Dispatchers.IO) { isDirectlyReadable(item.path) }
                     val list: List<String>

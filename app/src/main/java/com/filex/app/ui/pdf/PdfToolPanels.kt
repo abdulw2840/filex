@@ -1,6 +1,20 @@
 package com.filex.app.ui.pdf
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material3.AssistChip
+import androidx.compose.runtime.key
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import sh.calvin.reorderable.ReorderableColumn
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyGridState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -108,21 +122,36 @@ private fun SimplePanel(ws: PdfWorkspace, note: String, factory: (File, File, St
 
 @Composable
 private fun FileListCard(ws: PdfWorkspace, title: String, images: Boolean, onAdd: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
     SectionCard("$title (${ws.inputs.size})") {
-        ws.inputs.forEachIndexed { i, f ->
-            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${i + 1}", Modifier.width(24.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    if (images) AsyncImage(f, null, Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                    else Icon(Icons.Rounded.PictureAsPdf, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.error)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(f.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                        Text(Format.size(f.length()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (ws.inputs.size > 1) Chips {
+            AssistChip({ ws.inputs = ws.inputs.sortedWith(compareBy(com.filex.app.core.fs.NaturalOrder) { it.name }) }, label = { Text("Sort by name") })
+            AssistChip({ ws.inputs = ws.inputs.reversed() }, label = { Text("Reverse") })
+        }
+        ReorderableColumn(
+            list = ws.inputs,
+            onSettle = { from, to -> ws.inputs = ws.inputs.toMutableList().apply { add(to, removeAt(from)) } },
+            onMove = { haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) },
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) { i, f, dragging ->
+            key(f.path) {
+                ReorderableItem {
+                    val elevation by animateDpAsState(if (dragging) 8.dp else 0.dp, label = "lift")
+                    Surface(shape = RoundedCornerShape(14.dp), shadowElevation = elevation,
+                        color = if (dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
+                        Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.DragIndicator, "Drag to reorder", Modifier.draggableHandle().padding(4.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${i + 1}", Modifier.width(22.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            if (images) AsyncImage(f, null, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                            else Icon(Icons.Rounded.PictureAsPdf, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(f.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                                Text(Format.size(f.length()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { ws.inputs = ws.inputs.toMutableList().apply { remove(f) } }) { Icon(Icons.Rounded.Close, "Remove") }
+                        }
                     }
-                    IconButton(enabled = i > 0, onClick = { ws.inputs = ws.inputs.toMutableList().apply { add(i - 1, removeAt(i)) } }) { Icon(Icons.Rounded.ArrowUpward, "Up") }
-                    IconButton(enabled = i < ws.inputs.lastIndex, onClick = { ws.inputs = ws.inputs.toMutableList().apply { add(i + 1, removeAt(i)) } }) { Icon(Icons.Rounded.ArrowDownward, "Down") }
-                    IconButton(onClick = { ws.inputs = ws.inputs.toMutableList().apply { removeAt(i) } }) { Icon(Icons.Rounded.Close, "Remove") }
                 }
             }
         }
@@ -193,33 +222,47 @@ private fun OrganizePanel(ws: PdfWorkspace) {
     val rot = remember(ws.preview) { mutableStateMapOf<Int, Int>() }
     LaunchedEffect(ws.info, ws.preview) { val n = ws.info?.pages ?: 0; if (order.isEmpty() && n > 0) order.addAll(0 until n) }
     val total = ws.info?.pages ?: 0
+    val haptic = LocalHapticFeedback.current
+    val gridState = rememberLazyGridState()
+    val reorder = rememberReorderableLazyGridState(gridState) { from, to ->
+        order.add(to.index, order.removeAt(from.index))
+        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+    }
     SectionCard("Pages (${order.size} of $total)") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Rotate, move or remove pages. The new order is saved top-to-bottom.", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = { order.clear(); order.addAll(0 until total); rot.clear() }) { Icon(Icons.Rounded.RestartAlt, null); Text("Reset") }
+        Text("Long-press a page and drag it to move it. Tap ⟳ to rotate, 🗑 to remove.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Chips {
+            AssistChip({ order.clear(); order.addAll(0 until total); rot.clear() }, label = { Text("Reset") }, leadingIcon = { Icon(Icons.Rounded.RestartAlt, null, Modifier.size(18.dp)) })
+            AssistChip({ order.reverse() }, label = { Text("Reverse") })
+            AssistChip({ order.forEach { rot[it] = ((rot[it] ?: 0) + 90) % 360 } }, label = { Text("Rotate all") })
         }
-        order.chunked(2).forEachIndexed { row, pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                pair.forEachIndexed { col, orig ->
-                    val pos = row * 2 + col
-                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.weight(1f)) {
-                        Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        LazyVerticalGrid(
+            GridCells.Adaptive(104.dp), state = gridState,
+            modifier = Modifier.fillMaxWidth().height(560.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            itemsIndexed(order, key = { _, p -> p }) { pos, orig ->
+                ReorderableItem(reorder, key = orig) { dragging ->
+                    val elevation by animateDpAsState(if (dragging) 10.dp else 0.dp, label = "lift")
+                    Surface(
+                        shape = RoundedCornerShape(14.dp), shadowElevation = elevation,
+                        color = if (dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.longPressDraggableHandle(onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }),
+                    ) {
+                        Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Box {
-                                Thumb(ws.preview, orig, 120.dp, 160.dp, rot[orig] ?: 0)
-                                Text("${orig + 1}", Modifier.align(Alignment.TopStart).padding(4.dp).clip(RoundedCornerShape(6.dp))
-                                    .background(MaterialTheme.colorScheme.primary).padding(horizontal = 6.dp, vertical = 1.dp),
+                                Thumb(ws.preview, orig, 92.dp, 124.dp, rot[orig] ?: 0)
+                                Text("${pos + 1}", Modifier.align(Alignment.TopStart).padding(3.dp).clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.primary).padding(horizontal = 5.dp),
                                     color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             }
+                            Text("p. ${orig + 1}" + ((rot[orig] ?: 0).takeIf { it != 0 }?.let { " · $it°" } ?: ""), style = MaterialTheme.typography.labelSmall)
                             Row {
-                                IconButton(enabled = pos > 0, onClick = { order.add(pos - 1, order.removeAt(pos)) }) { Icon(Icons.Rounded.ChevronLeft, "Earlier") }
-                                IconButton(onClick = { rot[orig] = ((rot[orig] ?: 0) + 90) % 360 }) { Icon(Icons.AutoMirrored.Rounded.RotateRight, "Rotate") }
-                                IconButton(enabled = order.size > 1, onClick = { order.removeAt(pos) }) { Icon(Icons.Rounded.Delete, "Delete", tint = MaterialTheme.colorScheme.error) }
-                                IconButton(enabled = pos < order.lastIndex, onClick = { order.add(pos + 1, order.removeAt(pos)) }) { Icon(Icons.Rounded.ChevronRight, "Later") }
+                                IconButton(onClick = { rot[orig] = ((rot[orig] ?: 0) + 90) % 360 }, modifier = Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Rounded.RotateRight, "Rotate", Modifier.size(20.dp)) }
+                                IconButton(enabled = order.size > 1, onClick = { order.remove(orig) }, modifier = Modifier.size(36.dp)) { Icon(Icons.Rounded.Delete, "Delete", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error) }
                             }
                         }
                     }
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }

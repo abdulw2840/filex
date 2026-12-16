@@ -10,8 +10,6 @@ import java.nio.charset.CodingErrorAction
 
 /** Loading/saving text through any [FileSystem] backend (local, root). */
 object TextFiles {
-    const val MAX_BYTES = 10L * 1024 * 1024
-
     data class Loaded(val text: String, val charset: Charset, val bom: ByteArray?)
 
     private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
@@ -22,9 +20,17 @@ object TextFiles {
 
     fun read(fs: FileSystem, path: String): Loaded {
         val st = fs.stat(path) ?: throw FsException("File not found")
-        if (st.size > MAX_BYTES) throw FsException("File is too large for the editor (max 10 MB)")
-        val bytes = fs.openRead(path).use { it.readBytes() }
-        return decode(bytes)
+        // No fixed size limit: only refuse what can't fit in memory (bytes + UTF-16 text + editor copy ≈ 5× size).
+        val rt = Runtime.getRuntime()
+        val free = rt.maxMemory() - (rt.totalMemory() - rt.freeMemory())
+        if (st.size * 5 > free) {
+            throw FsException("This file (${st.size / (1024 * 1024)} MB) is larger than the memory available to open it as text (~${free / 5 / (1024 * 1024)} MB)")
+        }
+        return try {
+            decode(fs.openRead(path).use { it.readBytes() })
+        } catch (e: OutOfMemoryError) {
+            throw FsException("Not enough memory to open this file as text")
+        }
     }
 
     fun decode(bytes: ByteArray): Loaded {

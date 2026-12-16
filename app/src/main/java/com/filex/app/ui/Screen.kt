@@ -12,6 +12,8 @@ sealed interface Screen {
     data class Pdf(val path: String, val dir: String) : Screen
     data class PdfTools(val paths: List<String>, val dir: String) : Screen
     data object Qr : Screen
+    data class Markdown(val path: String) : Screen
+    data class Table(val path: String) : Screen
     data object Cleaner : Screen
     data class Media(val paths: List<String>, val index: Int, val video: Boolean) : Screen
 }

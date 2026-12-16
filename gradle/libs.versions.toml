@@ -21,6 +21,8 @@ sora = "0.23.6"
 arsclib = "1.4.0"
 apksig = "9.5.3"
 pdfbox = "2.0.27.0"
+reorderable = "3.1.0"
+markdown = "0.46.0"
 zxing = "3.5.3"
 junit = "4.13.2"
 
@@ -61,6 +63,8 @@ sora-editor = { group = "io.github.Rosemoe.sora-editor", name = "editor" }
 sora-textmate = { group = "io.github.Rosemoe.sora-editor", name = "language-textmate" }
 arsclib = { group = "io.github.reandroid", name = "ARSCLib", version.ref = "arsclib" }
 apksig = { group = "com.android.tools.build", name = "apksig", version.ref = "apksig" }
+markdown-m3 = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-m3", version.ref = "markdown" }
+reorderable = { group = "sh.calvin.reorderable", name = "reorderable", version.ref = "reorderable" }
 pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfbox" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 telephoto-zoomable = { group = "me.saket.telephoto", name = "zoomable", version.ref = "telephoto" }

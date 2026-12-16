@@ -6,8 +6,8 @@ enum class FileKind { FOLDER, IMAGE, VIDEO, AUDIO, APK, ARCHIVE, PDF, DOCUMENT, 
 
 object FileTypes {
     private val archive = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "lz4", "zst", "apks", "apkm", "xapk", "jar")
-    private val doc = setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "epub", "csv")
-    private val text = setOf("txt", "md", "log", "ini", "conf", "cfg", "prop", "properties", "srt", "nfo")
+    private val doc = setOf("doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "epub")
+    private val text = setOf("txt", "md", "markdown", "csv", "tsv", "log", "ini", "conf", "cfg", "prop", "properties", "srt", "nfo")
     private val code = setOf(
         "kt", "kts", "java", "py", "js", "ts", "jsx", "tsx", "c", "h", "cpp", "hpp", "cs", "go", "rs", "rb", "php",
         "sh", "bash", "zsh", "html", "htm", "css", "scss", "xml", "json", "yaml", "yml", "toml", "gradle", "sql",
