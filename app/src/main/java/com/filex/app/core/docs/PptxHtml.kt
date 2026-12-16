@@ -16,6 +16,8 @@ class PptxHtml(private val pkg: OoxmlPackage, private val outDir: File) {
     private var slideH = 6_858_000.0
     private val theme = HashMap<String, String>()
     private val masters = HashMap<String, MasterInfo>()
+    private var majorFont = "Calibri Light"
+    private var minorFont = "Calibri"
 
     private class MasterInfo(val part: String, val root: Element?, val titleSz: Double?, val bodySz: Map<Int, Double>, val otherSz: Double?)
 
@@ -54,7 +56,12 @@ class PptxHtml(private val pkg: OoxmlPackage, private val outDir: File) {
     // ------------------------------------------------------------------ theme / masters
 
     private fun loadTheme(part: String) {
-        val scheme = pkg.xml(part)?.path("themeElements", "clrScheme") ?: return
+        val root = pkg.xml(part) ?: return
+        root.path("themeElements", "fontScheme")?.let { fs ->
+            fs.path("majorFont", "latin")?.attr("typeface")?.takeIf { it.isNotBlank() }?.let { majorFont = it }
+            fs.path("minorFont", "latin")?.attr("typeface")?.takeIf { it.isNotBlank() }?.let { minorFont = it }
+        }
+        val scheme = root.path("themeElements", "clrScheme") ?: return
         for (c in scheme.children()) {
             val v = c.child("srgbClr")?.attr("val") ?: c.child("sysClr")?.attr("lastClr") ?: continue
             theme[c.local] = v
@@ -244,17 +251,31 @@ class PptxHtml(private val pkg: OoxmlPackage, private val outDir: File) {
             return
         }
         open(sb, b, tf, "")
+        lineReduce = 0.0
+        val grid = tbl.child("tblGrid")?.children("gridCol")?.map { it.attr("w")?.toDoubleOrNull() ?: 0.0 }?.toList().orEmpty()
+        val total = grid.sum()
         sb.append("<table class=\"tbl\">")
+        if (total > 0) {
+            sb.append("<colgroup>")
+            grid.forEach { sb.append("<col style=\"width:").append(pct(it / total)).append("\">") }
+            sb.append("</colgroup>")
+        }
         for (tr in tbl.children("tr")) {
-            sb.append("<tr>")
+            val h = tr.attr("h")?.toDoubleOrNull()?.takeIf { it > 0 }
+            if (h != null) sb.append("<tr style=\"height:").append(fmt(h * tf.sy / slideW * 100)).append("cqw\">") else sb.append("<tr>")
             for (tc in tr.children("tc")) {
                 if (tc.attr("hMerge") == "1" || tc.attr("vMerge") == "1") continue
                 sb.append("<td")
                 tc.attr("gridSpan")?.toIntOrNull()?.takeIf { it > 1 }?.let { sb.append(" colspan=\"").append(it).append('"') }
                 tc.attr("rowSpan")?.toIntOrNull()?.takeIf { it > 1 }?.let { sb.append(" rowspan=\"").append(it).append('"') }
-                tc.child("tcPr")?.let { fill(it, ctx.part) }?.takeIf { it != "transparent" }?.let { sb.append(" style=\"background:").append(it).append('"') }
+                val tcPr = tc.child("tcPr")
+                val cellCss = StringBuilder()
+                tcPr?.let { fill(it, ctx.part) }?.takeIf { it != "transparent" }?.let { cellCss.append("background:").append(it).append(';') }
+                when (tcPr?.attr("anchor")) { "ctr" -> cellCss.append("vertical-align:middle;"); "b" -> cellCss.append("vertical-align:bottom;") }
+                fontCss("+mn-lt")?.let { cellCss.append("font-family:").append(it.replace('"', '\'')).append(';') }
+                if (cellCss.isNotEmpty()) sb.append(" style=\"").append(cellCss).append('"')
                 sb.append('>')
-                tc.child("txBody")?.let { paragraphs(it, sb, defaultSz = 14.0, scale = 1.0, defaultColor = null, bodyPh = false) }
+                tc.child("txBody")?.let { paragraphs(it, sb, defaultSz = 18.0, scale = 1.0, defaultColor = null, bodyPh = false) }
                 sb.append("</td>")
             }
             sb.append("</tr>")
@@ -271,7 +292,9 @@ class PptxHtml(private val pkg: OoxmlPackage, private val outDir: File) {
             val lay = findPh(ctx.layout, it) ?: findPh(ctx.master?.root, it)
             lay?.path("txBody", "bodyPr")?.attr("anchor")
         } ?: if (p?.type == "title" || p?.type == "ctrTitle") "ctr" else "t"
-        val scale = (pr?.child("normAutofit")?.attr("fontScale")?.toDoubleOrNull() ?: 100_000.0) / 100_000.0
+        val autofit = pr?.child("normAutofit")
+        val scale = (autofit?.attr("fontScale")?.toDoubleOrNull() ?: 100_000.0) / 100_000.0
+        lineReduce = (autofit?.attr("lnSpcReduction")?.toDoubleOrNull() ?: 0.0) / 100_000.0
         val defaultSz = defaultSize(p, ctx)
         val color = style?.child("fontRef")?.let { color(it) }
         fun inset(name: String, def: Double) = (pr?.attr(name)?.toDoubleOrNull() ?: def) / slideW * 100
@@ -280,10 +303,14 @@ class PptxHtml(private val pkg: OoxmlPackage, private val outDir: File) {
         ).append(";padding:").append(fmt(inset("tIns", 45720.0))).append("cqw ").append(fmt(inset("rIns", 91440.0))).append("cqw ")
             .append(fmt(inset("bIns", 45720.0))).append("cqw ").append(fmt(inset("lIns", 91440.0))).append("cqw;")
         if (pr?.attr("wrap") == "none") sb.append("white-space:nowrap;")
+        val isTitle = p?.type == "title" || p?.type == "ctrTitle"
+        fontCss(if (isTitle) "+mj-lt" else "+mn-lt")?.let { sb.append("font-family:").append(it.replace('"', '\'')).append(';') }
         sb.append("\">")
         paragraphs(body, sb, defaultSz, scale, color, bodyPh = p != null && p.type in setOf("body", "obj") )
         sb.append("</div>")
     }
+
+    private var lineReduce = 0.0
 
     private fun defaultSize(p: Ph?, ctx: Ctx): Double {
         val m = ctx.master
@@ -313,7 +340,10 @@ class PptxHtml(private val pkg: OoxmlPackage, private val outDir: File) {
             sb.append("<p style=\"font-size:").append(cqw(sz)).append(';')
             when (pPr?.attr("algn")) { "ctr" -> sb.append("text-align:center;"); "r" -> sb.append("text-align:right;"); "just" -> sb.append("text-align:justify;") }
             if (lvl > 0) sb.append("margin-left:").append(fmt(lvl * 2.5)).append("cqw;")
-            pPr?.path("lnSpc", "spcPct")?.attr("val")?.toDoubleOrNull()?.let { sb.append("line-height:").append(fmt((it / 100_000.0 * 1.2).coerceIn(0.6, 3.0))).append(';') }
+            val lh = (pPr?.path("lnSpc", "spcPct")?.attr("val")?.toDoubleOrNull()?.div(100_000.0) ?: 1.0) * (1 - lineReduce)
+            sb.append("line-height:").append(fmt((lh * 1.2).coerceIn(0.6, 3.6))).append(';')
+            pPr?.path("spcBef", "spcPts")?.attr("val")?.toDoubleOrNull()?.let { sb.append("margin-top:").append(cqw(it / 100 * scale)).append(';') }
+            pPr?.path("spcAft", "spcPts")?.attr("val")?.toDoubleOrNull()?.let { sb.append("margin-bottom:").append(cqw(it / 100 * scale)).append(';') }
             defaultColor?.let { sb.append("color:").append(it).append(';') }
             sb.append("\">")
             val hasText = runs.any { r -> !(r.child("t")?.textContent.isNullOrEmpty()) }
@@ -341,8 +371,7 @@ class PptxHtml(private val pkg: OoxmlPackage, private val outDir: File) {
                 if (deco.isNotEmpty()) css.append("text-decoration:").append(deco.joinToString(" ")).append(';')
                 rPr?.child("solidFill")?.let { color(it) }?.let { css.append("color:").append(it).append(';') }
                 rPr?.child("highlight")?.let { color(it) }?.let { css.append("background:").append(it).append(';') }
-                rPr?.child("latin")?.attr("typeface")?.takeIf { !it.startsWith("+") }?.filter { it.isLetterOrDigit() || it == ' ' || it == '-' }
-                    ?.takeIf { it.isNotBlank() }?.let { css.append("font-family:'").append(it).append("',sans-serif;") }
+                fontCss(rPr?.child("latin")?.attr("typeface"))?.let { css.append("font-family:").append(it).append(';') }
                 val baseline = rPr?.attr("baseline")?.toIntOrNull() ?: 0
                 if (baseline > 0) sb.append("<sup>") else if (baseline < 0) sb.append("<sub>")
                 if (css.isNotEmpty()) sb.append("<span style=\"").append(css).append("\">") else sb.append("<span>")
@@ -432,6 +461,15 @@ class PptxHtml(private val pkg: OoxmlPackage, private val outDir: File) {
         return doubleArrayOf(hue(h + 1.0 / 3), hue(h), hue(h - 1.0 / 3))
     }
 
+    /** CSS family list for an Office typeface ("+mj-lt"/"+mn-lt" = theme fonts). Calibri-like fonts fall back to a
+     *  condensed sans, which matches their width far better than the default (wider) sans, so text wraps like PowerPoint. */
+    private fun fontCss(face: String?): String? {
+        val f = when (face) { null, "" -> return null; "+mj-lt" -> majorFont; "+mn-lt" -> minorFont; else -> if (face.startsWith("+")) minorFont else face }
+        val clean = f.filter { it.isLetterOrDigit() || it == ' ' || it == '-' }.trim().ifEmpty { return null }
+        val narrow = clean.lowercase().let { it.startsWith("calibri") || it.contains("narrow") || it.contains("condensed") || it.startsWith("segoe") || it.startsWith("aptos") }
+        return if (narrow) "'$clean','Carlito',sans-serif-condensed" else "'$clean',sans-serif"
+    }
+
     private fun pct(v: Double) = fmt(v * 100) + "%"
     private fun cqw(pt: Double) = fmt(pt * 12700.0 / slideW * 100) + "cqw"
     private fun fmt(v: Double) = String.format(Locale.US, "%.3f", v).trimEnd('0').trimEnd('.')
@@ -451,7 +489,7 @@ body{margin:0;padding:10px 10px 24px;font-family:'Carlito','Calibri',sans-serif;
 .tx{position:absolute;inset:0;display:flex;flex-direction:column;box-sizing:border-box;overflow:visible;line-height:1.15;overflow-wrap:break-word}
 .tx p{margin:0}
 .bu{display:inline-block;min-width:1.1em;margin-right:.25em}
-.tbl{width:100%;height:100%;border-collapse:collapse;table-layout:fixed}
+.tbl{width:100%;border-collapse:collapse;table-layout:fixed}
 .tbl td{border:.1cqw solid #8c8c8c;padding:.4cqw .8cqw;vertical-align:top;overflow:hidden}
 .tbl p{margin:0}
 .obj{width:100%;height:100%;display:flex;align-items:center;justify-content:center;border:1px dashed #999;color:#777;font:2cqw sans-serif}

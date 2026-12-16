@@ -464,7 +464,7 @@ private fun themedCopy(chapter: File, theme: ReaderTheme): File {
         "img,svg,video{max-width:100% !important;height:auto !important}a{color:${hex(theme.link)} !important}" +
         "pre{white-space:pre-wrap}table{max-width:100%;display:block;overflow-x:auto}" +
         (if (theme != ReaderTheme.LIGHT) "body *{color:inherit !important;background-color:transparent !important;border-color:${hex(theme.fg)}40 !important}" else "") +
-        "</style><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        "</style><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>"
     val i = Regex("</head\\s*>", RegexOption.IGNORE_CASE).find(src)?.range?.first
     val out = if (i != null) src.substring(0, i) + css + src.substring(i)
     else Regex("<body[^>]*>", RegexOption.IGNORE_CASE).find(src)?.range?.last?.let { b -> src.substring(0, b + 1) + css + src.substring(b + 1) } ?: (css + src)
