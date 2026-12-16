@@ -88,8 +88,14 @@ class OperationManager(
         }
 
     /** Creates a ZIP (AES-256 when [password] is set) at [destZip] from [sources]. */
-    fun compress(sources: List<String>, destZip: String, password: String?) =
-        start(OpKind.COMPRESS, sources, destZip) { this.compress(sources, destZip, password?.takeIf { it.isNotEmpty() }) }
+    fun compress(
+        sources: List<String>, destZip: String, password: String?,
+        level: com.filex.app.core.archive.ZipLevel = com.filex.app.core.archive.ZipLevel.NORMAL,
+        storeCompressed: Boolean = true,
+    ) = start(OpKind.COMPRESS, sources, destZip) {
+        zipLevel = level; zipStoreCompressed = storeCompressed
+        this.compress(sources, destZip, password?.takeIf { it.isNotEmpty() })
+    }
 
     fun cancel(id: Long) {
         conflicts.remove(id)?.cancel()
@@ -463,6 +469,9 @@ class OperationManager(
 
         // ---------------------------------------------------------------- compress
 
+        var zipLevel = com.filex.app.core.archive.ZipLevel.NORMAL
+        var zipStoreCompressed = true
+
         suspend fun compress(sources: List<String>, destZip: String, password: String?) {
             if (fs.exists(destZip)) throw FsException("\"${PathUtils.name(destZip)}\" already exists")
             val items = sources.mapNotNull { fs.stat(it) }
@@ -516,8 +525,11 @@ class OperationManager(
 
         private fun zipParams(name: String, item: FileItem, encrypt: Boolean) = ZipParameters().apply {
             fileNameInZip = name
-            compressionMethod = CompressionMethod.DEFLATE
-            compressionLevel = CompressionLevel.NORMAL
+            val deflate = zipLevel.deflate
+            val store = deflate == null || item.isDirectory ||
+                (zipStoreCompressed && com.filex.app.core.archive.ZipLevel.isPrecompressed(item.name))
+            compressionMethod = if (store) CompressionMethod.STORE else CompressionMethod.DEFLATE
+            if (!store) compressionLevel = deflate!!
             lastModifiedFileTime = item.lastModified.coerceAtLeast(315_532_800_000L) // zip can't store < 1980
             if (encrypt) {
                 isEncryptFiles = true

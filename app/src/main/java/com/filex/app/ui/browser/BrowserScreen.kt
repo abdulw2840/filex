@@ -270,8 +270,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             onClipboard = { vm.clipSelection(d.move); dialog = null },
         )
         is BrowserDialog.Properties -> PropertiesDialog((context.applicationContext as FilexApp).graph.fs, d.items) { dialog = null }
-        is BrowserDialog.Compress -> CompressDialog(d.items, { dialog = null }) { name, pw ->
-            vm.compress(d.items.map { it.path }, name, pw); dialog = null
+        is BrowserDialog.Compress -> CompressDialog(d.items, { dialog = null }) { name, pw, level, storeCompressed ->
+            vm.compress(d.items.map { it.path }, name, pw, level, storeCompressed); dialog = null
         }
         BrowserDialog.Sort -> SortDialog(settings.sort, { dialog = null }) { vm.setSort(it); dialog = null }
     }

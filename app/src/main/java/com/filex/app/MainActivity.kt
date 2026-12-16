@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
                     Screen.Settings -> SettingsScreen(vm, pop)
                     is Screen.Editor -> key(top) { EditorScreen(fs, top.path, top.dir) { pop(); vm.refreshAll() } }
                     is Screen.Images -> key(top) { ImageViewerScreen(top.paths, top.index, pop) }
+                    is Screen.Document -> key(top) { com.filex.app.ui.viewer.DocumentScreen(top.path, pop) }
                     is Screen.Music -> key(top) { com.filex.app.ui.viewer.MusicPlayerScreen(top.paths, top.index, pop) }
                     is Screen.Media -> key(top) { MediaPlayerScreen(top.paths, top.index, top.video, pop) }
                     Screen.AppManager -> AppManagerScreen(pop)

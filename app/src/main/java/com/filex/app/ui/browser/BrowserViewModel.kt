@@ -205,6 +205,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                         else -> Screen.Media(list, index, video = true)
                     })
                 }
+                FileKind.DOCUMENT -> {
+                    if (!com.filex.app.ui.viewer.DocumentFormats.supports(item.extension)) { openExternal(item.path); return@launch }
+                    val direct = withContext(Dispatchers.IO) { isDirectlyReadable(item.path) }
+                    _nav.emit(Screen.Document(if (direct) item.path else cacheCopy(item.path) ?: return@launch))
+                }
                 FileKind.PDF -> {
                     val direct = withContext(Dispatchers.IO) { isDirectlyReadable(item.path) }
                     val local = if (direct) item.path else cacheCopy(item.path) ?: return@launch
@@ -316,12 +321,16 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun compress(paths: List<String>, zipName: String, password: String?) {
+    fun compress(
+        paths: List<String>, zipName: String, password: String?,
+        level: com.filex.app.core.archive.ZipLevel = com.filex.app.core.archive.ZipLevel.NORMAL,
+        storeCompressed: Boolean = true,
+    ) {
         val dir = activePane.path
         if (readOnlyGuard(dir)) return
         activePane.clearSelection()
         val name = if (zipName.endsWith(".zip", true)) zipName else "$zipName.zip"
-        operations.compress(paths, PathUtils.join(dir, name), password)
+        operations.compress(paths, PathUtils.join(dir, name), password, level, storeCompressed)
     }
 
     fun navigateActive(path: String) = activePane.navigate(path)

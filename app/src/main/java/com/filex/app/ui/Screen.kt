@@ -14,6 +14,8 @@ sealed interface Screen {
     data object Qr : Screen
     data class Markdown(val path: String) : Screen
     data class Table(val path: String) : Screen
+    /** Word / PowerPoint / Excel / EPUB built-in viewer. */
+    data class Document(val path: String) : Screen
     data object Cleaner : Screen
     /** Music: plays in the background service. Empty [paths] = show what is already playing. */
     data class Music(val paths: List<String>, val index: Int) : Screen
