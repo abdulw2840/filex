@@ -80,7 +80,10 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun reload() {
         viewModelScope.launch {
             opts.value = opts.value.copy(loading = true)
+            val started = System.currentTimeMillis()
             all.value = withContext(Dispatchers.IO) { runCatching { AppRepository.load(getApplication()) }.getOrDefault(all.value) }
+            // Keep the refresh indicator up long enough to be seen.
+            (450 - (System.currentTimeMillis() - started)).takeIf { it > 0 }?.let { kotlinx.coroutines.delay(it) }
             opts.value = opts.value.copy(loading = false, selection = opts.value.selection.filterTo(HashSet()) { p -> all.value.any { it.pkg == p } })
         }
     }

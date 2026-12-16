@@ -35,6 +35,8 @@ data class PaneState(
     val total: Long = 0,
     /** Set when the archive being opened needs a password. */
     val passwordFor: String? = null,
+    /** A refresh the user asked for (pull / refresh button): shows the refresh indicator. */
+    val refreshing: Boolean = false,
 ) {
     val selectionMode: Boolean get() = selection.isNotEmpty()
     val selectedItems: List<FileItem> get() = items.filter { it.path in selection }
@@ -78,6 +80,17 @@ class PaneController(
     }
 
     fun refresh() = load(keepSelection = true)
+
+    /** Refresh with visible feedback: the indicator stays up at least ~0.5 s so it's noticeable. */
+    fun userRefresh() {
+        _state.update { it.copy(refreshing = true) }
+        load(keepSelection = true)
+        scope.launch {
+            kotlinx.coroutines.delay(500)
+            loadJob?.join()
+            _state.update { it.copy(refreshing = false) }
+        }
+    }
 
     /** Goes to the parent folder; returns false when already at "/". */
     fun up(): Boolean {

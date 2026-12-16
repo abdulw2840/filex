@@ -105,6 +105,7 @@ dependencies {
     implementation(libs.junrar)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
+    implementation(libs.media3.session)
     implementation(libs.telephoto.coil3)
     implementation(platform(libs.sora.bom))
     implementation(libs.sora.editor)

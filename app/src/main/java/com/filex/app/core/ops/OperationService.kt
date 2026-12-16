@@ -22,9 +22,21 @@ import kotlinx.coroutines.launch
  * It owns no logic: everything happens in [OperationManager]. Stops itself when idle.
  */
 class OperationService : LifecycleService() {
+    /** Keeps the CPU running while copying with the screen off (otherwise long USB copies stall). */
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
+
+    override fun onDestroy() {
+        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+        super.onDestroy()
+    }
 
     override fun onCreate() {
         super.onCreate()
+        wakeLock = runCatching {
+            getSystemService(android.os.PowerManager::class.java)
+                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "filex:operations")
+                .apply { setReferenceCounted(false); acquire(6 * 60 * 60 * 1000L) }
+        }.getOrNull()
         createChannel(this)
         try {
             ServiceCompat.startForeground(

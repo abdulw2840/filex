@@ -222,7 +222,10 @@ fun AppManagerScreen(onClose: () -> Unit) {
                 }
             }
             if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+                isRefreshing = ui.loading && ui.apps.isNotEmpty(), onRefresh = vm::reload,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
                 if (ui.loading && ui.apps.isEmpty()) LoadingIndicator(Modifier.align(Alignment.Center))
                 else if (ui.apps.isEmpty()) Text("No apps here", Modifier.align(Alignment.Center), color = cs.onSurfaceVariant)
                 LazyColumn(

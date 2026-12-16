@@ -36,7 +36,7 @@ object AppRepository {
         val all = PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageManager.MATCH_DISABLED_COMPONENTS or
             PackageManager.MATCH_DISABLED_UNTIL_USED_COMPONENTS
         val visible = pm.getInstalledPackages(0).mapTo(HashSet()) { it.packageName }
-        return pm.getInstalledPackages(all).mapNotNull { pi ->
+        val list = pm.getInstalledPackages(all).mapNotNull { pi ->
             val ai = pi.applicationInfo ?: return@mapNotNull null
             val installedForUser = (ai.flags and ApplicationInfo.FLAG_INSTALLED) != 0
             val state = when {
@@ -45,6 +45,50 @@ object AppRepository {
                 else -> AppState.INSTALLED
             }
             entry(pm, pi, ai, state)
+        }
+        return refineWithRoot(list)
+    }
+
+    /**
+     * PackageManager gives ordinary apps a fuzzy view of hidden / removed-for-user packages
+     * (and may report no APK paths, hence "0 B"). With root, ask the system directly for those.
+     */
+    private fun refineWithRoot(list: List<AppEntry>): List<AppEntry> {
+        val odd = list.filter { it.state != AppState.INSTALLED || it.apkSize == 0L }
+        if (odd.isEmpty() || !RootShell.available()) return list
+        val script = odd.joinToString("; ") { a ->
+            val p = RootShell.q(a.pkg)
+            "echo '##${a.pkg}'; dumpsys package $p | grep -m1 -E '^ +User 0:'; " +
+                "for f in ${'$'}(pm path $p 2>/dev/null | sed 's/^package://'); do echo \"@@${'$'}f ${'$'}(stat -c %s \"${'$'}f\" 2>/dev/null)\"; done"
+        }
+        val out = runCatching { RootShell.run(script).out }.getOrNull() ?: return list
+        data class Info(var installed: Boolean? = null, var hidden: Boolean? = null, var enabled: Int? = null, val apks: MutableList<Pair<String, Long>> = ArrayList())
+        val info = HashMap<String, Info>()
+        var cur: Info? = null
+        for (line in out) {
+            when {
+                line.startsWith("##") -> cur = Info().also { info[line.removePrefix("##").trim()] = it }
+                line.trimStart().startsWith("User 0:") -> cur?.apply {
+                    installed = Regex("installed=(true|false)").find(line)?.groupValues?.get(1)?.toBoolean()
+                    hidden = Regex("hidden=(true|false)").find(line)?.groupValues?.get(1)?.toBoolean()
+                    enabled = Regex("enabled=(\\d)").find(line)?.groupValues?.get(1)?.toIntOrNull()
+                }
+                line.startsWith("@@") -> cur?.apks?.add(line.removePrefix("@@").substringBeforeLast(' ') to (line.substringAfterLast(' ').toLongOrNull() ?: 0L))
+            }
+        }
+        return list.map { a ->
+            val i = info[a.pkg] ?: return@map a
+            val state = when {
+                i.installed == false -> AppState.REMOVED
+                i.hidden == true -> AppState.HIDDEN
+                i.installed == true -> AppState.INSTALLED
+                else -> a.state
+            }
+            // enabled: 0 default, 1 enabled, 2 disabled, 3 disabled-user, 4 disabled-until-used
+            val enabled = i.enabled?.let { it == 0 || it == 1 } ?: a.enabled
+            val apks = if (i.apks.isNotEmpty()) i.apks.map { it.first } else a.apks
+            val size = if (i.apks.isNotEmpty()) i.apks.sumOf { it.second } else a.apkSize
+            a.copy(state = state, enabled = enabled, apks = apks, apkSize = size)
         }
     }
 

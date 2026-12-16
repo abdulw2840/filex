@@ -120,7 +120,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onAppManager = { scope.launch { drawer.close() }; vm.openAppManager() },
                 onPdfTools = { scope.launch { drawer.close() }; vm.openPdfTools() },
                 onQr = { scope.launch { drawer.close() }; vm.openQr() },
-                onCleaner = { scope.launch { drawer.close() }; vm.openCleaner() })
+                onCleaner = { scope.launch { drawer.close() }; vm.openCleaner() },
+                onRemoveFolder = { vm.toggleBookmark(it) })
         },
     ) {
         Scaffold(
@@ -203,7 +204,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             onHome = { vm.navigateActive(StorageRoots.internal) },
                             onNewFolder = { dialog = BrowserDialog.NewFolder },
                             onNewFile = { dialog = BrowserDialog.NewFile },
-                            onRefresh = { vm.refreshAll() },
+                            onRefresh = { vm.userRefreshAll() },
                             onSyncOrSwap = { if (dual) vm.syncOtherToActive() else vm.swapActive() },
                         )
                     }

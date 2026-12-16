@@ -1,45 +1,62 @@
 package com.filex.app.ui.browser
 
-import android.os.Environment
+import android.os.StatFs
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.fs.StorageRoot
-import com.filex.app.core.fs.StorageRoots
 import com.filex.app.util.Format
 
 @Composable
@@ -54,7 +71,16 @@ fun BrowserDrawer(
     onPdfTools: () -> Unit,
     onQr: () -> Unit,
     onCleaner: () -> Unit,
+    onRemoveFolder: (String) -> Unit = {},
 ) {
+    var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
+    // "/" is the system partition on system-as-root devices: give it the same usage bar as the volumes.
+    val rootFs = remember {
+        runCatching { StatFs("/").let { it.totalBytes to it.availableBytes } }.getOrNull()
+            ?.takeIf { it.first > 0 }
+            ?: runCatching { StatFs("/system").let { it.totalBytes to it.availableBytes } }.getOrNull()
+    }
+
     ModalDrawerSheet {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Text(
@@ -63,47 +89,34 @@ fun BrowserDrawer(
             )
             Section("Storage")
             roots.forEach { r ->
-                NavigationDrawerItem(
-                    icon = { Icon(if (r.removable) Icons.Rounded.SdCard else Icons.Rounded.PhoneAndroid, null) },
-                    label = {
-                        Column {
-                            Text(r.label)
-                            if (r.total > 0) {
-                                Text(
-                                    "${Format.size(r.total - r.free)} used of ${Format.size(r.total)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                                LinearProgressIndicator(
-                                    progress = { ((r.total - r.free).toFloat() / r.total).coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 8.dp),
-                                )
-                            }
-                        }
-                    },
-                    selected = PathUtils.isSameOrInside(currentPath, r.path),
+                VolumeItem(
+                    icon = if (r.removable) Icons.Rounded.SdCard else Icons.Rounded.PhoneAndroid,
+                    label = r.label, total = r.total, free = r.free,
+                    selected = PathUtils.isSameOrInside(currentPath, r.path) && currentPath != "/",
                     onClick = { onNavigate(r.path) },
-                    modifier = Modifier.height(72.dp),
                 )
             }
-            Item(Icons.Rounded.Storage, "Root  /", currentPath == "/") { onNavigate("/") }
+            VolumeItem(
+                icon = Icons.Rounded.Storage, label = "Root  /",
+                total = rootFs?.first ?: 0L, free = rootFs?.second ?: 0L,
+                selected = roots.none { PathUtils.isSameOrInside(currentPath, it.path) },
+                onClick = { onNavigate("/") },
+            )
 
             Section("Folders")
-            val base = StorageRoots.internal
-            listOf(
-                Triple(Icons.Rounded.Download, "Download", Environment.DIRECTORY_DOWNLOADS),
-                Triple(Icons.Rounded.PhotoCamera, "DCIM", Environment.DIRECTORY_DCIM),
-                Triple(Icons.Rounded.Image, "Pictures", Environment.DIRECTORY_PICTURES),
-                Triple(Icons.Rounded.Movie, "Movies", Environment.DIRECTORY_MOVIES),
-                Triple(Icons.Rounded.MusicNote, "Music", Environment.DIRECTORY_MUSIC),
-                Triple(Icons.Rounded.Description, "Documents", Environment.DIRECTORY_DOCUMENTS),
-            ).forEach { (icon, label, dir) ->
-                val p = "$base/$dir"
-                Item(icon, label, currentPath == p) { onNavigate(p) }
+            if (bookmarks.isEmpty()) {
+                Text(
+                    "Bookmark a folder from its ⋮ menu to pin it here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
-
-            if (bookmarks.isNotEmpty()) {
-                Section("Bookmarks")
-                bookmarks.forEach { p -> Item(Icons.Rounded.Bookmark, PathUtils.name(p), currentPath == p) { onNavigate(p) } }
+            bookmarks.forEach { p ->
+                FolderItem(
+                    icon = folderIcon(p), label = PathUtils.name(p), selected = currentPath == p,
+                    onClick = { onNavigate(p) }, onLongClick = { confirmRemove = p },
+                )
             }
 
             Section("Tools")
@@ -116,6 +129,77 @@ fun BrowserDrawer(
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Item(Icons.Rounded.Settings, "Settings", false, onSettings)
             Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    confirmRemove?.let { p ->
+        AlertDialog(
+            onDismissRequest = { confirmRemove = null },
+            icon = { Icon(folderIcon(p), null) },
+            title = { Text("Remove “${PathUtils.name(p)}”?") },
+            text = { Text("It is only removed from this list — the folder and its files stay untouched.\n\n$p") },
+            confirmButton = { TextButton(onClick = { onRemoveFolder(p); confirmRemove = null }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun folderIcon(path: String): ImageVector = when (PathUtils.name(path).lowercase()) {
+    "download", "downloads" -> Icons.Rounded.Download
+    "dcim", "camera" -> Icons.Rounded.PhotoCamera
+    "pictures", "screenshots" -> Icons.Rounded.Image
+    "movies", "videos" -> Icons.Rounded.Movie
+    "music", "podcasts", "audiobooks" -> Icons.Rounded.MusicNote
+    "documents" -> Icons.Rounded.Description
+    else -> Icons.Rounded.Folder
+}
+
+@Composable
+private fun VolumeItem(icon: ImageVector, label: String, total: Long, free: Long, selected: Boolean, onClick: () -> Unit) {
+    NavigationDrawerItem(
+        icon = { Icon(icon, null) },
+        label = {
+            Column {
+                Text(label)
+                if (total > 0) {
+                    Text(
+                        "${Format.size(total - free)} used of ${Format.size(total)}",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    LinearProgressIndicator(
+                        progress = { ((total - free).toFloat() / total).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 8.dp),
+                    )
+                }
+            }
+        },
+        selected = selected,
+        onClick = onClick,
+        modifier = Modifier.height(72.dp),
+    )
+}
+
+/** Same look as [NavigationDrawerItem], but supports long-press (to remove the pinned folder). */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FolderItem(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = if (selected) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(start = 16.dp, end = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Start,
+        ) {
+            Icon(icon, null, Modifier.size(24.dp))
+            Spacer(Modifier.width(12.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

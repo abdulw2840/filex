@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.filex.app.FilexApp
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.text.Csv
+import com.filex.app.core.text.MarkdownChunks
 import com.filex.app.core.text.TextFiles
 import com.filex.app.util.Intents
 import com.mikepenz.markdown.m3.Markdown
@@ -99,7 +101,10 @@ private fun Status(modifier: Modifier, res: Result<String>?, ok: @Composable (St
     }
 }
 
-/** Markdown rendered natively, with a toggle to the raw source. */
+/**
+ * Markdown rendered natively. The file is split into blocks rendered lazily, so even
+ * multi-MB documents open instantly; the source view is a lazy list of lines too.
+ */
 @Composable
 fun MarkdownViewerScreen(path: String, onClose: () -> Unit, onEdit: () -> Unit) {
     var source by remember { mutableStateOf(false) }
@@ -108,13 +113,21 @@ fun MarkdownViewerScreen(path: String, onClose: () -> Unit, onEdit: () -> Unit) 
         IconButton(onClick = { source = !source }) { Icon(if (source) Icons.Rounded.Visibility else Icons.Rounded.Code, if (source) "Rendered" else "Source") }
     }) { m ->
         Status(m, res) { text ->
-            SelectionContainer(m) {
-                if (source) Text(
-                    text, Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                    fontFamily = FontFamily.Monospace, fontSize = 13.sp,
-                )
-                else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Markdown(text, modifier = Modifier.fillMaxWidth())
+            if (source) {
+                val lines = remember(text) { text.lines() }
+                SelectionContainer(m) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+                        items(lines.size) { i -> Text(lines[i], fontFamily = FontFamily.Monospace, fontSize = 13.sp) }
+                    }
+                }
+            } else {
+                val chunks by produceState<List<String>?>(null, text) { value = withContext(Dispatchers.Default) { MarkdownChunks.split(text) } }
+                val list = chunks
+                if (list == null) Box(m, contentAlignment = Alignment.Center) { LoadingIndicator() }
+                else SelectionContainer(m) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+                        items(list.size) { i -> Markdown(list[i], modifier = Modifier.fillMaxWidth()) }
+                    }
                 }
             }
         }

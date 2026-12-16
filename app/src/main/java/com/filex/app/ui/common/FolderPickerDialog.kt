@@ -35,10 +35,12 @@ import com.filex.app.ui.browser.PaneController
 
 /** In-app folder chooser (no system picker). Reuses [PaneController] for loading/sorting. */
 @Composable
-fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, memoryKey: String? = null, onPick: (String) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val begin = remember { PickerMemory.get(ctx, memoryKey) ?: start }
     val scope = rememberCoroutineScope()
-    val pane = remember { PaneController(fs, scope, start) {} }
-    LaunchedEffect(Unit) { pane.navigate(start) }
+    val pane = remember { PaneController(fs, scope, begin) {} }
+    LaunchedEffect(Unit) { pane.navigate(begin) }
     val state by pane.state.collectAsState()
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -58,7 +60,7 @@ fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, onP
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onPick(state.path) }) { Text("Select") } },
+        confirmButton = { TextButton(onClick = { PickerMemory.set(ctx, memoryKey, state.path); onPick(state.path) }) { Text("Select") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
