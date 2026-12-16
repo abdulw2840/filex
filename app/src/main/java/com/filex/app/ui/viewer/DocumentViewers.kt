@@ -151,49 +151,13 @@ fun TableViewerScreen(path: String, onClose: () -> Unit, onEdit: () -> Unit) {
             if (rows == null) { Box(m, contentAlignment = Alignment.Center) { LoadingIndicator() }; return@Status }
             if (rows.isEmpty()) { Box(m, contentAlignment = Alignment.Center) { Text("Empty file") }; return@Status }
             val cols = rows.maxOf { it.size }
-            val density = LocalDensity.current
-            val widths = remember(rows) {
-                (0 until cols).map { c ->
-                    val chars = rows.asSequence().take(300).map { it.getOrNull(c)?.length ?: 0 }.maxOrNull() ?: 0
-                    (chars * 8 + 24).coerceIn(56, 320).dp
-                }
-            }
-            val header = rows.first()
-            val body = rows.drop(1)
-            val shown = remember(body, query) {
-                if (query.isBlank()) body.withIndex().toList()
-                else body.withIndex().filter { (_, r) -> r.any { it.contains(query, ignoreCase = true) } }
-            }
-            val h = rememberScrollState()
-            val numW = with(density) { 12.sp.toDp() } * (shown.size.toString().length + 2)
-            Column(m) {
-                if (searching) OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Filter rows") }, modifier = Modifier.fillMaxWidth().padding(8.dp))
-                Text("${body.size} rows · $cols columns" + if (query.isNotBlank()) " · ${shown.size} match" else "",
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                Row(Modifier.background(MaterialTheme.colorScheme.secondaryContainer)) {
-                    Cell("#", numW, bold = true)
-                    Row(Modifier.horizontalScroll(h)) { (0 until cols).forEach { c -> Cell(header.getOrElse(c) { "" }, widths[c], bold = true) } }
-                }
-                HorizontalDivider()
-                LazyColumn(Modifier.fillMaxSize()) {
-                    itemsIndexed(shown, key = { _, r -> r.index }) { i, (idx, r) ->
-                        Row(Modifier.background(if (i % 2 == 1) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface)) {
-                            Cell("${idx + 1}", numW, dim = true)
-                            Row(Modifier.horizontalScroll(h)) { (0 until cols).forEach { c -> Cell(r.getOrElse(c) { "" }, widths[c]) } }
-                        }
-                    }
-                }
-            }
+            val body = remember(rows) { rows.drop(1) }
+            TableGrid(
+                header = rows.first(), rows = body, rowLabel = { "${it + 1}" }, columns = cols,
+                query = query, searching = searching, onQuery = { query = it },
+                summary = "${body.size} rows · $cols columns", modifier = m,
+            )
         }
     }
 }
 
-@Composable
-private fun Cell(text: String, width: androidx.compose.ui.unit.Dp, bold: Boolean = false, dim: Boolean = false) {
-    Text(
-        text, Modifier.width(width).padding(horizontal = 8.dp, vertical = 6.dp),
-        maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
-        fontWeight = if (bold) FontWeight.SemiBold else null,
-        color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-    )
-}

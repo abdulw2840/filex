@@ -1,0 +1,91 @@
+package com.filex.app.ui.viewer
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * Spreadsheet-style grid shared by the CSV and Excel viewers: sticky header, row labels,
+ * one horizontal scroll for all rows, lazy vertical list (fine with 100k+ rows), optional filter.
+ */
+@Composable
+fun TableGrid(
+    header: List<String>,
+    rows: List<List<String>>,
+    rowLabel: (Int) -> String,
+    columns: Int,
+    query: String,
+    searching: Boolean,
+    onQuery: (String) -> Unit,
+    summary: String,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val widths = remember(rows, header, columns) {
+        (0 until columns).map { c ->
+            val chars = maxOf(header.getOrNull(c)?.length ?: 0, rows.asSequence().take(300).map { it.getOrNull(c)?.length ?: 0 }.maxOrNull() ?: 0)
+            (chars * 8 + 24).coerceIn(56, 320).dp
+        }
+    }
+    val shown = remember(rows, query) {
+        if (query.isBlank()) rows.indices.toList()
+        else rows.indices.filter { i -> rows[i].any { it.contains(query, ignoreCase = true) } }
+    }
+    val h = rememberScrollState()
+    val labelChars = remember(rows) { if (rows.isEmpty()) 1 else maxOf(rowLabel(0).length, rowLabel(rows.lastIndex).length) }
+    val numW = with(density) { 12.sp.toDp() } * (labelChars + 2)
+    val cs = MaterialTheme.colorScheme
+    Column(modifier) {
+        if (searching) OutlinedTextField(query, onQuery, singleLine = true, placeholder = { Text("Filter rows") }, modifier = Modifier.fillMaxWidth().padding(8.dp))
+        Text(
+            summary + if (query.isNotBlank()) " · ${shown.size} match" else "",
+            style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+        Row(Modifier.background(cs.secondaryContainer)) {
+            GridCell("#", numW, bold = true)
+            Row(Modifier.horizontalScroll(h)) { (0 until columns).forEach { c -> GridCell(header.getOrElse(c) { "" }, widths[c], bold = true) } }
+        }
+        HorizontalDivider()
+        LazyColumn(Modifier.fillMaxSize()) {
+            itemsIndexed(shown, key = { _, i -> i }) { pos, i ->
+                val r = rows[i]
+                Row(Modifier.background(if (pos % 2 == 1) cs.surfaceContainerLow else cs.surface)) {
+                    GridCell(rowLabel(i), numW, dim = true)
+                    Row(Modifier.horizontalScroll(h)) { (0 until columns).forEach { c -> GridCell(r.getOrElse(c) { "" }, widths[c]) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GridCell(text: String, width: Dp, bold: Boolean = false, dim: Boolean = false) {
+    Text(
+        text, Modifier.width(width).padding(horizontal = 8.dp, vertical = 6.dp),
+        maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+        fontWeight = if (bold) FontWeight.SemiBold else null,
+        color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+    )
+}

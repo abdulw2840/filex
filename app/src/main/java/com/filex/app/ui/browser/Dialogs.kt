@@ -209,7 +209,17 @@ private fun Prop(label: String, value: String) {
 }
 
 @Composable
-fun CompressDialog(items: List<FileItem>, onDismiss: () -> Unit, onConfirm: (String, String?) -> Unit) {
+fun CompressDialog(
+    items: List<FileItem>,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, password: String?, level: com.filex.app.core.archive.ZipLevel, storeCompressed: Boolean) -> Unit,
+) {
+    val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("zip", android.content.Context.MODE_PRIVATE)
+    var level by remember {
+        mutableStateOf(runCatching { com.filex.app.core.archive.ZipLevel.valueOf(prefs.getString("level", null)!!) }
+            .getOrDefault(com.filex.app.core.archive.ZipLevel.NORMAL))
+    }
+    var storeCompressed by remember { mutableStateOf(prefs.getBoolean("storeCompressed", true)) }
     val default = (items.singleOrNull()?.let { if (it.isDirectory) it.name else it.name.substringBeforeLast('.').ifEmpty { it.name } }
         ?: PathUtils.name(PathUtils.parent(items.first().path) ?: "archive").ifEmpty { "archive" }) + ".zip"
     var name by remember { mutableStateOf(default) }
@@ -227,6 +237,21 @@ fun CompressDialog(items: List<FileItem>, onDismiss: () -> Unit, onConfirm: (Str
                     isError = error != null, supportingText = { error?.let { Text(it) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text("Compression level", style = MaterialTheme.typography.labelLarge)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    com.filex.app.core.archive.ZipLevel.entries.forEach { l ->
+                        androidx.compose.material3.FilterChip(
+                            selected = level == l, onClick = { level = l },
+                            label = { Text(l.label) },
+                        )
+                    }
+                }
+                Text(level.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (level != com.filex.app.core.archive.ZipLevel.STORE) {
+                    CheckRow("Don't re-compress photos, videos, music & archives", storeCompressed) { storeCompressed = it }
+                }
                 CheckRow("Password (AES-256)", usePassword) { usePassword = it }
                 if (usePassword) {
                     OutlinedTextField(
@@ -239,7 +264,10 @@ fun CompressDialog(items: List<FileItem>, onDismiss: () -> Unit, onConfirm: (Str
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name.trim(), password.takeIf { usePassword }) }, enabled = valid) { Text("Compress") }
+            TextButton(onClick = {
+                prefs.edit().putString("level", level.name).putBoolean("storeCompressed", storeCompressed).apply()
+                onConfirm(name.trim(), password.takeIf { usePassword }, level, storeCompressed)
+            }, enabled = valid) { Text("Compress") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
