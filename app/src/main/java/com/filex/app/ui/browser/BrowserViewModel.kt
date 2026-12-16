@@ -196,12 +196,43 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A file shared/opened from another app ("Open with filex"): copied in, then shown in the right viewer. */
+    /** The file behind a content:// link, when the sending app exposes it and filex can read it. */
+    private fun realPath(ctx: Application, uri: android.net.Uri): String? = runCatching {
+        val candidates = ArrayList<String>()
+        if (android.provider.DocumentsContract.isDocumentUri(ctx, uri)) {
+            val id = android.provider.DocumentsContract.getDocumentId(uri)
+            when (uri.authority) {
+                "com.android.externalstorage.documents" -> {
+                    val (vol, rel) = id.split(':', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+                    candidates += if (vol.equals("primary", true)) "${StorageRoots.internal}/$rel" else "/storage/$vol/$rel"
+                }
+                "com.android.providers.downloads.documents" -> if (id.startsWith("raw:")) candidates += id.removePrefix("raw:")
+            }
+        }
+        // Many providers (MediaStore, Downloads, file managers) still report the path in _data.
+        runCatching {
+            ctx.contentResolver.query(uri, arrayOf("_data"), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0)?.let { candidates += it }
+            }
+        }
+        // FileProvider links often end with the path below storage ("/root/storage/emulated/0/x.zip", "/external/x.zip").
+        uri.path?.let { p ->
+            Regex("/storage/.+").find(p)?.value?.let { candidates += it }
+            listOf("/external/", "/external_files/", "/primary/").forEach { k ->
+                if (p.contains(k)) candidates += StorageRoots.internal + "/" + p.substringAfter(k)
+            }
+        }
+        candidates.firstOrNull { val f = java.io.File(it); f.isFile && f.canRead() }
+    }.getOrNull()
+
     fun openIncoming(uri: android.net.Uri) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
             val path = withContext(Dispatchers.IO) {
                 runCatching {
                     if (uri.scheme == "file") return@runCatching uri.path
+                    // A real file on storage: open it where it is, so "Show in folder" and edits work.
+                    realPath(ctx, uri)?.let { return@runCatching it }
                     val name = ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                         ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
                         ?.replace('/', '_')?.takeIf { it.isNotBlank() } ?: "document"

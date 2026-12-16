@@ -26,6 +26,7 @@ class OperationService : LifecycleService() {
 
     /** Set once the service is shutting down: no progress notification may be posted after that. */
     @Volatile private var stopped = false
+    private var lastNotify = 0L
 
     private fun postResult(t: TaskState) {
         val (title, text) = when (val s = t.status) {
@@ -51,7 +52,7 @@ class OperationService : LifecycleService() {
 
     override fun onDestroy() {
         stopped = true
-        runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID) }
+        runCatching { clearProgressNotification(applicationContext) }
         runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
         super.onDestroy()
     }
@@ -84,11 +85,16 @@ class OperationService : LifecycleService() {
                 if (active.isEmpty()) {
                     stopped = true
                     ServiceCompat.stopForeground(this@OperationService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                    getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
+                    clearProgressNotification(applicationContext)
                     stopSelf()
                     return@collect
                 }
                 if (stopped) return@collect
+                // Android drops notification updates sent too fast, and a late one can land after
+                // the "remove": keep updates to two per second.
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastNotify < 500) return@collect
+                lastNotify = now
                 val t = active.first()
                 val title = "${t.kind.ing} ${t.title}"
                 val text = buildString {
@@ -146,6 +152,17 @@ class OperationService : LifecycleService() {
         private const val RESULT_BASE = 3000
         private const val ACTION_CANCEL = "com.filex.app.CANCEL_TASK"
         private const val EXTRA_TASK = "task"
+
+        /** Removes the progress notification now and again shortly after (in case a late update lands). */
+        fun clearProgressNotification(context: Context) {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            nm.cancel(NOTIF_ID)
+            val h = android.os.Handler(android.os.Looper.getMainLooper())
+            for (delay in longArrayOf(400, 1500, 4000)) h.postDelayed({
+                val busy = (context.applicationContext as FilexApp).graph.operations.tasks.value.any { it.isActive }
+                if (!busy) nm.cancel(NOTIF_ID)
+            }, delay)
+        }
 
         fun start(context: Context) {
             // Best effort: if the system refuses (background start limits), operations still run.

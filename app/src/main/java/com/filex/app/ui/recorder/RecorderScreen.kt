@@ -108,7 +108,7 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
                         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                             RecordFormat.entries.forEachIndexed { i, f ->
                                 SegmentedButton(format == f, { format = f }, SegmentedButtonDefaults.itemShape(i, RecordFormat.entries.size), icon = {}) {
-                                    Text(if (f == RecordFormat.M4A) "M4A (smaller)" else "MP3 (plays anywhere)", maxLines = 1)
+                                    Text(f.label, maxLines = 1)
                                 }
                             }
                         }

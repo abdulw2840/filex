@@ -72,6 +72,8 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var waitMs by remember { mutableLongStateOf(vault.lockoutRemaining()) }
+    var recovering by remember { mutableStateOf(false) }
+    val question = remember { vault.recoveryQuestion() }
     val shake = remember { Animatable(0f) }
     val cs = MaterialTheme.colorScheme
 
@@ -105,6 +107,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
         }
     }
 
+    if (recovering && question != null) RecoverDialog(question) { recovering = false }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -157,6 +160,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             if (busy) LinearWavyProgressIndicator(Modifier.width(140.dp)) else Spacer(Modifier.height(4.dp))
+            if (!create && question != null) TextButton(onClick = { recovering = true }) { Text("Forgot PIN?") }
             Spacer(Modifier.weight(0.4f))
             PinPad(
                 enabled = !busy && waitMs == 0L,
@@ -168,6 +172,132 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+@Composable
+private fun RecoverDialog(question: String, onDismiss: () -> Unit) {
+    val vault = (LocalContext.current.applicationContext as FilexApp).graph.vault
+    val scope = rememberCoroutineScope()
+    var answer by remember { mutableStateOf("") }
+    var pin by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val wait = vault.lockoutRemaining()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.Key, null) },
+        title = { Text("Reset your PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(question, style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(answer, { answer = it }, label = { Text("Your answer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                PinField(pin, "New PIN (4–12 digits)") { pin = it }
+                PinField(again, "New PIN again") { again = it }
+                when {
+                    wait > 0 -> Text("Too many wrong tries. Wait ${(wait + 999) / 1000} s.", color = MaterialTheme.colorScheme.error)
+                    error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
+                }
+                if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && wait == 0L && answer.isNotBlank() && pin.length >= 4 && pin == again, onClick = {
+                busy = true; error = null
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.Default) { vault.recover(answer, pin) }
+                        vault.recordAttempt(true)
+                        onDismiss()
+                    } catch (e: WrongPinException) {
+                        vault.recordAttempt(false)
+                        error = "That answer isn't right"
+                    } catch (e: Exception) {
+                        error = e.message
+                    }
+                    busy = false
+                }
+            }) { Text("Reset PIN") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun PinField(v: String, label: String, on: (String) -> Unit) = OutlinedTextField(
+    v, { on(it.filter(Char::isDigit).take(12)) }, label = { Text(label) }, singleLine = true,
+    visualTransformation = PasswordVisualTransformation(),
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
+)
+
+private val QUESTIONS = listOf(
+    "What was the name of your first pet?",
+    "What is your favourite hobby?",
+    "In which city were you born?",
+    "What is your childhood best friend's name?",
+    "What was the name of your favourite teacher?",
+    "What was your first phone?",
+)
+
+/** Set or change the question that can reset a forgotten PIN. */
+@Composable
+private fun RecoverySetupDialog(current: String?, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    val vault = (LocalContext.current.applicationContext as FilexApp).graph.vault
+    val scope = rememberCoroutineScope()
+    var question by remember { mutableStateOf(current ?: QUESTIONS.first()) }
+    var custom by remember { mutableStateOf(current != null && current !in QUESTIONS) }
+    var answer by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var pick by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.Key, null) },
+        title = { Text("Recovery question") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "If you forget your PIN, answering this resets it. Pick something only you know — anyone who can answer it can open the vault.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Box {
+                    OutlinedCard(onClick = { pick = true }, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (custom) "My own question" else question, Modifier.weight(1f))
+                            Icon(Icons.Rounded.ArrowDropDown, null)
+                        }
+                    }
+                    DropdownMenu(pick, { pick = false }) {
+                        QUESTIONS.forEach { q -> DropdownMenuItem(text = { Text(q) }, onClick = { question = q; custom = false; pick = false }) }
+                        DropdownMenuItem(text = { Text("Write my own question…") }, onClick = { custom = true; question = ""; pick = false })
+                    }
+                }
+                if (custom) OutlinedTextField(question, { question = it.take(120) }, label = { Text("Your question") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(answer, { answer = it.take(80) }, label = { Text("Answer") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text("Capitals and spaces don't matter") })
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && question.isNotBlank() && answer.filter { it.isLetterOrDigit() }.length >= 3, onClick = {
+                busy = true; error = null
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.Default) { vault.setRecovery(question, answer) }
+                        onDone("Recovery question saved")
+                    } catch (e: Exception) { error = e.message }
+                    busy = false
+                }
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (current != null) TextButton(onClick = { vault.removeRecovery(); onDone("Recovery question removed") }) { Text("Remove") }
+                TextButton(onClick = onDismiss) { Text(if (current == null) "Not now" else "Cancel") }
+            }
+        },
+    )
 }
 
 @Composable
@@ -203,6 +333,7 @@ private sealed interface VaultDialog {
     data object Delete : VaultDialog
     data object Restore : VaultDialog
     data object ChangePin : VaultDialog
+    data object Recovery : VaultDialog
 }
 
 @Composable
@@ -222,6 +353,8 @@ private fun VaultBrowser(importPaths: List<String>, onClose: () -> Unit, onOpenL
     val cs = MaterialTheme.colorScheme
 
     LaunchedEffect(Unit) {
+        // Offer the recovery question once, right after the vault is created.
+        if (vault.recoveryQuestion() == null && !vault.recoveryOffered) { vault.recoveryOffered = true; dialog = VaultDialog.Recovery }
         if (importPaths.isNotEmpty() && !imported) {
             imported = true
             tasks.moveIn(importPaths)
@@ -263,6 +396,7 @@ private fun VaultBrowser(importPaths: List<String>, onClose: () -> Unit, onOpenL
                             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
                             DropdownMenu(menu, { menu = false }) {
                                 DropdownMenuItem(text = { Text("Change PIN") }, leadingIcon = { Icon(Icons.Rounded.Password, null) }, onClick = { menu = false; dialog = VaultDialog.ChangePin })
+                                DropdownMenuItem(text = { Text("Recovery question") }, leadingIcon = { Icon(Icons.Rounded.Key, null) }, onClick = { menu = false; dialog = VaultDialog.Recovery })
                                 DropdownMenuItem(
                                     text = { Text("Hide vault from the menu") },
                                     leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null) },
@@ -371,6 +505,7 @@ private fun VaultBrowser(importPaths: List<String>, onClose: () -> Unit, onOpenL
             },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
         )
+        VaultDialog.Recovery -> RecoverySetupDialog(remember { vault.recoveryQuestion() }, { dialog = null }) { msg -> dialog = null; scope.launch { snackbar.showSnackbar(msg) } }
         VaultDialog.ChangePin -> ChangePinDialog({ dialog = null }) { msg -> dialog = null; scope.launch { snackbar.showSnackbar(msg) } }
     }
 }
