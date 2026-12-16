@@ -1,0 +1,887 @@
+/*
+ * Paperwren design tokens.
+ *
+ * Flat and calm: solid colours only (no gradients or blur); surfaces
+ * are separated by tone and hairlines. Only floating layers (dialogs,
+ * menus, toasts, popovers) may lift with a shadow. Five themes, tuned
+ * for long reading:
+ *   light  "Paper"  warm off-white, pine-teal accent
+ *   sepia  "Sand"   low-blue-light parchment, terracotta accent
+ *   dark   "Ink"    soft charcoal (not pure black), mint accent
+ *   plain-light, plain-dark  white and near-black, for plain pages
+ * Themes are one attribute: data-theme. Components only read variables.
+ * Every colour meets its contrast rule in every theme (docs/tokens.md).
+ */
+
+:root {
+	--font: "Manrope Variable", "Manrope", system-ui, -apple-system, "Segoe UI",
+		Roboto, sans-serif;
+	--mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo,
+		monospace;
+
+	--r-s: 8px;
+	--r-m: 12px;
+	--r-l: 16px;
+	--r-xl: 22px;
+
+	--ease: cubic-bezier(0.2, 0, 0, 1);
+	--ease-exit: cubic-bezier(0.4, 0, 1, 1);
+	--t-instant: 80ms;
+	--t-progress: 320ms;
+	--t-fast: 120ms;
+	--t-med: 180ms;
+	--t-slow: 240ms;
+
+	/* The Android shell sets --native-inset-*: many WebViews report no
+	   safe area for the status and navigation bars the app draws under. */
+	--safe-top: max(env(safe-area-inset-top, 0px), var(--native-inset-top, 0px));
+	--safe-bottom: max(
+		env(safe-area-inset-bottom, 0px),
+		var(--native-inset-bottom, 0px)
+	);
+	--safe-left: max(
+		env(safe-area-inset-left, 0px),
+		var(--native-inset-left, 0px)
+	);
+	--safe-right: max(
+		env(safe-area-inset-right, 0px),
+		var(--native-inset-right, 0px)
+	);
+
+	--bar-h: 56px;
+	--content-max: 720px;
+	/* An icon button: a finger's width on a phone, a pointer's on a desk. */
+	--icon-btn: 44px;
+	/* Room the window's own buttons take at the right of the top bar. */
+	--win-controls: 0px;
+	/* And at its left, where a Mac keeps its three. */
+	--win-lights: 0px;
+	/* What a screen's own top bar leaves for them: all of it, unless
+	 * the row of tabs above it holds the window's buttons instead. */
+	--bar-controls: var(--win-controls);
+	--bar-lights: var(--win-lights);
+	/* The row of tabs over the screens (desktop, several documents). */
+	--tab-strip: 0px;
+}
+
+/* ---------- Desktop ----------
+ * main.tsx sets these classes: `desktop` for the mouse-and-keyboard
+ * layout, `frame` where the app draws the window's frame itself,
+ * `lights` where the system's buttons sit over the app's bar (a Mac).
+ * A phone has none of them, so nothing here reaches it. */
+html.desktop {
+	--bar-h: 44px;
+	--icon-btn: 36px;
+	/* A pointer needs less room than a finger, and a desktop window's
+	 * corners are tighter than a phone's: big radii read as a phone app. */
+	--r-s: 5px;
+	--r-m: 7px;
+	--r-l: 9px;
+	--r-xl: 12px;
+	/* The webview's own pinch would scale the whole app; inside a
+	 * document the viewer takes the pinch itself (viewer/hooks.ts). */
+	touch-action: pan-x pan-y;
+}
+html.frame {
+	--win-controls: 138px;
+}
+html.lights {
+	--win-lights: 76px;
+}
+/* A full-screen window has no buttons to leave room for. */
+html.lights[data-fullscreen] {
+	--win-lights: 0px;
+}
+/* Several documents open: their tabs make the window's top row, with
+ * its buttons; each screen's bar comes under it. Full screen keeps the
+ * document alone. */
+html.tabbed:not([data-fullscreen]) {
+	--tab-strip: var(--bar-h);
+	--bar-controls: 0px;
+	--bar-lights: 0px;
+}
+/* Buttons and labels are not text to select; a document is (the
+ * viewer turns selection back on for it). Text is a size smaller than
+ * a phone's, as desktop apps have it. */
+html.desktop body {
+	font-size: 14px;
+	user-select: none;
+}
+
+/* ---------- Themes ----------
+ * Selectors are not tied to :root so a preview element can carry its
+ * own data-theme (Settings and the welcome show live mini previews).
+ * "Shadows" are hairline rings: depth comes from tone, not blur. */
+
+:root,
+[data-theme="light"] {
+	color-scheme: light;
+	--bg: #f3f1ec;
+	--surface: #fbfaf7;
+	--surface-2: #ece9e2;
+	--surface-3: #dfdbd2;
+	--line: #e2ded5;
+	--line-strong: #cbc6bb;
+
+	--text: #23221f;
+	--text-2: #4f4d47;
+	--text-3: #5d5b55;
+
+	--accent: #296a62;
+	--accent-hover: #225a53;
+	--accent-soft: #dcebe7;
+	--on-accent: #ffffff;
+	--brand-beak: #e07a4f;
+	--brand-eye: #23221f;
+	--brand-dark: #1f5750;
+	--brand-belly: #8fbcb3;
+
+	--danger: #9f3020;
+	--success: #256d48;
+	--highlight: rgba(240, 196, 64, 0.5);
+	--highlight-active: rgba(224, 122, 79, 0.55);
+
+	--fmt-pdf: #ca4d37;
+	--fmt-doc: #3c6db4;
+	--fmt-sheet: #2b8657;
+	--fmt-slides: #af6400;
+	--fmt-text: #7d65b0;
+	--fmt-image: #b3567f;
+
+	--scrim: rgba(35, 34, 31, 0.36);
+	--canvas: #e7e4dd;
+	--line-control: #77746d;
+	--on-format: #ffffff;
+	--code-keyword: #8f3f71;
+	--code-string: #2b6e2f;
+	--code-number: #9a5b00;
+	--code-comment: #706e68;
+	--code-title: #1f5f8b;
+	--code-type: #6d4aa8;
+	--code-attr: #a4502e;
+	--code-meta: #5b5952;
+	--code-add: #2b6e2f;
+	--code-del: #b0312c;
+}
+
+[data-theme="sepia"] {
+	color-scheme: light;
+	--bg: #ede3d0;
+	--surface: #f6eedf;
+	--surface-2: #e5d9c2;
+	--surface-3: #d9c9ad;
+	--line: #dccdb2;
+	--line-strong: #c6b396;
+
+	--text: #3a2e22;
+	--text-2: #4c3f32;
+	--text-3: #5e5244;
+
+	--accent: #884227;
+	--accent-hover: #8a4226;
+	--accent-soft: #eed8c6;
+	--on-accent: #fff8ef;
+	--brand-beak: #d98a2b;
+	--brand-eye: #3a2e22;
+	--brand-dark: #843f23;
+	--brand-belly: #dca283;
+
+	--danger: #8c2919;
+	--success: #3b5f2c;
+	--highlight: rgba(226, 170, 60, 0.45);
+	--highlight-active: rgba(196, 96, 50, 0.5);
+
+	--fmt-pdf: #bb4e34;
+	--fmt-doc: #46679c;
+	--fmt-sheet: #4c7c37;
+	--fmt-slides: #a56005;
+	--fmt-text: #7f5f96;
+	--fmt-image: #a65870;
+
+	--scrim: rgba(58, 46, 34, 0.36);
+	--canvas: #e0d3ba;
+	--line-control: #756956;
+	--on-format: #ffffff;
+	--code-keyword: #8a3b5c;
+	--code-string: #4f6b1f;
+	--code-number: #9a4f12;
+	--code-comment: #716455;
+	--code-title: #2f5a7a;
+	--code-type: #6a4c8c;
+	--code-attr: #984929;
+	--code-meta: #6a5a47;
+	--code-add: #4f6b1f;
+	--code-del: #b0312c;
+}
+
+[data-theme="dark"] {
+	color-scheme: dark;
+	--bg: #16181b;
+	--surface: #1f2226;
+	--surface-2: #272b30;
+	--surface-3: #32373d;
+	--line: #2b2f34;
+	--line-strong: #3d4349;
+
+	--text: #e6e2da;
+	--text-2: #b6b2aa;
+	--text-3: #a3a19b;
+
+	--accent: #7cc2b4;
+	--accent-hover: #98d2c6;
+	--accent-soft: #1f3531;
+	--on-accent: #10201d;
+	--brand-beak: #eba27c;
+	--brand-eye: #16181b;
+	--brand-dark: #5aa596;
+	--brand-belly: #c6e6de;
+
+	--danger: #f59381;
+	--success: #74c095;
+	--highlight: rgba(232, 190, 80, 0.35);
+	--highlight-active: rgba(235, 162, 124, 0.5);
+
+	--fmt-pdf: #e8846f;
+	--fmt-doc: #82a6e0;
+	--fmt-sheet: #74c095;
+	--fmt-slides: #e6b25e;
+	--fmt-text: #ac99d9;
+	--fmt-image: #e39bbd;
+
+	--scrim: rgba(0, 0, 0, 0.55);
+	--canvas: #111315;
+	--line-control: #92969a;
+	--on-format: #16181b;
+	--code-keyword: #e39ac3;
+	--code-string: #9fd28e;
+	--code-number: #f0b968;
+	--code-comment: #93908a;
+	--code-title: #8cc4ee;
+	--code-type: #c3a6f0;
+	--code-attr: #f0a07a;
+	--code-meta: #aaa69e;
+	--code-add: #9fd28e;
+	--code-del: #f08a85;
+}
+
+/* The plain pair: neutral greys, pure white and near black, no texture.
+ * For readers who want the app to stay out of the way. */
+[data-theme="plain-light"] {
+	color-scheme: light;
+	--bg: #ffffff;
+	--surface: #ffffff;
+	--surface-2: #f3f3f4;
+	--surface-3: #e6e6e8;
+	--line: #e4e4e7;
+	--line-strong: #cfcfd4;
+
+	--text: #18181b;
+	--text-2: #46464d;
+	--text-3: #56565e;
+
+	--accent: #2b6e66;
+	--accent-hover: #225a53;
+	--accent-soft: #e2efec;
+	--on-accent: #ffffff;
+	--brand-beak: #e07a4f;
+	--brand-eye: #18181b;
+	--brand-dark: #1f5750;
+	--brand-belly: #8fbcb3;
+
+	--danger: #aa3423;
+	--success: #23704a;
+	--highlight: rgba(240, 196, 64, 0.5);
+	--highlight-active: rgba(224, 122, 79, 0.55);
+
+	--fmt-pdf: #ca4d37;
+	--fmt-doc: #3c6db4;
+	--fmt-sheet: #2b8657;
+	--fmt-slides: #af6400;
+	--fmt-text: #7d65b0;
+	--fmt-image: #b3567f;
+
+	--scrim: rgba(0, 0, 0, 0.32);
+	--canvas: #ececee;
+	--line-control: #828285;
+	--on-format: #ffffff;
+	--code-keyword: #8f3f71;
+	--code-string: #2b6e2f;
+	--code-number: #9a5b00;
+	--code-comment: #706e68;
+	--code-title: #1f5f8b;
+	--code-type: #6d4aa8;
+	--code-attr: #a4502e;
+	--code-meta: #5b5952;
+	--code-add: #2b6e2f;
+	--code-del: #b0312c;
+}
+
+[data-theme="plain-dark"] {
+	color-scheme: dark;
+	--bg: #0e0e10;
+	--surface: #18181b;
+	--surface-2: #222226;
+	--surface-3: #2d2d32;
+	--line: #26262a;
+	--line-strong: #3a3a40;
+
+	--text: #f2f2f3;
+	--text-2: #b5b5bd;
+	--text-3: #a1a1a9;
+
+	--accent: #7cc2b4;
+	--accent-hover: #98d2c6;
+	--accent-soft: #1c302c;
+	--on-accent: #0c1c19;
+	--brand-beak: #eba27c;
+	--brand-eye: #0e0e10;
+	--brand-dark: #5aa596;
+	--brand-belly: #c6e6de;
+
+	--danger: #ec8a78;
+	--success: #74c095;
+	--highlight: rgba(232, 190, 80, 0.35);
+	--highlight-active: rgba(235, 162, 124, 0.5);
+
+	--fmt-pdf: #e8846f;
+	--fmt-doc: #82a6e0;
+	--fmt-sheet: #74c095;
+	--fmt-slides: #e6b25e;
+	--fmt-text: #ac99d9;
+	--fmt-image: #e39bbd;
+
+	--scrim: rgba(0, 0, 0, 0.6);
+	--canvas: #0a0a0b;
+	--line-control: #88888c;
+	--on-format: #16181b;
+	--code-keyword: #e39ac3;
+	--code-string: #9fd28e;
+	--code-number: #f0b968;
+	--code-comment: #93908a;
+	--code-title: #8cc4ee;
+	--code-type: #c3a6f0;
+	--code-attr: #f0a07a;
+	--code-meta: #aaa69e;
+	--code-add: #9fd28e;
+	--code-del: #f08a85;
+}
+
+:root,
+[data-theme] {
+	--shadow-1: none;
+	--shadow-2: 0 0 0 1px var(--line);
+	--shadow-3: 0 0 0 1px var(--line-strong);
+	background: var(--bg);
+	color: var(--text);
+}
+
+/* ---------- Textures ----------
+ * Page backgrounds only; cards and the reading canvas stay plain so
+ * text contrast never changes. Paper fibre, sand grain, ink splatter. */
+
+body,
+html[data-theme="light"] body,
+[data-theme="light"]:not(html) {
+	--page-bg: url("/textures/light.svg"), var(--bg);
+}
+html[data-theme="sepia"] body,
+[data-theme="sepia"]:not(html) {
+	--page-bg: url("/textures/sepia.svg"), var(--bg);
+}
+html[data-theme="dark"] body,
+[data-theme="dark"]:not(html) {
+	--page-bg: url("/textures/dark.svg") center / cover no-repeat, var(--bg);
+}
+/* The plain themes have none; this follows the textures so it wins
+ * over the default above. */
+html[data-theme="plain-light"] body,
+html[data-theme="plain-dark"] body,
+[data-theme="plain-light"]:not(html),
+[data-theme="plain-dark"]:not(html) {
+	--page-bg: var(--bg);
+}
+/* ---------- /Textures ---------- */
+
+/* ---------- Base ---------- */
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+	-webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+	height: 100%;
+}
+
+body {
+	font-family: var(--font);
+	font-size: 15px;
+	line-height: 1.5;
+	color: var(--text);
+	background: var(--page-bg);
+	-webkit-font-smoothing: antialiased;
+	overflow: hidden;
+	overscroll-behavior: none;
+	transition: background-color var(--t-med) var(--ease);
+}
+
+/* Windows and Linux draw Manrope lighter and softer than a Mac does
+ * (it is a variable font, without the hinting their system fonts have):
+ * a little more weight gives its strokes the contrast of the text in
+ * other apps beside it (#50). A Mac draws it as it should look. */
+html.desktop:not(.mac) body {
+	font-weight: 450;
+}
+
+button,
+input,
+select,
+textarea {
+	font: inherit;
+	color: inherit;
+}
+
+button {
+	cursor: pointer;
+	background: none;
+	border: none;
+}
+
+/* Our own clear/close buttons replace the browser's. */
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration {
+	-webkit-appearance: none;
+	appearance: none;
+	display: none;
+}
+input[type="number"]::-webkit-inner-spin-button {
+	-webkit-appearance: none;
+}
+
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+::selection {
+	background: var(--accent-soft);
+}
+
+html.touch input,
+html.touch textarea {
+	font-size: 16px; /* prevents focus zoom on mobile */
+}
+
+html {
+	scrollbar-color: var(--line-control) transparent;
+	scrollbar-width: thin;
+}
+html.touch,
+html.touch * {
+	scrollbar-width: none;
+}
+html.touch::-webkit-scrollbar,
+html.touch ::-webkit-scrollbar {
+	display: none;
+	width: 0;
+	height: 0;
+	background: transparent;
+}
+
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+/* Icons that point along the reading direction (back, next) turn
+ * around in right-to-left languages. */
+[dir="rtl"] .pw-flip {
+	transform: scaleX(-1);
+}
+
+/* The accent word in brand moments ("Paper*wren*"). */
+.brand-accent {
+	color: var(--accent);
+}
+
+/* Search highlights (CSS Custom Highlight API): no DOM mutation. */
+::highlight(pw-find) {
+	background-color: var(--highlight);
+	color: inherit;
+}
+::highlight(pw-find-active) {
+	background-color: var(--highlight-active);
+	color: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 1ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 1ms !important;
+	}
+}
+
+/* ---------- Printing ----------
+ * The app never prints its own screens: a print job lays the document
+ * out again, for paper, inside #pw-print (see lib/print.ts). */
+#pw-print {
+	display: none;
+}
+@media print {
+	@page {
+		margin: 0;
+	}
+	html,
+	body {
+		height: auto !important;
+		overflow: visible !important;
+		background: #fff !important;
+	}
+	body > :not(#pw-print) {
+		display: none !important;
+	}
+	#pw-print {
+		display: block;
+		color: #000;
+		background: #fff;
+		-webkit-print-color-adjust: exact;
+		print-color-adjust: exact;
+	}
+	#pw-print .pw-sheet {
+		padding: 12mm;
+	}
+	#pw-print .pw-page {
+		break-after: page;
+		break-inside: avoid;
+	}
+	#pw-print .pw-page:last-child {
+		break-after: auto;
+	}
+	#pw-print img.pw-page {
+		display: block;
+		width: 100%;
+	}
+	#pw-print .pw-keep {
+		break-inside: avoid;
+	}
+}
+
+/* ---------- Page colour ----------
+ * The paper a document is read on, whatever the app's theme (Settings,
+ * Reading). A viewer marks its paper `.pw-paper` (a PDF's is pdf.js's
+ * own canvas) inside a box carrying data-page-color. Sepia scales the
+ * three channels, so white turns warm and black stays black. Dark turns
+ * the paper over. Either way the pictures on it are turned back, so a
+ * photo is not shown as its negative: sepia is undone by the opposite
+ * scaling, invert(0.9) by invert(1) then contrast(1.25), and a half
+ * turn of hue by another (close, as colours past the screen's range
+ * are cut on the way). */
+[data-page-color="sepia"] :is(.pw-paper, .docx-wrapper > section.docx),
+[data-page-color="sepia"] .pdfViewer .page .canvasWrapper {
+	filter: url("#pw-sepia");
+}
+[data-page-color="dark"] :is(.pw-paper, .docx-wrapper > section.docx),
+[data-page-color="dark"] .pdfViewer .page .canvasWrapper {
+	filter: invert(0.9) hue-rotate(180deg);
+}
+[data-page-color="sepia"]
+	:is(.pw-paper, .docx-wrapper > section.docx)
+	:is(img, video, picture) {
+	filter: url("#pw-sepia-undo");
+}
+[data-page-color="dark"]
+	:is(.pw-paper, .docx-wrapper > section.docx)
+	:is(img, video, picture) {
+	filter: hue-rotate(180deg) invert(1) contrast(1.25);
+}
+/* A PDF's pictures are pixels of the page itself: each is copied, as
+ * it is, over the dark page (see pdfPictures.ts). */
+.pw-pictures {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	display: none;
+}
+[data-page-color="sepia"] .pw-pictures,
+[data-page-color="dark"] .pw-pictures {
+	display: block;
+}
+.pw-picture {
+	position: absolute;
+}
+@media print {
+	:is(.pw-paper, .docx-wrapper > section.docx),
+	:is(.pw-paper, .docx-wrapper > section.docx) :is(img, video, picture) {
+		filter: none !important;
+	}
+}
+
+/* The reader's marks on a PDF's pages (see pdfMarks.ts). The filter is
+ * on the page's canvas, not on these: on a dark page a highlight glows
+ * instead of multiplying away. */
+.pw-marks-under,
+.pw-marks-over {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	z-index: 1;
+	/* Marks in cropped margins stay off the next page. */
+	overflow: hidden;
+	pointer-events: none;
+}
+[data-marks-hidden] .pw-marks-under,
+[data-marks-hidden] .pw-marks-over {
+	display: none;
+}
+.pw-marks-under {
+	mix-blend-mode: multiply;
+	opacity: 0.65;
+}
+[data-page-color="dark"] .pw-marks-under {
+	mix-blend-mode: screen;
+	opacity: 0.4;
+}
+.pw-mark-pulse {
+	opacity: 0;
+	pointer-events: none;
+	animation: pw-mark-pulse var(--t-slow) var(--ease);
+}
+.pw-mark-pulse * {
+	fill: none;
+	stroke: var(--accent);
+	stroke-width: 2px;
+}
+@keyframes pw-mark-pulse {
+	30% {
+		opacity: 1;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.pw-mark-pulse {
+		animation: none;
+	}
+}
+
+/* The sentence being read aloud. */
+::highlight(pw-speech) {
+	background-color: rgba(43, 110, 102, 0.24);
+	background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+/* Reading font (Settings): books, Markdown and reading view in the face
+ * the reader picked, over the document's own. Code and maths keep
+ * theirs. */
+html[data-reading-font="serif"] {
+	--reading-face: Georgia, "Noto Serif", Tinos, "Times New Roman", serif;
+}
+html[data-reading-font="sans"] {
+	--reading-face: var(--font);
+}
+html[data-reading-font] .pw-reading,
+html[data-reading-font]
+	.pw-reading
+	:not(pre, pre *, code, kbd, samp, .katex, .katex *) {
+	font-family: var(--reading-face) !important;
+}
+
+/* ---------- Pages turned sideways (screens/viewer/paged.ts) ----------
+ * A flowing document laid out in columns as tall as the screen; a swipe
+ * comes to rest at the start of a page (the marks). */
+.pw-paged {
+	overflow-x: auto !important;
+	overflow-y: hidden !important;
+	scroll-snap-type: x mandatory;
+	overscroll-behavior: contain;
+	scrollbar-width: none;
+}
+.pw-paged::-webkit-scrollbar {
+	display: none;
+}
+.pw-page-marks {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 0;
+	height: 0;
+	pointer-events: none;
+}
+.pw-page-marks > span {
+	position: absolute;
+	top: 0;
+	width: 1px;
+	height: 1px;
+	scroll-snap-align: start;
+	scroll-snap-stop: always;
+}
+/* The page is the screen: no card, no shadow; its own top and bottom
+ * margins. The sides and the size are set by paged.ts. */
+.pw-paged-paper {
+	box-shadow: none !important;
+	border-radius: 0 !important;
+	padding-top: 28px !important;
+	padding-bottom: 40px !important;
+	overflow: hidden;
+	overflow-wrap: break-word;
+}
+.pw-paged-paper :is(img, svg, video, canvas) {
+	max-width: 100%;
+	max-height: calc(var(--page-h) - 96px);
+	width: auto;
+	height: auto;
+	object-fit: contain;
+	break-inside: avoid;
+}
+.pw-paged-paper :is(h1, h2, h3, h4, h5, h6) {
+	break-after: avoid;
+}
+.pw-paged-paper :is(figure, table, blockquote) {
+	break-inside: avoid;
+}
+/* Long lines wrap: nothing scrolls sideways inside a page. */
+pre.pw-paged-paper,
+.pw-paged-paper pre {
+	white-space: pre-wrap;
+}
+/* A Word document's reading view, turned sideways: its wrapper is the
+ * paper (one colour under every page, the gaps between them too), so the
+ * page colour moves from each section onto it. */
+.pw-paged .docx-wrapper.pw-paged-paper {
+	display: block !important;
+	padding: 28px var(--page-side) 40px !important;
+	background: #fff !important;
+}
+.pw-paged .docx-wrapper.pw-paged-paper > section.docx {
+	/* Contained or flexed, a section would not break across pages. */
+	display: block !important;
+	content-visibility: visible !important;
+	overflow: visible !important;
+	column-count: auto !important;
+	width: auto !important;
+	max-width: none !important;
+	min-height: 0 !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	background: transparent !important;
+	box-shadow: none !important;
+	filter: none !important;
+}
+.pw-paged .docx-wrapper.pw-paged-paper > section.docx > article {
+	width: auto !important;
+}
+[data-page-color="sepia"] .pw-paged .docx-wrapper.pw-paged-paper {
+	filter: url("#pw-sepia");
+}
+[data-page-color="dark"] .pw-paged .docx-wrapper.pw-paged-paper {
+	filter: invert(0.9) hue-rotate(180deg);
+}
+
+/* Windows contrast themes supply the palette; state still has a shape. */
+@media (forced-colors: active) {
+	html body,
+	html[data-theme] body,
+	[data-theme]:not(html) {
+		--page-bg: Canvas;
+	}
+	:root,
+	[data-theme] {
+		--bg: Canvas;
+		--surface: Canvas;
+		--surface-2: Canvas;
+		--surface-3: Canvas;
+		--canvas: Canvas;
+		--text: CanvasText;
+		--text-2: CanvasText;
+		--text-3: CanvasText;
+		--line: GrayText;
+		--line-strong: ButtonText;
+		--line-control: ButtonText;
+		--accent: Highlight;
+		--accent-hover: Highlight;
+		--accent-soft: Canvas;
+		--on-accent: HighlightText;
+		--danger: CanvasText;
+		--success: CanvasText;
+		--fmt-pdf: ButtonText;
+		--fmt-doc: ButtonText;
+		--fmt-sheet: ButtonText;
+		--fmt-slides: ButtonText;
+		--fmt-text: ButtonText;
+		--fmt-image: ButtonText;
+		--on-format: Canvas;
+		--code-keyword: CanvasText;
+		--code-string: CanvasText;
+		--code-number: CanvasText;
+		--code-comment: CanvasText;
+		--code-title: CanvasText;
+		--code-type: CanvasText;
+		--code-attr: CanvasText;
+		--code-meta: CanvasText;
+		--code-add: CanvasText;
+		--code-del: CanvasText;
+	}
+	button,
+	input,
+	select,
+	textarea {
+		border-color: ButtonText;
+	}
+	button:disabled,
+	[aria-disabled="true"] {
+		color: GrayText;
+	}
+	:focus-visible {
+		outline: 2px solid Highlight !important;
+		outline-offset: -2px;
+	}
+	/* A switch shows its state in its own track (Misc.module.css); filling
+	 * the whole row would hide the knob and read as a selected row. */
+	:is(button, [role="tab"], [role="radio"]):where(
+			:not([style*="background"]):not([role="switch"])
+		):is(
+			[aria-selected="true"],
+			[aria-pressed="true"],
+			[aria-checked="true"],
+			[aria-current]:not([aria-current="false"])
+		) {
+		forced-color-adjust: none;
+		--text: HighlightText;
+		--text-2: HighlightText;
+		--text-3: HighlightText;
+		background: Highlight;
+		color: HighlightText;
+		outline: 2px solid ButtonText;
+		outline-offset: -2px;
+	}
+	:focus-visible:where(:not([style*="background"]):not([role="switch"])):is(
+			[aria-selected="true"],
+			[aria-pressed="true"],
+			[aria-checked="true"],
+			[aria-current]:not([aria-current="false"])
+		) {
+		outline-color: HighlightText !important;
+		outline-offset: -4px;
+	}
+	input[type="range"] {
+		accent-color: Highlight;
+	}
+	button svg {
+		forced-color-adjust: auto;
+	}
+	svg[viewBox="0 0 48 50"] {
+		forced-color-adjust: none;
+	}
+}

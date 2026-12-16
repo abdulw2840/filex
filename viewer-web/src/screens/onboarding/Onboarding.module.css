@@ -1,0 +1,223 @@
+@import "@/styles/motion.css";
+
+.root {
+	position: fixed;
+	inset: 0;
+	z-index: 60;
+	display: flex;
+	flex-direction: column;
+	background: var(--page-bg);
+	padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+	user-select: none;
+	touch-action: pan-y;
+	outline: none;
+}
+
+.top {
+	display: flex;
+	justify-content: flex-end;
+	min-height: 56px;
+	padding: 8px calc(12px + var(--win-controls)) 8px
+		calc(12px + var(--win-lights));
+}
+.skip {
+	padding: 8px 14px;
+	border-radius: 999px;
+	font-weight: 700;
+	color: var(--text-2);
+}
+@media (hover: hover) {
+	.skip:hover {
+		background: var(--surface-2);
+	}
+}
+
+.stage {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0 24px;
+}
+.scene {
+	display: flex;
+	justify-content: center;
+	width: 100%;
+	animation: pw-fade-in var(--t-slow) var(--ease);
+}
+
+/* A flat accent disc behind a scene's centrepiece. */
+.disc {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 232px;
+	height: 232px;
+	border-radius: 50%;
+	background: var(--accent-soft);
+}
+
+.grid {
+	display: grid;
+	grid-template-columns: repeat(4, 64px);
+	gap: 14px;
+}
+.cell {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 72px;
+	border-radius: var(--r-l);
+	background: var(--surface);
+	border: 1px solid var(--line);
+}
+
+.privacy {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 20px;
+}
+.privacy .disc {
+	width: 180px;
+	height: 180px;
+}
+.lock {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 112px;
+	height: 112px;
+	border-radius: 32px;
+	background: var(--accent);
+	color: var(--on-accent);
+}
+.tags {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 8px;
+	list-style: none;
+}
+.tags li {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 12px;
+	border-radius: 999px;
+	background: var(--surface);
+	border: 1px solid var(--line);
+	font-size: 13px;
+	font-weight: 700;
+	color: var(--text-2);
+}
+.tags svg {
+	color: var(--accent);
+}
+
+.panel {
+	width: 100%;
+	max-width: 400px;
+	padding: 16px;
+	border-radius: var(--r-l);
+	background: var(--surface);
+	border: 1px solid var(--line);
+}
+
+.copy {
+	padding: 24px 28px 8px;
+	text-align: center;
+	animation: pw-fade-in var(--t-slow) var(--ease);
+}
+.title {
+	font-size: 28px;
+	font-weight: 800;
+	letter-spacing: -0.03em;
+	line-height: 1.15;
+}
+.body {
+	max-width: 360px;
+	margin: 10px auto 0;
+	color: var(--text-2);
+}
+
+.foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 20px 20px 24px;
+}
+.dots {
+	display: flex;
+	gap: 2px;
+}
+.dot {
+	width: 44px;
+	height: 44px;
+	display: grid;
+	place-items: center;
+	border-radius: 999px;
+}
+:global(html.desktop) .dots {
+	gap: 6px;
+}
+:global(html.desktop) .dot {
+	width: 24px;
+	height: 24px;
+}
+.dot::after {
+	content: "";
+	width: 8px;
+	height: 8px;
+	border-radius: 999px;
+	background: var(--line-control);
+	transition: transform var(--t-med) var(--ease), background-color var(--t-med)
+		var(--ease);
+}
+.dotOn::after {
+	transform: scaleX(2.75);
+	background: var(--accent);
+}
+.next {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	height: 52px;
+	padding: 0 22px;
+	border-radius: 14px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-weight: 800;
+	font-size: 16px;
+	transition: background-color var(--t-fast) var(--ease);
+}
+
+.next:active {
+	background: var(--accent-hover);
+}
+@media (hover: hover) {
+	.next:hover {
+		background: var(--accent-hover);
+	}
+}
+
+@media (forced-colors: active) {
+	/* Highlight fill, HighlightText label: keep both (see Button). */
+	.next {
+		forced-color-adjust: none;
+	}
+	.dot::after {
+		forced-color-adjust: none;
+		background: ButtonText;
+	}
+	.dotOn::after {
+		background: HighlightText;
+	}
+}
+
+.dot:active,
+.skip:active {
+	background: var(--surface-3);
+}

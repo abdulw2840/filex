@@ -1,0 +1,964 @@
+@import "@/styles/motion.css";
+
+.shell {
+	position: fixed;
+	inset: var(--tab-strip) 0 0;
+	z-index: 30;
+	display: flex;
+	flex-direction: column;
+	background: var(--canvas);
+	animation: pw-screen-in var(--t-med) var(--ease);
+}
+/* A tab behind another (or under Settings): its fixed box stays sized so
+ * scroll offsets and bitmaps are preserved and entrance does not replay,
+ * while content-visibility: hidden skips style, layout and paint work
+ * for its subtree until it returns. */
+.shell[data-away] {
+	visibility: hidden;
+	pointer-events: none;
+	content-visibility: hidden;
+}
+.top {
+	position: relative;
+	z-index: 5;
+	flex-shrink: 0;
+	background: var(--surface);
+	border-bottom: 1px solid var(--line);
+	padding-top: var(--safe-top);
+	transition: margin-top var(--t-med) var(--ease), opacity var(--t-med)
+		var(--ease);
+}
+.row {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	height: var(--bar-h);
+	padding: 0 calc(4px + var(--safe-right) + var(--bar-controls)) 0
+		calc(4px + var(--safe-left) + var(--bar-lights));
+}
+/* The page counter and zoom control, in the bar on a desktop. */
+.tools {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+	margin-inline-end: 6px;
+}
+.pageField {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+	font-weight: 700;
+	color: var(--text-3);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.pageField input {
+	min-width: 38px;
+	height: 28px;
+	padding: 0 6px;
+	border-radius: var(--r-s);
+	border: 1px solid var(--line-control);
+	background: var(--surface-2);
+	color: var(--text);
+	font-weight: 750;
+	text-align: center;
+	outline: none;
+}
+/* Text fields: the border and a 1px shadow make a 2px ring. The border
+ * change alone is too faint to see (1.4 to 1.7:1). */
+.pageField input:focus-visible {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 1px var(--accent);
+}
+.title {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 6px;
+	font-weight: 650;
+}
+.stem {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.name {
+	display: flex;
+	min-width: 0;
+}
+.ext {
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+.dot {
+	width: 10px;
+	height: 10px;
+	border-radius: 999px;
+	flex-shrink: 0;
+}
+.body {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+}
+/* The document. Its text can be selected even where the app's own
+ * labels cannot (global.css, html.desktop). */
+.main {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	user-select: text;
+}
+/* The panel beside the document: pages, contents, slides. */
+.side {
+	display: flex;
+	flex-direction: column;
+	flex-shrink: 0;
+	width: 232px;
+	background: var(--surface);
+	border-inline-end: 1px solid var(--line);
+}
+.sideHead {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex-shrink: 0;
+	height: 40px;
+	padding-block: 0;
+	padding-inline: 8px 4px;
+	border-bottom: 1px solid var(--line);
+}
+.sideHead > button {
+	width: 28px;
+	height: 28px;
+}
+.sideTabs {
+	flex: 1;
+	display: flex;
+	gap: 2px;
+	min-width: 0;
+}
+.sideTab {
+	height: 28px;
+	padding: 0 10px;
+	border-radius: var(--r-s);
+	font-size: 13px;
+	font-weight: 750;
+	color: var(--text-3);
+	white-space: nowrap;
+}
+.sideIcon {
+	display: grid;
+	place-items: center;
+	width: 32px;
+	padding: 0;
+}
+@media (hover: hover) {
+	.sideTab:hover {
+		color: var(--text);
+	}
+}
+.sideTab[aria-selected="true"] {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+.sideBody {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 8px;
+}
+/* A list of places in the document: outline entries, headings. */
+.sideItem {
+	display: block;
+	width: 100%;
+	min-height: 30px;
+	padding: 5px 8px;
+	border-radius: var(--r-s);
+	font-size: 13px;
+	color: var(--text-2);
+	text-align: start;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+@media (hover: hover) {
+	.sideItem:hover {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+}
+/* The same list in a sheet on a phone: rows a thumb can hit. */
+.listItem {
+	display: block;
+	width: 100%;
+	min-height: 44px;
+	padding: 10px 12px;
+	border-radius: var(--r-s);
+	text-align: start;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+@media (hover: hover) {
+	.listItem:hover {
+		background: var(--surface-2);
+	}
+}
+.sideEmpty {
+	padding: 16px 8px;
+	font-size: 13px;
+	color: var(--text-3);
+	text-align: center;
+}
+.bottom {
+	position: relative;
+	z-index: 5;
+	flex-shrink: 0;
+	background: var(--surface);
+	border-top: 1px solid var(--line);
+	padding-bottom: var(--safe-bottom);
+	transition: margin-bottom var(--t-med) var(--ease), opacity var(--t-med)
+		var(--ease);
+}
+/* Reading progress: a hairline along the bottom of the top bar. */
+.progress {
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: -1px;
+	height: 2px;
+	background: var(--accent);
+	transform: scaleX(0);
+	transform-origin: left center;
+	pointer-events: none;
+}
+:global(html[dir="rtl"]) .progress {
+	transform-origin: right center;
+}
+/* Zoom level, shown only while a gesture is changing it. */
+.hud {
+	position: absolute;
+	top: calc(14px + var(--bars-top, 0px));
+	left: 0;
+	right: 0;
+	margin-inline: auto;
+	width: fit-content;
+	z-index: 6;
+	padding: 6px 14px;
+	border-radius: 999px;
+	background: var(--text);
+	color: var(--bg);
+	font-size: 13px;
+	font-weight: 800;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity var(--t-slow) var(--ease);
+}
+.hud[data-on] {
+	opacity: 0.92;
+	transition-duration: var(--t-fast);
+}
+/* The details dialog: label over value, long paths wrap. */
+.hiddenTop {
+	margin-top: calc(-1 * (var(--bar-h) + var(--safe-top) + 1px));
+	opacity: 0;
+	pointer-events: none;
+}
+.hiddenBottom {
+	margin-bottom: -80px;
+	opacity: 0;
+	pointer-events: none;
+}
+/* Bars that go while reading (Shell.tsx, `floating`) lie over the
+ * document and slide away on the compositor: the document keeps its
+ * size, so showing and hiding them lays nothing out again. What sits
+ * over the document keeps clear of them by --bars-top and
+ * --bars-bottom, which are 0 wherever the bars do not float. */
+.shell {
+	--bars-top: 0px;
+	--bars-bottom: 0px;
+}
+.shell[data-floating] > .top,
+.shell[data-floating] > .bottom {
+	position: absolute;
+	left: 0;
+	right: 0;
+	/* Over what the document lays over itself: the dimmer, the zoom
+	 * level, the read aloud bar. */
+	z-index: 10;
+	transition: transform var(--t-med) var(--ease), opacity var(--t-med)
+		var(--ease);
+}
+.shell[data-floating] > .top {
+	top: 0;
+}
+.shell[data-floating] > .bottom {
+	bottom: 0;
+}
+.shell[data-floating] > .hiddenTop {
+	margin-top: 0;
+	transform: translateY(-100%);
+}
+.shell[data-floating] > .hiddenBottom {
+	margin-bottom: 0;
+	transform: translateY(100%);
+}
+
+/* ---------- A phone held sideways ----------
+ * Height is what a sideways phone lacks: the top bar is a desktop's
+ * height, and the bottom bar is a rail at the inline end (the left in
+ * Arabic and Urdu) with its controls in a column. A floating rail
+ * slides over the document. --rail tells Shell.tsx the bottom
+ * bar takes no room at the foot. */
+@media (orientation: landscape) and (max-height: 500px) {
+	:global(html:not(.desktop)) .shell {
+		--bar-h: 44px;
+		--rail: 1;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-rows: auto minmax(0, 1fr);
+	}
+	:global(html:not(.desktop)) .shell > .top {
+		grid-column: 1 / -1;
+	}
+	:global(html:not(.desktop)) .shell > .body {
+		grid-area: 2 / 1;
+	}
+	:global(html:not(.desktop)) .shell > .bottom {
+		grid-area: 2 / 2;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		border-top: 0;
+		border-inline-start: 1px solid var(--line);
+		padding-inline-end: var(--safe-right);
+		transition: margin-inline-end var(--t-med) var(--ease), opacity var(--t-med)
+			var(--ease);
+	}
+	:global(html[dir="rtl"]:not(.desktop)) .shell > .bottom {
+		padding-inline-end: var(--safe-left);
+	}
+	:global(html:not(.desktop)) .shell > .hiddenBottom {
+		margin-bottom: 0;
+		margin-inline-end: calc(-1 * (64px + var(--safe-right)));
+	}
+	:global(html[dir="rtl"]:not(.desktop)) .shell > .hiddenBottom {
+		margin-inline-end: calc(-1 * (64px + var(--safe-left)));
+	}
+	:global(html:not(.desktop)) .shell[data-floating] > .body {
+		grid-column: 1 / -1;
+	}
+	:global(html:not(.desktop)) .shell[data-floating] > .bottom {
+		position: absolute;
+		grid-area: auto;
+		left: auto;
+		right: auto;
+		inset-inline-end: 0;
+		top: 0;
+		bottom: 0;
+		/* Under the top bar, whose end it would otherwise cover. */
+		z-index: 9;
+		padding-top: var(--bars-top, 0px);
+		transition: transform var(--t-med) var(--ease), opacity var(--t-med)
+			var(--ease);
+	}
+	:global(html:not(.desktop)) .shell[data-floating] > .hiddenBottom {
+		margin-inline-end: 0;
+		transform: translateX(100%);
+	}
+	:global(html[dir="rtl"]:not(.desktop)) .shell[data-floating] > .hiddenBottom {
+		transform: translateX(-100%);
+	}
+	/* The document keeps its width. Only the scrubber clears the rail. */
+	:global(html:not(.desktop)) .shell[data-floating] .scrub {
+		inset-inline-end: max(var(--safe-right), var(--scrub-end, 0px));
+	}
+	:global(html[dir="rtl"]:not(.desktop)) .shell[data-floating] .scrub {
+		direction: rtl;
+		inset-inline-end: max(var(--safe-left), var(--scrub-end, 0px));
+	}
+	:global(html:not(.desktop))
+		.shell[data-floating]
+		> .top:not([inert])
+		~ .body {
+		--scrub-end: var(--rail-width, 0px);
+	}
+	/* The controls, one under another: the zoom first, then the page,
+	 * then the rest. More than the height holds scroll. Auto margins
+	 * centre them while they fit and give way when they do not. */
+	:global(html:not(.desktop)) .bottom .pager {
+		flex-direction: column;
+		justify-content: flex-start;
+		gap: 12px;
+		height: auto;
+		min-height: 0;
+		margin-block: auto;
+		padding: 8px 4px;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		touch-action: pan-y;
+	}
+	:global(html:not(.desktop)) .bottom .zoom {
+		order: -1;
+		flex-direction: column;
+		width: 44px;
+		height: auto;
+	}
+	:global(html:not(.desktop)) .bottom .zoomValue {
+		min-width: 0;
+		width: 44px;
+		height: auto;
+		min-height: 40px;
+		padding: 2px;
+		font-size: 11.5px;
+		line-height: 1.15;
+		white-space: normal;
+		overflow-wrap: anywhere;
+		text-align: center;
+	}
+	:global(html:not(.desktop)) .bottom .group {
+		flex-direction: column;
+	}
+	:global(html:not(.desktop)) .bottom .pill {
+		flex-shrink: 0;
+		min-width: 0;
+		width: 44px;
+		height: auto;
+		min-height: 40px;
+		padding: 4px 2px;
+		border-radius: 22px;
+		font-size: 12px;
+		line-height: 1.2;
+	}
+	:global(html:not(.desktop)) .bottom .meta {
+		flex-shrink: 0;
+		width: 44px;
+		padding: 0;
+		font-size: 11px;
+		line-height: 1.2;
+		text-align: center;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+}
+
+.find {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	height: var(--bar-h);
+	padding: 0 calc(4px + var(--safe-right)) 0 calc(12px + var(--safe-left));
+	border-top: 1px solid var(--line);
+}
+:global(html[dir="rtl"]) .find {
+	padding-left: calc(4px + var(--safe-left));
+	padding-right: calc(12px + var(--safe-right));
+}
+.find input {
+	flex: 1;
+	min-width: 0;
+	height: 38px;
+	padding: 0 12px;
+	border-radius: var(--r-m);
+	border: 1px solid var(--line-control);
+	background: var(--surface-2);
+	outline: none;
+}
+.find input:focus-visible {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 1px var(--accent);
+}
+.findCount {
+	min-width: 64px;
+	text-align: center;
+	font-size: 13px;
+	color: var(--text-3);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+/* Nothing to count yet: the room goes to the box, which on a phone is
+ * otherwise too narrow to show its own placeholder. */
+.findCount:empty {
+	min-width: 0;
+}
+/* A phone's bar is tight: the count takes only what it needs, and the
+ * steps between matches wait until there is something to look for. */
+:global(html:not(.desktop)) .findCount {
+	min-width: 0;
+	padding-inline: 4px;
+}
+:global(html:not(.desktop)) .find[data-empty] .findStep {
+	display: none;
+}
+/* A phone has no room for one more button: the count is the way in. */
+:global(html:not(.desktop)) .findAll {
+	display: none;
+}
+button.findCount {
+	text-decoration: underline dotted;
+	text-underline-offset: 3px;
+	color: var(--accent);
+}
+/* A switch in the find bar: match case, whole words. */
+.findOption {
+	flex-shrink: 0;
+	min-width: 44px;
+	height: 44px;
+	padding: 0 8px;
+	border-radius: var(--r-s);
+	font-size: 12px;
+	font-weight: 800;
+	color: var(--text-3);
+}
+@media (hover: hover) {
+	.findOption:hover {
+		background: var(--surface-2);
+	}
+}
+.findOption[aria-pressed="true"] {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+/* ---------- Desktop ---------- */
+/* Find is a small box over the corner of the document, so opening it
+ * does not push the page down. */
+:global(html.desktop) .find {
+	position: absolute;
+	top: calc(100% + 8px);
+	inset-inline-end: 16px;
+	width: min(460px, calc(100vw - 32px));
+	height: 44px;
+	padding-block: 0;
+	padding-inline: 6px 4px;
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-m);
+	background: var(--surface);
+}
+:global(html.desktop) .findOption {
+	min-width: 0;
+	height: 28px;
+}
+:global(html.desktop) .find input {
+	height: 30px;
+	font-size: 14px;
+}
+:global(html.desktop) .title {
+	font-size: 14px;
+}
+/* Linux: the system's title bar already names the document. The empty
+ * title keeps the room, so the tools stay at the right. */
+:global(html.linux) .title {
+	pointer-events: none;
+}
+:global(html.linux) .title > * {
+	display: none;
+}
+:global(html.desktop) .zoom,
+:global(html.desktop) .zoom > button:first-child,
+:global(html.desktop) .zoom > button:last-child {
+	height: 30px;
+}
+:global(html.desktop) .zoom > button:first-child,
+:global(html.desktop) .zoom > button:last-child {
+	width: 30px;
+}
+:global(html.desktop) .zoomValue {
+	min-width: 68px;
+	height: 30px;
+	font-size: 13px;
+}
+/* Full screen (F11): the bars step aside. The top one comes back over
+ * the page, without moving it, while the pointer is at the top edge
+ * or a search is open. */
+:global(html[data-fullscreen="page"]) .top {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	transition: transform var(--t-med) var(--ease);
+}
+/* Past its own height and the reading progress line hanging below it. */
+:global(html[data-fullscreen="page"]:not([data-reveal])) .top:not(.pinned) {
+	transform: translateY(calc(-100% - 2px));
+}
+:global(html[data-fullscreen="page"]) .bottom {
+	display: none;
+}
+/* Going into full screen or out (lib/fullscreen.ts): the document fades
+ * to its canvas while the window changes, and back once it has settled
+ * and been fitted again, so no size on the way is seen. The bars fade
+ * while they are still in the layout, and leave it (or come back to it)
+ * only under the veil: the page never jumps where it can be seen.
+ * Reduced motion makes both instant (global.css). */
+.body {
+	position: relative;
+}
+.body::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 50;
+	background: var(--canvas);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity var(--t-fast) var(--ease);
+}
+:global(html[data-fs-veil]) .body::after {
+	opacity: 1;
+	transition-duration: var(--t-instant);
+}
+:global(html[data-fs-bars]) .top:not(.pinned),
+:global(html[data-fs-bars]) .bottom {
+	opacity: 0;
+	transition-duration: var(--t-instant);
+}
+
+.pager {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	height: 52px;
+	padding: 0 calc(8px + var(--safe-right)) 0 calc(8px + var(--safe-left));
+}
+/* A viewer with no page counter (a 3D model) has only the zoom: it
+ * keeps its place at the end. */
+.pager > :only-child {
+	margin-inline-start: auto;
+}
+.pill {
+	min-width: 88px;
+	height: 38px;
+	padding: 0 16px;
+	border-radius: 999px;
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-weight: 800;
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
+}
+/* The field in the go-to-page and password dialogs. */
+.input {
+	width: 100%;
+	height: 46px;
+	padding: 0 14px;
+	border-radius: var(--r-m);
+	border: 1px solid var(--line-control);
+	background: var(--surface-2);
+	outline: none;
+}
+.input:focus-visible {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 1px var(--accent);
+}
+.passwordHint {
+	margin-bottom: 12px;
+}
+/* The field with its show/hide button at the end of it. */
+.passwordField {
+	position: relative;
+}
+.passwordField .input {
+	padding-inline-end: 48px;
+}
+.passwordField button {
+	position: absolute;
+	inset-block: 1px;
+	inset-inline-end: 1px;
+	height: auto;
+}
+.count {
+	min-width: 64px;
+	padding: 0 4px;
+	text-align: center;
+	font-weight: 750;
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.meta {
+	padding: 0 8px;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--text-3);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.group {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+/* The shared zoom control: one quiet capsule, level in the middle. */
+.zoom {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	height: 40px;
+	border-radius: 999px;
+	background: var(--surface-2);
+}
+.zoom > button:first-child,
+.zoom > button:last-child {
+	width: 40px;
+	height: 40px;
+}
+.zoomValue {
+	min-width: 76px;
+	height: 40px;
+	padding: 0 6px;
+	border-radius: var(--r-s);
+	font-weight: 750;
+	font-size: 13.5px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	color: var(--text);
+	transition: color var(--t-fast) var(--ease);
+}
+/* On a phone the bar's buttons take a 44px tap. The bar is 52px tall,
+ * so they fit. A phone held sideways sets its own sizes (above). */
+:global(html:not(.desktop)) .zoom,
+:global(html:not(.desktop)) .zoomValue,
+:global(html:not(.desktop)) .pill {
+	height: 44px;
+}
+:global(html:not(.desktop)) .zoom > button:first-child,
+:global(html:not(.desktop)) .zoom > button:last-child {
+	width: 44px;
+	height: 44px;
+}
+@media (hover: hover) {
+	.zoom > button:hover:not(:disabled) {
+		background: var(--surface-3);
+	}
+	.zoomValue:hover {
+		color: var(--accent);
+	}
+}
+/* The label and every label it may show share one cell: the widest
+ * sets the width, only the one in use is seen. */
+.zoomValue {
+	display: inline-grid;
+	place-items: center;
+}
+.zoomValue::before,
+.zoomValue::after {
+	content: attr(data-size);
+	visibility: hidden;
+	grid-area: 1 / 1;
+}
+.zoomValue::after {
+	content: attr(data-size2);
+}
+.zoomNow {
+	grid-area: 1 / 1;
+}
+.note {
+	position: absolute;
+	left: 0;
+	right: 0;
+	margin-inline: auto;
+	width: fit-content;
+	top: calc(12px + var(--bars-top, 0px));
+	z-index: 4;
+	max-width: calc(100% - 32px);
+	padding: 8px 14px;
+	border-radius: 999px;
+	background: var(--surface);
+	border: 1px solid var(--line);
+	font-size: 13px;
+	color: var(--text-2);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	animation: pw-fade-in var(--t-med) var(--ease);
+}
+
+/* The scrubber: a compact handle on the inline-end edge, for touch screens. */
+.scrub {
+	display: none;
+	position: absolute;
+	top: calc(8px + var(--bars-top, 0px));
+	inset-inline-end: 0;
+	bottom: calc(8px + var(--bars-bottom, 0px));
+	z-index: 4;
+	width: 22px;
+	pointer-events: none;
+	opacity: 0;
+	visibility: hidden;
+	transition: opacity var(--t-slow) var(--ease), visibility 0s linear
+		var(--t-slow);
+}
+@media (hover: none) and (pointer: coarse) {
+	.scrub {
+		display: block;
+	}
+}
+.scrub[data-on],
+.scrub[data-held] {
+	opacity: 1;
+	visibility: visible;
+	transition: opacity var(--t-fast) var(--ease);
+}
+.scrubKnob {
+	position: absolute;
+	top: 0;
+	inset-inline-end: 0;
+	width: 22px;
+	height: 44px;
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+}
+.scrub[data-on] .scrubKnob,
+.scrub[data-held] .scrubKnob {
+	pointer-events: auto;
+}
+.scrubKnob::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	inset-inline-end: 3px;
+	bottom: 0;
+	width: 6px;
+	border-radius: 999px;
+	background: var(--text-3);
+	box-shadow: 0 0 0 1px var(--surface);
+	transform-origin: right;
+	transition: transform var(--t-fast) var(--ease), background var(--t-fast)
+		var(--ease);
+}
+:global([dir="rtl"]) .scrubKnob::before {
+	transform-origin: left;
+}
+.scrub[data-held] .scrubKnob::before {
+	transform: scaleX(1.5);
+	background: var(--accent);
+}
+@media (forced-colors: active) {
+	.scrubKnob::before {
+		forced-color-adjust: none;
+		background: CanvasText;
+	}
+	.scrub[data-held] .scrubKnob::before {
+		background: Highlight;
+	}
+}
+.scrubLabel {
+	position: absolute;
+	top: 50%;
+	inset-inline-end: 28px;
+	transform: translateY(-50%);
+	padding: 6px 12px;
+	border-radius: 999px;
+	background: var(--text);
+	color: var(--bg);
+	font-size: 13px;
+	font-weight: 800;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	opacity: 0;
+	transition: opacity var(--t-fast) var(--ease);
+}
+.scrub[data-held] .scrubLabel {
+	opacity: 0.94;
+}
+
+/* A bookmark: the place, and a way to forget it. */
+.mark {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+.mark > button:first-child {
+	flex: 1;
+	min-width: 0;
+}
+
+/* Read aloud: a small bar over the foot of the document while it reads. */
+.speech {
+	position: absolute;
+	bottom: calc(16px + var(--bars-bottom, 0px));
+	left: 0;
+	right: 0;
+	margin-inline: auto;
+	width: fit-content;
+	z-index: 6;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding: 4px;
+	border-radius: 999px;
+	border: 1px solid var(--line-control);
+	background: var(--surface);
+	animation: pw-fade-in var(--t-med) var(--ease);
+}
+.speechRate {
+	min-width: 48px;
+	height: 36px;
+	border-radius: 999px;
+	font-size: 13px;
+	font-weight: 800;
+	font-variant-numeric: tabular-nums;
+	color: var(--text-2);
+}
+@media (hover: hover) {
+	.speechRate:hover {
+		background: var(--surface-2);
+	}
+}
+
+/* Dim the screen: a shade over the document, never the system's own
+ * brightness. Taps go through it. */
+.dim {
+	position: absolute;
+	inset: 0;
+	z-index: 5;
+	background: #000;
+	pointer-events: none;
+}
+.dimField {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 4px 8px 12px;
+	font-weight: 700;
+	color: var(--text-2);
+}
+.dimField input {
+	width: 100%;
+	accent-color: var(--accent);
+}
+
+/* Rename: the name to type, and its extension kept beside it. */
+/* Desktop: a window's screens change in place, with a short fade; a
+ * phone's slide reads as the window shaking. */
+:global(html.desktop) .shell {
+	animation: pw-fade-in var(--t-fast) var(--ease);
+}
+
+.pageField {
+	position: relative;
+}
+.pageError {
+	position: absolute;
+	top: 100%;
+	inset-inline-start: 0;
+	z-index: 50;
+	padding: 8px;
+	background: var(--surface);
+	color: var(--danger);
+	border: 1px solid var(--line);
+	border-radius: var(--r-s);
+}

@@ -1,0 +1,62 @@
+@import "@/styles/motion.css";
+
+/* Flat SVG artwork. Nothing idles: the loading bar is the only motion. */
+
+.art {
+	display: block;
+	overflow: visible;
+}
+
+.scene {
+	width: min(280px, 78vw);
+	height: auto;
+}
+
+.loader {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 12px;
+	color: var(--text-3);
+	font-size: 13px;
+	font-weight: 600;
+}
+.slow {
+	max-width: 260px;
+	font-weight: 500;
+	animation: pw-fade-in var(--t-med) var(--ease);
+}
+.loader svg {
+	width: 48px;
+	height: 58px;
+}
+.bar {
+	position: relative;
+	width: 72px;
+	height: 3px;
+	border-radius: 999px;
+	background: var(--surface-3);
+	overflow: hidden;
+}
+.bar i {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 40%;
+	border-radius: inherit;
+	background: var(--accent);
+	animation: pw-slide 1.4s var(--ease) infinite;
+}
+@keyframes pw-slide {
+	from {
+		transform: translateX(-100%);
+	}
+	to {
+		transform: translateX(250%);
+	}
+}
+
+.error {
+	width: 96px;
+	height: 104px;
+}

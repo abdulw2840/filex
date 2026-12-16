@@ -1,0 +1,2458 @@
+import { type SavedFile, backend } from "@/lib/backend";
+import { isDesktop } from "@/lib/env";
+import { copyName } from "@/lib/fileName";
+import { fitWhenSettled } from "@/lib/fullscreen";
+import {
+	FACES,
+	type Face,
+	type HandFont,
+	PLAIN_FAMILY,
+	faceFamily,
+	familyFor,
+	handWrites,
+	loadHand,
+} from "@/lib/handwriting";
+import { formatDate, msg, t } from "@/lib/i18n";
+import { INKS, type Ink } from "@/lib/inks";
+import {
+	type FieldValue,
+	type Mark,
+	type Protection,
+	ToolError,
+	fillAndSign,
+	standardText,
+} from "@/lib/pdfTools";
+import type { SignBlocker } from "@/lib/sign";
+import {
+	type KeptEntry,
+	KeptFullError,
+	type Signature,
+	forgetSignature,
+	forgetStamp,
+	hasRoom,
+	keepSignature,
+	keepStamp,
+	loadSignaturePicture,
+	loadSignatures,
+	loadStampPicture,
+	loadStamps,
+	pngBytes,
+	releaseSignatures,
+	releaseStamps,
+	restoreSignatures,
+	restoreStamps,
+} from "@/lib/signatures";
+import { useLeaveGuard } from "@/state/leave";
+import { useBackClose } from "@/state/navigation";
+import {
+	Button,
+	Dialog,
+	IconButton,
+	Sheet,
+	SheetDivider,
+	SheetItem,
+	Spinner,
+	toast,
+} from "@/ui";
+import { useModalFocus } from "@/ui/Overlay";
+import {
+	ArrowLeft,
+	CalendarDays,
+	Check,
+	Ellipsis,
+	FileKey,
+	Info,
+	Minus,
+	PenLine,
+	Plus,
+	Signature as SignatureIcon,
+	Stamp,
+	Trash2,
+	Type,
+	X,
+} from "lucide-react";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import {
+	type CSSProperties,
+	useCallback,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
+import { whole } from "../viewer/pdfCrop";
+import { CopyWarnings } from "./CopyWarnings";
+import {
+	type Chosen,
+	DigitalIdFlow,
+	PICTURE_SHARE,
+	signatureAppearance,
+} from "./DigitalId";
+import { KeptPicker } from "./KeptPicker";
+import { FillPage, type Press, isTap } from "./PdfPageCanvas";
+import { SignaturePad } from "./SignaturePad";
+import { StampPad } from "./StampPad";
+import s from "./Tools.module.css";
+import { blockerMessage, signatureCaption } from "./certificate";
+import { fullWords } from "./keptWords";
+
+export { FillPage, isTap, type Press };
+
+/** `digital`: the place of a digital signature (a digital ID's), with
+ * the picture it shows. */
+type Tool =
+	| "sign"
+	| "initials"
+	| "stamp"
+	| "text"
+	| "date"
+	| "check"
+	| "cross"
+	| "digital";
+/** What is put on a page as a picture the reader made or picked. */
+type Kept = "sign" | "initials" | "stamp";
+/** What a signature's picture is chosen or made for. */
+type Signing = "sign" | "initials" | "digital";
+
+/** A box on a page as shown: fractions of its width and height. */
+interface Box {
+	page: number;
+	x: number;
+	y: number;
+	w: number;
+	h: number;
+}
+
+/** A form field of the file, where it sits. */
+interface Field extends Box {
+	name: string;
+	kind: "text" | "check" | "radio" | "choice" | "signature";
+	multiline?: boolean;
+	/** A check box's or radio button's own value when it is on. */
+	on?: string;
+	options?: Array<[value: string, label: string]>;
+	maxLength?: number;
+	/** The size the file asks its text to be written at, as a share of
+	 * the page's height; none: fitted to the box. */
+	size?: number;
+	initial: string | boolean;
+}
+
+/** Something the reader put on a page. */
+interface Item extends Box {
+	id: string;
+	kind: Tool;
+	/** A signature's or a stamp's picture. */
+	src?: string;
+	text?: string;
+	/** A digital signature put in the form's own signature field: its
+	 * full name. */
+	field?: string;
+}
+
+/** The height of a line of text placed on a page, as a share of the
+ * page's height (about 12 points on A4). */
+const LINE = 0.021;
+/** The faces typed text can take, by name. */
+const FACE_NAMES: Record<Face, string> = {
+	plain: msg("Plain"),
+	neat: msg("Neat print"),
+	cursive: msg("Cursive"),
+	quick: msg("Quick note"),
+};
+const ZOOMS = [1, 1.5, 2, 3];
+/** Typing on a phone is at least this size, in CSS pixels (a phone
+ * also zooms in on a field any smaller). */
+const READABLE = 16;
+
+/** A screen wide enough for every tool in one row. */
+const ROOMY = "(min-width: 700px)";
+function onRoomyChange(then: () => void) {
+	const query = window.matchMedia?.(ROOMY);
+	query?.addEventListener("change", then);
+	return () => query?.removeEventListener("change", then);
+}
+const roomyScreen = () => !!window.matchMedia?.(ROOMY).matches;
+
+let made = 0;
+const newId = () => `m${++made}`;
+
+/** pdf.js's widget annotations, as far as they are read here. */
+interface Widget {
+	subtype: string;
+	fieldType?: string;
+	fieldName?: string;
+	fieldValue?: unknown;
+	rect: number[];
+	readOnly?: boolean;
+	hidden?: boolean;
+	multiLine?: boolean;
+	checkBox?: boolean;
+	radioButton?: boolean;
+	pushButton?: boolean;
+	exportValue?: string;
+	buttonValue?: string;
+	options?: Array<{ exportValue: string; displayValue: string }>;
+	maxLen?: number;
+	defaultAppearanceData?: { fontSize?: number };
+}
+
+/** The fields of every page, the pages with fields the file locks
+ * (only seen as the file draws them), and which pages have been scanned. */
+interface Form {
+	fields: Field[];
+	locked: Set<number>;
+	scanned: Set<number>;
+}
+
+/** Read one page's viewport size and editable form fields. */
+async function readPageForm(
+	doc: PDFDocumentProxy,
+	pageIndex: number,
+	budget: number,
+): Promise<{ size: [number, number]; fields: Field[]; locked: boolean }> {
+	const page = await doc.getPage(pageIndex + 1);
+	const view = whole(page, () => page.getViewport({ scale: 1 }));
+	const size: [number, number] = [view.width, view.height];
+	if (budget <= 0) return { size, fields: [], locked: false };
+	const widgets = (await page.getAnnotations({
+		intent: "display",
+	})) as Widget[];
+	const out: Field[] = [];
+	let locked = false;
+	for (const w of widgets) {
+		if (w.subtype !== "Widget") continue;
+		// Fields the file locks, or hides, are shown as it drew them: the
+		// page keeps its fields in the picture.
+		if (w.readOnly || w.pushButton || !w.fieldName) {
+			if (!w.hidden) locked = true;
+			continue;
+		}
+		if (w.hidden) continue;
+		const [a, b, c, d] = view.convertToViewportRectangle(w.rect);
+		const box = {
+			page: pageIndex,
+			x: Math.min(a, c) / view.width,
+			y: Math.min(b, d) / view.height,
+			w: Math.abs(c - a) / view.width,
+			h: Math.abs(d - b) / view.height,
+		};
+		if (box.w <= 0 || box.h <= 0) continue;
+		const pt = w.defaultAppearanceData?.fontSize ?? 0;
+		const base = {
+			...box,
+			name: w.fieldName,
+			size: pt > 0 ? pt / view.height : undefined,
+		};
+		if (w.fieldType === "Tx")
+			out.push({
+				...base,
+				kind: "text",
+				multiline: w.multiLine,
+				maxLength: w.maxLen || undefined,
+				initial: typeof w.fieldValue === "string" ? w.fieldValue : "",
+			});
+		else if (w.fieldType === "Btn" && w.checkBox)
+			out.push({
+				...base,
+				kind: "check",
+				on: w.exportValue ?? "Yes",
+				initial: !!w.fieldValue && w.fieldValue !== "Off",
+			});
+		else if (w.fieldType === "Btn" && w.radioButton)
+			out.push({
+				...base,
+				kind: "radio",
+				on: w.buttonValue ?? "",
+				initial: typeof w.fieldValue === "string" ? w.fieldValue : "",
+			});
+		else if (w.fieldType === "Ch")
+			out.push({
+				...base,
+				kind: "choice",
+				options: (w.options ?? []).map((o) => [o.exportValue, o.displayValue]),
+				initial: Array.isArray(w.fieldValue)
+					? String(w.fieldValue[0] ?? "")
+					: String(w.fieldValue ?? ""),
+			});
+		else if (w.fieldType === "Sig")
+			out.push({ ...base, kind: "signature", initial: "" });
+		// A kind not filled in here is left to the picture too.
+		else locked = true;
+		if (out.length >= budget) break;
+	}
+	return { size, fields: out, locked };
+}
+
+/** A picture of a mark the PDF's standard font cannot write (a tick,
+ * text in another script), drawn at a size that prints sharply. */
+async function picture(
+	item: Item,
+	pageW: number,
+	pageH: number,
+	ink: string,
+): Promise<Uint8Array> {
+	const scale = 4;
+	const w = Math.max(8, Math.round(item.w * pageW * scale));
+	const h = Math.max(8, Math.round(item.h * pageH * scale));
+	const canvas = document.createElement("canvas");
+	canvas.width = w;
+	canvas.height = h;
+	try {
+		const ctx = canvas.getContext("2d");
+		if (!ctx) throw new Error("no canvas");
+		ctx.strokeStyle = ink;
+		ctx.fillStyle = ink;
+		ctx.lineCap = "round";
+		ctx.lineJoin = "round";
+		if (item.kind === "check" || item.kind === "cross") {
+			ctx.lineWidth = Math.max(2, Math.min(w, h) * 0.12);
+			ctx.beginPath();
+			if (item.kind === "check") {
+				ctx.moveTo(w * 0.16, h * 0.55);
+				ctx.lineTo(w * 0.42, h * 0.8);
+				ctx.lineTo(w * 0.86, h * 0.2);
+			} else {
+				ctx.moveTo(w * 0.2, h * 0.2);
+				ctx.lineTo(w * 0.8, h * 0.8);
+				ctx.moveTo(w * 0.8, h * 0.2);
+				ctx.lineTo(w * 0.2, h * 0.8);
+			}
+			ctx.stroke();
+		} else {
+			// As the screen shows a line no face writes: in Plain.
+			ctx.font = `${h / 1.2}px ${PLAIN_FAMILY}`;
+			ctx.textBaseline = "middle";
+			ctx.direction = "inherit";
+			ctx.fillText(item.text ?? "", 0, h / 2, w);
+		}
+		return pngBytes(canvas.toDataURL("image/png"));
+	} finally {
+		canvas.width = 0;
+		canvas.height = 0;
+	}
+}
+
+/**
+ * Fill in a PDF's form and sign it. The form's own fields can be typed
+ * into, ticked and chosen; anywhere on a page the reader can put a
+ * signature or initials, a line of text, the date, a tick or a cross,
+ * and move, resize or remove them. Saving makes a new copy: the file
+ * that was opened is left as it was.
+ */
+export function FillSign({
+	doc,
+	name,
+	password,
+	canMark,
+	signed = false,
+	protection = null,
+	startPage = 0,
+	onClose,
+	onSaved,
+}: {
+	doc: PDFDocumentProxy;
+	name: string;
+	password?: string;
+	/** The file's author allows more than its form to be filled. */
+	canMark: boolean;
+	/** The file has a digital signature, which a copy will not keep. */
+	signed?: boolean;
+	/** What a copy will not keep of the file's password or limits. */
+	protection?: Protection | null;
+	/** The page to open at, from 0. */
+	startPage?: number;
+	onClose: () => void;
+	onSaved?: (saved: SavedFile, size?: number) => void;
+}) {
+	const [form, setForm] = useState<Form | null>(null);
+	const fields = form?.fields ?? null;
+	const [values, setValues] = useState<Record<string, string | boolean>>({});
+	const [items, setItems] = useState<Item[]>([]);
+	const [tool, setTool] = useState<Tool | null>(null);
+	// A signature, initials or a stamp was just placed: the same one can
+	// be placed again from the hint.
+	const [again, setAgain] = useState<Kept | null>(null);
+	const [selected, setSelected] = useState<string | null>(null);
+	const [editing, setEditing] = useState<string | null>(null);
+	// What is kept on this device: the lists only; each picture is read
+	// when it is shown or picked.
+	const [signatures, setSignatures] = useState<KeptEntry[]>([]);
+	const [stamps, setStamps] = useState<KeptEntry[]>([]);
+	const [chooser, setChooser] = useState<Kept | "digital" | null>(null);
+	const [padFor, setPadFor] = useState<Signing | null>(null);
+	// The digital ID chosen to sign with: held here only, for this
+	// session, and forgotten when it is saved, dropped or left.
+	const [digital, setDigital] = useState<Chosen | null>(null);
+	const heldId = useRef<Chosen | null>(null);
+	const [idFlow, setIdFlow] = useState<"new" | "held" | null>(null);
+	// Why this PDF can't be signed with a digital ID; one opened with a
+	// password is known to be locked from the start.
+	const [blocker, setBlocker] = useState<SignBlocker | null>(
+		password ? "encrypted" : null,
+	);
+	const [stampPad, setStampPad] = useState(false);
+	const [chosen, setChosen] = useState<Signature | null>(null);
+	const [chosenStamp, setChosenStamp] = useState<Signature | null>(null);
+	// A signature field tapped: the signature chosen next goes into it.
+	const target = useRef<Field | null>(null);
+	const [leaving, setLeaving] = useState(false);
+	const [saving, setSaving] = useState<"ask" | "busy" | null>(null);
+	const [flatten, setFlatten] = useState(false);
+	const [ink, setInk] = useState<Ink>("blue");
+	// The face of typed text and dates, for the whole document as the ink
+	// is. A line the face cannot write stays in Plain.
+	const [face, setFace] = useState<Face>("plain");
+	const [moreOpen, setMoreOpen] = useState(false);
+	// A phone's narrow screen: Save on top, four tools at the foot.
+	const roomy = useSyncExternalStore(onRoomyChange, roomyScreen);
+	const compact = !isDesktop && !roomy;
+	const [zoom, setZoom] = useState(0);
+	const [width, setWidth] = useState(0);
+	const [sizes, setSizes] = useState<Array<[number, number]>>([]);
+	const scroller = useRef<HTMLDivElement>(null);
+	const editor = useRef<HTMLDivElement>(null);
+	const alive = useRef(true);
+	const savingRef = useRef(false);
+	const forgettingRef = useRef(false);
+	const [forgetting, setForgetting] = useState<string | null>(null);
+
+	useEffect(() => {
+		alive.current = true;
+		return () => {
+			alive.current = false;
+		};
+	}, []);
+
+	useEffect(() => {
+		let live = true;
+		// Load the requested page first so large PDFs render immediately,
+		// then scan remaining pages in a single pass with cancellation checks.
+		(async () => {
+			const count = doc.numPages;
+			if (count <= 0) {
+				if (live) {
+					setSizes([]);
+					setForm({ fields: [], locked: new Set(), scanned: new Set() });
+				}
+				return;
+			}
+			const first = Math.max(0, Math.min(count - 1, startPage));
+			const foundFields: Field[] = [];
+			const locked = new Set<number>();
+			const scanned = new Set<number>();
+			const firstInfo = await readPageForm(doc, first, 2000).catch(() => ({
+				size: [600, 800] as [number, number],
+				fields: [] as Field[],
+				locked: false,
+			}));
+			if (!live) return;
+			foundFields.push(...firstInfo.fields);
+			if (firstInfo.locked) locked.add(first);
+			scanned.add(first);
+			const out: Array<[number, number]> = Array.from(
+				{ length: count },
+				() => firstInfo.size,
+			);
+			setSizes(out);
+			setForm({
+				fields: [...foundFields],
+				locked: new Set(locked),
+				scanned: new Set(scanned),
+			});
+			let dirtyBatch = false;
+			let batchCount = 0;
+			const flush = () => {
+				if (!live || !dirtyBatch) return;
+				dirtyBatch = false;
+				setSizes([...out]);
+				setForm({
+					fields: [...foundFields],
+					locked: new Set(locked),
+					scanned: new Set(scanned),
+				});
+			};
+			for (let p = 0; p < count; p++) {
+				if (!live) return;
+				if (p === first) continue;
+				const info = await readPageForm(
+					doc,
+					p,
+					2000 - foundFields.length,
+				).catch(() => ({
+					size: firstInfo.size,
+					fields: [] as Field[],
+					locked: false,
+				}));
+				if (!live) return;
+				out[p] = info.size;
+				if (info.fields.length) foundFields.push(...info.fields);
+				if (info.locked) locked.add(p);
+				scanned.add(p);
+				dirtyBatch = true;
+				if (++batchCount >= 16) {
+					batchCount = 0;
+					flush();
+				}
+			}
+			flush();
+		})().catch(() => {
+			if (live) setForm({ fields: [], locked: new Set(), scanned: new Set() });
+		});
+		loadSignatures()
+			.then((list) => live && setSignatures(list))
+			.catch(() => {});
+		loadStamps()
+			.then((list) => live && setStamps(list))
+			.catch(() => {});
+		return () => {
+			live = false;
+		};
+	}, [doc, startPage]);
+
+	// Another face: the text already placed is shown in it, so each box
+	// is measured again once the face is read.
+	const measuredFace = useRef<Face>("plain");
+	useEffect(() => {
+		if (measuredFace.current === face) return;
+		let live = true;
+		const ready =
+			face === "plain"
+				? Promise.resolve()
+				: (document.fonts?.load(`20px ${faceFamily(face)}`, "Aa").then(
+						() => {},
+						() => {},
+					) ?? Promise.resolve());
+		void ready.then(() => {
+			if (!live) return;
+			measuredFace.current = face;
+			setItems((list) =>
+				list.some((item) => item.kind === "text" || item.kind === "date")
+					? list.map((item) => {
+							if (item.kind !== "text" && item.kind !== "date") return item;
+							const [pw, ph] = sizes[item.page] ?? [600, 800];
+							const text = item.text ?? "";
+							const w = textWidth(text, item.h, pw, ph, familyFor(face, text));
+							return { ...item, w: Math.min(1 - item.x, Math.max(0.06, w)) };
+						})
+					: list,
+			);
+		});
+		return () => {
+			live = false;
+		};
+	}, [face, sizes]);
+
+	// Opened from a page: that page, once the pages are laid out.
+	const placed = useRef(false);
+	useEffect(() => {
+		if (placed.current || !sizes.length || !width) return;
+		placed.current = true;
+		if (startPage > 0)
+			scroller.current
+				?.querySelector(`[data-page="${startPage}"]`)
+				?.scrollIntoView({ block: "start" });
+	}, [sizes, width, startPage]);
+
+	useLayoutEffect(() => {
+		const el = scroller.current;
+		if (!el) return;
+		const measure = () => setWidth(Math.min(900, el.clientWidth - 24));
+		measure();
+		const fit = fitWhenSettled(measure);
+		const ro = new ResizeObserver(fit.run);
+		ro.observe(el);
+		return () => {
+			fit.stop();
+			ro.disconnect();
+		};
+	}, []);
+
+	const fieldsByPage = useMemo(() => {
+		const map = new Map<number, Field[]>();
+		if (!fields) return map;
+		for (const f of fields) {
+			const list = map.get(f.page);
+			if (list) list.push(f);
+			else map.set(f.page, [f]);
+		}
+		return map;
+	}, [fields]);
+	const itemsByPage = useMemo(() => {
+		const map = new Map<number, Item[]>();
+		for (const item of items) {
+			const list = map.get(item.page);
+			if (list) list.push(item);
+			else map.set(item.page, [item]);
+		}
+		return map;
+	}, [items]);
+
+	const value = (f: Field) => values[f.name] ?? f.initial;
+	const changedFields = useMemo<FieldValue[]>(() => {
+		if (!fields) return [];
+		const seen = new Set<string>();
+		const out: FieldValue[] = [];
+		for (const f of fields) {
+			if (seen.has(f.name) || !(f.name in values)) continue;
+			seen.add(f.name);
+			if (values[f.name] !== f.initial)
+				out.push({ name: f.name, value: values[f.name] });
+		}
+		return out;
+	}, [fields, values]);
+	const digitalItem = items.find((item) => item.kind === "digital");
+	// A digital signature to add when saving: one that shows has its
+	// place on a page.
+	const signing = !!digital && (!digital.visible || !!digitalItem);
+	// A PDF already signed takes the digital signature alone, so the
+	// earlier one stays valid.
+	const onlyDigital = !!digital && (digital.signed || signed);
+	const othersPending =
+		onlyDigital &&
+		(items.some((item) => item.kind !== "digital") || changedFields.length > 0);
+	const dirty = items.length > 0 || changedFields.length > 0 || signing;
+
+	/** Hold this digital ID, letting go of the one held before. */
+	const holdDigital = useCallback((next: Chosen | null) => {
+		if (heldId.current && heldId.current.id !== next?.id)
+			heldId.current.id.forget();
+		heldId.current = next;
+		setDigital(next);
+	}, []);
+	// Fill & sign closing lets go of it too.
+	useEffect(
+		() => () => {
+			heldId.current?.id.forget();
+			heldId.current = null;
+		},
+		[],
+	);
+	const dropDigital = () => {
+		holdDigital(null);
+		setItems((list) => list.filter((item) => item.kind !== "digital"));
+	};
+
+	/** Where Discard goes: this editor's own close, or a close of the
+	 * whole document asked about here (state/leave). */
+	const leaveTo = useRef(onClose);
+	// A digital ID read and held is work too: leaving lets go of it, and
+	// its password would be asked for again.
+	const unsaved = dirty || !!digital;
+	const close = useCallback(() => {
+		if (savingRef.current) return;
+		leaveTo.current = onClose;
+		if (unsaved) setLeaving(true);
+		else onClose();
+	}, [unsaved, onClose]);
+	useLeaveGuard(unsaved, (go) => {
+		leaveTo.current = go;
+		setLeaving(true);
+	});
+	useBackClose("fill-sign", true, close);
+	const owns = useModalFocus(editor, () => {
+		if (tool === "digital" && !items.some((item) => item.kind === "digital"))
+			holdDigital(null);
+		if (tool || selected) {
+			setTool(null);
+			setSelected(null);
+			setEditing(null);
+		} else close();
+	});
+
+	const update = (id: string, change: Partial<Item>) =>
+		setItems((list) =>
+			list.map((item) => (item.id === id ? { ...item, ...change } : item)),
+		);
+	// The list as it is now, for a callback that keeps one identity.
+	const itemsNow = useRef(items);
+	itemsNow.current = items;
+	const remove = useCallback(
+		(id: string) => {
+			// Without its mark, a digital signature that shows is not wanted.
+			if (
+				itemsNow.current.some(
+					(item) => item.id === id && item.kind === "digital",
+				)
+			)
+				holdDigital(null);
+			setItems((list) => list.filter((item) => item.id !== id));
+			setSelected(null);
+			setEditing(null);
+		},
+		[holdDigital],
+	);
+
+	// Delete takes away what is picked; Escape lets go of it.
+	const keyState = useRef({ editing, selected, remove });
+	keyState.current = { editing, selected, remove };
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			if (!owns()) return;
+			if (!editor.current?.contains(e.target as Node)) return;
+			if (
+				(e.target as Element | null)?.closest(
+					"input, textarea, select, [contenteditable='true']",
+				)
+			)
+				return;
+			const {
+				editing: isEditing,
+				selected: picked,
+				remove: drop,
+			} = keyState.current;
+			if (isEditing || !picked) return;
+			if (e.key === "Delete" || e.key === "Backspace") {
+				e.preventDefault();
+				drop(picked);
+			} else if (e.key === "Escape") {
+				e.stopPropagation();
+				setSelected(null);
+			}
+		};
+		window.addEventListener("keydown", onKey, true);
+		return () => window.removeEventListener("keydown", onKey, true);
+	}, [owns]);
+
+	// A tool chosen from the keyboard has no spot tapped for it: it is put
+	// in the middle of the page on screen, to be moved with the arrows.
+	const byKeys = useRef(false);
+	const moreByKeys = useRef(false);
+	/** The page most in view, and the middle of what is seen of it. */
+	const spotInView = () => {
+		const box = scroller.current;
+		if (!box) return null;
+		const view = box.getBoundingClientRect();
+		let best: { page: number; v: number } | null = null;
+		let most = 0;
+		for (const el of box.querySelectorAll<HTMLElement>("[data-page]")) {
+			const r = el.getBoundingClientRect();
+			const top = Math.max(r.top, view.top);
+			const bottom = Math.min(r.bottom, view.bottom);
+			if (bottom - top <= most || !r.height) continue;
+			most = bottom - top;
+			best = {
+				page: Number(el.dataset.page),
+				v: ((top + bottom) / 2 - r.top) / r.height,
+			};
+		}
+		return best;
+	};
+	// biome-ignore lint/correctness/useExhaustiveDependencies: placed once, when the tool chosen from the keyboard is ready
+	useEffect(() => {
+		if (!tool || !byKeys.current) return;
+		byKeys.current = false;
+		const spot = spotInView();
+		if (spot) place(spot.page, tool === "text" ? 0.3 : 0.5, spot.v);
+	}, [tool]);
+
+	const pick = (next: Tool, keyboard = false) => {
+		target.current = null;
+		byKeys.current = keyboard;
+		setAgain(null);
+		setSelected(null);
+		setEditing(null);
+		if (tool === next) {
+			setTool(null);
+			return;
+		}
+		// A signature or a stamp is made or chosen first; the tool in hand
+		// is put down meanwhile.
+		if (next === "sign" || next === "initials" || next === "stamp")
+			setTool(null);
+		if (next === "sign" || next === "initials") {
+			const kept = signatures.filter(
+				(sig) => !!sig.initials === (next === "initials"),
+			);
+			if (kept.length) setChooser(next);
+			else setPadFor(next);
+			return;
+		}
+		if (next === "stamp") {
+			if (stamps.length) setChooser("stamp");
+			else setStampPad(true);
+			return;
+		}
+		setTool(next);
+	};
+	const stampWith = (stamp: Signature) => {
+		setChosenStamp(stamp);
+		setChooser(null);
+		setStampPad(false);
+		setTool("stamp");
+	};
+	const signWith = (signature: Signature, kind: Signing) => {
+		setChosen(signature);
+		setChooser(null);
+		setPadFor(null);
+		const into = target.current;
+		target.current = null;
+		if (into && kind === "digital") {
+			// The field itself is its place: the picture and its caption
+			// share the box.
+			const item: Item = {
+				id: newId(),
+				page: into.page,
+				kind,
+				src: signature.src,
+				x: into.x,
+				y: into.y,
+				w: into.w,
+				h: into.h,
+				field: into.name,
+			};
+			setItems((list) => [
+				...list.filter((other) => other.kind !== "digital"),
+				item,
+			]);
+			setSelected(item.id);
+			setTool(null);
+			return;
+		}
+		if (into) {
+			// As large as fits the field, keeping its shape, in its middle.
+			const [pw, ph] = sizes[into.page] ?? [600, 800];
+			const ratio = signature.w / signature.h;
+			let w = into.w;
+			let h = (w * pw) / ratio / ph;
+			if (h > into.h) {
+				h = into.h;
+				w = (h * ph * ratio) / pw;
+			}
+			const item: Item = {
+				id: newId(),
+				page: into.page,
+				kind,
+				src: signature.src,
+				w,
+				h,
+				x: into.x + (into.w - w) / 2,
+				y: into.y + (into.h - h) / 2,
+			};
+			setItems((list) => [...list, item]);
+			setSelected(item.id);
+			setTool(null);
+			return;
+		}
+		setTool(kind);
+	};
+	const signInto = (field: Field) => {
+		target.current = field;
+		setSelected(null);
+		// The digital signature in hand goes into the field tapped.
+		if (tool === "digital" && chosen) {
+			signWith(chosen, "digital");
+			return;
+		}
+		setTool(null);
+		const kept = signatures.filter((sig) => !sig.initials);
+		if (kept.length) setChooser("sign");
+		else setPadFor("sign");
+	};
+
+	/** Sign with a digital ID: chosen, or its summary again. */
+	const startDigital = () => {
+		if (blocker) {
+			toast(blockerMessage(blocker));
+			return;
+		}
+		setTool(null);
+		setAgain(null);
+		setSelected(null);
+		setEditing(null);
+		setIdFlow(digital ? "held" : "new");
+	};
+	/** A digital ID was chosen; one that shows needs its picture. */
+	const chooseDigital = (next: Chosen) => {
+		holdDigital(next);
+		if (!next.visible) {
+			setItems((list) => list.filter((item) => item.kind !== "digital"));
+			return;
+		}
+		// Its mark is already on the page: the new ID signs there.
+		if (items.some((item) => item.kind === "digital")) return;
+		if (signatures.some((sig) => !sig.initials)) setChooser("digital");
+		else setPadFor("digital");
+	};
+
+	/** Put the chosen thing where the page was tapped. */
+	const place = (page: number, u: number, v: number) => {
+		if (!tool) return;
+		const [pw, ph] = sizes[page] ?? [600, 800];
+		const ratio = pw / ph;
+		let w = 0.04;
+		let h = 0.04 * ratio;
+		let text: string | undefined;
+		let src: string | undefined;
+		if (tool === "sign" || tool === "initials") {
+			if (!chosen) return;
+			src = chosen.src;
+			w = tool === "sign" ? 0.3 : 0.12;
+			h = (w * pw) / (chosen.w / chosen.h) / ph;
+		} else if (tool === "digital") {
+			if (!chosen) return;
+			src = chosen.src;
+			// The picture as a signature's, with room for the caption under
+			// it.
+			w = 0.3;
+			h = Math.min(0.5, (w * pw) / (chosen.w / chosen.h) / ph / PICTURE_SHARE);
+		} else if (tool === "stamp") {
+			if (!chosenStamp) return;
+			src = chosenStamp.src;
+			// About 5 cm across on A4; a tall stamp no taller than that.
+			const ratio = chosenStamp.w / chosenStamp.h;
+			w = Math.min(0.26, (0.2 * ph * ratio) / pw);
+			h = (w * pw) / ratio / ph;
+		} else if (tool === "text" || tool === "date") {
+			text =
+				tool === "date" ? formatDate(new Date(), { dateStyle: "medium" }) : "";
+			h = LINE;
+			w = Math.max(0.12, textWidth(text, h, pw, ph, familyFor(face, text)));
+		}
+		const item: Item = {
+			id: newId(),
+			page,
+			kind: tool,
+			src,
+			text,
+			w,
+			h,
+			// Centred on the tap, inside the page.
+			x: Math.min(1 - w, Math.max(0, u - (tool === "text" ? 0 : w / 2))),
+			y: Math.min(1 - h, Math.max(0, v - h / 2)),
+		};
+		// One digital signature at most.
+		setItems((list) => [
+			...list.filter((other) => tool !== "digital" || other.kind !== "digital"),
+			item,
+		]);
+		setSelected(item.id);
+		if (tool === "text") setEditing(item.id);
+		// One at a time, so a later touch on the page can't add another by
+		// mistake; signing more pages is one tap on "Place another".
+		setTool(null);
+		setAgain(
+			tool === "sign" || tool === "initials" || tool === "stamp" ? tool : null,
+		);
+	};
+
+	/** What was put on the pages, as the PDF tools take it. */
+	const marksOf = async (list: Item[]): Promise<Mark[]> => {
+		const marks: Mark[] = [];
+		// The face is read only when a line is written in it.
+		const hand: HandFont | null =
+			face !== "plain" &&
+			list.some(
+				(item) =>
+					(item.kind === "text" || item.kind === "date") &&
+					!!item.text &&
+					handWrites(face, item.text),
+			)
+				? await loadHand(face)
+				: null;
+		for (const item of list) {
+			const [pw, ph] = sizes[item.page] ?? [600, 800];
+			const box = {
+				page: item.page,
+				x: item.x,
+				y: item.y,
+				w: item.w,
+				h: item.h,
+			};
+			if (item.src)
+				marks.push({ ...box, kind: "image", png: pngBytes(item.src) });
+			else if (
+				(item.kind === "text" || item.kind === "date") &&
+				hand &&
+				handWrites(face, item.text ?? "") &&
+				hand.writes(item.text ?? "")
+			)
+				marks.push({
+					...box,
+					kind: "text",
+					text: item.text ?? "",
+					color: INKS[ink],
+					font: hand,
+				});
+			else if (
+				(item.kind === "text" || item.kind === "date") &&
+				standardText(item.text ?? "")
+			)
+				marks.push({
+					...box,
+					kind: "text",
+					text: item.text ?? "",
+					color: INKS[ink],
+				});
+			else if (
+				item.text?.trim() ||
+				item.kind === "check" ||
+				item.kind === "cross"
+			)
+				marks.push({
+					...box,
+					kind: "image",
+					png: await picture(item, pw, ph, INKS[ink]),
+				});
+		}
+		return marks;
+	};
+
+	/** The copy signed with the digital ID. A PDF not signed yet is
+	 * filled in and marked as usual first; one already signed keeps its
+	 * bytes as they are, and the signature is added after them, so the
+	 * earlier one stays valid. */
+	const signCopy = async (held: Chosen, original: Uint8Array) => {
+		const { signPdf, prepareSigningCopy } = await import("@/lib/sign");
+		// One time for the caption and the signature.
+		const now = new Date();
+		let appearance = null;
+		if (held.visible && digitalItem?.src) {
+			const [pw, ph] = sizes[digitalItem.page] ?? [600, 800];
+			const look = await signatureAppearance(
+				digitalItem.src,
+				signatureCaption(held.id.summary.name, now),
+				digitalItem.w * pw,
+				digitalItem.h * ph,
+				INKS[ink],
+			);
+			appearance = {
+				placement: {
+					page: digitalItem.page,
+					x: digitalItem.x,
+					y: digitalItem.y,
+					w: digitalItem.w,
+					h: digitalItem.h,
+				},
+				png: pngBytes(look),
+			};
+		}
+		const earlier = held.signed || signed;
+		const preparedMarks = earlier
+			? []
+			: await marksOf(items.filter((item) => item.kind !== "digital"));
+		const base = earlier
+			? original
+			: await prepareSigningCopy(original, () =>
+					fillAndSign(original, {
+						password,
+						fields: changedFields,
+						marks: preparedMarks,
+						flatten,
+					}),
+				);
+		return signPdf(base, held.id, {
+			appearance,
+			// A form made flat has no fields left to sign in.
+			field: earlier || !flatten ? digitalItem?.field : undefined,
+			now,
+		});
+	};
+
+	/** Forget one. Its picture is let go only once the Undo toast has
+	 * gone; Undo puts it back where it was. The digital signature's
+	 * chooser lists signatures, as "sign" does. */
+	const forgetKept = async (kind: Kept | "digital", id: string) => {
+		if (forgettingRef.current) return;
+		forgettingRef.current = true;
+		setForgetting(id);
+		try {
+			const stamp = kind === "stamp";
+			const { list, gone, at } = stamp
+				? await forgetStamp(id)
+				: await forgetSignature(id);
+			if (alive.current) {
+				if (stamp) setStamps(list);
+				else setSignatures(list);
+				if (
+					!list.some((x) => stamp || !!x.initials === (kind === "initials"))
+				) {
+					target.current = null;
+					setChooser(null);
+				}
+			}
+			if (!gone) return;
+			const release = () =>
+				void (stamp ? releaseStamps([gone]) : releaseSignatures([gone]));
+			toast(
+				stamp
+					? t("Stamp forgotten")
+					: kind === "initials"
+						? t("Initials forgotten")
+						: t("Signature forgotten"),
+				{
+					label: t("Undo"),
+					run: () =>
+						void (
+							stamp ? restoreStamps([gone], at) : restoreSignatures([gone], at)
+						)
+							.then((back) => {
+								if (!alive.current) return;
+								if (stamp) setStamps(back);
+								else setSignatures(back);
+							})
+							.catch(() => {
+								toast(t("Couldn't change saved data"));
+								release();
+							}),
+					onExpire: release,
+				},
+			);
+		} catch {
+			if (alive.current) toast(t("Couldn't change saved data"));
+		} finally {
+			forgettingRef.current = false;
+			if (alive.current) setForgetting(null);
+		}
+	};
+
+	/** Keep a new one on this device. The chooser shows the list as the
+	 * store returns it, so it never shows one that was not kept; when it
+	 * cannot be written that is said at once, with Try again. It is
+	 * used for this page either way. */
+	const keepNew = async (kind: Kept, picture: Signature) => {
+		try {
+			if (kind === "stamp") {
+				const list = await keepStamp(picture);
+				if (alive.current) setStamps(list);
+			} else {
+				const list = await keepSignature(picture);
+				if (alive.current) setSignatures(list);
+			}
+		} catch (err) {
+			// Full: never one dropped to make room; say how to make it.
+			if (err instanceof KeptFullError) toast(fullWords(err.kind));
+			else
+				toast(t("Couldn't keep it on this device"), {
+					label: t("Try again"),
+					run: () => void keepNew(kind, picture),
+				});
+		}
+	};
+
+	const save = async () => {
+		if (savingRef.current) return;
+		savingRef.current = true;
+		setSaving("busy");
+		const held = signing ? heldId.current : null;
+		try {
+			// pdf.js holds the file's bytes (the ones read were handed to it).
+			const original = await doc.getData();
+			const bytes = held
+				? await signCopy(held, original)
+				: await fillAndSign(original, {
+						password,
+						fields: changedFields,
+						marks: await marksOf(items),
+						flatten,
+					});
+			if (!alive.current) return;
+			const signedCopy =
+				!!held || items.some((i) => i.kind === "sign" || i.kind === "initials");
+			const saved = await backend.saveFile(
+				copyName(name, signedCopy ? t("signed") : t("filled in")),
+				bytes,
+				"application/pdf",
+			);
+			if (!alive.current) return;
+			if (!saved) {
+				setSaving("ask");
+				return;
+			}
+			// Signed: the ID is let go at once.
+			if (held) holdDigital(null);
+			setSaving(null);
+			onSaved?.(saved, bytes.byteLength);
+			onClose();
+		} catch (err) {
+			if (!alive.current) return;
+			if (held) {
+				const { PdfSignError } = await import("@/lib/sign");
+				if (err instanceof PdfSignError) {
+					setSaving(null);
+					toast(blockerMessage(err.reason));
+					if (err.reason === "certified-visible") setIdFlow("held");
+					return;
+				}
+			}
+			setSaving("ask");
+			toast(
+				err instanceof ToolError && err.reason === "password"
+					? t("This PDF's password is needed to save a copy")
+					: err instanceof ToolError && err.reason === "fields"
+						? t("Some fields couldn't be filled in, so no copy was saved")
+						: held
+							? t("Couldn't sign the copy")
+							: t("Couldn't save a copy"),
+			);
+		} finally {
+			savingRef.current = false;
+		}
+	};
+
+	const shownKind = chooser ?? padFor;
+	const keptForChooser =
+		chooser === "stamp"
+			? stamps
+			: signatures.filter((sig) => !!sig.initials === (chooser === "initials"));
+	const tools: Array<[Tool, string, JSX.Element]> = [
+		["sign", t("Signature"), <PenLine key="s" size={20} />],
+		["initials", t("Initials"), <SignatureIcon key="i" size={20} />],
+		["stamp", t("Stamp"), <Stamp key="st" size={20} />],
+		["text", t("Text"), <Type key="t" size={20} />],
+		["date", t("Date"), <CalendarDays key="d" size={20} />],
+		["check", t("Tick"), <Check key="c" size={20} />],
+		["cross", t("Cross"), <X key="x" size={20} />],
+	];
+	/** On a phone, the tools few forms need wait in More. */
+	const rare: Tool[] = ["initials", "stamp", "cross"];
+	const atHand = compact
+		? tools.filter(([kind]) => !rare.includes(kind))
+		: tools;
+	const pageWidth = Math.max(200, width) * ZOOMS[zoom];
+	const keysHint = useId();
+	const toolName = (kind: Tool) =>
+		kind === "digital"
+			? t("Digital ID")
+			: (tools.find(([other]) => other === kind)?.[1] ?? "");
+	const saveWord = signing ? t("Save a signed copy") : t("Save a copy");
+	const saveButton = (
+		<Button
+			onClick={() => setSaving("ask")}
+			disabled={!dirty || saving === "busy"}
+			aria-busy={saving === "busy" || undefined}
+			data-testid="fill-save"
+		>
+			{/* A phone's bar beside the title has no room for the longer
+			 * words in most languages; the hint, the mark and the save
+			 * dialog's title say that it signs. */}
+			{compact && signing ? t("Save") : saveWord}
+		</Button>
+	);
+	// Signing with a digital ID: a rare tool, in More on a phone.
+	const digitalHint = blocker ? blockerMessage(blocker) : undefined;
+	const digitalTool = (
+		<button
+			type="button"
+			className={s.tool}
+			title={digitalHint ?? t("Sign with a digital ID")}
+			aria-pressed={!!digital || tool === "digital"}
+			aria-disabled={!!blocker || undefined}
+			data-blocked={blocker ?? undefined}
+			onClick={startDigital}
+			data-testid="fill-tool-digital"
+		>
+			<FileKey size={20} />
+			<span>{t("Digital ID")}</span>
+		</button>
+	);
+
+	return createPortal(
+		<div
+			ref={editor}
+			tabIndex={-1}
+			className={`${s.fill} ${s.signFill}`}
+			// biome-ignore lint/a11y/useSemanticElements: a full-screen surface, not a native dialog
+			role="dialog"
+			aria-modal="true"
+			aria-label={t("Fill & sign")}
+			data-testid="fill-sign"
+			data-can-mark={canMark || undefined}
+			data-compact={compact || undefined}
+		>
+			<header className={s.fillBar} data-tauri-drag-region="deep">
+				<IconButton
+					label={t("Close")}
+					onClick={close}
+					disabled={saving === "busy"}
+					data-testid="fill-close"
+				>
+					<ArrowLeft size={22} className="pw-flip" />
+				</IconButton>
+				<div className={s.fillTitle} title={name}>
+					<strong>{t("Fill & sign")}</strong>
+					<span dir="auto">{name}</span>
+				</div>
+				{compact && saveButton}
+			</header>
+			{canMark && (
+				<div
+					className={s.toolbar}
+					role="toolbar"
+					aria-label={t("Add to the page")}
+				>
+					{atHand.map(([kind, label, icon]) => (
+						<button
+							key={kind}
+							type="button"
+							className={s.tool}
+							title={label}
+							aria-pressed={tool === kind}
+							// An already signed PDF takes the digital signature alone.
+							disabled={onlyDigital}
+							// From the keyboard (no pointer: detail 0) it is placed at once.
+							onClick={(e) => pick(kind, e.detail === 0)}
+							data-testid={`fill-tool-${kind}`}
+						>
+							{icon}
+							<span>{label}</span>
+						</button>
+					))}
+					{!compact && digitalTool}
+					{compact && (
+						<button
+							type="button"
+							className={s.tool}
+							title={t("More")}
+							aria-haspopup="dialog"
+							aria-pressed={
+								(!!tool && rare.includes(tool)) ||
+								tool === "digital" ||
+								!!digital
+							}
+							onClick={() => setMoreOpen(true)}
+							data-testid="fill-tool-more"
+						>
+							<Ellipsis size={20} />
+							<span>{t("More")}</span>
+						</button>
+					)}
+				</div>
+			)}
+			{!compact && (
+				<div className={s.fillActions} data-testid="fill-actions">
+					<div className={s.zoom}>
+						<IconButton
+							label={t("Zoom out")}
+							disabled={zoom === 0}
+							onClick={() => setZoom((z) => Math.max(0, z - 1))}
+						>
+							<Minus size={18} />
+						</IconButton>
+						<span>{Math.round(ZOOMS[zoom] * 100)}%</span>
+						<IconButton
+							label={t("Zoom in")}
+							disabled={zoom === ZOOMS.length - 1}
+							onClick={() => setZoom((z) => Math.min(ZOOMS.length - 1, z + 1))}
+						>
+							<Plus size={18} />
+						</IconButton>
+					</div>
+					{saveButton}
+				</div>
+			)}
+
+			<p id={keysHint} className="visually-hidden">
+				{t(
+					"Move it with the arrow keys, change its size with + and −, or remove it with Delete.",
+				)}
+			</p>
+			{(!compact ||
+				tool ||
+				again ||
+				othersPending ||
+				(digital && !digital.visible)) && (
+				<div
+					className={s.fillHint}
+					data-testid="fill-guidance"
+					data-warning={othersPending || undefined}
+				>
+					<Info size={17} aria-hidden="true" />
+					<p aria-live="polite" data-testid="fill-hint">
+						{othersPending
+							? t(
+									"In a PDF that's already signed, only the digital signature can be added, so the earlier signature stays valid. Remove your other changes first.",
+								)
+							: selected && !editing && isDesktop
+								? t(
+										"Move it with the arrow keys, change its size with + and −, or remove it with Delete.",
+									)
+								: tool
+									? t("{tool}: select a spot on the page to place it.", {
+											tool: toolName(tool),
+										})
+									: digital && !digital.visible
+										? t("Your digital signature will be added when you save.")
+										: fields?.length
+											? t(
+													"Type into the form's fields, or add to the page from the tools",
+												)
+											: canMark
+												? t(
+														"Choose Text or Signature above, then select a spot on the page.",
+													)
+												: t("Type into the form's fields")}
+					</p>
+					{/* Here rather than in the tool bar: the ink for everything
+					 * added, the signature too. A phone has it in More. */}
+					{canMark && !compact && (
+						<div className={s.fillInk} role="radiogroup" aria-label={t("Ink")}>
+							{(["blue", "black"] as const).map((colour) => (
+								<button
+									key={colour}
+									type="button"
+									// biome-ignore lint/a11y/useSemanticElements: a pair of buttons with radio semantics
+									role="radio"
+									aria-checked={ink === colour}
+									aria-label={
+										colour === "blue" ? t("Blue ink") : t("Black ink")
+									}
+									title={colour === "blue" ? t("Blue ink") : t("Black ink")}
+									// One stop for the pair; the arrows switch between
+									// them (KeyboardGroups).
+									onClick={() => setInk(colour)}
+									data-testid={`fill-ink-${colour}`}
+								>
+									<span
+										style={{ background: INKS[colour] }}
+										aria-hidden="true"
+									/>
+								</button>
+							))}
+						</div>
+					)}
+					{/* The face of typed text, each name in its own face. */}
+					{canMark && !compact && (
+						<div
+							className={s.fillFaces}
+							role="radiogroup"
+							aria-label={t("Handwriting")}
+						>
+							{FACES.map((f) => (
+								<button
+									key={f}
+									type="button"
+									// biome-ignore lint/a11y/useSemanticElements: buttons with radio semantics, as the inks
+									role="radio"
+									aria-checked={face === f}
+									onClick={() => setFace(f)}
+									style={{ fontFamily: faceFamily(f) }}
+									data-testid={`fill-face-${f}`}
+								>
+									{t(FACE_NAMES[f])}
+								</button>
+							))}
+						</div>
+					)}
+					{tool && (
+						<button
+							type="button"
+							className={s.cancelTool}
+							onClick={() => {
+								// A digital signature that shows is not wanted without
+								// its place.
+								if (tool === "digital" && !digitalItem) holdDigital(null);
+								setTool(null);
+							}}
+						>
+							{t("Cancel")}
+						</button>
+					)}
+					{!tool && digital && !compact && (
+						<button
+							type="button"
+							className={s.cancelTool}
+							onClick={() => {
+								// The mark stays where it is, for the next ID to sign.
+								holdDigital(null);
+								setIdFlow("new");
+							}}
+							data-testid="fill-digital-other"
+						>
+							{t("Use a different digital ID")}
+						</button>
+					)}
+					{!tool && digital && !digital.visible && (
+						<button
+							type="button"
+							className={s.cancelTool}
+							onClick={dropDigital}
+							data-testid="fill-digital-remove"
+						>
+							{t("Remove")}
+						</button>
+					)}
+					{!tool && again && (
+						<button
+							type="button"
+							className={s.cancelTool}
+							onClick={() => {
+								setSelected(null);
+								setEditing(null);
+								setTool(again);
+								setAgain(null);
+							}}
+							data-testid="fill-again"
+						>
+							{t("Place another")}
+						</button>
+					)}
+					{!compact && (
+						<p className={s.saveStatus} aria-live="polite">
+							{dirty
+								? t("Changes ready to save")
+								: t("Add your details to get started")}
+						</p>
+					)}
+				</div>
+			)}
+			<div
+				ref={scroller}
+				className={s.fillPages}
+				data-tool={tool ?? undefined}
+				data-testid="fill-pages"
+			>
+				{!sizes.length && <Spinner label={t("Opening")} />}
+				{sizes.map(([pw, ph], page) => {
+					const pageFields = fieldsByPage.get(page);
+					const pageItems = itemsByPage.get(page) ?? [];
+					const pageHeight = (pageWidth * ph) / pw;
+					const orderedSlots: Array<
+						| { kind: "field"; f: Field; i: number }
+						| {
+								kind: "radiogroup";
+								name: string;
+								group: Array<{ f: Field; i: number }>;
+						  }
+					> = [];
+					const radioGroups = new Map<string, Array<{ f: Field; i: number }>>();
+					if (pageFields) {
+						for (let i = 0; i < pageFields.length; i++) {
+							const f = pageFields[i];
+							if (f.kind === "radio") {
+								const existing = radioGroups.get(f.name);
+								if (existing) existing.push({ f, i });
+								else {
+									const group = [{ f, i }];
+									radioGroups.set(f.name, group);
+									orderedSlots.push({
+										kind: "radiogroup",
+										name: f.name,
+										group,
+									});
+								}
+							} else {
+								orderedSlots.push({ kind: "field", f, i });
+							}
+						}
+					}
+					return (
+						<FillPage
+							key={page}
+							doc={doc}
+							page={page}
+							width={pageWidth}
+							height={pageHeight}
+							placing={!!tool}
+							forms={form?.scanned.has(page) ? !form.locked.has(page) : null}
+							label={t("Page {n}: place it here", { n: page + 1 })}
+							onTap={(u, v) => {
+								if (tool) place(page, u, v);
+								else {
+									setSelected(null);
+									setEditing(null);
+								}
+							}}
+						>
+							{orderedSlots.map((slot) =>
+								slot.kind === "field" ? (
+									<FieldInput
+										key={`${slot.f.name}-${slot.i}`}
+										onSign={
+											canMark &&
+											!signedIn(slot.f, pageItems) &&
+											(!onlyDigital || tool === "digital")
+												? () => signInto(slot.f)
+												: undefined
+										}
+										locked={onlyDigital}
+										field={slot.f}
+										value={value(slot.f)}
+										pageHeight={pageHeight}
+										onChange={(v) =>
+											setValues((all) => ({ ...all, [slot.f.name]: v }))
+										}
+									/>
+								) : (
+									<div
+										key={`radio-${slot.name}`}
+										role="radiogroup"
+										data-radio-group={slot.name}
+										style={{ display: "contents" }}
+									>
+										{slot.group.map(({ f, i }) => (
+											<FieldInput
+												key={`${f.name}-${i}`}
+												locked={onlyDigital}
+												field={f}
+												value={value(f)}
+												pageHeight={pageHeight}
+												onChange={(v) =>
+													setValues((all) => ({ ...all, [f.name]: v }))
+												}
+											/>
+										))}
+									</div>
+								),
+							)}
+							{pageItems.map((item) => (
+								<PlacedItem
+									key={item.id}
+									item={item}
+									pageWidth={pageWidth}
+									pageHeight={pageHeight}
+									ink={INKS[ink]}
+									family={familyFor(face, item.text ?? "")}
+									label={
+										item.kind === "text"
+											? item.text || t("Text")
+											: toolName(item.kind)
+									}
+									caption={
+										item.kind === "digital" && digital
+											? signatureCaption(digital.id.summary.name, new Date())
+											: undefined
+									}
+									describedBy={keysHint}
+									selected={selected === item.id}
+									editing={editing === item.id}
+									readable={compact}
+									onSelect={() => {
+										setSelected(item.id);
+										if (editing !== item.id) setEditing(null);
+									}}
+									onEdit={() => setEditing(item.id)}
+									onEdited={() => setEditing(null)}
+									onChange={(change) => update(item.id, change)}
+									onText={(text) =>
+										update(item.id, {
+											text,
+											w: Math.min(
+												1 - item.x,
+												Math.max(
+													0.06,
+													textWidth(
+														text,
+														item.h,
+														pw,
+														ph,
+														familyFor(face, text),
+													),
+												),
+											),
+										})
+									}
+									onRemove={() => remove(item.id)}
+								/>
+							))}
+						</FillPage>
+					);
+				})}
+			</div>
+
+			<Sheet
+				open={moreOpen}
+				title={t("More")}
+				onClose={() => setMoreOpen(false)}
+				testId="fill-more"
+			>
+				{moreOpen && (
+					<div
+						onKeyDownCapture={() => {
+							moreByKeys.current = true;
+						}}
+						onPointerDownCapture={() => {
+							moreByKeys.current = false;
+						}}
+					>
+						{tools
+							.filter(([kind]) => rare.includes(kind))
+							.map(([kind, label, icon]) => (
+								<SheetItem
+									key={kind}
+									icon={icon}
+									checked={tool === kind}
+									disabled={onlyDigital}
+									onClick={() => {
+										setMoreOpen(false);
+										pick(kind, moreByKeys.current);
+									}}
+									testId={`fill-tool-${kind}`}
+								>
+									{label}
+								</SheetItem>
+							))}
+						<SheetItem
+							icon={<FileKey size={20} />}
+							hint={digitalHint}
+							checked={!!digital || tool === "digital"}
+							onClick={() => {
+								setMoreOpen(false);
+								startDigital();
+							}}
+							testId="fill-tool-digital"
+						>
+							{t("Sign with a digital ID")}
+						</SheetItem>
+						<SheetDivider />
+						{(["blue", "black"] as const).map((colour) => (
+							<SheetItem
+								key={colour}
+								icon={
+									// The size of the icons beside it: an svg with only a
+									// viewBox fills the row (about 300 px on a phone).
+									<svg
+										viewBox="0 0 20 20"
+										width={20}
+										height={20}
+										aria-hidden="true"
+									>
+										<circle
+											cx="10"
+											cy="10"
+											r="8"
+											fill={INKS[colour]}
+											className={s.inkSwatch}
+										/>
+									</svg>
+								}
+								checked={ink === colour}
+								onClick={() => {
+									setInk(colour);
+									setMoreOpen(false);
+								}}
+								testId={`fill-ink-${colour}`}
+							>
+								{colour === "blue" ? t("Blue ink") : t("Black ink")}
+							</SheetItem>
+						))}
+						<SheetDivider />
+						{FACES.map((f) => (
+							<SheetItem
+								key={f}
+								icon={
+									<span
+										className={s.faceSample}
+										style={{ fontFamily: faceFamily(f) }}
+										aria-hidden="true"
+									>
+										Aa
+									</span>
+								}
+								checked={face === f}
+								onClick={() => {
+									setFace(f);
+									setMoreOpen(false);
+								}}
+								testId={`fill-face-${f}`}
+							>
+								<span style={{ fontFamily: faceFamily(f) }}>
+									{t(FACE_NAMES[f])}
+								</span>
+							</SheetItem>
+						))}
+						<SheetDivider />
+						<SheetItem
+							icon={<Plus size={20} />}
+							hint={`${Math.round(ZOOMS[zoom] * 100)}%`}
+							disabled={zoom === ZOOMS.length - 1}
+							onClick={() => setZoom((z) => Math.min(ZOOMS.length - 1, z + 1))}
+							testId="fill-zoom-in"
+						>
+							{t("Zoom in")}
+						</SheetItem>
+						<SheetItem
+							icon={<Minus size={20} />}
+							disabled={zoom === 0}
+							onClick={() => setZoom((z) => Math.max(0, z - 1))}
+							testId="fill-zoom-out"
+						>
+							{t("Zoom out")}
+						</SheetItem>
+					</div>
+				)}
+			</Sheet>
+
+			{chooser && (
+				<Sheet
+					open
+					wide
+					title={
+						chooser === "stamp"
+							? t("Your stamp")
+							: chooser === "initials"
+								? t("Your initials")
+								: t("Your signature")
+					}
+					onClose={() => {
+						target.current = null;
+						// No picture for the digital signature: it is not wanted.
+						if (chooser === "digital" && !digitalItem) holdDigital(null);
+						setChooser(null);
+					}}
+					testId="signature-chooser"
+				>
+					<KeptPicker
+						kind={
+							chooser === "stamp" || chooser === "initials"
+								? chooser
+								: "signature"
+						}
+						list={keptForChooser}
+						current={chooser === "stamp" ? chosenStamp?.id : chosen?.id}
+						forgetting={forgetting}
+						load={chooser === "stamp" ? loadStampPicture : loadSignaturePicture}
+						onPick={(entry, src) =>
+							chooser === "stamp"
+								? stampWith({ ...entry, src })
+								: signWith({ ...entry, src }, chooser)
+						}
+						onForget={(entry) => void forgetKept(chooser, entry.id)}
+					/>
+					<SheetItem
+						icon={<Plus size={20} />}
+						onClick={() => {
+							// The field waits for the new signature.
+							if (chooser === "stamp") setStampPad(true);
+							else setPadFor(chooser);
+							setChooser(null);
+						}}
+						testId={chooser === "stamp" ? "stamp-new" : "signature-new"}
+					>
+						{chooser === "stamp"
+							? t("New stamp")
+							: chooser === "initials"
+								? t("New initials")
+								: t("New signature")}
+					</SheetItem>
+				</Sheet>
+			)}
+			{padFor && (
+				<SignaturePad
+					initials={shownKind === "initials"}
+					full={
+						hasRoom(
+							signatures,
+							padFor === "initials" ? "initials" : "signature",
+						)
+							? undefined
+							: fullWords(padFor === "initials" ? "initials" : "signature")
+					}
+					ink={INKS[ink]}
+					onInk={(hex) => setInk(hex === INKS.black ? "black" : "blue")}
+					onClose={() => {
+						target.current = null;
+						if (padFor === "digital" && !digitalItem) holdDigital(null);
+						setPadFor(null);
+					}}
+					onDone={(sig, keepIt) => {
+						if (keepIt)
+							void keepNew(padFor === "digital" ? "sign" : padFor, sig);
+						signWith(sig, padFor);
+					}}
+				/>
+			)}
+			{stampPad && (
+				<StampPad
+					full={hasRoom(stamps, "stamp") ? undefined : fullWords("stamp")}
+					onClose={() => setStampPad(false)}
+					onDone={(stamp, keepIt) => {
+						if (keepIt) void keepNew("stamp", stamp);
+						stampWith(stamp);
+					}}
+				/>
+			)}
+			{idFlow && (
+				<DigitalIdFlow
+					name={name}
+					pdf={() => doc.getData()}
+					held={idFlow === "held" ? digital : null}
+					onBlocked={setBlocker}
+					onDrop={() => holdDigital(null)}
+					onReady={(next) => {
+						setIdFlow(null);
+						chooseDigital(next);
+					}}
+					onClose={() => {
+						setIdFlow(null);
+						// No ID now (none chosen, or the held one put aside): no
+						// mark of one either.
+						if (!heldId.current)
+							setItems((list) =>
+								list.filter((item) => item.kind !== "digital"),
+							);
+					}}
+				/>
+			)}
+			{saving && (
+				<Dialog
+					open
+					title={saveWord}
+					onClose={() => saving !== "busy" && setSaving(null)}
+					testId="fill-save-ask"
+					actions={
+						<>
+							<Button
+								variant="ghost"
+								disabled={saving === "busy"}
+								onClick={() => setSaving(null)}
+							>
+								{t("Cancel")}
+							</Button>
+							<Button
+								onClick={save}
+								disabled={saving === "busy" || (signing && othersPending)}
+								aria-busy={saving === "busy" || undefined}
+								data-testid="fill-save-go"
+							>
+								{saving !== "busy"
+									? t("Save")
+									: signing
+										? t("Signing…")
+										: t("Saving…")}
+							</Button>
+						</>
+					}
+				>
+					<p className={s.hint}>
+						{t("A new PDF is made; the file you opened stays as it was.")}
+					</p>
+					{signing && digital ? (
+						<>
+							<p className={s.hint} data-testid="fill-signed-as">
+								{t(
+									"Signed as {name}. There's no timestamp: the time comes from this device's clock.",
+									{ name: digital.id.summary.name },
+								)}
+							</p>
+							{onlyDigital && (
+								<p className={s.hint}>
+									{othersPending
+										? t(
+												"In a PDF that's already signed, only the digital signature can be added, so the earlier signature stays valid. Remove your other changes first.",
+											)
+										: t(
+												"The earlier signature stays valid: only your digital signature is added.",
+											)}
+								</p>
+							)}
+						</>
+					) : (
+						<CopyWarnings signed={signed} protection={protection} />
+					)}
+					{changedFields.length > 0 && !onlyDigital && (
+						<label className={s.keep}>
+							<input
+								type="checkbox"
+								checked={flatten}
+								onChange={(e) => setFlatten(e.target.checked)}
+								data-testid="fill-flatten"
+							/>
+							{t(
+								"Make the form's answers part of the page, so they can't be changed",
+							)}
+						</label>
+					)}
+				</Dialog>
+			)}
+			{leaving && (
+				<Dialog
+					open
+					title={t("Leave without saving?")}
+					onClose={() => setLeaving(false)}
+					alert
+					testId="fill-leave"
+					actions={
+						<>
+							<Button variant="ghost" onClick={() => setLeaving(false)}>
+								{t("Keep editing")}
+							</Button>
+							<Button
+								variant="danger"
+								onClick={() => {
+									setLeaving(false);
+									leaveTo.current();
+								}}
+								data-testid="fill-discard"
+							>
+								{t("Discard")}
+							</Button>
+						</>
+					}
+				>
+					{t("What you added is lost unless you save a copy.")}
+				</Dialog>
+			)}
+		</div>,
+		document.body,
+	);
+}
+
+/** Whether a signature already sits in a signature field. */
+function signedIn(field: Field, items: Item[]): boolean {
+	return items.some(
+		(i) =>
+			i.page === field.page &&
+			(i.kind === "sign" || i.kind === "initials" || i.kind === "digital") &&
+			i.x + i.w / 2 > field.x &&
+			i.x + i.w / 2 < field.x + field.w &&
+			i.y + i.h / 2 > field.y &&
+			i.y + i.h / 2 < field.y + field.h,
+	);
+}
+
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+
+/** How wide a line of text is, as a share of the page's width. */
+function textWidth(
+	text: string,
+	h: number,
+	pw: number,
+	ph: number,
+	family = PLAIN_FAMILY,
+): number {
+	if (measureCtx === undefined)
+		measureCtx = document.createElement("canvas").getContext("2d");
+	if (!measureCtx) return 0.3;
+	const size = (h * ph) / 1.2;
+	measureCtx.font = `${size}px ${family}`;
+	return (measureCtx.measureText(text || "M").width + size * 0.4) / pw;
+}
+
+const at = (b: Box): CSSProperties => ({
+	left: `${b.x * 100}%`,
+	top: `${b.y * 100}%`,
+	width: `${b.w * 100}%`,
+	height: `${b.h * 100}%`,
+});
+
+function FieldInput({
+	field,
+	value,
+	pageHeight,
+	onChange,
+	onSign,
+	locked = false,
+}: {
+	field: Field;
+	value: string | boolean;
+	pageHeight: number;
+	onChange: (value: string | boolean) => void;
+	onSign?: () => void;
+	/** Not to be changed now (a signed PDF takes the digital signature
+	 * alone). */
+	locked?: boolean;
+}) {
+	const px = field.h * pageHeight;
+	if (field.kind === "signature")
+		return onSign ? (
+			<button
+				type="button"
+				className={s.fieldSign}
+				aria-label={t("Sign here")}
+				style={at(field)}
+				onClick={onSign}
+				data-testid="fill-sign-here"
+			>
+				<PenLine size={Math.max(10, Math.min(px * 0.5, 18))} />
+				{px > 18 && <span>{t("Sign here")}</span>}
+			</button>
+		) : null;
+	// As large as the file asks, or as fits the box, at any zoom.
+	const font = Math.max(
+		8,
+		field.size
+			? field.size * pageHeight
+			: field.multiline
+				? Math.min(px * 0.62, pageHeight * 0.016)
+				: px * 0.62,
+	);
+	const label = field.name;
+	if (field.kind === "check" || field.kind === "radio") {
+		const on =
+			field.kind === "check"
+				? value === true
+				: value === field.on && !!field.on;
+		return (
+			<button
+				type="button"
+				role={field.kind === "check" ? "checkbox" : "radio"}
+				aria-checked={on}
+				aria-label={label}
+				className={`${s.fieldBox} ${field.kind === "radio" ? s.fieldRadio : ""}`}
+				style={at(field)}
+				disabled={locked}
+				onClick={() =>
+					onChange(field.kind === "check" ? !on : on ? "" : (field.on ?? ""))
+				}
+				data-testid="fill-field"
+			>
+				{on && (
+					<Check
+						size={Math.max(8, Math.min(px, field.w * pageHeight) * 0.8)}
+						strokeWidth={3}
+					/>
+				)}
+			</button>
+		);
+	}
+	if (field.kind === "choice")
+		return (
+			<select
+				className={s.fieldText}
+				style={{ ...at(field), fontSize: font }}
+				value={String(value)}
+				aria-label={label}
+				disabled={locked}
+				onChange={(e) => onChange(e.target.value)}
+				data-testid="fill-field"
+			>
+				<option value="" />
+				{field.options?.map(([v, text]) => (
+					<option key={v} value={v}>
+						{text}
+					</option>
+				))}
+			</select>
+		);
+	const Tag = field.multiline ? "textarea" : "input";
+	return (
+		<Tag
+			className={s.fieldText}
+			style={{ ...at(field), fontSize: font }}
+			value={String(value)}
+			maxLength={field.maxLength}
+			aria-label={label}
+			readOnly={locked}
+			dir="auto"
+			onChange={(
+				e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
+			) => onChange(e.target.value)}
+			data-testid="fill-field"
+		/>
+	);
+}
+
+/** A mark on a page: dragged to move, by its corner to resize. */
+function PlacedItem({
+	item,
+	label,
+	caption,
+	describedBy,
+	pageWidth,
+	pageHeight,
+	ink,
+	family,
+	selected,
+	editing,
+	readable = false,
+	onSelect,
+	onEdit,
+	onEdited,
+	onChange,
+	onText,
+	onRemove,
+}: {
+	item: Item;
+	/** What it is, said aloud ("Signature", the words typed). */
+	label: string;
+	/** A digital signature's words under its picture. */
+	caption?: string[];
+	/** The keys that move it, said aloud. */
+	describedBy: string;
+	pageWidth: number;
+	pageHeight: number;
+	/** The colour of typed text and marks. */
+	ink: string;
+	/** The face its text is shown in (and saved in). */
+	family: string;
+	selected: boolean;
+	editing: boolean;
+	/** Typed at a size that reads (a phone): the mark itself may be
+	 * smaller than that on the screen. */
+	readable?: boolean;
+	onSelect: () => void;
+	onEdit: () => void;
+	/** Typing is over (Enter or Esc in the text). */
+	onEdited: () => void;
+	onChange: (change: Partial<Item>) => void;
+	onText: (text: string) => void;
+	onRemove: () => void;
+}) {
+	const drag = useRef<{
+		mode: "move" | "size";
+		x: number;
+		y: number;
+		from: Item;
+		moved: boolean;
+	} | null>(null);
+	const tap = useRef<Press | null>(null);
+	const input = useRef<HTMLInputElement>(null);
+	const self = useRef<HTMLDivElement>(null);
+	const fixed = item.kind === "digital" && !!item.field;
+	useEffect(() => {
+		if (editing) input.current?.focus();
+	}, [editing]);
+	// Picked, it takes the keyboard, so the arrows move it at once.
+	useEffect(() => {
+		if (selected && !editing && !self.current?.contains(document.activeElement))
+			self.current?.focus({ preventScroll: true });
+	}, [selected, editing]);
+
+	/** The arrows move it (Shift: further); + and - resize it, keeping
+	 * its shape; Enter edits typed text. Delete and Escape are the
+	 * editor's (they work on whatever is picked). */
+	const onKey = (e: React.KeyboardEvent) => {
+		if (fixed || editing || e.target !== e.currentTarget) return;
+		const step = e.shiftKey ? 0.05 : 0.005;
+		const by: Record<string, [number, number]> = {
+			ArrowLeft: [-step, 0],
+			ArrowRight: [step, 0],
+			ArrowUp: [0, -step * (pageWidth / pageHeight)],
+			ArrowDown: [0, step * (pageWidth / pageHeight)],
+		};
+		if (e.key in by) {
+			const [du, dv] = by[e.key];
+			onChange({
+				x: Math.min(1 - item.w, Math.max(0, item.x + du)),
+				y: Math.min(1 - item.h, Math.max(0, item.y + dv)),
+			});
+		} else if (["+", "=", "-", "_"].includes(e.key)) {
+			const want = e.key === "+" || e.key === "=" ? 1.1 : 1 / 1.1;
+			const grow = Math.max(
+				0.02 / item.w,
+				Math.min(want, (1 - item.x) / item.w, (1 - item.y) / item.h),
+			);
+			onChange({ w: item.w * grow, h: item.h * grow });
+		} else if (
+			(e.key === "Enter" || e.key === "F2") &&
+			(item.kind === "text" || item.kind === "date")
+		)
+			onEdit();
+		else return;
+		e.preventDefault();
+	};
+
+	const start = (mode: "move" | "size") => (e: React.PointerEvent) => {
+		if (fixed) {
+			e.stopPropagation();
+			onSelect();
+			return;
+		}
+		if (editing && mode === "move") return;
+		e.stopPropagation();
+		// One finger at a time moves it; a second one is the page's.
+		if (drag.current || tap.current) {
+			drag.current = null;
+			tap.current = null;
+			return;
+		}
+		// A finger on a mark not picked yet may be scrolling the page: it
+		// is picked if the press ends as a tap, and only then can be dragged.
+		if (e.pointerType === "touch" && !selected && mode === "move") {
+			tap.current = {
+				id: e.pointerId,
+				x: e.clientX,
+				y: e.clientY,
+				at: e.timeStamp,
+			};
+			return;
+		}
+		e.preventDefault();
+		e.currentTarget.setPointerCapture(e.pointerId);
+		drag.current = {
+			mode,
+			x: e.clientX,
+			y: e.clientY,
+			from: item,
+			moved: false,
+		};
+		onSelect();
+	};
+	const move = (e: React.PointerEvent) => {
+		const d = drag.current;
+		if (!d) return;
+		const du = (e.clientX - d.x) / pageWidth;
+		const dv = (e.clientY - d.y) / pageHeight;
+		if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 3) return;
+		d.moved = true;
+		const f = d.from;
+		if (d.mode === "move")
+			onChange({
+				x: Math.min(1 - f.w, Math.max(0, f.x + du)),
+				y: Math.min(1 - f.h, Math.max(0, f.y + dv)),
+			});
+		else {
+			// Larger or smaller, keeping its shape.
+			const grow = Math.max(
+				0.2,
+				Math.min((f.w + du) / f.w, (1 - f.x) / f.w, (1 - f.y) / f.h),
+			);
+			onChange({ w: f.w * grow, h: f.h * grow });
+		}
+	};
+	const end = (e: React.PointerEvent) => {
+		const pressed = tap.current;
+		tap.current = null;
+		if (pressed) {
+			if (e.type === "pointerup" && isTap(pressed, e)) onSelect();
+			return;
+		}
+		const d = drag.current;
+		drag.current = null;
+		// A tap on placed text edits it.
+		if (
+			d &&
+			!d.moved &&
+			d.mode === "move" &&
+			(item.kind === "text" || item.kind === "date")
+		)
+			onEdit();
+	};
+
+	const fontPx = (item.h * pageHeight) / 1.2;
+	// Text too small to read as it is typed grows while it is typed.
+	const enlarged = readable && fontPx < READABLE;
+	// The field widens after each letter, once the browser has already
+	// slid the words along to keep the caret in view: slide them back.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: again as the words change
+	useLayoutEffect(() => {
+		const el = input.current;
+		if (enlarged && el && el.scrollWidth <= el.clientWidth + 1)
+			el.scrollLeft = 0;
+	}, [enlarged, item.text]);
+	return (
+		<div
+			ref={self}
+			className={s.item}
+			style={{ ...at(item), cursor: fixed ? "default" : undefined }}
+			data-selected={selected ? "" : undefined}
+			data-kind={item.kind}
+			// biome-ignore lint/a11y/useSemanticElements: a mark on the page, not a form group
+			role="group"
+			// biome-ignore lint/a11y/noNoninteractiveTabindex: a mark is moved and sized from the keyboard
+			tabIndex={0}
+			aria-label={label}
+			aria-describedby={fixed ? undefined : describedBy}
+			onFocus={(e) => {
+				if (e.target === e.currentTarget && !selected) onSelect();
+			}}
+			onKeyDown={onKey}
+			onPointerDown={start("move")}
+			onPointerMove={move}
+			onPointerUp={end}
+			onPointerCancel={end}
+			data-testid="fill-item"
+		>
+			{item.kind === "digital" ? (
+				<>
+					{/* Picked, it has its remove button there instead. */}
+					{!selected && (
+						<span className={s.digitalBadge} aria-hidden="true">
+							<FileKey size={12} />
+							{t("Digital ID")}
+						</span>
+					)}
+					<span
+						className={s.digitalMark}
+						style={
+							{
+								// Two lines in the share of the box under the picture.
+								"--caption": `${Math.max(4, ((item.h * pageHeight * (1 - PICTURE_SHARE)) / 2) * 0.72)}px`,
+								color: ink,
+							} as CSSProperties
+						}
+					>
+						<img src={item.src} alt={t("Your signature")} draggable={false} />
+						<span
+							className={s.digitalCaption}
+							data-testid="fill-digital-caption"
+						>
+							{caption?.map((line) => (
+								<span key={line}>{line}</span>
+							))}
+						</span>
+					</span>
+				</>
+			) : item.src ? (
+				<img
+					src={item.src}
+					alt={item.kind === "stamp" ? t("Stamp") : t("Your signature")}
+					draggable={false}
+				/>
+			) : item.kind === "check" || item.kind === "cross" ? (
+				item.kind === "check" ? (
+					<Check width="100%" height="100%" strokeWidth={3} color={ink} />
+				) : (
+					<X width="100%" height="100%" strokeWidth={3} color={ink} />
+				)
+			) : editing ? (
+				<input
+					ref={input}
+					className={`${s.itemInput} ${enlarged ? s.itemInputLarge : ""}`}
+					style={{
+						fontSize: enlarged ? READABLE : fontPx,
+						color: ink,
+						fontFamily: family,
+						// Wide enough for what is typed, at the size it is typed.
+						...(enlarged
+							? { width: `max(100%, ${(item.text?.length ?? 0) + 3}ch)` }
+							: {}),
+					}}
+					value={item.text ?? ""}
+					dir="auto"
+					aria-label={item.kind === "date" ? t("Date") : t("Text")}
+					placeholder={t("Type here")}
+					onChange={(e) => onText(e.target.value)}
+					onKeyDown={(e) => {
+						if (e.key !== "Enter" && e.key !== "Escape") return;
+						e.preventDefault();
+						e.stopPropagation();
+						// Typing is over; the mark keeps the keyboard, to be moved
+						// on with the arrows.
+						self.current?.focus({ preventScroll: true });
+						onEdited();
+					}}
+					onPointerDown={(e) => e.stopPropagation()}
+					data-testid="fill-item-text"
+				/>
+			) : (
+				<span
+					className={s.itemText}
+					style={{ fontSize: fontPx, color: ink, fontFamily: family }}
+					dir="auto"
+				>
+					{item.text || t("Type here")}
+				</span>
+			)}
+			{selected && (
+				<>
+					<button
+						type="button"
+						className={s.itemRemove}
+						aria-label={t("Remove")}
+						onPointerDown={(e) => e.stopPropagation()}
+						onClick={onRemove}
+						data-testid="fill-item-remove"
+					>
+						<Trash2 size={14} />
+					</button>
+					{!fixed && (
+						<span
+							className={s.itemSize}
+							onPointerDown={start("size")}
+							onPointerMove={move}
+							onPointerUp={end}
+							aria-hidden="true"
+							data-testid="fill-item-size"
+						/>
+					)}
+				</>
+			)}
+		</div>
+	);
+}

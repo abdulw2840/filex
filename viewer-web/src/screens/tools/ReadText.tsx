@@ -1,0 +1,846 @@
+import { type SavedFile, backend } from "@/lib/backend";
+import { copyName, splitName } from "@/lib/fileName";
+import { LANGUAGES, type Language, language, t, tn } from "@/lib/i18n";
+import { scrollBehavior } from "@/lib/motion";
+import { blockId, newNote, saveNote } from "@/lib/notes";
+import {
+	DOUBTFUL,
+	OcrReader,
+	type ReadLine,
+	linesOfTable,
+	textOfLines,
+} from "@/lib/ocr";
+import { loadRead, saveRead } from "@/lib/ocrStore";
+import { copyNote } from "@/lib/protection";
+import { holdScreen } from "@/lib/wake";
+import { useBackClose } from "@/state/navigation";
+import { Button, Dialog, IconButton, toast } from "@/ui";
+import { useModalFocus } from "@/ui/Overlay";
+import {
+	ArrowLeft,
+	Check,
+	Copy,
+	Download,
+	FileSearch,
+	NotebookPen,
+	Play,
+	ScanText,
+	Square,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { CopyWarnings } from "./CopyWarnings";
+import s from "./ReadText.module.css";
+import { LOOKING_DPI, READING_DPI, type ReadSource } from "./readSource";
+
+interface PageRead {
+	lines: ReadLine[];
+	/** The page had these words of its own: nothing was worked out. */
+	own: boolean;
+}
+
+type Phase = "ready" | "reading" | "done";
+
+/** The engine spends this share of its count on the page's layout,
+ * before the first word. */
+const LAYOUT_SHARE = 0.3;
+/** Words lit one after another, and how long the last may wait. */
+const WORD_STEP_MS = 5;
+const WORDS_MAX_MS = 900;
+
+const wordCount = (reads: Record<number, PageRead>) =>
+	Object.values(reads).reduce(
+		(sum, read) =>
+			sum +
+			read.lines.reduce(
+				(n, line) => n + line.text.split(/\s+/).filter(Boolean).length,
+				0,
+			),
+		0,
+	);
+
+/** Every page's text in page order. */
+function allText(reads: Record<number, PageRead>, numbered: boolean) {
+	return Object.keys(reads)
+		.map(Number)
+		.sort((a, b) => a - b)
+		.map((page) => {
+			const text = textOfLines(reads[page].lines);
+			return numbered ? `[Page ${page + 1}]\n${text}` : text;
+		})
+		.filter(Boolean)
+		.join("\n\n");
+}
+
+/**
+ * Read the words off the pages, where the reader can watch it happen:
+ * the page, a line sweeping down it as the engine works through it, the
+ * words lighting up where they were found, and the text gathering
+ * beside it. A page with words of its own gives them straight away. The
+ * text is the result; saving it anywhere is the reader's choice.
+ */
+export function ReadText({
+	source,
+	docKey,
+	start = 0,
+	onClose,
+	onSaved,
+}: {
+	source: ReadSource;
+	/** Where what is read is kept; none for a password-protected file. */
+	docKey?: string | null;
+	/** The page to begin from, when opened from a page. */
+	start?: number;
+	onClose: () => void;
+	onSaved?: (saved: SavedFile, size?: number) => void;
+}) {
+	const [phase, setPhase] = useState<Phase>("ready");
+	const [lang, setLang] = useState<Language>(language);
+	/** The language of the pages read so far. */
+	const readIn = useRef<Language>(lang);
+	const [scope, setScope] = useState<"all" | "this">("all");
+	const [reads, setReads] = useState<Record<number, PageRead>>({});
+	const readsRef = useRef(reads);
+	readsRef.current = reads;
+	const [shown, setShown] = useState(start);
+	const [working, setWorking] = useState<number | null>(null);
+	const [share, setShare] = useState(0);
+	const [loading, setLoading] = useState(false);
+	const [picture, setPicture] = useState<{
+		page: number;
+		url: string;
+		ratio: number;
+	} | null>(null);
+	const [lit, setLit] = useState<{ page: number; line: number } | null>(null);
+	const [saving, setSaving] = useState(false);
+	// A signed PDF: the reader is asked before its copy is saved.
+	const [askSigned, setAskSigned] = useState(false);
+	const [savingText, setSavingText] = useState(false);
+	const reader = useRef<OcrReader | null>(null);
+	const runningRef = useRef(false);
+	const savingTextRef = useRef(false);
+	const savingPdfRef = useRef(false);
+	const pictureUrl = useRef<string | null>(null);
+	const screen = useRef<HTMLDivElement>(null);
+	const textBox = useRef<HTMLDivElement>(null);
+	const followText = useRef(true);
+	const alive = useRef(true);
+	const started = useRef(false);
+
+	const stop = useCallback(() => {
+		reader.current?.stop();
+		reader.current = null;
+	}, []);
+	useEffect(() => {
+		alive.current = true;
+		return () => {
+			alive.current = false;
+			stop();
+		};
+	}, [stop]);
+	const close = useCallback(() => {
+		stop();
+		onClose();
+	}, [stop, onClose]);
+	useBackClose("read-text", true, close);
+	useModalFocus(screen, close);
+
+	// What was read before: a page is only ever read once.
+	useEffect(() => {
+		if (!docKey) return;
+		let live = true;
+		loadRead(docKey)
+			.then((kept) => {
+				if (!live || !kept || started.current) return;
+				const pages: Record<number, PageRead> = {};
+				for (const [page, lines] of Object.entries(kept.pages))
+					pages[Number(page)] = { lines, own: false };
+				if (!Object.keys(pages).length) return;
+				setLang(kept.language);
+				readIn.current = kept.language;
+				setReads(pages);
+				setPhase("done");
+			})
+			.catch(() => {});
+		return () => {
+			live = false;
+		};
+	}, [docKey]);
+
+	const showPicture = (page: number, bytes: Uint8Array, ratio: number) => {
+		const url = URL.createObjectURL(
+			new Blob([bytes as BlobPart], { type: "image/jpeg" }),
+		);
+		if (pictureUrl.current) URL.revokeObjectURL(pictureUrl.current);
+		pictureUrl.current = url;
+		setPicture({ page, url, ratio });
+	};
+	useEffect(
+		() => () => {
+			if (pictureUrl.current) {
+				URL.revokeObjectURL(pictureUrl.current);
+				pictureUrl.current = null;
+			}
+		},
+		[],
+	);
+
+	// The page on show, drawn to look at. While reading, the picture
+	// being read is the one shown.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: showPicture only sets state
+	useEffect(() => {
+		if (working !== null || picture?.page === shown) return;
+		let live = true;
+		source
+			.picture(shown, LOOKING_DPI)
+			.then(({ bytes, width, height }) => {
+				if (live) showPicture(shown, bytes, width / height);
+			})
+			.catch(() => {});
+		return () => {
+			live = false;
+		};
+	}, [source, shown, working, picture?.page]);
+
+	const pagesWanted = useMemo(
+		() =>
+			scope === "this"
+				? [start]
+				: Array.from({ length: source.pages }, (_, i) => i),
+		[scope, start, source.pages],
+	);
+	const missing = pagesWanted.filter((page) => !reads[page]);
+
+	const keep = (next: Record<number, PageRead>, language: Language) => {
+		if (!docKey) return;
+		const pages: Record<string, ReadLine[]> = {};
+		for (const [page, read] of Object.entries(next))
+			if (!read.own) pages[page] = read.lines;
+		void saveRead(
+			docKey,
+			Object.keys(pages).length ? { language, pages } : null,
+		).catch(() => {});
+	};
+
+	const run = async () => {
+		if (runningRef.current) return;
+		runningRef.current = true;
+		started.current = true;
+		let dirty = false;
+		// Read in another language, what was read before gives way now
+		// that it is being replaced, and not a moment sooner.
+		if (lang !== readIn.current) {
+			const kept: Record<number, PageRead> = {};
+			for (const [page, read] of Object.entries(readsRef.current))
+				if (read.own) kept[Number(page)] = read;
+			readsRef.current = kept;
+			setReads(kept);
+			readIn.current = lang;
+			dirty = true;
+		}
+		const todo = pagesWanted.filter((page) => !readsRef.current[page]);
+		if (!todo.length) {
+			if (dirty) keep(readsRef.current, lang);
+			runningRef.current = false;
+			setPhase("done");
+			return;
+		}
+		const job = new OcrReader(lang);
+		reader.current = job;
+		const release = holdScreen();
+		setPhase("reading");
+		followText.current = true;
+		let unsavedPages = 0;
+		let lastSavedAt = Date.now();
+		try {
+			for (const page of todo) {
+				if (!alive.current || reader.current !== job) return;
+				setWorking(page);
+				setShown(page);
+				setShare(0);
+				const own = await source.ownLines(page);
+				if (!alive.current || reader.current !== job) return;
+				let read: PageRead;
+				if (own) read = { lines: own, own: true };
+				else {
+					const { bytes, width, height } = await source.picture(
+						page,
+						READING_DPI,
+					);
+					if (!alive.current || reader.current !== job) return;
+					showPicture(page, bytes, width / height);
+					setLoading(true);
+					const table = await job.read(bytes, (now) => {
+						if (!alive.current || reader.current !== job) return;
+						setLoading(false);
+						setShare(Math.max(0, (now - LAYOUT_SHARE) / (1 - LAYOUT_SHARE)));
+					});
+					if (!alive.current || reader.current !== job) return;
+					setLoading(false);
+					read = { lines: linesOfTable(table, width, height), own: false };
+				}
+				const next = { ...readsRef.current, [page]: read };
+				readsRef.current = next;
+				setReads(next);
+				dirty = true;
+				unsavedPages++;
+				const now = Date.now();
+				if (unsavedPages >= 5 || now - lastSavedAt >= 3000) {
+					keep(next, lang);
+					dirty = false;
+					unsavedPages = 0;
+					lastSavedAt = now;
+				}
+			}
+		} catch {
+			// Stopped, which keeps what was read: anything else says so.
+			if (alive.current && reader.current === job)
+				toast(t("Couldn't read this page"));
+		} finally {
+			if (dirty) keep(readsRef.current, lang);
+			release();
+			job.stop();
+			if (reader.current === job) reader.current = null;
+			runningRef.current = false;
+			if (alive.current) {
+				setWorking(null);
+				setLoading(false);
+				setShare(0);
+				setPhase("done");
+			}
+		}
+	};
+
+	const changeLanguage = (next: Language) => {
+		setLang(next);
+		if (phase === "reading") return;
+		// Only what was worked out depends on the language.
+		const scannedPages = Object.values(reads).some((read) => !read.own);
+		if (!scannedPages) return;
+		// Back to the language it was read in: nothing to do after all.
+		setPhase(next === readIn.current ? "done" : "ready");
+	};
+
+	// The text follows the reading, until the reader scrolls it themself.
+	const lastPage = Object.keys(reads).length;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new page has come in
+	useEffect(() => {
+		if (phase !== "reading" || !followText.current) return;
+		const box = textBox.current;
+		box?.lastElementChild?.scrollIntoView({
+			block: "start",
+			behavior: scrollBehavior(),
+		});
+	}, [lastPage, phase]);
+
+	const light = (page: number, line: number) => {
+		setLit({ page, line });
+		if (working === null) setShown(page);
+	};
+	const fromPicture = (page: number, line: number) => {
+		setLit({ page, line });
+		textBox.current
+			?.querySelector(`[data-line="${page}-${line}"]`)
+			?.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
+	};
+
+	const copy = async (numbered: boolean) => {
+		try {
+			await navigator.clipboard.writeText(allText(reads, numbered));
+			toast(t("Copied"));
+		} catch {
+			toast(t("Couldn't copy"));
+		}
+	};
+	const saveText = async () => {
+		if (savingTextRef.current) return;
+		savingTextRef.current = true;
+		setSavingText(true);
+		try {
+			const data = new TextEncoder().encode(allText(reads, false));
+			const saved = await backend.saveFile(
+				`${splitName(source.name)[0]}.txt`,
+				data,
+				"text/plain",
+			);
+			if (saved && alive.current) onSaved?.(saved, data.byteLength);
+		} catch {
+			if (alive.current) toast(t("Couldn't save a copy"));
+		} finally {
+			savingTextRef.current = false;
+			if (alive.current) setSavingText(false);
+		}
+	};
+	const addingNote = useRef(false);
+	const [noteBusy, setNoteBusy] = useState(false);
+	const toNotes = async () => {
+		if (addingNote.current) return;
+		addingNote.current = true;
+		setNoteBusy(true);
+		const made = newNote();
+		made.title = splitName(source.name)[0];
+		made.blocks = [
+			{ kind: "text", id: blockId(), text: allText(reads, false) },
+		];
+		await saveNote(made)
+			.then(() => alive.current && toast(t("Added to Notes")))
+			.catch(() => alive.current && toast(t("Couldn't save a copy")))
+			.finally(() => {
+				addingNote.current = false;
+				if (alive.current) setNoteBusy(false);
+			});
+	};
+	const scanned = useMemo(
+		() => Object.entries(reads).filter(([, read]) => !read.own),
+		[reads],
+	);
+	const saveSearchable = async (signedOk = false) => {
+		if (!source.pdf || savingPdfRef.current) return;
+		savingPdfRef.current = true;
+		setSaving(true);
+		try {
+			const { addTextLayer, digitallySignedSliced } = await import(
+				"@/lib/pdfTools"
+			);
+			const pdf = await source.pdf();
+			// The copy is written anew, which breaks a digital signature:
+			// asked first, with the bytes already in hand for the scan.
+			if (!signedOk && (await digitallySignedSliced(pdf))) {
+				if (alive.current) setAskSigned(true);
+				return;
+			}
+			const bytes = await addTextLayer(
+				pdf,
+				scanned.map(([page, read]) => ({
+					page: Number(page),
+					words: read.lines.flatMap((line) => line.words),
+				})),
+				{ password: source.password },
+			);
+			if (!alive.current) return;
+			const saved = await backend.saveFile(
+				copyName(source.name, t("searchable")),
+				bytes,
+				"application/pdf",
+			);
+			if (saved && alive.current) onSaved?.(saved, bytes.byteLength);
+		} catch {
+			if (alive.current) toast(t("Couldn't save a copy"));
+		} finally {
+			savingPdfRef.current = false;
+			if (alive.current) setSaving(false);
+		}
+	};
+
+	const words = useMemo(() => wordCount(reads), [reads]);
+	const readPages = useMemo(
+		() =>
+			Object.keys(reads)
+				.map(Number)
+				.sort((a, b) => a - b),
+		[reads],
+	);
+	const onShown = reads[shown];
+	const total = pagesWanted.length;
+	const doneCount = total - missing.length;
+	const overall = total ? (doneCount + share) / total : 0;
+	const sweep = working === shown && !onShown;
+
+	const status =
+		phase === "reading"
+			? loading
+				? t("Getting ready…")
+				: t("Reading page {n} of {total}", {
+						n: (working ?? 0) + 1,
+						total: source.pages,
+					})
+			: phase === "done"
+				? words
+					? tn(words, "{n} word found", "{n} words found")
+					: t("No words were found")
+				: "";
+
+	const languagePicker = (
+		<label className={s.language}>
+			<span>{t("Language of the document")}</span>
+			<select
+				value={lang}
+				disabled={phase === "reading"}
+				onChange={(e) => changeLanguage(e.target.value as Language)}
+				data-testid="read-language"
+			>
+				{LANGUAGES.map(([code, name]) => (
+					<option key={code} value={code}>
+						{name}
+					</option>
+				))}
+			</select>
+		</label>
+	);
+
+	return createPortal(
+		<div
+			ref={screen}
+			tabIndex={-1}
+			className={s.screen}
+			// biome-ignore lint/a11y/useSemanticElements: a full-screen surface, not a native dialog
+			role="dialog"
+			aria-modal="true"
+			aria-label={t("Read text")}
+			data-testid="read-text"
+			data-phase={phase}
+		>
+			<header className={s.bar} data-tauri-drag-region="deep">
+				<IconButton label={t("Close")} onClick={close} data-testid="read-close">
+					<ArrowLeft size={22} className="pw-flip" />
+				</IconButton>
+				<div className={s.title}>
+					<strong>{t("Read text")}</strong>
+					<span dir="auto">{source.name}</span>
+				</div>
+			</header>
+
+			<div className={s.body}>
+				<section
+					className={s.stage}
+					aria-label={t("Page {n}", { n: shown + 1 })}
+				>
+					<div className={s.room}>
+						{picture ? (
+							<div
+								className={s.paper}
+								style={{ "--ratio": picture.ratio } as React.CSSProperties}
+								data-sweep={sweep || undefined}
+								data-finding={(sweep && share === 0) || undefined}
+							>
+								<img src={picture.url} alt="" draggable={false} />
+								{sweep && (
+									<>
+										<div
+											className={s.swept}
+											style={{ transform: `scaleY(${share})` }}
+										/>
+										<div
+											className={s.beam}
+											style={{ transform: `translateY(${share * 100}%)` }}
+											data-testid="read-beam"
+										/>
+									</>
+								)}
+								{onShown?.lines.map((line, index) => (
+									<button
+										type="button"
+										key={`${index}-${line.y}`}
+										className={s.lineBox}
+										tabIndex={0}
+										aria-label={line.text}
+										onKeyDown={(e) => {
+											if (e.key === "Enter" || e.key === " ") {
+												e.preventDefault();
+												fromPicture(shown, index);
+											}
+										}}
+										data-lit={
+											(lit?.page === shown && lit.line === index) || undefined
+										}
+										style={{
+											left: `${line.x * 100}%`,
+											top: `${line.y * 100}%`,
+											width: `${line.w * 100}%`,
+											height: `${line.h * 100}%`,
+											animationDelay: `${Math.min(
+												WORDS_MAX_MS,
+												index * WORD_STEP_MS * 8,
+											)}ms`,
+										}}
+										onClick={() => fromPicture(shown, index)}
+									/>
+								))}
+							</div>
+						) : (
+							<div className={s.waiting} />
+						)}
+					</div>
+					{source.pages > 1 && (
+						<div className={s.strip} data-testid="read-pages">
+							{Array.from({ length: source.pages }, (_, page) => (
+								<button
+									key={page}
+									type="button"
+									className={s.chip}
+									aria-current={page === shown ? "page" : undefined}
+									aria-label={
+										reads[page]
+											? t("Page {n}, read", { n: page + 1 })
+											: t("Page {n}", { n: page + 1 })
+									}
+									data-done={reads[page] ? "" : undefined}
+									data-now={working === page ? "" : undefined}
+									disabled={working !== null}
+									onClick={() => setShown(page)}
+								>
+									{/* The number stays, so a read page can still be found;
+									 * the fill and a small tick say it is read. */}
+									{page + 1}
+									{reads[page] && (
+										<span className={s.chipDone} aria-hidden="true">
+											<Check size={9} strokeWidth={3.5} />
+										</span>
+									)}
+								</button>
+							))}
+						</div>
+					)}
+				</section>
+
+				<section className={s.panel}>
+					{phase === "ready" ? (
+						<div className={s.start}>
+							<span className={s.startIcon}>
+								<ScanText size={26} />
+							</span>
+							<h2>{t("Get the words from these pages")}</h2>
+							<p>
+								{t(
+									"You'll see each page being read, and its text will appear here to copy. Nothing leaves this device.",
+								)}
+							</p>
+							{languagePicker}
+							{source.pages > 1 && (
+								<div className={s.scope}>
+									<button
+										type="button"
+										aria-pressed={scope === "all"}
+										onClick={() => setScope("all")}
+										data-testid="read-scope-all"
+									>
+										{tn(source.pages, "All {n} page", "All {n} pages")}
+									</button>
+									<button
+										type="button"
+										aria-pressed={scope === "this"}
+										onClick={() => setScope("this")}
+										data-testid="read-scope-this"
+									>
+										{t("Only page {n}", { n: start + 1 })}
+									</button>
+								</div>
+							)}
+							<Button block onClick={run} data-testid="read-start">
+								<Play size={18} /> {t("Start reading")}
+							</Button>
+							<p className={s.fine}>
+								{t(
+									"Clear print reads best. Handwriting, faint scans and Nastaliq Urdu can come out with mistakes.",
+								)}
+							</p>
+						</div>
+					) : (
+						<>
+							<div className={s.head}>
+								<output aria-live="polite" data-testid="read-status">
+									{status}
+								</output>
+								{phase === "done" && languagePicker}
+							</div>
+							{phase === "reading" && (
+								<div className={s.track} aria-hidden="true">
+									<div style={{ transform: `scaleX(${overall})` }} />
+								</div>
+							)}
+							<div
+								ref={textBox}
+								className={s.text}
+								data-testid="read-result"
+								onWheel={() => {
+									followText.current = false;
+								}}
+								onTouchMove={() => {
+									followText.current = false;
+								}}
+							>
+								{!readPages.length && phase === "reading" && (
+									<div className={s.ghost} aria-hidden="true">
+										<span />
+										<span />
+										<span />
+										<p>{t("The words will appear here.")}</p>
+									</div>
+								)}
+								{readPages.map((page) => (
+									<article key={page} data-page={page}>
+										<h3>
+											{t("Page {n}", { n: page + 1 })}
+											{reads[page].own && <small>{t("Its own text")}</small>}
+										</h3>
+										{reads[page].lines.length === 0 && (
+											<p className={s.none}>{t("No words on this page.")}</p>
+										)}
+										{reads[page].lines.map((line, index) => (
+											<button
+												type="button"
+												key={`${index}-${line.y}`}
+												className={s.line}
+												tabIndex={0}
+												onKeyDown={(e) => {
+													if (e.key === "Enter" || e.key === " ") {
+														e.preventDefault();
+														light(page, index);
+													}
+												}}
+												dir="auto"
+												data-opens={line.opens || undefined}
+												data-line={`${page}-${index}`}
+												data-lit={
+													(lit?.page === page && lit.line === index) ||
+													undefined
+												}
+												style={
+													{
+														"--at": `${Math.min(
+															WORDS_MAX_MS,
+															index * WORD_STEP_MS * 8,
+														)}ms`,
+													} as React.CSSProperties
+												}
+												onClick={() => light(page, index)}
+											>
+												{reads[page].own
+													? line.text
+													: line.words.map((word, i) => (
+															<span
+																key={i}
+																className={
+																	word.sure !== undefined &&
+																	word.sure < DOUBTFUL
+																		? s.doubtful
+																		: undefined
+																}
+															>
+																{i ? " " : ""}
+																{word.text}
+															</span>
+														))}
+											</button>
+										))}
+									</article>
+								))}
+							</div>
+						</>
+					)}
+				</section>
+			</div>
+
+			{phase === "reading" && (
+				<footer className={s.actions}>
+					<span className={s.hint}>
+						{t("You can stop at any time and keep what's been read.")}
+					</span>
+					<Button variant="secondary" onClick={stop} data-testid="read-stop">
+						<Square size={16} /> {t("Stop")}
+					</Button>
+				</footer>
+			)}
+			{phase === "done" && words > 0 && (
+				<footer className={`${s.actions} ${s.withLink}`}>
+					{source.pdf && scanned.length > 0 && copyNote(source.protection) && (
+						<p className={s.copyNote} data-testid="copy-note">
+							{copyNote(source.protection)}
+						</p>
+					)}
+					{missing.length > 0 && (
+						<Button onClick={run} data-testid="read-more">
+							<Play size={16} />
+							{tn(missing.length, "Read {n} more page", "Read {n} more pages")}
+						</Button>
+					)}
+					<Button
+						variant={missing.length ? "secondary" : "primary"}
+						onClick={() => copy(false)}
+						data-testid="read-copy"
+					>
+						<Copy size={16} /> {t("Copy all")}
+					</Button>
+					<Button
+						variant="secondary"
+						onClick={saveText}
+						disabled={savingText}
+						aria-busy={savingText || undefined}
+						data-testid="read-save-text"
+					>
+						<Download size={16} /> {t("Save as text")}
+					</Button>
+					<Button
+						variant="secondary"
+						onClick={toNotes}
+						disabled={noteBusy}
+						aria-busy={noteBusy || undefined}
+						data-testid="read-notes"
+					>
+						<NotebookPen size={16} /> {t("Add to Notes")}
+					</Button>
+					{source.pdf && scanned.length > 0 && (
+						<Button
+							variant="secondary"
+							onClick={() => void saveSearchable()}
+							disabled={saving}
+							aria-busy={saving || undefined}
+							data-testid="read-save-pdf"
+						>
+							<FileSearch size={16} />
+							{saving ? t("Saving…") : t("Save a searchable PDF")}
+						</Button>
+					)}
+					<button
+						type="button"
+						className={s.link}
+						onClick={() => copy(true)}
+						data-testid="read-copy-ai"
+					>
+						{t("Copy with page numbers, for an AI assistant")}
+					</button>
+				</footer>
+			)}
+			<Dialog
+				open={askSigned}
+				title={t("Save a searchable PDF")}
+				onClose={() => setAskSigned(false)}
+				testId="read-signed-warning"
+				actions={
+					askSigned ? (
+						<>
+							<Button variant="ghost" onClick={() => setAskSigned(false)}>
+								{t("Cancel")}
+							</Button>
+							<Button
+								onClick={() => {
+									setAskSigned(false);
+									void saveSearchable(true);
+								}}
+								data-testid="read-signed-save"
+							>
+								{t("Save")}
+							</Button>
+						</>
+					) : undefined
+				}
+			>
+				{askSigned && (
+					<>
+						<CopyWarnings signed />
+						{t("A new PDF is made; the file you opened stays as it was.")}
+					</>
+				)}
+			</Dialog>
+			{phase === "done" && !words && missing.length > 0 && (
+				<footer className={s.actions}>
+					<Button onClick={run} data-testid="read-more">
+						<Play size={16} />
+						{tn(missing.length, "Read {n} more page", "Read {n} more pages")}
+					</Button>
+				</footer>
+			)}
+		</div>,
+		document.body,
+	);
+}

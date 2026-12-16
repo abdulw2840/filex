@@ -1,0 +1,126 @@
+.themes {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 10px;
+}
+@media (min-width: 600px) {
+	.themes {
+		grid-template-columns: repeat(6, 1fr);
+	}
+}
+.theme {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+	font-weight: 700;
+	color: var(--text-3);
+}
+.theme[aria-checked="true"] {
+	color: var(--text);
+}
+.preview {
+	position: relative;
+	width: 100%;
+	aspect-ratio: 3 / 4;
+	border-radius: 12px;
+	overflow: hidden;
+	background: var(--page-bg);
+	box-shadow: 0 0 0 1px var(--line-strong);
+	transition: box-shadow var(--t-fast) var(--ease);
+}
+.theme[aria-checked="true"] .preview {
+	box-shadow: 0 0 0 2px var(--accent);
+}
+.mock {
+	position: absolute;
+	inset: 0;
+	padding: 12% 10%;
+	display: flex;
+	flex-direction: column;
+	gap: 8%;
+}
+.mockTitle {
+	width: 55%;
+	height: 7%;
+	border-radius: 99px;
+	background: var(--text);
+	opacity: 0.85;
+}
+.mockRow {
+	display: flex;
+	align-items: center;
+	gap: 8%;
+	height: 17%;
+	padding: 0 8%;
+	border-radius: 6px;
+	background: var(--surface);
+	border: 1px solid var(--line);
+}
+.mockRow i {
+	width: 18%;
+	aspect-ratio: 1;
+	border-radius: 3px;
+	background: var(--c);
+}
+.mockRow b {
+	flex: 1;
+	height: 22%;
+	border-radius: 99px;
+	background: var(--text-3);
+	opacity: 0.5;
+}
+.mockFab {
+	position: absolute;
+	inset-inline-end: 10%;
+	bottom: 8%;
+	width: 36%;
+	height: 11%;
+	border-radius: 6px;
+	background: var(--accent);
+}
+.half {
+	position: absolute;
+	inset: 0;
+	background: var(--page-bg);
+}
+.half + .half {
+	clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+.check {
+	position: absolute;
+	top: 6px;
+	inset-inline-end: 6px;
+	z-index: 2;
+	display: flex;
+	width: 20px;
+	height: 20px;
+	align-items: center;
+	justify-content: center;
+	border-radius: 99px;
+	background: var(--accent);
+	color: var(--on-accent);
+}
+
+@media (hover: hover) {
+	.theme:hover {
+		background: var(--surface-2);
+	}
+}
+.theme:active {
+	background: var(--surface-3);
+}
+
+@media (forced-colors: active) {
+	.theme[aria-checked="true"] .preview {
+		outline: 2px solid Highlight;
+		outline-offset: 2px;
+	}
+	.check {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
+		border: 1px solid ButtonText;
+	}
+}

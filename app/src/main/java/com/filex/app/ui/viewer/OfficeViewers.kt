@@ -72,10 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.filex.app.core.docs.DocxHtml
 import com.filex.app.core.docs.EpubBook
-import com.filex.app.core.docs.PptxHtml
-import com.filex.app.core.docs.XlsxReader
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.util.Intents
 import kotlinx.coroutines.Dispatchers
@@ -85,13 +82,7 @@ import java.security.MessageDigest
 
 /** Which built-in viewer handles a document extension (null = none yet). */
 object DocumentFormats {
-    private val word = setOf("docx", "docm", "dotx", "dotm")
-    private val slides = setOf("pptx", "pptm", "ppsx", "ppsm", "potx", "potm")
-    private val sheets = setOf("xlsx", "xlsm", "xltx", "xltm")
-    fun supports(ext: String) = ext in word || ext in slides || ext in sheets || ext == "epub"
-    fun isWord(ext: String) = ext in word
-    fun isSlides(ext: String) = ext in slides
-    fun isSheet(ext: String) = ext in sheets
+    fun supports(ext: String) = ext in WebDocumentFormats.extensions || ext == "epub"
 }
 
 /** Entry point: picks the viewer for [path]. */
@@ -99,9 +90,8 @@ object DocumentFormats {
 fun DocumentScreen(path: String, onClose: () -> Unit) {
     val ext = PathUtils.name(path).substringAfterLast('.', "").lowercase()
     when {
-        DocumentFormats.isWord(ext) -> HtmlDocumentScreen(path, onClose) { src, dir -> DocxHtml.convert(src, dir) }
-        DocumentFormats.isSlides(ext) -> HtmlDocumentScreen(path, onClose) { src, dir -> PptxHtml.convert(src, dir) }
-        DocumentFormats.isSheet(ext) -> SheetScreen(path, onClose)
+        // Word, PowerPoint, Excel (new and legacy), OpenDocument, RTF: Paperwren renderers.
+        ext in WebDocumentFormats.extensions -> WebDocumentViewer(path, onClose)
         ext == "epub" -> EpubScreen(path, onClose)
         else -> Unsupported(path, onClose)
     }
@@ -217,107 +207,6 @@ private fun failMessage(t: Throwable) = when (t) {
     is OutOfMemoryError -> "This document is too large to render on this phone."
     is java.util.zip.ZipException -> "This file is damaged or not a valid document."
     else -> t.message ?: "Couldn't open this document."
-}
-
-// ---------------------------------------------------------------------- Word / PowerPoint
-
-@Composable
-private fun HtmlDocumentScreen(path: String, onClose: () -> Unit, convert: (File, File) -> File) {
-    BackHandler(onBack = onClose)
-    val context = LocalContext.current
-    val result by produceState<Result<File>?>(null, path) {
-        value = withContext(Dispatchers.IO) {
-            try {
-                val dir = DocCache.dirFor(context, path, "html")
-                val index = File(dir, "index.html")
-                Result.success(if (index.isFile && index.length() > 0) index else convert(File(path), dir))
-            } catch (t: Throwable) {
-                Result.failure(t)
-            }
-        }
-    }
-    var web by remember { mutableStateOf<WebView?>(null) }
-    Scaffold(topBar = { DocTopBar(path, null, onClose, web) }) { pad ->
-        val m = Modifier.padding(pad)
-        val r = result
-        when {
-            r == null -> Centered(m) { Column(horizontalAlignment = Alignment.CenterHorizontally) { LoadingIndicator(); Text("Rendering…", style = MaterialTheme.typography.bodySmall) } }
-            r.isFailure -> ErrorPane(m, path, failMessage(r.exceptionOrNull()!!))
-            else -> {
-                val index = r.getOrThrow()
-                AndroidView(
-                    modifier = m.fillMaxSize(),
-                    factory = { ctx ->
-                        docWebView(ctx, index.parentFile!!, android.graphics.Color.rgb(0xe8, 0xe8, 0xec)).also {
-                            web = it
-                            it.loadUrl(Uri.fromFile(index).toString())
-                        }
-                    },
-                    onRelease = { it.destroy(); web = null },
-                )
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------- Excel
-
-@Composable
-private fun SheetScreen(path: String, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
-    val reader by produceState<Result<XlsxReader>?>(null, path) {
-        value = withContext(Dispatchers.IO) { runCatching { XlsxReader(File(path)) } }
-    }
-    val opened = reader
-    androidx.compose.runtime.DisposableEffect(opened) { onDispose { opened?.getOrNull()?.close() } }
-    var tab by remember { mutableIntStateOf(0) }
-    var query by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
-    val book = reader?.getOrNull()
-    val sheet by produceState<Result<XlsxReader.Sheet>?>(null, book, tab) {
-        value = null
-        val b = book ?: return@produceState
-        val ref = b.sheets.getOrNull(tab) ?: return@produceState
-        value = withContext(Dispatchers.IO) { try { Result.success(b.read(ref)) } catch (t: Throwable) { Result.failure(t) } }
-    }
-    Scaffold(topBar = {
-        DocTopBar(path, book?.let { "${it.sheets.size} sheet" + if (it.sheets.size == 1) "" else "s" }, onClose, null) {
-            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, "Filter") }
-        }
-    }) { pad ->
-        val m = Modifier.padding(pad)
-        val r = reader
-        when {
-            r == null -> Centered(m) { LoadingIndicator() }
-            r.isFailure -> ErrorPane(m, path, failMessage(r.exceptionOrNull()!!))
-            book != null && book.sheets.isEmpty() -> ErrorPane(m, path, "This workbook has no worksheets.")
-            book != null -> Column(m.fillMaxSize()) {
-                if (book.sheets.size > 1) PrimaryScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
-                    book.sheets.forEachIndexed { i, s ->
-                        Tab(selected = tab == i, onClick = { tab = i; query = "" }, text = { Text(s.name + if (s.hidden) " (hidden)" else "", maxLines = 1) })
-                    }
-                }
-                val s = sheet
-                when {
-                    s == null -> Centered(Modifier) { LoadingIndicator() }
-                    s.isFailure -> ErrorPane(Modifier, path, failMessage(s.exceptionOrNull()!!))
-                    else -> {
-                        val data = s.getOrThrow()
-                        if (data.rows.isEmpty()) Centered(Modifier) { Text("This sheet is empty") }
-                        else {
-                            val rows = remember(data) { data.rows.map { it.asList() } }
-                            val header = remember(data) { (0 until data.columns).map { XlsxReader.columnName(it) } }
-                            TableGrid(
-                                header = header, rows = rows, rowLabel = { data.rowNumbers[it].toString() }, columns = data.columns,
-                                query = query, searching = searching, onQuery = { query = it },
-                                summary = "${data.rows.size} rows · ${data.columns} columns", modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------------- EPUB

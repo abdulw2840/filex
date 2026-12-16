@@ -46,6 +46,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun checkPlayerIntent(intent: android.content.Intent?) {
+        if (intent?.action == android.content.Intent.ACTION_VIEW && intent.data != null && intent.getBooleanExtra("filex.handled", false).not()) {
+            intent.putExtra("filex.handled", true)
+            vm.openIncoming(intent.data!!)
+        }
         if (intent?.getBooleanExtra(com.filex.app.core.media.PlaybackService.EXTRA_OPEN_PLAYER, false) == true) {
             intent.removeExtra(com.filex.app.core.media.PlaybackService.EXTRA_OPEN_PLAYER)
             openPlayer.value = true
