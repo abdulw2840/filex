@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,6 +74,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
                 "Browse and edit system folders like /data and /system (needs Magisk, KernelSU or APatch)",
                 s.rootEnabled, vm::setRootEnabled,
             )
+            ShizukuStatus()
             Header("About")
             Text(
                 "filex ${BuildConfig.VERSION_NAME}",
@@ -102,5 +104,61 @@ private fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange:
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked, onCheckedChange = onChange)
+    }
+}
+
+/** Shizuku: lets the app manager freeze / hide / uninstall without root. */
+@Composable
+private fun ShizukuStatus() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var status by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
+    var tick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(tick) {
+        status = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            when {
+                com.filex.app.core.apps.RootShell.hasShizuku() -> 2
+                com.filex.app.core.apps.RootShell.shizukuNeedsPermission() -> 1
+                else -> 0
+            }
+        }
+    }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { tick++ }
+    DisposableShizukuListener { tick++ }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Shizuku", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                when (status) {
+                    2 -> "Allowed: the app manager can freeze, hide and uninstall without root"
+                    1 -> "Running, but filex isn't allowed yet"
+                    else -> "Not running or not installed. Without root, Shizuku unlocks app-manager actions."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (status == 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        when (status) {
+            1 -> androidx.compose.material3.FilledTonalButton(onClick = { com.filex.app.core.apps.RootShell.requestShizuku() }) { Text("Allow") }
+            0 -> androidx.compose.material3.TextButton(onClick = {
+                val launch = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                runCatching {
+                    ctx.startActivity(
+                        launch ?: android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/download/"))
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }) { Text("Open") }
+            else -> androidx.compose.material3.Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun DisposableShizukuListener(onChange: () -> Unit) {
+    val cb = androidx.compose.runtime.rememberUpdatedState(onChange)
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val l = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> cb.value() }
+        runCatching { rikka.shizuku.Shizuku.addRequestPermissionResultListener(l) }
+        onDispose { runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(l) } }
     }
 }

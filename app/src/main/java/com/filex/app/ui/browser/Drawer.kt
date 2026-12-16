@@ -6,6 +6,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +20,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -79,6 +82,8 @@ fun BrowserDrawer(
     onVault: () -> Unit = {},
     /** Vault hidden from the list: opened by long-pressing the "filex" title instead. */
     vaultHidden: Boolean = false,
+    dark: Boolean = false,
+    onToggleTheme: () -> Unit = {},
     onRemoveFolder: (String) -> Unit = {},
 ) {
     var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
@@ -112,6 +117,8 @@ fun BrowserDrawer(
                 onClick = { onNavigate("/") },
             )
 
+            Item(Icons.Rounded.CloudQueue, "TeleDrive", false, onTeleDrive)
+
             Section("Folders")
             if (bookmarks.isEmpty()) {
                 Text(
@@ -129,7 +136,6 @@ fun BrowserDrawer(
             }
 
             Section("Tools")
-            Item(Icons.Rounded.CloudQueue, "TeleDrive", false, onTeleDrive)
             if (!vaultHidden) Item(Icons.Rounded.Lock, "Vault", false, onVault)
             Item(Icons.Rounded.Mic, "Voice recorder", false, onRecorder)
             Item(Icons.Rounded.Apps, "App manager", false, onAppManager)
@@ -139,7 +145,15 @@ fun BrowserDrawer(
             Item(Icons.Rounded.QrCode2, "QR generator", false, onQr)
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Item(Icons.Rounded.Settings, "Settings", false, onSettings)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Item(Icons.Rounded.Settings, "Settings", false, onSettings) }
+                androidx.compose.material3.FilledTonalIconButton(onClick = onToggleTheme, modifier = Modifier.padding(end = 8.dp)) {
+                    androidx.compose.material3.Icon(
+                        if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        if (dark) "Switch to light mode" else "Switch to dark mode",
+                    )
+                }
+            }
             Spacer(Modifier.height(16.dp))
         }
     }

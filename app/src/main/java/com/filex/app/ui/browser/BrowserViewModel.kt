@@ -236,9 +236,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         candidates.firstOrNull { val f = java.io.File(it); f.isFile && f.canRead() }
     }.getOrNull()
 
-    fun openIncoming(uri: android.net.Uri) {
+    private val _home = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    /** Back to the file browser (closes viewers/tools on top). */
+    val home = _home.receiveAsFlow()
+
+    fun openIncoming(uri: android.net.Uri, mode: IncomingMode = IncomingMode.OPEN) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
+            if (mode == IncomingMode.LOCATE) {
+                val real = withContext(Dispatchers.IO) { realPath(ctx, uri) ?: uri.takeIf { it.scheme == "file" }?.path }
+                if (real != null) { _home.trySend(Unit); locate(real); return@launch }
+                Intents.toast(ctx, "That app didn't share where the file is stored — opening it instead")
+            }
             val path = withContext(Dispatchers.IO) {
                 runCatching {
                     if (uri.scheme == "file") return@runCatching uri.path
@@ -268,7 +277,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 }.getOrNull()
             }
             val item = path?.let { withContext(Dispatchers.IO) { fs.stat(it) } }
-            if (item == null) Intents.toast(ctx, "Couldn't open that file") else openFile(item, fromOutside = true)
+            when {
+                item == null -> Intents.toast(ctx, "Couldn't open that file")
+                mode == IncomingMode.EDIT -> openEditor(item.path)
+                else -> openFile(item, fromOutside = true)
+            }
         }
     }
 
@@ -451,10 +464,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         paths: List<String>, zipName: String, password: String?,
         level: com.filex.app.core.archive.ZipLevel = com.filex.app.core.archive.ZipLevel.DEFAULT,
         storeCompressed: Boolean = true,
+        sevenZ: Boolean = false,
     ) {
         val dir = activePane.path
         if (readOnlyGuard(dir)) return
         activePane.clearSelection()
+        if (sevenZ) {
+            val name = if (zipName.endsWith(".7z", true)) zipName else "$zipName.7z"
+            val dest = File(PathUtils.join(dir, name))
+            show(operations.custom(com.filex.app.core.ops.OpKind.COMPRESS, name, dir) {
+                if (dest.exists()) throw FsException("\"$name\" already exists")
+                com.filex.app.core.archive.SevenZipWriter.write(paths.map(::File), dest, level, this)
+            })
+            return
+        }
         val name = if (zipName.endsWith(".zip", true)) zipName else "$zipName.zip"
         show(operations.compress(paths, PathUtils.join(dir, name), password, level, storeCompressed))
     }
@@ -597,3 +620,6 @@ fun archiveBaseName(name: String): String {
     val double = listOf(".tar.gz", ".tar.bz2", ".tar.xz").firstOrNull { lower.endsWith(it) }
     return if (double != null) name.dropLast(double.length) else name.substringBeforeLast('.').ifEmpty { name }
 }
+
+/** How a file from another app should open (which "Open with" entry was chosen). */
+enum class IncomingMode { OPEN, LOCATE, EDIT }

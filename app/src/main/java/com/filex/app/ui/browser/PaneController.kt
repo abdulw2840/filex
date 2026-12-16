@@ -95,7 +95,7 @@ class PaneController(
         load(keepSelection = false)
         highlightJob?.cancel()
         highlightJob = scope.launch {
-            kotlinx.coroutines.delay(4500)
+            kotlinx.coroutines.delay(5000)
             _state.update { if (it.highlight == item) it.copy(highlight = null) else it }
         }
     }
