@@ -54,6 +54,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
                             selected = s.themeMode == m,
                             onClick = { vm.setTheme(m) },
                             shape = SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size),
+                            icon = {},
                         ) { Text(m.name.lowercase().replaceFirstChar { it.uppercase() }) }
                     }
                 }

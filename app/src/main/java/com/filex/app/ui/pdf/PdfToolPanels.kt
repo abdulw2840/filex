@@ -229,7 +229,11 @@ private fun OrganizePanel(ws: PdfWorkspace) {
         haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
     }
     SectionCard("Pages (${order.size} of $total)") {
-        Text("Long-press a page and drag it to move it. Tap ⟳ to rotate, 🗑 to remove.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Icon(Icons.Rounded.DragIndicator, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp))
+            Text("Hold a page, then drag it to a new spot", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Chips {
             AssistChip({ order.clear(); order.addAll(0 until total); rot.clear() }, label = { Text("Reset") }, leadingIcon = { Icon(Icons.Rounded.RestartAlt, null, Modifier.size(18.dp)) })
             AssistChip({ order.reverse() }, label = { Text("Reverse") })

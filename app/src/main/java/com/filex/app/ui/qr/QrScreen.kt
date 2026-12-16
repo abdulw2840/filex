@@ -246,7 +246,7 @@ fun QrScreen(onClose: () -> Unit) {
                         ErrorCorrectionLevel.Q to "Strong", ErrorCorrectionLevel.H to "Max",
                     )
                     ErrorCorrectionLevel.entries.forEachIndexed { i, l ->
-                        SegmentedButton(style.ecc == l, { style = style.copy(ecc = l) }, SegmentedButtonDefaults.itemShape(i, 4)) { Text(names[l] ?: l.name, maxLines = 1) }
+                        SegmentedButton(style.ecc == l, { style = style.copy(ecc = l) }, SegmentedButtonDefaults.itemShape(i, 4), icon = {}) { Text(names[l] ?: l.name, maxLines = 1) }
                     }
                 }
                 Label("Border around the code: ${style.quiet}")
@@ -322,7 +322,9 @@ private fun ContentForm(type: QrType, f: QrFields, set: (QrFields) -> Unit) {
     @Composable
     fun field(value: String, label: String, kb: KeyboardType = KeyboardType.Text, lines: Int = 1, password: Boolean = false, on: (String) -> Unit) =
         OutlinedTextField(
-            value, on, label = { Text(label) }, singleLine = lines == 1, minLines = lines,
+            value, on, label = { Text(label) }, singleLine = lines == 1,
+            // Starts as one line and grows with the text (up to a limit, then scrolls).
+            minLines = 1, maxLines = if (lines == 1) 1 else 10,
             keyboardOptions = KeyboardOptions(keyboardType = kb),
             visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
             modifier = Modifier.fillMaxWidth(),
@@ -335,7 +337,7 @@ private fun ContentForm(type: QrType, f: QrFields, set: (QrFields) -> Unit) {
             if (f.wifiSecurity != "nopass") field(f.wifiPassword, "Password", KeyboardType.Password, password = true) { set(f.copy(wifiPassword = it)) }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 listOf("WPA" to "WPA/WPA2/3", "WEP" to "WEP", "nopass" to "Open").forEachIndexed { i, (k, l) ->
-                    SegmentedButton(f.wifiSecurity == k, { set(f.copy(wifiSecurity = k)) }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(l) }
+                    SegmentedButton(f.wifiSecurity == k, { set(f.copy(wifiSecurity = k)) }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(l, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
