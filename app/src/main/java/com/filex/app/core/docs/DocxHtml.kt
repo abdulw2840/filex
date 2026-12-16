@@ -110,7 +110,7 @@ class DocxHtml(private val pkg: OoxmlPackage, private val outDir: File) {
         val numPr = pPr?.child("numPr")
         val numId = numPr?.child("numId")?.attr("val")
         val ilvl = numPr?.child("ilvl")?.attr("val")?.toIntOrNull() ?: 0
-        val isList = numId != null && numId != "0" && st?.heading == 0
+        val isList = numId != null && numId != "0" && (st?.heading ?: 0) == 0 && st?.title != true
 
         val inner = StringBuilder()
         inline(p, inner)
@@ -155,7 +155,7 @@ class DocxHtml(private val pkg: OoxmlPackage, private val outDir: File) {
         for (e in container.children()) when (e.local) {
             "r" -> run(e, sb)
             "hyperlink" -> {
-                val href = e.attr("id")?.let { rels[it] }?.takeIf { it.external }?.target
+                val href = e.relId()?.let { rels[it] }?.takeIf { it.external }?.target
                     ?: e.attr("anchor")?.let { "#$it" }
                 val safe = href?.takeIf { it.startsWith("http://") || it.startsWith("https://") || it.startsWith("mailto:") || it.startsWith("#") }
                 if (safe != null) sb.append("<a href=\"").append(esc(safe)).append("\">")
@@ -223,7 +223,7 @@ class DocxHtml(private val pkg: OoxmlPackage, private val outDir: File) {
 
     private fun image(e: Element, sb: StringBuilder) {
         val blip = e.descendants("blip").firstOrNull()
-        val id = blip?.let { it.attr("embed") ?: it.attr("link") } ?: e.descendants("imagedata").firstOrNull()?.attr("id") ?: return
+        val id = blip?.let { it.attr("embed") ?: it.attr("link") } ?: e.descendants("imagedata").firstOrNull()?.relId() ?: return
         val rel = rels[id]?.takeIf { !it.external } ?: return
         val name = "media/" + safeMediaName(rel.target)
         if (!runCatching { pkg.extract(rel.target, File(outDir, name)) }.getOrDefault(false)) return

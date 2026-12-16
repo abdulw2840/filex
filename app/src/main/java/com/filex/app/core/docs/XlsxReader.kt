@@ -40,7 +40,7 @@ class XlsxReader(file: File) : AutoCloseable {
         date1904 = wb.child("workbookPr")?.attr("date1904").let { it == "1" || it == "true" }
         val rels = pkg.rels(wbPart)
         sheets = wb.child("sheets")?.children("sheet")?.mapNotNull { s ->
-            val rel = s.attr("id")?.let { rels[it] } ?: return@mapNotNull null
+            val rel = s.relId()?.let { rels[it] } ?: return@mapNotNull null
             if (rel.type != "worksheet") return@mapNotNull null
             SheetRef(s.attr("name") ?: "Sheet", rel.target, s.attr("state").let { it == "hidden" || it == "veryHidden" })
         }?.toList().orEmpty()
