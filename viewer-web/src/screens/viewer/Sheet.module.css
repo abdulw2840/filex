@@ -1,0 +1,504 @@
+.scroller {
+	/* Document colors are independent of the surrounding app theme. */
+	--surface: #fff;
+	--surface-2: #f5f5f5;
+	--text: #222;
+	--text-3: #666;
+	--line: #ddd;
+	--line-strong: #bbb;
+	color: var(--text);
+	color-scheme: light;
+	position: absolute;
+	inset: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	touch-action: pan-x pan-y;
+	background: var(--surface);
+	outline: none;
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
+.surface {
+	position: relative;
+}
+
+/*
+ * Pinned layers, back to front: the body's cells scroll underneath;
+ * the side (row numbers + frozen columns) sticks to the left; frozen
+ * rows stick under the column letters; the letters stick on top.
+ * Each layer repeats the corner it shares with the next one in a
+ * `pin` that sticks to the left inside it.
+ */
+.head {
+	position: sticky;
+	top: 0;
+	z-index: 5;
+	overflow: clip;
+	background: var(--surface-2);
+	border-bottom: 1px solid var(--line-strong);
+}
+.topPane {
+	position: sticky;
+	z-index: 4;
+	top: 28px; /* HEADER_HEIGHT */
+	overflow: clip;
+	background: var(--surface);
+	border-bottom: 2px solid var(--line-strong);
+}
+.side {
+	position: sticky;
+	left: 0;
+	z-index: 3;
+	overflow: clip;
+}
+.pin {
+	position: sticky;
+	left: 0;
+	z-index: 3;
+	height: 100%;
+	overflow: clip;
+	background: var(--surface);
+}
+.head .pin {
+	background: var(--surface-2);
+}
+.corner {
+	position: absolute;
+	left: 0;
+	top: 0;
+	bottom: 0;
+	background: var(--surface-2);
+	border-right: 1px solid var(--line-strong);
+}
+.rail {
+	position: absolute;
+	left: 0;
+	top: 0;
+	bottom: 0;
+	z-index: 1;
+	background: var(--surface-2);
+	border-right: 1px solid var(--line-strong);
+}
+.colHead,
+.rowHead {
+	position: absolute;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	color: var(--text-3);
+	font-size: 12px;
+	font-weight: 600;
+	user-select: none;
+	contain: layout style paint;
+}
+.colHead {
+	top: 0;
+	height: 100%;
+	border-right: 1px solid var(--line);
+}
+.rowHead {
+	left: 0;
+	right: 0;
+	border-bottom: 1px solid var(--line);
+}
+.hot {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+/* The draggable edge between two column letters. */
+.resizer {
+	position: absolute;
+	top: 0;
+	z-index: 1;
+	width: 14px;
+	height: 100%;
+	margin-left: -7px;
+	cursor: col-resize;
+	touch-action: none;
+}
+@media (hover: hover) {
+	.resizer:hover::after {
+		content: "";
+		position: absolute;
+		inset: 3px 6px;
+		border-radius: 2px;
+		background: var(--accent);
+	}
+}
+.resizer:active::after {
+	content: "";
+	position: absolute;
+	inset: 3px 6px;
+	border-radius: 2px;
+	background: var(--accent);
+}
+.body {
+	position: absolute;
+}
+.cell {
+	position: absolute;
+	padding: 0 6px;
+	display: flex;
+	align-items: center;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	border-right: 1px solid var(--line);
+	border-bottom: 1px solid var(--line);
+	color: var(--text);
+	background: var(--surface);
+	contain: strict;
+}
+/* Preserve authored ink on the sheet's white canvas in every app theme. */
+.ink {
+	color: var(--ink);
+}
+.num {
+	justify-content: flex-end;
+}
+/* Wrapped text starts at the top of its cell, so a cell too short for
+ * all of it shows its beginning rather than its middle. */
+.wrap {
+	align-items: flex-start;
+	padding-top: 5px;
+	line-height: 18px;
+	overflow-wrap: anywhere;
+}
+.merged {
+	white-space: normal;
+	justify-content: center;
+	text-align: center;
+	z-index: 1;
+}
+/* Merged text too long to wrap into its cell keeps to one line, centred
+ * and cut at both sides, as Excel shows it. */
+.merged.oneLine {
+	white-space: nowrap;
+}
+/* Text running over the empty cells beside it: it covers their grid
+ * lines, as a spreadsheet does, and ends without one of its own. */
+.spill {
+	z-index: 1;
+	border-right-color: transparent;
+}
+/* The part of a frozen column's run that lies past the freeze line:
+ * drawn again in the scrolling pane, where taps go to the cells under
+ * it. */
+.ghost {
+	pointer-events: none;
+}
+.selected {
+	position: absolute;
+	z-index: 2;
+	pointer-events: none;
+	border: 2px solid var(--accent);
+	background: rgba(43, 110, 102, 0.1);
+	background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+/* Drag this corner to stretch the selection (touch has no shift-click). */
+.grip {
+	position: absolute;
+	right: -7px;
+	bottom: -7px;
+	width: 12px;
+	height: 12px;
+	border-radius: 999px;
+	border: 2px solid var(--surface);
+	background: var(--accent);
+	pointer-events: auto;
+	touch-action: none;
+	cursor: nwse-resize;
+}
+.grip::after {
+	content: "";
+	position: absolute;
+	inset: -12px;
+}
+/* A picture or chart floating over the cells. */
+.object {
+	position: absolute;
+	z-index: 1;
+	pointer-events: none;
+	background: var(--surface);
+	box-shadow: 0 0 0 1px var(--line-strong);
+}
+.object img,
+.object svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+/* Said plainly when a sheet has more rows or columns than are shown. */
+.limit {
+	padding: 6px calc(12px + var(--safe-right)) 6px calc(12px + var(--safe-left));
+	border-bottom: 1px solid var(--line);
+	background: var(--surface-2);
+	font-size: 13px;
+	color: var(--text-2);
+}
+/* Rows the reader sorted or filtered: said so, with the way back. */
+.arranged {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 2px calc(4px + var(--safe-right)) 2px calc(12px + var(--safe-left));
+	border-bottom: 1px solid var(--line);
+	background: var(--accent-soft, var(--surface-2));
+	font-size: 13px;
+	color: var(--text);
+}
+:global(html[dir="rtl"]) .arranged {
+	padding-left: calc(4px + var(--safe-left));
+	padding-right: calc(12px + var(--safe-right));
+}
+/* A sheet the file draws without gridlines. Authored borders are drawn
+ * as inset shadows, so they stay. */
+.gridless .cell {
+	border-color: transparent;
+}
+.detail {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 48px;
+	padding: 4px calc(4px + var(--safe-right)) 4px calc(12px + var(--safe-left));
+	border-bottom: 1px solid var(--line);
+}
+:global(html[dir="rtl"]) .detail {
+	padding-left: calc(4px + var(--safe-left));
+	padding-right: calc(12px + var(--safe-right));
+}
+.addr {
+	flex-shrink: 0;
+	min-width: 44px;
+	padding: 3px 8px;
+	border-radius: 6px;
+	background: var(--surface-2);
+	font-weight: 700;
+	font-size: 13px;
+	text-align: center;
+}
+.value {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.formula {
+	display: block;
+	font-family: var(--mono);
+	font-size: 12px;
+	color: var(--text-3);
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* The printed sheet: a plain ruled table. */
+.printTable {
+	border-collapse: collapse;
+	table-layout: fixed;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: #000;
+}
+.printTable td {
+	border: 1px solid #c4c4c4;
+	padding: 0 5px;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.printTitle {
+	margin-bottom: 6px;
+	font-size: 13px;
+	font-weight: 700;
+	color: #000;
+}
+.bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 52px;
+	padding: 0 calc(8px + var(--safe-right)) 0 calc(8px + var(--safe-left));
+}
+.size {
+	flex: 1;
+	min-width: 0;
+	padding: 0 8px;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--text-3);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.tabs {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	gap: 4px;
+	overflow-x: auto;
+	padding: 6px 0;
+	scrollbar-width: none;
+}
+.tab {
+	flex-shrink: 0;
+	max-width: 200px;
+	height: 36px;
+	padding: 0 14px;
+	border-radius: var(--r-s);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-2);
+	font-weight: 600;
+	font-size: 14px;
+}
+.tab[aria-selected="true"] {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+/* A cell that carries a link reads as one; where it leads is in the
+ * strip under the grid, to copy. */
+.linked {
+	color: var(--accent);
+	text-decoration: underline;
+}
+/* A cell with a note: the corner mark spreadsheet programs use. */
+.noted::after {
+	content: "";
+	position: absolute;
+	top: 0;
+	right: 0;
+	border: 4px solid transparent;
+	border-top-color: var(--danger);
+	border-right-color: var(--danger);
+}
+.link,
+.note {
+	display: block;
+	font-size: 12px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.link {
+	color: var(--accent);
+}
+.note {
+	color: var(--text-2);
+	user-select: text;
+}
+:global(html.desktop) .bar {
+	min-height: 40px;
+}
+/* A phone held sideways: the bar is a rail beside the grid
+ * (Shell.module.css). The tabs stand on end in a column that scrolls,
+ * and what the rows and the chosen cell are is a card beside it. */
+@media (orientation: landscape) and (max-height: 500px) {
+	:global(html:not(.desktop)) .bar {
+		flex: 0 1 auto;
+		flex-direction: column;
+		min-height: 0;
+		margin-block: auto;
+		padding: 8px 4px;
+	}
+	:global(html:not(.desktop)) .tabs {
+		flex: 0 1 auto;
+		flex-direction: column;
+		align-items: center;
+		width: 44px;
+		min-height: 0;
+		overflow-x: hidden;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 0;
+	}
+	:global(html:not(.desktop)) .tab,
+	:global(html:not(.desktop)) .size {
+		writing-mode: vertical-rl;
+		flex: none;
+		width: 40px;
+		height: auto;
+		max-width: none;
+		max-height: 150px;
+		padding: 14px 0;
+	}
+	:global(html:not(.desktop)) .size {
+		padding: 0;
+	}
+	:global(html:not(.desktop)) .notes:empty {
+		display: none;
+	}
+	:global(html:not(.desktop)) .notes {
+		position: absolute;
+		inset-inline-end: calc(100% + 8px);
+		bottom: calc(8px + var(--safe-bottom));
+		z-index: 1;
+		width: min(440px, calc(100vw - 96px));
+		border: 1px solid var(--line-strong);
+		border-radius: var(--r-m);
+		background: var(--surface);
+		overflow: hidden;
+	}
+	:global(html:not(.desktop)) .notes > :last-child {
+		border-bottom: 0;
+	}
+	:global(html:not(.desktop)) .notes .limit,
+	:global(html:not(.desktop)) .notes .arranged,
+	:global(html:not(.desktop)) .notes .detail {
+		padding-inline: 12px 4px;
+	}
+}
+:global(html.desktop) .tab {
+	height: 28px;
+	font-size: 13px;
+}
+:global(html.desktop) .detail {
+	min-height: 36px;
+}
+/* What a cell holds can be selected and copied by hand too. */
+.value {
+	user-select: text;
+}
+
+.unavailable {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	height: 100%;
+	padding: 12px;
+	text-align: center;
+	color: var(--text-3);
+}
+
+@media (forced-colors: active) {
+	.scroller {
+		--surface: Canvas;
+		--surface-2: Canvas;
+		--text: CanvasText;
+		--text-3: CanvasText;
+		--line: GrayText;
+		--line-strong: ButtonText;
+		color: CanvasText;
+		color-scheme: normal;
+	}
+	.hot {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
+	}
+	.selected {
+		border-color: Highlight;
+		background: transparent;
+		outline: 1px solid CanvasText;
+	}
+	.grip {
+		forced-color-adjust: none;
+		background: Highlight;
+		border-color: Canvas;
+	}
+}

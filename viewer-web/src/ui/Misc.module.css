@@ -1,0 +1,155 @@
+@import "@/styles/motion.css";
+
+.badge {
+	display: inline-flex;
+	flex-shrink: 0;
+}
+
+.switchRow {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	width: 100%;
+	min-height: 56px;
+	padding: 10px 16px;
+	text-align: start;
+	cursor: pointer;
+}
+.switchText {
+	flex: 1;
+	min-width: 0;
+}
+.switchHint {
+	display: block;
+	font-size: 13px;
+	color: var(--text-3);
+}
+.track {
+	outline: 1px solid var(--line-control);
+	position: relative;
+	width: 46px;
+	height: 28px;
+	flex-shrink: 0;
+	border-radius: 999px;
+	background: var(--surface-3);
+	transition: background-color var(--t-fast) var(--ease);
+}
+.track::after {
+	content: "";
+	position: absolute;
+	top: 3px;
+	inset-inline-start: 3px;
+	width: 22px;
+	height: 22px;
+	border-radius: 999px;
+	background: var(--surface);
+	transition: transform var(--t-med) var(--ease);
+}
+.on {
+	background: var(--accent);
+}
+.on::after {
+	transform: translateX(18px);
+	background: var(--on-accent);
+}
+:global([dir="rtl"]) .on::after {
+	transform: translateX(-18px);
+}
+
+.state {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 14px;
+	padding: 32px 24px;
+	text-align: center;
+	color: var(--text-2);
+}
+.opening {
+	position: fixed;
+	inset: 0;
+	z-index: 30;
+	background: var(--canvas);
+}
+.screenLoading {
+	position: fixed;
+	inset: var(--tab-strip, 0px) 0 0;
+	z-index: 20;
+	background: var(--page-bg, var(--canvas));
+	animation: pw-screen-side var(--t-med) var(--ease);
+}
+.stateTitle {
+	font-size: 17px;
+	font-weight: 700;
+	color: var(--text);
+}
+.stateBody {
+	max-width: 340px;
+}
+.drop {
+	position: fixed;
+	inset: 0;
+	z-index: 130;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 20px;
+	background: var(--scrim);
+	pointer-events: none;
+	animation: pw-fade-in var(--t-fast) var(--ease);
+}
+.dropCard {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	width: min(100%, 360px);
+	padding: 36px 24px;
+	border-radius: var(--r-xl);
+	border: 2px dashed var(--accent);
+	background: var(--surface);
+	text-align: center;
+	color: var(--text-2);
+	font-size: 14px;
+}
+.dropCard svg {
+	color: var(--accent);
+}
+.dropCard strong {
+	margin-top: 8px;
+	font-size: 18px;
+	font-weight: 800;
+	color: var(--text);
+}
+
+@media (forced-colors: active) {
+	.track,
+	.track::after {
+		forced-color-adjust: none;
+		border: 1px solid ButtonText;
+		background: Canvas;
+	}
+	.track::after {
+		background: ButtonText;
+	}
+	.on {
+		background: Highlight;
+		border-color: HighlightText;
+	}
+	.on::after {
+		background: HighlightText;
+		border-color: HighlightText;
+	}
+}
+
+@media (hover: hover) {
+	.switchRow:hover {
+		background: var(--surface-2);
+	}
+}
+.switchRow:active {
+	background: var(--surface-3);
+}

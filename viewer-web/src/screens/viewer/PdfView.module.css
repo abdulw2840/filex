@@ -1,0 +1,666 @@
+@import "../../styles/motion.css";
+
+/* pdf.js requires an absolutely positioned scroll container. */
+.container {
+	position: absolute;
+	inset: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	touch-action: pan-x pan-y;
+	outline: none;
+	background: var(--canvas);
+	scroll-padding-block: var(--bars-top, 0px) var(--bars-bottom, 0px);
+}
+/* Touch screens show Scrubber on the edge; hide the native scrollbar so
+ * two scrollbars never appear side by side. */
+@media (hover: none) and (pointer: coarse) {
+	.container {
+		scrollbar-width: none;
+	}
+	.container::-webkit-scrollbar {
+		display: none;
+		width: 0;
+		height: 0;
+		background: transparent;
+	}
+}
+/* Room for bars that float over the page (Shell.module.css). The pages
+ * are moved down from under the top one by `translate`, which pdf.js
+ * does not see: it scrolls a page to its top by offsetTop, and the page
+ * then lands just under the bar rather than beneath it. The foot makes
+ * room for that move and for the bottom bar. */
+:global([data-floating]) .container {
+	padding-bottom: calc(var(--bars-top, 0px) + var(--bars-bottom, 0px));
+}
+:global([data-floating]) .container > :global(.pdfViewer) {
+	translate: 0 var(--bars-top, 0px);
+}
+/* A webview too old for `translate`: plain padding, so the first page
+ * still starts clear of the bar. */
+@supports not (translate: 0) {
+	:global([data-floating]) .container {
+		padding-block: var(--bars-top, 0px) var(--bars-bottom, 0px);
+	}
+}
+/* Pages run edge to edge with a thin strip of canvas between them. */
+.container :global(.pdfViewer) {
+	padding: 0 0 24px;
+}
+.container :global(.pdfViewer.removePageBorders .page) {
+	box-shadow: var(--shadow-2);
+}
+.container :global(.pdfViewer.removePageBorders > .page) {
+	margin: 0 auto 6px;
+}
+.container :global(.pdfViewer.removePageBorders > .spread) {
+	display: flex;
+	justify-content: center;
+	gap: 6px;
+	margin: 0 auto 6px;
+}
+.container :global(.pdfViewer.removePageBorders > .spread > .page) {
+	margin: 0;
+}
+/* Pages in a row: a swipe settles on the next page, centred. */
+.snap {
+	scroll-snap-type: x mandatory;
+}
+.snap :global(.pdfViewer .page) {
+	scroll-snap-align: center;
+	scroll-snap-stop: always;
+}
+/* Pairs shown one at a time do not scroll sideways: the swipe is the
+ * app's to turn them (and not the browser's, to go back). */
+.container[data-one] {
+	touch-action: pan-y;
+}
+/* A page in a row sits in the middle of the screen, not at its top: a
+ * whole portrait page on a phone is as wide as the screen and leaves a
+ * band of canvas below it. The row grows with a taller page, so its top
+ * can still be scrolled to. Auto margins centre a row narrower than the
+ * screen and give way when it is wider. */
+.container[data-flow="across"] :global(.pdfViewer) {
+	display: flex;
+	align-items: center;
+	min-height: 100%;
+	padding: 0;
+}
+.container[data-flow="across"] :global(.pdfViewer > *) {
+	flex: none;
+}
+.container[data-flow="across"] :global(.pdfViewer.removePageBorders .page) {
+	margin: 0 3px;
+}
+.container[data-flow="across"]
+	:global(.pdfViewer.removePageBorders > :first-child) {
+	margin-inline-start: auto;
+}
+.container[data-flow="across"]
+	:global(.pdfViewer.removePageBorders > :last-child) {
+	margin-inline-end: auto;
+}
+/* One page (or pair) at a time: it sits in the middle of the screen.
+ * Auto margins give way when it is zoomed past the screen, so all of
+ * it can still be scrolled to. */
+.container[data-flow="one"] :global(.pdfViewer) {
+	display: flex;
+	flex-direction: column;
+	min-height: 100%;
+	padding: 0;
+}
+.container[data-flow="one"] :global(.pdfViewer.removePageBorders > *) {
+	flex: none;
+	margin: auto;
+}
+/* "Back to page 3", after a link was followed. */
+.trail {
+	position: absolute;
+	inset-inline-start: 12px;
+	bottom: calc(16px + var(--bars-bottom, 0px));
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 40px;
+	padding: 0 14px;
+	border-radius: 999px;
+	border: 1px solid var(--line-strong);
+	background: var(--surface);
+	color: var(--text);
+	font-size: 14px;
+	font-weight: 600;
+	animation: pw-fade-in var(--t-med) var(--ease);
+}
+@media (hover: hover) {
+	.trail:hover {
+		background: var(--surface-2);
+	}
+}
+/* A scan offers to be read. */
+.scanOffer {
+	position: absolute;
+	z-index: 5;
+	bottom: calc(16px + var(--bars-bottom, 0px));
+	left: 0;
+	right: 0;
+	margin-inline: auto;
+	width: fit-content;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	max-width: calc(100% - 24px);
+	padding-block: 4px;
+	padding-inline: 12px 4px;
+	border-radius: 14px;
+	border: 1px solid var(--line-strong);
+	background: var(--surface);
+	color: var(--text);
+	box-shadow: var(--shadow-2);
+	font-size: 14px;
+	white-space: nowrap;
+	animation: pw-fade-in var(--t-med) var(--ease);
+}
+.scanOffer > svg {
+	flex: none;
+	color: var(--accent);
+}
+.scanOffer > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.outline {
+	display: block;
+	width: 100%;
+	min-height: 44px;
+	padding: 10px 12px;
+	border-radius: var(--r-s);
+	text-align: start;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+@media (hover: hover) {
+	.outline:hover {
+		background: var(--surface-2);
+	}
+}
+/* The pages sheet: every page as a small picture. */
+.thumbs {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+	gap: 14px 12px;
+	padding: 4px 4px 8px;
+}
+.thumb {
+	--ratio: 0.707;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 6px 4px;
+	border-radius: var(--r-s);
+	font-size: 12px;
+	font-weight: 700;
+	color: var(--text-3);
+	font-variant-numeric: tabular-nums;
+}
+.thumb canvas {
+	width: 100%;
+	aspect-ratio: var(--ratio);
+	background: #fff;
+	border-radius: 2px;
+	box-shadow: 0 0 0 1px var(--line-strong);
+}
+@media (hover: hover) {
+	.thumb:hover {
+		background: var(--surface-2);
+	}
+}
+.thumb[aria-current="page"] {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+.thumb[aria-current="page"] canvas {
+	box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* In the side panel the pages run down one column. */
+:global(html.desktop) aside .thumbs {
+	grid-template-columns: 1fr;
+	gap: 6px;
+	padding: 0;
+}
+:global(html.desktop) aside .thumb canvas {
+	width: 132px;
+}
+/* "Pages 3 to 7" in the print question. */
+.range {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+}
+.range input {
+	width: 84px;
+	text-align: center;
+}
+
+/* Comments, attachments and layers: an icon (or a line of small print)
+ * beside the words. */
+button.extra {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	white-space: normal;
+	text-overflow: clip;
+}
+button.extra > svg {
+	flex-shrink: 0;
+	color: var(--text-3);
+}
+.extraText {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.extraText small {
+	font-size: 12px;
+	color: var(--text-3);
+}
+.comment .extraText span {
+	display: -webkit-box;
+	-webkit-line-clamp: 4;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+button.extra[aria-pressed="false"] {
+	color: var(--text-3);
+}
+.extraBusy {
+	display: flex;
+	justify-content: center;
+	padding: 16px;
+}
+
+/* The bar on selected words and on a mark. */
+.floatBar {
+	position: fixed;
+	z-index: 40;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	max-width: calc(100vw - 16px);
+	padding: 4px;
+	border-radius: 14px;
+	border: 1px solid var(--line-strong);
+	background: var(--surface);
+	color: var(--text);
+	box-shadow: var(--shadow-2);
+	animation: pw-rise var(--t-fast) var(--ease);
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+}
+/* On a phone it sits above the page counter, in reach of a thumb. */
+.floatBar[data-docked] {
+	left: 0;
+	right: 0;
+	margin-inline: auto;
+	width: fit-content;
+	bottom: calc(var(--safe-bottom) + 68px);
+	animation: none;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+/* Five colours and five tools, on the narrowest phone. */
+.floatBar[data-docked] .barSwatches {
+	gap: 4px;
+	padding: 0 3px;
+}
+.floatBar[data-docked] .barSwatch {
+	width: 24px;
+	height: 24px;
+}
+.floatBar[data-docked] .barLine {
+	margin: 0 2px;
+}
+.floatBar[data-docked] > button {
+	flex: none;
+	width: 36px;
+	min-width: 36px;
+}
+.barSwatches {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 6px;
+	flex: none;
+}
+.barSwatch {
+	width: 26px;
+	height: 26px;
+	border-radius: 50%;
+	flex: none;
+	box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.18);
+	transition: transform var(--t-fast) var(--ease);
+}
+@media (hover: hover) {
+	.barSwatch:hover {
+		transform: scale(1.14);
+	}
+}
+.barSwatch[aria-pressed="true"] {
+	box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.18), 0 0 0 2px var(--surface), 0 0 0
+		4px var(--accent);
+}
+.barLine {
+	width: 1px;
+	height: 22px;
+	margin: 0 4px;
+	flex: none;
+	background: var(--line-strong);
+}
+/* A desktop's bar is a small floating toolbar: lifted off the page so
+ * it never reads as part of the document. */
+:global(html.desktop) .floatBar {
+	gap: 1px;
+	padding: 3px;
+	border-radius: var(--r-l);
+	border-color: var(--line);
+	box-shadow: 0 6px 22px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+:global(html.desktop) .barSwatches {
+	gap: 5px;
+	padding: 0 5px;
+}
+:global(html.desktop) .barSwatch {
+	width: 20px;
+	height: 20px;
+}
+@media (hover: hover) {
+	:global(html.desktop) .barSwatch:hover {
+		transform: none;
+		box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.18), 0 0 0 2px var(--surface), 0 0
+			0 3px var(--line-strong);
+	}
+}
+:global(html.desktop) .floatBar > button {
+	width: 32px;
+	height: 32px;
+}
+:global(html.desktop) .floatBar > button:not([aria-label]) {
+	width: auto;
+	min-height: 32px;
+	padding: 0 10px;
+	font-size: 13px;
+}
+:global(html.desktop) .barLine {
+	height: 18px;
+	margin: 0 3px;
+}
+
+/* What the reader has marked, beside the document. */
+.marksPanel {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 4px 2px 8px;
+}
+.marksToggle {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-height: 40px;
+	padding: 6px 10px;
+	border-radius: var(--r-s);
+	border: 1px solid var(--line-control);
+	background: var(--surface);
+	color: var(--text-2);
+	font-size: 13px;
+	font-weight: 650;
+	text-align: start;
+	transition: background-color var(--t-fast) var(--ease), color var(--t-fast)
+		var(--ease), border-color var(--t-fast) var(--ease);
+}
+.marksToggle > svg {
+	flex-shrink: 0;
+}
+:global(html.desktop) .marksToggle {
+	min-height: 36px;
+}
+@media (hover: hover) {
+	.marksToggle:hover {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+}
+.marksToggle:active {
+	background: var(--surface-3);
+}
+.marksToggle[aria-pressed="true"] {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+@media (forced-colors: active) {
+	.barSwatch {
+		forced-color-adjust: none;
+		border: 1px solid ButtonText;
+	}
+	.barSwatch[aria-pressed="true"] {
+		outline: 2px solid Highlight;
+		outline-offset: 2px;
+	}
+	.marksToggle[aria-pressed="true"] {
+		forced-color-adjust: none;
+		border-color: HighlightText;
+		background: Highlight;
+		color: HighlightText;
+	}
+}
+.docNote,
+.markNote {
+	display: block;
+	width: 100%;
+	resize: none;
+	overflow: hidden;
+	border-radius: var(--r-s);
+	border: 1px solid transparent;
+	background: var(--surface-2);
+	color: var(--text);
+	font: inherit;
+	font-size: 14px;
+	line-height: 1.45;
+	padding: 8px 10px;
+}
+.docNote:focus,
+.markNote:focus {
+	outline: none;
+	border-color: var(--accent);
+	background: var(--surface);
+}
+.markList {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.markCard {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding-block: 6px;
+	padding-inline: 12px 6px;
+	border-radius: var(--r-s);
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-inline-start: 3px solid var(--mark);
+}
+.markQuote {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	width: 100%;
+	padding-block: 2px;
+	padding-inline: 0 28px;
+	text-align: start;
+	font-size: 14px;
+	line-height: 1.4;
+	color: var(--text);
+}
+.markQuote small {
+	font-size: 12px;
+	font-weight: 700;
+	color: var(--text-3);
+}
+.markQuote span {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 4;
+}
+@media (hover: hover) {
+	.markQuote:hover span {
+		color: var(--accent);
+	}
+}
+.markNote {
+	background: transparent;
+	padding: 4px 6px;
+}
+.markDelete {
+	position: absolute;
+	top: 2px;
+	inset-inline-end: 2px;
+	color: var(--text-3);
+}
+.markDelete:focus-visible {
+	color: var(--text);
+}
+@media (hover: hover) {
+	.markCard:hover .markDelete {
+		color: var(--text);
+	}
+}
+.marksEmpty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding: 20px 12px;
+	text-align: center;
+	color: var(--text-3);
+	font-size: 14px;
+	line-height: 1.45;
+}
+.marksEmpty p {
+	margin: 0;
+}
+.marksActions {
+	display: grid;
+	grid-template-columns: 1fr;
+	gap: 2px;
+}
+.marksActions > button {
+	justify-content: flex-start;
+	height: auto;
+	min-height: 36px;
+	padding-block: 6px;
+	font-size: 14px;
+	white-space: normal;
+	text-align: start;
+}
+.marksFoot {
+	margin: 0;
+	padding: 0 4px;
+	font-size: 12px;
+	line-height: 1.4;
+	color: var(--text-3);
+}
+
+/* Every result of a search, page by page. */
+.findList {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 2px;
+}
+.findSum,
+.findNone {
+	margin: 0;
+	padding: 6px 8px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--text-3);
+}
+.findHit {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	width: 100%;
+	padding: 8px;
+	border-radius: var(--r-s);
+	text-align: start;
+	font-size: 13px;
+	line-height: 1.4;
+	color: var(--text-2);
+}
+@media (hover: hover) {
+	.findHit:hover {
+		background: var(--surface-2);
+	}
+}
+.findHit strong {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	font-size: 12px;
+	color: var(--text);
+}
+.findHit small {
+	padding: 0 6px;
+	border-radius: 999px;
+	background: var(--surface-2);
+	font-size: 11px;
+	color: var(--text-3);
+}
+.findHit mark {
+	border-radius: 2px;
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-weight: 600;
+}
+
+/* Search results on the page in the app's own colours, as in every other
+ * viewer, not pdf.js's magenta and green. pdf.js reads these two
+ * variables on `.textLayer .highlight`; the current result also has
+ * `.selected`. The extra class outranks pdf_viewer.css in any order. */
+:global(.pdfViewer .textLayer .highlight) {
+	--highlight-bg-color: var(--highlight);
+	--highlight-selected-bg-color: var(--highlight-active);
+}
+/* In a contrast theme pdf.js turns them transparent and relies on a
+ * filter its own viewer sets, which we do not: the results vanished.
+ * Tint them with the system's highlight colour, and ring the current one. */
+@media (forced-colors: active) {
+	:global(.pdfViewer .textLayer .highlight) {
+		forced-color-adjust: none;
+		--highlight-bg-color: color-mix(in srgb, Highlight 35%, transparent);
+		--highlight-selected-bg-color: color-mix(
+			in srgb,
+			Highlight 60%,
+			transparent
+		);
+		--highlight-backdrop-filter: none;
+		--highlight-selected-backdrop-filter: none;
+	}
+	:global(.pdfViewer .textLayer .highlight.selected) {
+		outline: 2px solid Highlight;
+	}
+}

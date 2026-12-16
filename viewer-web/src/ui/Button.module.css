@@ -1,0 +1,147 @@
+.button {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 46px;
+	padding: 0 20px;
+	border-radius: 14px;
+	font-weight: 700;
+	font-size: 15px;
+	white-space: nowrap;
+	user-select: none;
+	transition: background-color var(--t-fast) var(--ease), color var(--t-fast)
+		var(--ease), transform var(--t-fast) var(--ease);
+}
+/* A press is felt: the button gives a little under the finger. */
+.button:active:not(:disabled) {
+	transform: scale(0.97);
+}
+.button:disabled {
+	background: var(--surface-2);
+	color: var(--text-3);
+	box-shadow: inset 0 0 0 1px var(--line);
+	cursor: default;
+}
+.primary {
+	background: var(--accent);
+	color: var(--on-accent);
+}
+
+.primary:active:not(:disabled) {
+	background: var(--accent-hover);
+}
+/* A contrast theme draws its own plate behind text: on a Highlight
+ * fill that hides HighlightText. The fill and the label are already
+ * system colours (global.css), so they are kept as they are. */
+@media (forced-colors: active) {
+	.primary:not(:disabled) {
+		forced-color-adjust: none;
+	}
+}
+@media (hover: hover) {
+	.primary:hover:not(:disabled) {
+		background: var(--accent-hover);
+	}
+}
+.secondary {
+	background: var(--surface-2);
+	color: var(--text);
+}
+@media (hover: hover) {
+	.secondary:hover:not(:disabled) {
+		background: var(--surface-3);
+	}
+}
+.ghost {
+	color: var(--text-2);
+}
+@media (hover: hover) {
+	.ghost:hover:not(:disabled) {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+}
+.danger {
+	color: var(--danger);
+}
+@media (hover: hover) {
+	.danger:hover:not(:disabled) {
+		background: rgba(194, 65, 45, 0.1);
+		background: color-mix(in srgb, var(--danger) 10%, transparent);
+	}
+}
+.block {
+	width: 100%;
+}
+/* A desktop button is sized for a pointer, not a thumb. */
+:global(html.desktop) .button {
+	min-height: 34px;
+	padding: 0 16px;
+	border-radius: var(--r-m);
+	font-size: 14px;
+	font-weight: 650;
+}
+:global(html.desktop) .button:active:not(:disabled) {
+	transform: none;
+}
+:global(html.desktop) .icon {
+	border-radius: var(--r-m);
+}
+:global(html.desktop) .icon:active:not(:disabled) {
+	transform: none;
+}
+
+.icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: var(--icon-btn);
+	height: var(--icon-btn);
+	flex-shrink: 0;
+	border-radius: 999px;
+	color: var(--text-2);
+	transition: background-color var(--t-fast) var(--ease), color var(--t-fast)
+		var(--ease), transform var(--t-fast) var(--ease);
+}
+.icon:active:not(:disabled) {
+	transform: scale(0.92);
+}
+@media (hover: hover) {
+	.icon:hover:not(:disabled) {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+}
+.icon:active:not(:disabled) {
+	background: var(--surface-3);
+}
+.icon:disabled {
+	background: transparent;
+	color: var(--text-3);
+	cursor: default;
+}
+.ghost:disabled,
+.danger:disabled {
+	background: transparent;
+	box-shadow: none;
+}
+.iconActive {
+	color: var(--accent);
+	background: var(--accent-soft);
+}
+
+.secondary:active:not(:disabled),
+.ghost:active:not(:disabled) {
+	background: var(--surface-3);
+	color: var(--text);
+}
+.danger:active:not(:disabled) {
+	background: rgba(194, 65, 45, 0.2);
+	background: color-mix(in srgb, var(--danger) 20%, transparent);
+}
+
+.secondary:active:not(:disabled) {
+	background: var(--line-strong);
+}

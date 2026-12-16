@@ -1,0 +1,770 @@
+import { isDesktop } from "@/lib/env";
+import { explainFailure } from "@/lib/errors";
+import { fitWhenSettled } from "@/lib/fullscreen";
+import { formatNumber, t } from "@/lib/i18n";
+import { fitted } from "@/lib/print";
+import { hintFor } from "@/lib/shortcuts";
+import { useSetting, useUpdateSetting } from "@/state/settings";
+import {
+	Button,
+	ErrorArt,
+	IconButton,
+	Sheet,
+	SheetItem,
+	Spinner,
+	StateView,
+	toast,
+} from "@/ui";
+import {
+	BookOpenText,
+	ListTree,
+	MessageSquareText,
+	Search,
+} from "lucide-react";
+import {
+	useCallback,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import "@/styles/office-fonts.css";
+import { PageJump } from "./Dialogs";
+import s from "./Doc.module.css";
+import { Scrubber } from "./Scrubber";
+import {
+	FindBar,
+	Shell,
+	type SideTab,
+	ZoomControl,
+	percentPresets,
+	shellStyles,
+} from "./Shell";
+import { seedListCounters } from "./docxLists";
+import { renderDocx } from "./docxRender";
+import { type Heading, HeadingList, readHeadings } from "./headings";
+import {
+	useOfficeDetails,
+	useScrollBookmarks,
+	useScrollMemory,
+	useTapToTurn,
+	useZoom,
+	useZoomLevel,
+} from "./hooks";
+import {
+	PageCount,
+	SidewaysItem,
+	goToRatio,
+	isPaged,
+	jumpTo,
+	readRatio,
+	shownBand,
+	usePaged,
+	useSideways,
+} from "./paged";
+import { PaneContext, onShow } from "./pane";
+import { domSpeech } from "./speechSources";
+import type { ViewerProps } from "./types";
+import { useDomFind } from "./useDomFind";
+
+/** A page is never opened larger than this: on a wide window it sits
+ * at a comfortable reading size instead of being stretched to fill it
+ * (the same ceiling a PDF opens at). */
+const MAX_FIT = 1.25;
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 5;
+const ZOOM_LEVELS = [50, 75, 100, 125, 150, 200];
+
+/** True when the package carries comments (word/comments.xml): a ZIP
+ * lists its entries by name, uncompressed, in its directory. */
+function hasComments(data: ArrayBuffer): boolean {
+	const bytes = new Uint8Array(data);
+	const needle = "word/comments.xml";
+	// The directory is at the end of the file; a megabyte of it is ample.
+	const from = Math.max(0, bytes.length - 1_000_000);
+	outer: for (let i = bytes.length - needle.length; i >= from; i--) {
+		for (let j = 0; j < needle.length; j++)
+			if (bytes[i + j] !== needle.charCodeAt(j)) continue outer;
+		return true;
+	}
+	return false;
+}
+
+/** Word (.docx) with docx-preview: the document's own page layout,
+ * fitted to the screen width, pinch-zoomable. "Reading view" lets the
+ * text flow to the width of the screen instead, for a phone. */
+export default function DocxView({
+	data,
+	name,
+	format,
+	position,
+	onPosition,
+	onClose,
+	active,
+	onBroken,
+	passwordProtected,
+}: ViewerProps) {
+	const reading = useSetting("readingView");
+	const update = useUpdateSetting();
+	const details = useOfficeDetails(data, format);
+	const brokenRef = useRef(onBroken);
+	brokenRef.current = onBroken;
+	const shown = onShow(active, useContext(PaneContext));
+	const shownRef = useRef(shown);
+	shownRef.current = shown;
+	const awayResized = useRef(false);
+	const remeasure = useRef(() => {});
+	const steady = useRef<
+		| { kind: "page"; index: number; frac: number }
+		| { kind: "ratio"; ratio: number }
+		| null
+	>(null);
+	const resizeAnchor = useRef<
+		| { kind: "page"; index: number; frac: number }
+		| { kind: "ratio"; ratio: number }
+		| null
+	>(null);
+	const resizing = useRef(false);
+	const lastSize = useRef({ w: 0, h: 0 });
+	const cancelResize = useRef(() => {});
+	const scroller = useRef<HTMLDivElement>(null);
+	const stage = useRef<HTMLDivElement>(null);
+	const hud = useRef<HTMLDivElement>(null);
+	const pages = useRef<HTMLDivElement>(null);
+	const host = useRef<HTMLDivElement>(null);
+	const [status, setStatus] = useState<"loading" | "ready" | "error">(
+		"loading",
+	);
+	const [fault, setFault] = useState<unknown>(null);
+	const [zoom, commit] = useZoomLevel(position);
+	const [fit, setFit] = useState(1);
+	const [pageCount, setPageCount] = useState(0);
+	const [page, setPage] = useState(1);
+	const pageRef = useRef(page);
+	pageRef.current = page;
+	const sheets = useRef<HTMLElement[]>([]);
+	const [chromeHidden, setChromeHidden] = useState(false);
+	const [headings, setHeadings] = useState<Heading[]>([]);
+	const [outlineOpen, setOutlineOpen] = useState(false);
+	const [comments, setComments] = useState(false);
+	const commented = useMemo(() => hasComments(data), [data]);
+	const find = useDomFind(host, scroller);
+
+	useEffect(() => {
+		let cancelled = false;
+		const staging = document.createElement("div");
+		setStatus("loading");
+		steady.current = null;
+		resizeAnchor.current = null;
+		resizing.current = false;
+		lastSize.current = { w: 0, h: 0 };
+		(async () => {
+			try {
+				await renderDocx(
+					data,
+					staging,
+					{
+						inWrapper: true,
+						// Reading view: one flowing column, no paper to keep to.
+						breakPages: !reading,
+						ignoreWidth: reading,
+						ignoreHeight: reading,
+						ignoreLastRenderedPageBreak: false,
+						experimental: true,
+						useBase64URL: true,
+						renderComments: comments,
+						renderAltChunks: false,
+					},
+					!reading,
+				);
+				if (cancelled || !host.current) return;
+				const count = staging.querySelectorAll("section.docx").length;
+				if (!count) throw new Error("empty");
+				host.current.replaceChildren(...staging.childNodes);
+				seedListCounters(host.current);
+				sheets.current = [
+					...host.current.querySelectorAll<HTMLElement>("section.docx"),
+				];
+				setHeadings(readHeadings(host.current));
+				setPageCount(count);
+				setStatus("ready");
+			} catch (err) {
+				if (cancelled) return;
+				setFault(err);
+				setStatus("error");
+				brokenRef.current?.();
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [data, reading, comments]);
+
+	const captureDocSpot = useCallback(
+		(el: HTMLElement, readingMode: boolean) => {
+			const list = sheets.current;
+			if (!readingMode && list.length > 0) {
+				let at = list.length - 1;
+				if (el.scrollTop + el.clientHeight < el.scrollHeight - 2) {
+					const line = el.getBoundingClientRect().top + el.clientHeight / 3;
+					let lo = 0;
+					let hi = at;
+					while (lo < hi) {
+						const mid = (lo + hi + 1) >> 1;
+						if (list[mid].getBoundingClientRect().top <= line) lo = mid;
+						else hi = mid - 1;
+					}
+					at = lo;
+				}
+				const box = list[at].getBoundingClientRect();
+				const top = shownBand(el).top;
+				const frac =
+					el.scrollTop <= 1 || box.height <= 1
+						? 0
+						: Math.max(0, Math.min(0.99, (top - box.top) / box.height));
+				return { kind: "page" as const, index: at, frac };
+			}
+			return { kind: "ratio" as const, ratio: readRatio(el) };
+		},
+		[],
+	);
+
+	const restoreDocSpot = useCallback(
+		(
+			el: HTMLElement,
+			spot:
+				| { kind: "page"; index: number; frac: number }
+				| { kind: "ratio"; ratio: number },
+		) => {
+			if (spot.kind === "page") {
+				const list = sheets.current;
+				if (!list.length) return;
+				const idx = Math.max(0, Math.min(spot.index, list.length - 1));
+				const box = list[idx].getBoundingClientRect();
+				const top = shownBand(el).top;
+				const target = el.scrollTop + box.top - top + spot.frac * box.height;
+				const max = Math.max(0, el.scrollHeight - el.clientHeight);
+				el.scrollTop = Math.max(0, Math.min(target, max));
+				if (idx + 1 !== pageRef.current) setPage(idx + 1);
+			} else if (!isPaged(el)) {
+				goToRatio(el, spot.ratio);
+			}
+		},
+		[],
+	);
+
+	// Fit the widest page to the viewport; follow rotation/resizes and hold
+	// the reader's page or scroll ratio across multi-step Android orientation
+	// and inset transitions. In reading view the text takes the width itself.
+	useLayoutEffect(() => {
+		const el = scroller.current;
+		if (status !== "ready" || !el || !host.current) return;
+		if (reading) setFit(1);
+		let raf = 0;
+		let settleTimer = 0;
+		const finishSettle = () => {
+			const held = resizeAnchor.current;
+			resizing.current = false;
+			resizeAnchor.current = null;
+			if (held) {
+				restoreDocSpot(el, held);
+				steady.current = held;
+			}
+		};
+		const cancelSettle = () => {
+			if (!resizing.current) return;
+			window.clearTimeout(settleTimer);
+			cancelAnimationFrame(raf);
+			resizing.current = false;
+			resizeAnchor.current = null;
+			if (el.clientWidth > 0 && el.clientHeight > 0) {
+				lastSize.current = { w: el.clientWidth, h: el.clientHeight };
+			}
+		};
+		cancelResize.current = cancelSettle;
+		const measure = () => {
+			// A tab not on show has no size, or is kept behind another:
+			// refitting waits until it is shown.
+			if (!el.clientWidth || !el.clientHeight) return;
+			if (!shownRef.current) {
+				awayResized.current = true;
+				return;
+			}
+			const w = el.clientWidth;
+			const h = el.clientHeight;
+			const prev = lastSize.current;
+			// Only width changes refit or reflow a Word document; height-only
+			// changes (such as opening the Find bar) keep layout intact.
+			const changed = prev.w > 0 && w !== prev.w;
+			if (changed && !resizing.current && !isPaged(el)) {
+				resizeAnchor.current = steady.current ?? captureDocSpot(el, reading);
+				resizing.current = true;
+			}
+			lastSize.current = { w, h };
+			if (!reading) {
+				let widest = 0;
+				for (const sec of host.current?.querySelectorAll<HTMLElement>(
+					"section.docx",
+				) ?? []) {
+					widest = Math.max(widest, sec.offsetWidth);
+				}
+				// The 12px side padding sits inside the zoomed box and scales too.
+				if (widest > 0)
+					setFit(
+						Math.min(MAX_FIT, Math.floor((w / (widest + 24)) * 1e3) / 1e3),
+					);
+			}
+			if (resizing.current && resizeAnchor.current) {
+				cancelAnimationFrame(raf);
+				window.clearTimeout(settleTimer);
+				raf = requestAnimationFrame(() => {
+					const held = resizeAnchor.current;
+					if (held) restoreDocSpot(el, held);
+				});
+				settleTimer = window.setTimeout(finishSettle, 350);
+			}
+		};
+		measure();
+		remeasure.current = measure;
+		const fit = fitWhenSettled(measure);
+		const ro = new ResizeObserver(() => {
+			if (!shownRef.current) {
+				awayResized.current = true;
+				return;
+			}
+			// Capture the reader's spot before the first frame of a rotation
+			// clamps scrollTop while fitWhenSettled waits for the burst to end.
+			if (
+				!isPaged(el) &&
+				el.clientWidth > 0 &&
+				el.clientHeight > 0 &&
+				lastSize.current.w > 0 &&
+				el.clientWidth !== lastSize.current.w &&
+				!resizing.current
+			) {
+				resizeAnchor.current = steady.current ?? captureDocSpot(el, reading);
+				resizing.current = true;
+			}
+			fit.run();
+		});
+		ro.observe(el);
+		const onWheel = () => cancelSettle();
+		let touchStartY = 0;
+		let trackingTouch = false;
+		const onTouchStart = (e: TouchEvent) => {
+			if (!resizing.current) return;
+			if (e.touches.length > 1) {
+				cancelSettle();
+				return;
+			}
+			touchStartY = e.touches[0]?.clientY ?? 0;
+			trackingTouch = true;
+		};
+		const onTouchMove = (e: TouchEvent) => {
+			if (!trackingTouch || !resizing.current) return;
+			if (
+				e.touches.length > 1 ||
+				Math.abs((e.touches[0]?.clientY ?? touchStartY) - touchStartY) > 16
+			) {
+				trackingTouch = false;
+				cancelSettle();
+			}
+		};
+		const onTouchEnd = () => {
+			trackingTouch = false;
+		};
+		el.addEventListener("wheel", onWheel, { passive: true });
+		el.addEventListener("touchstart", onTouchStart, { passive: true });
+		el.addEventListener("touchmove", onTouchMove, { passive: true });
+		el.addEventListener("touchend", onTouchEnd, { passive: true });
+		el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+		return () => {
+			ro.disconnect();
+			fit.stop();
+			window.clearTimeout(settleTimer);
+			cancelAnimationFrame(raf);
+			el.removeEventListener("wheel", onWheel);
+			el.removeEventListener("touchstart", onTouchStart);
+			el.removeEventListener("touchmove", onTouchMove);
+			el.removeEventListener("touchend", onTouchEnd);
+			el.removeEventListener("touchcancel", onTouchEnd);
+			cancelResize.current = () => {};
+			remeasure.current = () => {};
+		};
+	}, [status, reading, captureDocSpot, restoreDocSpot]);
+	useLayoutEffect(() => {
+		if (!shown || !awayResized.current) return;
+		awayResized.current = false;
+		remeasure.current();
+	}, [shown]);
+
+	// Reading view can be turned page by page, as a book is.
+	const [sideways] = useSideways();
+	const turning = usePaged({
+		scroller,
+		paper: () =>
+			host.current?.querySelector<HTMLElement>(".docx-wrapper") ?? null,
+		on: sideways && reading && status === "ready",
+		zoom,
+		relayout: `${status}|${comments}`,
+	});
+
+	const formatPercent = (ratio: number) =>
+		formatNumber(Math.round(ratio * 100) / 100, { style: "percent" });
+	const scale = fit * zoom;
+	// Restore synchronously right after a resize-driven scale commit so
+	// rotating between portrait and landscape never flashes back to page 1.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-runs right after a resize-driven scale commit
+	useLayoutEffect(() => {
+		const el = scroller.current;
+		if (!resizing.current || !resizeAnchor.current || !el) return;
+		restoreDocSpot(el, resizeAnchor.current);
+	}, [scale, restoreDocSpot]);
+	const { zoomBy, zoomTo } = useZoom({
+		scroller,
+		content: pages,
+		stage,
+		zoom,
+		commit,
+		hud,
+		label: (z) => formatPercent(fit * z),
+		min: MIN_ZOOM,
+		max: MAX_ZOOM,
+		active,
+		onTap: (_target, x) => tapTurn(x) || setChromeHidden((h) => !h),
+	});
+	useScrollMemory(scroller, status === "ready", position, onPosition, zoom);
+	const marks = useScrollBookmarks(scroller, host);
+	const speech = useMemo(() => domSpeech(scroller, host), []);
+
+	// Searching or stepping through Find results scrolls intentionally.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: cancel resize-settle whenever Find jumps
+	useEffect(() => {
+		if (find.open && find.state.query) cancelResize.current();
+	}, [find.open, find.state.query, find.state.current]);
+
+	// Which page the reader is on: the one under a line a third of the
+	// way down the screen (the last one, at the very end).
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new scale moves every page
+	useEffect(() => {
+		const el = scroller.current;
+		if (status !== "ready" || !el) return;
+		let raf = 0;
+		const update = () => {
+			raf = 0;
+			// Do not record a layout-clamped scroll mid-rotation.
+			if (
+				resizing.current ||
+				(lastSize.current.w > 0 && el.clientWidth !== lastSize.current.w)
+			) {
+				return;
+			}
+			const spot = captureDocSpot(el, reading);
+			steady.current = spot;
+			if (spot.kind === "page") setPage(spot.index + 1);
+		};
+		const onScroll = () => {
+			if (!raf) raf = requestAnimationFrame(update);
+		};
+		update();
+		el.addEventListener("scroll", onScroll, { passive: true });
+		return () => {
+			cancelAnimationFrame(raf);
+			el.removeEventListener("scroll", onScroll);
+		};
+	}, [status, scale, reading, captureDocSpot]);
+
+	const goTo = (n: number) => {
+		cancelResize.current();
+		const el = scroller.current;
+		const target = sheets.current[n - 1];
+		if (!el || !target) return;
+		el.scrollTop += target.getBoundingClientRect().top - shownBand(el).top - 8;
+		steady.current = { kind: "page", index: n - 1, frac: 0 };
+		setPage(n);
+	};
+	const goToHeading = (heading: Heading) => {
+		cancelResize.current();
+		const el = scroller.current;
+		if (!el || !heading.el.isConnected) return;
+		jumpTo(el, heading.el);
+		steady.current = captureDocSpot(el, reading);
+	};
+
+	const paged = !reading && pageCount > 0;
+	// A tap on a side turns a page of paper, a page of the flowing text
+	// when it is turned sideways, or scrolls it.
+	const step = paged
+		? (dir: 1 | -1) => goTo(page + dir)
+		: turning.pages
+			? turning.turn
+			: undefined;
+	const tapTurn = useTapToTurn(scroller, step);
+	const side = useMemo<SideTab[]>(
+		() =>
+			status === "ready"
+				? [
+						{
+							id: "contents",
+							label: t("Contents"),
+							icon: <ListTree size={16} />,
+							content: (
+								<HeadingList
+									headings={headings}
+									onPick={(h) => {
+										cancelResize.current();
+										const el = scroller.current;
+										if (!el || !h.el.isConnected) return;
+										jumpTo(el, h.el);
+										steady.current = captureDocSpot(el, reading);
+									}}
+									compact
+								/>
+							),
+						},
+					]
+				: [],
+		[status, headings, reading, captureDocSpot],
+	);
+
+	return (
+		<Shell
+			name={name}
+			format={format}
+			onClose={onClose}
+			active={active}
+			hud={hud}
+			progressOf={scroller}
+			side={side}
+			paper
+			bookmarks={status === "ready" && !passwordProtected ? marks : undefined}
+			details={details}
+			speech={status === "ready" ? speech : undefined}
+			onStep={step}
+			turnPages={!!turning.pages}
+			chromeHidden={chromeHidden && !find.open}
+			onFind={status === "ready" ? find.start : undefined}
+			menu={
+				status === "ready"
+					? (close) => (
+							<>
+								<SheetItem
+									icon={<BookOpenText size={20} />}
+									checked={reading}
+									hint={t("Text flows to the width of the screen")}
+									onClick={() => {
+										close();
+										update("readingView", !reading);
+									}}
+									testId="doc-reading"
+								>
+									{t("Reading view")}
+								</SheetItem>
+								<SidewaysItem
+									close={close}
+									disabled={!reading}
+									hint={reading ? undefined : t("Turn on Reading view first")}
+								/>
+								{!isDesktop && (
+									<SheetItem
+										icon={<ListTree size={20} />}
+										disabled={!headings.length}
+										hint={
+											headings.length
+												? undefined
+												: t("This document has no headings")
+										}
+										onClick={() => {
+											close();
+											setOutlineOpen(true);
+										}}
+										testId="doc-contents"
+									>
+										{t("Contents")}
+									</SheetItem>
+								)}
+								{commented && (
+									<SheetItem
+										icon={<MessageSquareText size={20} />}
+										checked={comments}
+										onClick={() => {
+											close();
+											setComments((v) => !v);
+										}}
+										testId="doc-comments"
+									>
+										{t("Show comments")}
+									</SheetItem>
+								)}
+							</>
+						)
+					: undefined
+			}
+			onPrint={
+				status === "ready"
+					? async (root) => {
+							// A long document takes a moment to lay out again: the
+							// reader is told it is coming, as a long PDF tells them.
+							if (pageCount > 20)
+								toast(t("Preparing {n} pages for printing…", { n: pageCount }));
+							// Re-render with the file's paper dimensions even in Reading view.
+							const source = document.createElement("div");
+							source.className = s.docx;
+							root.appendChild(source);
+							await renderDocx(
+								data,
+								source,
+								{
+									inWrapper: true,
+									breakPages: true,
+									ignoreWidth: false,
+									ignoreHeight: false,
+									ignoreLastRenderedPageBreak: false,
+									experimental: true,
+									useBase64URL: true,
+									renderComments: comments,
+									renderAltChunks: false,
+								},
+								true,
+							);
+							let widest = 1;
+							for (const page of source.querySelectorAll<HTMLElement>(
+								"section.docx",
+							))
+								widest = Math.max(
+									widest,
+									page.offsetWidth,
+									Number.parseFloat(getComputedStyle(page).width) || 0,
+								);
+							root.appendChild(fitted(source, widest, s.docx));
+						}
+					: undefined
+			}
+			actions={
+				<IconButton
+					label={t("Find")}
+					shortcut={hintFor("find")}
+					onClick={() => find.start()}
+					active={find.open}
+					disabled={status !== "ready"}
+					data-testid="doc-find"
+				>
+					<Search size={20} />
+				</IconButton>
+			}
+			find={
+				find.open ? (
+					<FindBar
+						state={find.state}
+						onQuery={find.setQuery}
+						onStep={find.step}
+						onClose={find.close}
+						options={find.options}
+						onOptions={find.setOptions}
+					/>
+				) : undefined
+			}
+			pager={
+				status === "ready" ? (
+					<>
+						{paged ? (
+							<PageJump
+								page={Math.min(page, pageCount)}
+								pages={pageCount}
+								onGo={goTo}
+								testId="doc"
+							/>
+						) : turning.pages ? (
+							<PageCount paged={turning} />
+						) : (
+							<span className={shellStyles.meta}>{t("Reading view")}</span>
+						)}
+						<ZoomControl
+							label={
+								Math.abs(zoom - 1) < 0.005 && !reading
+									? t("Fit width")
+									: formatPercent(scale)
+							}
+							onOut={() => zoomBy(1 / 1.25)}
+							onIn={() => zoomBy(1.25)}
+							onReset={() => zoomTo(1)}
+							resetLabel={reading ? t("Reset text size") : t("Fit width")}
+							presets={[
+								...(reading
+									? []
+									: [
+											{
+												label: t("Fit width"),
+												run: () => zoomTo(1),
+												on: Math.abs(zoom - 1) < 0.005,
+											},
+										]),
+								...percentPresets(ZOOM_LEVELS, scale, (to) => zoomTo(to / fit)),
+							]}
+							testId="doc"
+						/>
+					</>
+				) : undefined
+			}
+		>
+			<div ref={scroller} className={s.scroller} data-testid="doc-scroll">
+				{status === "ready" && !reading && (
+					<p className={s.banner} data-testid="doc-layout-notice">
+						{t("Page breaks may differ from Word.")}
+					</p>
+				)}
+				<div ref={stage} className={`${s.stage} ${reading ? s.reflow : ""}`}>
+					<div
+						ref={pages}
+						className={`${s.pages} ${s.docx} ${reading ? `${s.reading} pw-reading` : ""}`}
+						style={{ zoom: scale }}
+					>
+						<div ref={host} />
+					</div>
+				</div>
+			</div>
+			{paged && (
+				<Scrubber
+					of={scroller}
+					label={`${Math.min(page, pageCount)} / ${pageCount}`}
+					enabled={status === "ready"}
+				/>
+			)}
+			{status === "loading" && (
+				<StateView>
+					<Spinner label={t("Opening document")} />
+				</StateView>
+			)}
+			{status === "error" && (
+				<StateView
+					icon={<ErrorArt />}
+					title={t("Can't open this document")}
+					action={<Button onClick={onClose}>{t("Close")}</Button>}
+				>
+					{explainFailure(
+						fault,
+						t("The file is damaged or isn't a valid Word document."),
+					)}
+				</StateView>
+			)}
+			<Sheet
+				open={outlineOpen}
+				title={t("Contents")}
+				onClose={() => setOutlineOpen(false)}
+				wide
+			>
+				{outlineOpen && (
+					<HeadingList
+						headings={headings}
+						onPick={(h) => {
+							setOutlineOpen(false);
+							goToHeading(h);
+						}}
+					/>
+				)}
+			</Sheet>
+		</Shell>
+	);
+}

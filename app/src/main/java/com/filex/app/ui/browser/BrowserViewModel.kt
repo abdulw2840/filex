@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -128,9 +129,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** Single-pane mode: flip which pane is visible. */
     fun swapActive() { _active.value = 1 - _active.value }
 
-    private val _nav = MutableSharedFlow<Screen>(extraBufferCapacity = 4)
+    // A channel, not a SharedFlow: a destination asked for before the UI collects (Open with filex at launch) is kept.
+    private val _nav = kotlinx.coroutines.channels.Channel<Screen>(kotlinx.coroutines.channels.Channel.BUFFERED)
     /** Full-screen destinations (editor, viewers) for the activity to show. */
-    val nav = _nav.asSharedFlow()
+    val nav = _nav.receiveAsFlow()
 
     /** Folder or archive → browse it. Anything else → built-in viewer/editor, or another app. */
     fun open(paneIndex: Int, item: FileItem) {
@@ -147,13 +149,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun openInstaller(path: String) {
         viewModelScope.launch {
             val local = if (withContext(Dispatchers.IO) { isDirectlyReadable(path) }) path else cacheCopy(path) ?: return@launch
-            _nav.emit(Screen.Installer(local))
+            _nav.send(Screen.Installer(local))
         }
     }
 
-    fun openAppManager() { _nav.tryEmit(Screen.AppManager) }
-    fun openQr() { _nav.tryEmit(Screen.Qr) }
-    fun openCleaner() { _nav.tryEmit(Screen.Cleaner) }
+    fun openAppManager() { _nav.trySend(Screen.AppManager) }
+    fun openQr() { _nav.trySend(Screen.Qr) }
+    fun openCleaner() { _nav.trySend(Screen.Cleaner) }
 
     private fun realDir(path: String?) =
         path?.let { PathUtils.parent(it) }?.takeUnless { ArchivePaths.isInside(it) }
@@ -163,14 +165,38 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun openPdfTools(paths: List<String> = emptyList()) {
         viewModelScope.launch {
             val local = paths.mapNotNull { p -> if (withContext(Dispatchers.IO) { isDirectlyReadable(p) }) p else cacheCopy(p) }
-            _nav.emit(Screen.PdfTools(local, realDir(paths.firstOrNull())))
+            _nav.send(Screen.PdfTools(local, realDir(paths.firstOrNull())))
         }
     }
 
     fun openAsArchive(item: FileItem) = activePane.navigate(ArchivePaths.root(item.path))
 
     fun openEditor(path: String?) {
-        _nav.tryEmit(Screen.Editor(path, path?.let { PathUtils.parent(it) } ?: activePane.path.takeUnless { ArchivePaths.isInside(it) } ?: StorageRoots.internal))
+        _nav.trySend(Screen.Editor(path, path?.let { PathUtils.parent(it) } ?: activePane.path.takeUnless { ArchivePaths.isInside(it) } ?: StorageRoots.internal))
+    }
+
+    /** A file shared/opened from another app ("Open with filex"): copied in, then shown in the right viewer. */
+    fun openIncoming(uri: android.net.Uri) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val path = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (uri.scheme == "file") return@runCatching uri.path
+                    val name = ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                        ?.replace('/', '_')?.takeIf { it.isNotBlank() } ?: "document"
+                    val dir = java.io.File(ctx.cacheDir, "incoming/" + System.currentTimeMillis()).apply { mkdirs() }
+                    val out = java.io.File(dir, name)
+                    ctx.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().use { o -> i.copyTo(o, 256 * 1024) } }
+                    // Keep the incoming folder small: drop copies from earlier sessions.
+                    java.io.File(ctx.cacheDir, "incoming").listFiles()?.filter { it != dir && System.currentTimeMillis() - it.lastModified() > 86_400_000 }
+                        ?.forEach { it.deleteRecursively() }
+                    out.path
+                }.getOrNull()
+            }
+            val item = path?.let { withContext(Dispatchers.IO) { fs.stat(it) } }
+            if (item == null) Intents.toast(ctx, "Couldn't open that file") else openFile(item)
+        }
     }
 
     fun openFile(item: FileItem, siblings: List<FileItem> = listOf(item)) {
@@ -182,8 +208,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             }
             when (kind) {
                 FileKind.TEXT, FileKind.CODE -> when (item.extension) {
-                    "md", "markdown", "mdown", "mkd" -> _nav.emit(Screen.Markdown(item.path))
-                    "csv", "tsv" -> _nav.emit(Screen.Table(item.path))
+                    "md", "markdown", "mdown", "mkd" -> _nav.send(Screen.Markdown(item.path))
+                    "csv", "tsv" -> _nav.send(Screen.Table(item.path))
                     else -> openEditor(item.path)
                 }
                 FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO -> {
@@ -199,7 +225,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                         list = listOf(cacheCopy(item.path) ?: return@launch)
                         index = 0
                     }
-                    _nav.emit(when (kind) {
+                    _nav.send(when (kind) {
                         FileKind.IMAGE -> Screen.Images(list, index)
                         FileKind.AUDIO -> Screen.Music(list, index)
                         else -> Screen.Media(list, index, video = true)
@@ -208,12 +234,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 FileKind.DOCUMENT -> {
                     if (!com.filex.app.ui.viewer.DocumentFormats.supports(item.extension)) { openExternal(item.path); return@launch }
                     val direct = withContext(Dispatchers.IO) { isDirectlyReadable(item.path) }
-                    _nav.emit(Screen.Document(if (direct) item.path else cacheCopy(item.path) ?: return@launch))
+                    _nav.send(Screen.Document(if (direct) item.path else cacheCopy(item.path) ?: return@launch))
                 }
                 FileKind.PDF -> {
                     val direct = withContext(Dispatchers.IO) { isDirectlyReadable(item.path) }
                     val local = if (direct) item.path else cacheCopy(item.path) ?: return@launch
-                    _nav.emit(Screen.Pdf(local, realDir(item.path)))
+                    _nav.send(Screen.Pdf(local, realDir(item.path)))
                 }
                 FileKind.OTHER -> {
                     val text = item.size <= 2L * 1024 * 1024 &&

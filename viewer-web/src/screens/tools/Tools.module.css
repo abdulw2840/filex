@@ -1,0 +1,2695 @@
+@import "@/styles/motion.css";
+
+/* ---------- Fill & sign: a full-screen editor ---------- */
+.fill {
+	position: fixed;
+	inset: 0;
+	z-index: 55;
+	display: grid;
+	grid-template-areas: "title" "tools" "hint" "pages" "actions";
+	/* The screen's width, not the widest content's: a long file name
+	 * must be cut short, not stretch the editor past the screen. */
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+	background: var(--canvas);
+	color: var(--text);
+	animation: pw-screen-in var(--t-med) var(--ease);
+}
+:global(html.desktop) .fill {
+	animation: pw-fade-in var(--t-fast) var(--ease);
+}
+.fillBar {
+	grid-area: title;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: var(--bar-h);
+	flex-shrink: 0;
+	/* This portal covers tabs too, so always reserve the native frame. */
+	padding: calc(8px + var(--safe-top))
+		calc(16px + var(--safe-right) + var(--win-controls)) 8px
+		calc(8px + var(--safe-left) + var(--win-lights));
+	background: var(--surface);
+	border-bottom: 1px solid var(--line);
+}
+.fillTitle {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-width: 0;
+	line-height: 1.25;
+}
+.fillTitle strong {
+	font-size: 15px;
+}
+.fillTitle span {
+	overflow: hidden;
+	font-size: 12px;
+	color: var(--text-2);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.zoom {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	direction: ltr;
+}
+.toolbar {
+	grid-area: tools;
+	display: flex;
+	gap: 8px;
+	padding: 10px max(12px, calc((100% - 960px) / 2));
+	flex-shrink: 0;
+	overflow-x: auto;
+	background: var(--surface);
+	border-bottom: 1px solid var(--line);
+	scrollbar-width: none;
+}
+.tool {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	flex: 1 0 auto;
+	padding: 10px 14px;
+	border-radius: var(--r-m);
+	color: var(--text-2);
+	font-size: 13px;
+	font-weight: 650;
+	transition: background-color var(--t-fast) var(--ease), color var(--t-fast)
+		var(--ease), transform var(--t-fast) var(--ease);
+}
+.tool:active {
+	transform: scale(0.96);
+}
+.tool svg {
+	transition: transform var(--t-med) var(--ease);
+}
+.tool[aria-pressed="true"] svg {
+	transform: scale(1.12);
+}
+@media (hover: hover) {
+	.tool:hover {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+}
+.tool[aria-pressed="true"] {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+.fillHint {
+	grid-area: hint;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	flex-shrink: 0;
+	margin: 0;
+	padding: 10px 16px;
+	font-size: 13px;
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+.fillHint > svg {
+	flex-shrink: 0;
+}
+/* The ink for text and marks, small enough to keep the hint row's
+ * height. */
+.fillInk {
+	display: flex;
+	gap: 4px;
+	flex-shrink: 0;
+	/* Taller than the words beside it: let it overhang the padding
+	 * rather than grow the row. */
+	margin-block: -8px;
+	margin-inline-start: auto;
+}
+.fillInk > button {
+	display: grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border-radius: 50%;
+}
+.fillInk > button > span {
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	box-shadow: 0 0 0 1px var(--line-strong);
+}
+.fillInk > button[aria-checked="true"] > span {
+	box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+}
+:global(html.desktop) .fillInk > button {
+	width: 22px;
+	height: 22px;
+}
+:global(html.desktop) .fillInk > button > span {
+	width: 14px;
+	height: 14px;
+}
+/* The face of typed text: four names, each in its own face. */
+.fillFaces {
+	display: flex;
+	flex-shrink: 0;
+	gap: 2px;
+	margin-block: -8px;
+	padding: 2px;
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-s);
+}
+.fillFaces > button {
+	padding: 2px 8px;
+	border-radius: var(--r-s);
+	color: var(--text-2);
+	font-size: 15px;
+	line-height: 1.2;
+	white-space: nowrap;
+}
+.fillFaces > button[aria-checked="true"] {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+@media (hover: hover) {
+	.fillFaces > button:hover:not([aria-checked="true"]) {
+		background: var(--surface-2);
+	}
+}
+@media (forced-colors: active) {
+	.fillFaces {
+		border-color: ButtonText;
+	}
+	.fillFaces > button[aria-checked="true"] {
+		outline: 2px solid Highlight;
+		outline-offset: -2px;
+	}
+}
+/* "Aa" in a face, as an icon in a phone's More. */
+.faceSample {
+	flex-shrink: 0;
+	width: 20px;
+	color: var(--text-2);
+	font-size: 17px;
+	line-height: 20px;
+	text-align: center;
+}
+.cancelTool {
+	text-decoration: underline;
+	font-weight: 750;
+	padding: 6px;
+	white-space: nowrap;
+}
+.fillActions {
+	grid-area: actions;
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	flex-shrink: 0;
+	padding: 12px calc(20px + var(--safe-right)) calc(12px + var(--safe-bottom))
+		calc(20px + var(--safe-left));
+	background: var(--surface);
+	border-top: 1px solid var(--line);
+}
+.fillActions > button {
+	margin-inline-start: auto;
+}
+.saveStatus {
+	margin-inline-start: auto;
+	white-space: nowrap;
+	font-size: 13px;
+	color: var(--text-2);
+}
+.fillPages {
+	grid-area: pages;
+	min-width: 0;
+	min-height: 0;
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 16px;
+	padding: 20px 12px 32px;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+.fillPages[data-tool] .fillPage {
+	cursor: crosshair;
+}
+.fillPage {
+	position: relative;
+	flex: none;
+	/* Keep the left edge reachable when zoomed wider than the viewport. */
+	margin-inline: auto;
+	background: #fff;
+	box-shadow: var(--shadow-2);
+	touch-action: pan-x pan-y;
+}
+.fillCanvas {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+}
+
+/* Match the viewers: desktop actions belong above the document, leaving
+ * its full remaining height for reading. Narrow windows get a second
+ * compact tool row; touch layouts keep the bottom Save action. */
+@media (min-width: 700px) {
+	:global(html.desktop) .fill {
+		grid-template-columns: minmax(160px, 1fr) auto;
+		grid-template-areas: "title actions" "tools tools" "hint hint" "pages pages";
+		grid-template-rows: 44px auto auto minmax(0, 1fr);
+	}
+	:global(html.desktop) .fillBar {
+		min-width: 0;
+		min-height: 0;
+		padding: 4px 8px 4px calc(4px + var(--safe-left) + var(--win-lights));
+	}
+	:global(html.desktop[dir="rtl"]) .fillBar {
+		padding-left: 8px;
+		padding-right: calc(4px + var(--safe-right) + var(--win-controls));
+	}
+	:global(html.desktop) .fillTitle strong {
+		font-size: 13px;
+	}
+	:global(html.desktop) .fillTitle span {
+		font-size: 11px;
+	}
+	:global(html.desktop) .toolbar {
+		min-width: 0;
+		align-items: center;
+		gap: 4px;
+		padding: 4px 12px;
+	}
+	:global(html.desktop) .tool {
+		flex: 0 0 auto;
+		min-height: 32px;
+		padding: 4px 10px;
+		gap: 6px;
+		border-radius: var(--r-s);
+		font-size: 12px;
+	}
+	:global(html.desktop) .tool svg {
+		width: 17px;
+		height: 17px;
+		flex-shrink: 0;
+	}
+	:global(html.desktop) .fillActions {
+		gap: 8px;
+		padding: 4px calc(8px + var(--safe-right) + var(--win-controls)) 4px 8px;
+		border-top: 0;
+		border-bottom: 1px solid var(--line);
+	}
+	:global(html.desktop) .fillActions > button {
+		min-height: 32px;
+		padding-inline: 12px;
+		border-radius: var(--r-s);
+		font-size: 12px;
+	}
+	:global(html.desktop[dir="rtl"]) .fillActions {
+		padding-right: 8px;
+		padding-left: calc(8px + var(--safe-left) + var(--win-lights));
+	}
+	:global(html.desktop) .zoom {
+		gap: 2px;
+		border-radius: var(--r-s);
+		background: var(--surface-2);
+	}
+	:global(html.desktop) .zoom > button {
+		width: 30px;
+		height: 30px;
+	}
+	:global(html.desktop) .zoom > span {
+		min-width: 42px;
+		text-align: center;
+	}
+	:global(html.desktop) .fillHint {
+		justify-content: flex-start;
+		gap: 8px;
+		min-width: 0;
+		min-height: 28px;
+		padding: 3px 12px;
+		background: var(--surface);
+		border-bottom: 1px solid var(--line);
+		color: var(--text-2);
+		font-size: 11px;
+	}
+	:global(html.desktop) .fillHint > svg {
+		width: 14px;
+		height: 14px;
+	}
+	:global(html.desktop) .cancelTool {
+		padding: 2px 6px;
+		color: var(--accent);
+	}
+	:global(html.desktop) .saveStatus {
+		font-size: 11px;
+	}
+	:global(html.desktop) .fillPages {
+		padding: 12px 12px 20px;
+	}
+}
+@media (min-width: 1100px) {
+	:global(html.desktop) .fill {
+		grid-template-columns: minmax(160px, 240px) minmax(0, 1fr) auto;
+		grid-template-areas: "title tools actions" "hint hint hint" "pages pages pages";
+		grid-template-rows: 44px auto minmax(0, 1fr);
+	}
+	:global(html.desktop) .toolbar {
+		padding-inline: 8px;
+	}
+	:global(html.desktop) .fill:not([data-can-mark]) {
+		grid-template-areas: "title title actions" "hint hint hint" "pages pages pages";
+	}
+}
+
+/* The file's own form fields, live over its drawing of them. */
+.fieldText {
+	position: absolute;
+	padding: 0 3px;
+	border: 1px solid rgba(43, 110, 102, 0.55);
+	border-radius: 2px;
+	background: rgba(214, 238, 234, 0.72);
+	color: #111;
+	font-family: Helvetica, Arial, sans-serif;
+	line-height: 1.15;
+	outline: none;
+	resize: none;
+}
+.fieldText:focus {
+	border-color: var(--accent);
+	background: rgba(255, 255, 255, 0.95);
+	box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.fieldBox {
+	position: absolute;
+	display: grid;
+	place-items: center;
+	padding: 0;
+	border: 1px solid rgba(43, 110, 102, 0.6);
+	border-radius: 2px;
+	background: rgba(214, 238, 234, 0.72);
+	color: #111;
+}
+.fieldRadio {
+	border-radius: 50%;
+}
+/* A page with locked fields is drawn with all its fields in the picture:
+ * the ones filled in here cover the file's own. */
+.fillPage[data-ghosts] .fieldText,
+.fillPage[data-ghosts] .fieldBox {
+	background: #e3f2ef;
+}
+.fieldBox:focus-visible {
+	outline: 2px solid var(--accent);
+}
+.fieldSign {
+	position: absolute;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	border: 1.5px dashed var(--accent);
+	border-radius: 4px;
+	background: rgba(214, 238, 234, 0.6);
+	color: #1e5a53;
+	font-size: 13px;
+	font-weight: 700;
+}
+
+/* What the reader put on a page. */
+.item {
+	position: absolute;
+	display: flex;
+	align-items: center;
+	cursor: grab;
+	/* A finger on a mark not picked yet scrolls the page; once picked,
+	 * it drags the mark. */
+	touch-action: pan-x pan-y;
+	user-select: none;
+	animation: pw-settle var(--t-slow) var(--ease);
+}
+.item:active {
+	cursor: grabbing;
+}
+.item[data-selected] {
+	outline: 1.5px dashed var(--accent);
+	outline-offset: 2px;
+	touch-action: none;
+}
+.item img {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	pointer-events: none;
+}
+/* The ink and the face are the document's, set on each mark. */
+.itemText {
+	overflow: hidden;
+	font-family: Helvetica, Arial, sans-serif;
+	line-height: 1.2;
+	white-space: pre;
+}
+.itemText:empty::before,
+.item[data-kind="text"] .itemText {
+	min-width: 1ch;
+}
+.itemInput {
+	width: 100%;
+	min-width: 6ch;
+	height: 100%;
+	padding: 0;
+	border: none;
+	background: rgba(255, 255, 255, 0.85);
+	font-family: Helvetica, Arial, sans-serif;
+	line-height: 1.2;
+	outline: none;
+}
+/* Typing on a phone: the words at a size that reads, over the page,
+ * until typing is over and the mark is its own size again. */
+.itemInputLarge {
+	position: relative;
+	z-index: 3;
+	flex-shrink: 0;
+	height: auto;
+	padding: 4px 8px;
+	border-radius: 6px;
+	background: #fff;
+	box-shadow: 0 0 0 2px var(--accent), 0 6px 18px rgba(0, 0, 0, 0.2);
+}
+.itemRemove {
+	position: absolute;
+	top: -30px;
+	inset-inline-end: -6px;
+	display: grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	border: 1px solid var(--surface);
+	border-radius: 50%;
+	background: var(--danger);
+	color: var(--on-accent);
+}
+.itemSize {
+	position: absolute;
+	right: -9px;
+	bottom: -9px;
+	width: 18px;
+	height: 18px;
+	border: 2px solid var(--surface);
+	border-radius: 50%;
+	background: var(--accent);
+	cursor: nwse-resize;
+	touch-action: none;
+}
+
+/* ---------- The signature pad ---------- */
+/* Tabs whose highlight slides to the one chosen (--n tabs, --i chosen). */
+.ways {
+	position: relative;
+	display: flex;
+	gap: 4px;
+	padding: 4px;
+	margin-bottom: 14px;
+	border-radius: var(--r-m);
+	background: var(--surface-2);
+}
+.ways::before {
+	content: "";
+	position: absolute;
+	top: 4px;
+	bottom: 4px;
+	inset-inline-start: 4px;
+	width: calc((100% - 8px - (var(--n, 3) - 1) * 4px) / var(--n, 3));
+	border-radius: var(--r-s);
+	background: var(--surface);
+	box-shadow: 0 0 0 1px var(--line-control);
+	transform: translateX(calc(var(--i, 0) * (100% + 4px)));
+	transition: transform var(--t-slow) var(--ease);
+}
+:global([dir="rtl"]) .ways::before {
+	transform: translateX(calc(var(--i, 0) * (-100% - 4px)));
+}
+.way {
+	position: relative;
+	flex: 1;
+	height: 38px;
+	border-radius: var(--r-s);
+	color: var(--text-2);
+	font-weight: 650;
+	transition: color var(--t-fast) var(--ease);
+}
+.way[aria-selected="true"] {
+	color: var(--text);
+}
+/* A finger needs 44px. */
+@media (max-width: 520px), (pointer: coarse) {
+	.way {
+		height: 44px;
+	}
+}
+/* A row of which none is chosen: the choice is in another row. */
+.ways[data-none]::before {
+	opacity: 0;
+}
+/* Compress: a size typed, with its unit beside it. */
+.typedSize {
+	display: flex;
+	gap: 8px;
+	margin: -6px 0 14px;
+}
+.typedSize > input {
+	flex: 1;
+	min-width: 0;
+}
+.typedSize > select {
+	width: auto;
+	flex-shrink: 0;
+}
+.typedSize[data-chosen] > input {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 2px var(--accent-soft);
+}
+/* Compress: what came of it, a sentence to a line. */
+.outcome {
+	white-space: pre-line;
+}
+/* Compress: the smallest a PDF gets with its text, and what else can
+ * be done. */
+.tooBig {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 14px 16px;
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-m);
+	background: var(--surface-2);
+}
+.tooBig > p {
+	margin: 0;
+}
+.tooBig > p:first-child {
+	font-weight: 650;
+}
+.padBox {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+/* The pad dialog's body: grows into a full-screen dialog's height. */
+.padFrame,
+.drawSheet {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+}
+/* On a phone, drawing fills the screen: the inks and pen widths share a
+ * row above the pad, which takes the rest, so nothing is scrolled to. */
+.drawSheet .ways {
+	flex-shrink: 0;
+	margin-bottom: 8px;
+}
+.drawSheet .way {
+	height: 34px;
+}
+/* Drawn 34px tall to leave the pad room; the finger still gets 44px. */
+.drawSheet .way::after {
+	content: "";
+	position: absolute;
+	inset: -5px 0;
+}
+.drawSheet .padBox {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	grid-template-rows: auto minmax(0, 1fr) auto;
+	grid-template-areas: "head widths" "pad pad" "tools tools";
+	column-gap: 8px;
+}
+.drawSheet .padHeading {
+	grid-area: head;
+	margin: 0;
+}
+.drawSheet .penWidths {
+	grid-area: widths;
+	justify-content: flex-end;
+	margin: 0;
+}
+.drawSheet .penLabel {
+	display: none;
+}
+.drawSheet .padSurface {
+	grid-area: pad;
+	min-height: 96px;
+	margin-top: 8px;
+}
+.drawSheet .padTools {
+	grid-area: tools;
+}
+.drawSheet .keepRow {
+	flex-shrink: 0;
+	margin-top: 4px;
+}
+.drawSheet .hint {
+	flex-shrink: 0;
+	margin: 6px 0 0;
+	font-size: 12px;
+	line-height: 1.4;
+}
+/* A phone on its side: tabs, inks and widths in one row, the pad below,
+ * then its tools beside the choice to keep it. */
+@media (max-height: 500px) {
+	.drawSheet {
+		display: grid;
+		grid-template-columns: minmax(180px, auto) auto minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr) auto;
+		grid-template-areas: "tabs head head" "pad pad pad" "tools keep keep";
+		gap: 8px 12px;
+	}
+	.drawSheet .padBox {
+		display: contents;
+	}
+	.drawSheet .ways {
+		grid-area: tabs;
+		align-self: center;
+		margin: 0;
+	}
+	.drawSheet .padSurface {
+		margin: 0;
+	}
+	.drawSheet .padTools {
+		margin: 0;
+	}
+	.drawSheet .keepRow {
+		grid-area: keep;
+		align-self: center;
+		flex-wrap: nowrap;
+		margin: 0;
+		font-size: 13px;
+	}
+	/* The name shares the keep row, so the pad keeps its height; its
+	 * label is read out but shown as the field's placeholder. */
+	.drawSheet .keepRow .keep {
+		flex: 1 1 0;
+	}
+	.drawSheet .keepName,
+	.drawSheet .keepFull {
+		flex: 0 1 112px;
+		min-width: 0;
+		margin: 0;
+		font-size: 12px;
+	}
+	.drawSheet .keepName input {
+		width: 100%;
+		height: 32px;
+	}
+	.drawSheet .keepName input::placeholder {
+		color: var(--text-3);
+	}
+	.drawSheet .keepName > span {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	.drawSheet .hint {
+		display: none;
+	}
+}
+.padHeading {
+	display: flex;
+	flex-shrink: 0;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 8px;
+	font-size: 13px;
+	text-align: start;
+}
+.expandPad {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 44px;
+	color: var(--accent);
+	font-weight: 750;
+}
+.expandPad svg {
+	flex-shrink: 0;
+}
+.padSurface {
+	position: relative;
+	min-height: 0;
+}
+.expandedPad,
+.expandedPad .padSurface {
+	flex: 1;
+}
+.expandedPad .pad {
+	position: absolute;
+	height: 100%;
+	aspect-ratio: auto;
+}
+.pad {
+	display: block;
+	width: 100%;
+	aspect-ratio: 3 / 1.25;
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-m);
+	background: #fff;
+	touch-action: none;
+	cursor: crosshair;
+}
+.padLine {
+	position: absolute;
+	left: 8%;
+	right: 8%;
+	top: 72%;
+	border-top: 1px dashed var(--line-control);
+	pointer-events: none;
+}
+.padTools {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	flex-shrink: 0;
+	align-items: center;
+	gap: 8px;
+	margin-top: 8px;
+}
+.inkChoices {
+	display: flex;
+	gap: 8px;
+	flex-shrink: 0;
+}
+.inkDot {
+	display: grid;
+	place-items: center;
+	flex: 0 0 44px;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	border: 1px solid var(--line-control);
+	border-radius: 50%;
+	transition: border-color var(--t-fast) var(--ease), background-color
+		var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.inkDot:active {
+	transform: scale(0.9);
+}
+.inkDot > span {
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 50%;
+	color: var(--on-accent);
+}
+.inkDot[aria-pressed="true"] {
+	border-color: var(--accent);
+	box-shadow: inset 0 0 0 1px var(--accent);
+	background: var(--accent-soft);
+}
+.penWidths {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	gap: 4px;
+	min-width: 0;
+	margin: 0 0 10px;
+	padding: 0;
+	border: 0;
+	text-align: start;
+}
+.penLabel {
+	flex: 1;
+	min-width: 0;
+	font-size: 12px;
+}
+.penWidth {
+	display: grid;
+	place-items: center;
+	flex: 0 0 44px;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-s);
+	color: var(--text-2);
+}
+.penWidth > span {
+	width: 24px;
+	border-radius: 999px;
+	background: currentColor;
+}
+.penWidth[aria-pressed="true"] {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+.padTools > button {
+	min-height: 44px;
+	padding: 4px;
+	gap: 4px;
+	font-size: 13px;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.padTools svg {
+	flex-shrink: 0;
+}
+.typed {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.field {
+	width: 100%;
+	height: 44px;
+	padding: 0 12px;
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-m);
+	background: var(--surface-2);
+	color: var(--text);
+	outline: none;
+}
+.field:focus {
+	border-color: var(--accent);
+}
+/* The app's focus ring: a border colour alone was too faint to find. */
+.field:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.hand {
+	min-height: 72px;
+	padding: 6px 16px;
+	overflow: hidden;
+	border: 1px solid var(--line);
+	border-radius: var(--r-m);
+	background: #fff;
+	font-size: 38px;
+	text-align: start;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast)
+		var(--ease), transform var(--t-fast) var(--ease);
+}
+.hand:active {
+	transform: scale(0.99);
+}
+.hand[aria-pressed="true"] {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.photo {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 12px;
+}
+.photoPreview {
+	max-width: 100%;
+	max-height: 220px;
+	border-radius: var(--r-m);
+	background: repeating-conic-gradient(
+			var(--surface-2) 0 25%,
+			var(--surface) 0 50%
+		)
+		0 0 / 16px 16px;
+	animation: pw-settle var(--t-slow) var(--ease);
+}
+.hint {
+	margin: 0 0 4px;
+	font-size: 14px;
+	color: var(--text-2);
+	line-height: 1.5;
+}
+/* What a copy will not keep, under the files: in the main text colour,
+ * so it is read before the tool is run rather than passed as a hint. */
+.copyNote {
+	margin: 0 0 4px;
+	font-size: 14px;
+	color: var(--text);
+	line-height: 1.5;
+}
+/* Keep it, and what it is behind an (i), in one row. */
+.keepRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 10px;
+}
+.keepRow .keep {
+	flex: 1;
+	min-width: 0;
+	margin-top: 0;
+}
+/* The pen's widths share the ink's row. */
+.padHeading .penWidths {
+	margin: 0;
+}
+.keep {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	margin-top: 14px;
+	font-size: 14px;
+	line-height: 1.4;
+}
+.keep input {
+	flex-shrink: 0;
+	width: 18px;
+	height: 18px;
+	margin-top: 1px;
+	accent-color: var(--accent);
+}
+/* ---------- Kept signatures and stamps: a grid to pick from ---------- */
+.keptPicker {
+	padding: 4px 8px 8px;
+}
+.keptSearch {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0 0 10px;
+	padding: 0 12px;
+	min-height: 44px;
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-m);
+	background: var(--surface);
+	color: var(--text-2);
+}
+.keptSearch input {
+	flex: 1;
+	min-width: 0;
+	align-self: stretch;
+	border: 0;
+	background: none;
+	color: var(--text);
+	font: inherit;
+}
+/* The ring goes round the whole field, icon too. */
+.keptSearch:focus-within {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.keptSearch input:focus-visible {
+	outline: none;
+}
+/* Two to a row on a phone, three on a desktop. */
+.keptGrid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+}
+:global(html.desktop) .keptGrid {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.keptTile {
+	position: relative;
+	min-width: 0;
+}
+.keptPick {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	padding: 0;
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-m);
+	background: var(--surface);
+	color: var(--text-2);
+	overflow: hidden;
+	text-align: start;
+	transition: transform var(--t-fast) var(--ease);
+}
+.keptPick:active {
+	transform: scale(0.98);
+}
+/* The picture on paper, as it goes on the page. */
+.keptPicture {
+	display: grid;
+	place-items: center;
+	height: 84px;
+	padding: 8px;
+	background: #fff;
+}
+.keptPicture img {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+}
+/* Its name, with room at its end for the bin. */
+.keptLabel {
+	display: block;
+	min-height: var(--icon-btn);
+	padding-inline: 10px calc(var(--icon-btn) + 2px);
+	border-top: 1px solid var(--line);
+	font-size: 13px;
+	line-height: var(--icon-btn);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.keptForget {
+	position: absolute;
+	inset-inline-end: 1px;
+	bottom: 1px;
+}
+.keptTile .keptPick[aria-current="true"] {
+	border-color: var(--accent);
+	box-shadow: inset 0 0 0 1px var(--accent);
+	color: var(--accent);
+}
+@media (hover: hover) {
+	.keptPick:hover {
+		border-color: var(--accent);
+	}
+}
+.keptNone {
+	display: block;
+	margin: 8px 4px 12px;
+	font-size: 14px;
+	color: var(--text-3);
+}
+/* The pads: why a new one is not kept, and its optional name. */
+.keepFull {
+	flex-basis: 100%;
+	margin: 6px 0 0;
+	font-size: 13px;
+	line-height: 1.4;
+	color: var(--text-2);
+}
+.keepName {
+	display: flex;
+	flex-basis: 100%;
+	align-items: center;
+	gap: 8px;
+	margin-top: 6px;
+	font-size: 14px;
+	color: var(--text-2);
+}
+.keepName input {
+	flex: 1;
+	min-width: 0;
+	height: 36px;
+	padding: 0 10px;
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-s);
+	background: var(--surface);
+	color: var(--text);
+	font: inherit;
+}
+/* The label above says it; the placeholder is for a phone on its side. */
+.keepName input::placeholder {
+	color: transparent;
+}
+@media (forced-colors: active) {
+	.keptPick {
+		border-color: ButtonText;
+	}
+	/* The paper stays white under the picture of dark ink. */
+	.keptPicture {
+		forced-color-adjust: none;
+	}
+	.keptTile .keptPick[aria-current="true"] {
+		outline: 3px solid Highlight;
+		outline-offset: 1px;
+	}
+}
+
+/* ---------- Stamps ---------- */
+.stampStage {
+	display: grid;
+	place-items: center;
+	grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+	height: 200px;
+	overflow: hidden;
+	margin-bottom: 14px;
+	padding: 16px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-l, 16px);
+	background: #fff;
+}
+.stampStage[data-empty] {
+	border-style: dashed;
+	background: var(--surface-2);
+}
+.stampStage .hint {
+	max-width: 36ch;
+	margin: 0;
+}
+.stampPreview {
+	width: 100%;
+	height: 100%;
+	min-height: 0;
+	object-fit: contain;
+	animation: pw-settle var(--t-slow) var(--ease);
+}
+.stampMake {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	text-align: start;
+}
+.presets {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.preset {
+	min-height: 36px;
+	padding: 0 14px;
+	border: 1px solid var(--line-control);
+	border-radius: 999px;
+	color: var(--text-2);
+	font-size: 12px;
+	font-weight: 750;
+	letter-spacing: 0.04em;
+	transition: background-color var(--t-fast) var(--ease), border-color
+		var(--t-fast) var(--ease), color var(--t-fast) var(--ease), transform
+		var(--t-fast) var(--ease);
+}
+@media (hover: hover) {
+	.preset:hover {
+		border-color: var(--accent);
+		color: var(--text);
+	}
+}
+.preset:active {
+	transform: scale(0.95);
+}
+.preset[aria-pressed="true"] {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+.stampOptions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+.shapes {
+	display: flex;
+	gap: 8px;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.shape {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 44px;
+	padding: 0 14px;
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-m);
+	color: var(--text-2);
+	font-weight: 650;
+	transition: border-color var(--t-fast) var(--ease), background-color
+		var(--t-fast) var(--ease), color var(--t-fast) var(--ease), transform
+		var(--t-fast) var(--ease);
+}
+.shape:active {
+	transform: scale(0.96);
+}
+.shape[aria-pressed="true"] {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+.shapeMark {
+	width: 18px;
+	height: 14px;
+	border: 2px solid currentColor;
+	border-radius: 3px;
+}
+.shapeMark[data-shape="round"] {
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+}
+
+/* ---------- The tools screen ---------- */
+.screen {
+	position: fixed;
+	inset: var(--tab-strip, 0px) 0 0;
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	background: var(--page-bg, var(--canvas));
+	animation: pw-screen-side var(--t-med) var(--ease);
+}
+.screenBar {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-height: calc(64px + var(--safe-top, 0px));
+	padding: calc(8px + var(--safe-top, 0px))
+		calc(8px + var(--safe-right, 0px) + var(--bar-controls, 0px)) 4px
+		calc(4px + var(--safe-left, 0px) + var(--bar-lights, 0px));
+}
+.screenTitle {
+	margin: 0;
+	font-size: 22px;
+	font-weight: 800;
+}
+.screenScroll {
+	flex: 1;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.column {
+	display: flex;
+	flex-direction: column;
+	gap: 24px;
+	max-width: 1040px;
+	margin: 0 auto;
+	padding: 20px calc(24px + var(--safe-right, 0px))
+		calc(40px + var(--safe-bottom, 0px)) calc(24px + var(--safe-left, 0px));
+}
+.lead {
+	margin: 0 0 4px;
+	color: var(--text-2);
+	font-size: 14px;
+	line-height: 1.5;
+}
+.toolList {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+}
+.toolCard {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	padding: 20px;
+	min-height: 104px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-l, 14px);
+	background: var(--surface);
+	text-align: start;
+	transition: border-color var(--t-fast) var(--ease), background-color
+		var(--t-fast) var(--ease);
+}
+@media (hover: hover) {
+	.toolCard:hover {
+		border-color: var(--accent);
+		background: var(--surface);
+		background: color-mix(in srgb, var(--accent-soft) 24%, var(--surface));
+	}
+}
+.toolIcon {
+	display: grid;
+	place-items: center;
+	flex-shrink: 0;
+	width: 44px;
+	height: 44px;
+	border-radius: 12px;
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+.toolText {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+}
+.toolText strong {
+	font-size: 16px;
+}
+.toolText span {
+	color: var(--text-2);
+	font-size: 13px;
+	line-height: 1.35;
+}
+.files {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+.fileRow {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 12px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-m);
+	background: var(--bg);
+}
+.fileName {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	font-weight: 650;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.fileMeta {
+	flex-shrink: 0;
+	color: var(--text-2);
+	font-size: 13px;
+}
+.label {
+	margin-top: 6px;
+	font-size: 13px;
+	font-weight: 700;
+	color: var(--text-2);
+}
+.go {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: 8px;
+	padding-top: 20px;
+	border-top: 1px solid var(--line);
+}
+.result {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 14px 16px;
+	border: 1px solid var(--accent);
+	border-radius: var(--r-m);
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-size: 13px;
+}
+.result > svg {
+	flex-shrink: 0;
+}
+.result > span {
+	flex: 1;
+	overflow-wrap: anywhere;
+}
+.error {
+	color: var(--danger);
+	font-size: 13px;
+}
+.steps li[data-current] {
+	font-weight: 750;
+	color: var(--accent);
+}
+.steps li[data-current] > span {
+	background: var(--accent);
+	color: var(--on-accent);
+	border-color: var(--accent);
+}
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+}
+.grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+	gap: 10px;
+}
+.cell {
+	position: relative;
+	display: grid;
+	place-items: center;
+	min-height: 180px;
+	padding: 8px;
+	border: 2px solid transparent;
+	border-radius: var(--r-m);
+	background: var(--surface-2);
+}
+.cell[aria-pressed="true"] {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+}
+.cellNumber {
+	position: absolute;
+	inset-inline-end: 8px;
+	bottom: 6px;
+	padding: 0 6px;
+	border-radius: 999px;
+	background: var(--surface);
+	font-size: 12px;
+	font-weight: 700;
+}
+.thumb {
+	display: block;
+	background: #fff;
+	box-shadow: var(--shadow-2);
+}
+
+/* The tool library uses the same paper, ink and accent as the reader. */
+.intro {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 24px;
+}
+.intro h2 {
+	font-size: clamp(25px, 3vw, 34px);
+	letter-spacing: -0.045em;
+	line-height: 1.2;
+	margin: 6px 0 10px;
+}
+.eyebrow {
+	color: var(--accent);
+	font-size: 12px;
+	font-weight: 750;
+	letter-spacing: 0.035em;
+}
+.privacy {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+	color: var(--accent);
+	font-size: 12px;
+	font-weight: 650;
+}
+.featuredRow {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+}
+.featured {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 20px;
+	padding: 28px 32px;
+	min-height: 180px;
+	border: 1px solid var(--line);
+	border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line));
+	border-radius: var(--r-xl);
+	background: var(--accent-soft);
+	text-align: start;
+	overflow: hidden;
+	transition: border-color var(--t-fast) var(--ease);
+}
+@media (hover: hover) {
+	.featured:hover {
+		border-color: var(--accent);
+	}
+}
+.featured > .toolIcon {
+	width: 56px;
+	height: 56px;
+	background: var(--surface);
+}
+/* The words stop short of the paper drawn at the card's end. */
+.featured > .toolText {
+	padding-inline-end: 136px;
+}
+.featured .toolText strong {
+	font-size: 26px;
+	letter-spacing: -0.035em;
+}
+.featured .toolText > .eyebrow {
+	color: var(--accent);
+	font-size: 12px;
+}
+.featured .featuredAction {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	align-self: flex-start;
+	margin-top: 10px;
+	color: var(--accent);
+	font-weight: 800;
+	font-size: 13px;
+}
+.paperArt {
+	position: absolute;
+	inset-inline-end: 48px;
+	top: 30px;
+	width: 104px;
+	height: 130px;
+	border: 1px solid var(--line-control);
+	border-radius: 7px;
+	background: var(--surface);
+	transform: rotate(9deg);
+	color: var(--accent);
+}
+.paperArt::before {
+	content: "";
+	position: absolute;
+	inset: 12px;
+	border: 1px solid var(--line);
+	border-radius: 3px;
+}
+.paperArt > span {
+	position: absolute;
+	top: 30px;
+	inset-inline-start: 25px;
+	width: 50px;
+	border-top: 3px solid var(--line-strong);
+}
+.paperArt > span + span {
+	top: 42px;
+	width: 34px;
+}
+.paperArt > svg {
+	position: absolute;
+	bottom: 28px;
+	inset-inline-start: 25px;
+}
+.paperArt > svg:last-child {
+	bottom: 21px;
+	inset-inline-start: 64px;
+}
+/* The scanner's paper lies the other way, under a camera. */
+.paperArt[data-art="scan"] {
+	transform: rotate(-7deg);
+}
+.toolGroup h3 {
+	font-size: 13px;
+	font-weight: 800;
+	color: var(--text-2);
+	margin-block: 0 12px;
+	margin-inline: 2px 0;
+}
+.toolGroup:first-of-type .toolList {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.toolGroup:first-of-type .toolCard {
+	align-items: flex-start;
+	flex-wrap: wrap;
+	gap: 14px;
+}
+.toolGroup:first-of-type .toolText {
+	flex-basis: 100%;
+}
+.cardArrow {
+	flex-shrink: 0;
+	margin-inline-start: auto;
+	color: var(--text-3);
+}
+.toolGroup:first-of-type .cardArrow {
+	position: absolute;
+	opacity: 0;
+}
+.safetyNote {
+	display: flex;
+	align-items: flex-start;
+	justify-content: center;
+	gap: 8px;
+	color: var(--text-2);
+	font-size: 12px;
+	line-height: 1.6;
+}
+.safetyNote > svg {
+	flex-shrink: 0;
+	margin-top: 2px;
+}
+.workspace {
+	max-width: 820px;
+}
+.taskIntro {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+}
+.taskIntro h2 {
+	font-size: 23px;
+	letter-spacing: -0.035em;
+	line-height: 1.3;
+	margin-bottom: 6px;
+}
+.taskIntro p {
+	color: var(--text-2);
+	font-size: 14px;
+	line-height: 1.7;
+}
+.taskPanel {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 28px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-xl);
+	background: var(--surface);
+}
+.taskPanel:empty {
+	display: none;
+}
+.pickZone {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 12px;
+	padding: 28px 16px;
+	border: 1px dashed var(--line-strong);
+	border-radius: var(--r-l);
+	background: var(--bg);
+	text-align: center;
+}
+.pickZone h3 {
+	font-size: 18px;
+	letter-spacing: -0.02em;
+}
+.pickZone p {
+	color: var(--text-2);
+	font-size: 13px;
+	max-width: 320px;
+}
+.pickZone > button {
+	margin-top: 4px;
+}
+.pickIcon {
+	display: grid;
+	place-items: center;
+	width: 60px;
+	height: 60px;
+	border-radius: 18px;
+	color: var(--accent);
+	background: var(--accent-soft);
+}
+.addMore {
+	padding-top: 6px;
+}
+.fileHeading {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+	color: var(--accent);
+	font-weight: 750;
+	margin-bottom: 4px;
+}
+/* Put the files in order of their names (pictures of a scan, pages). */
+.sortFiles {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin-inline-start: auto;
+	padding: 4px 8px;
+	border-radius: var(--r-s);
+	color: var(--text-2);
+	font-size: 12px;
+	font-weight: 650;
+}
+@media (hover: hover) {
+	.sortFiles:hover:not(:disabled) {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+}
+.fileBadge {
+	display: grid;
+	place-items: center;
+	flex-shrink: 0;
+	width: 36px;
+	height: 42px;
+	border-radius: 8px;
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-size: 13px;
+	font-weight: 750;
+}
+.signGuide {
+	display: flex;
+	align-items: center;
+	gap: 28px;
+	padding: 12px 4px;
+}
+.signGuide h3 {
+	font-size: 16px;
+	margin-bottom: 14px;
+}
+.steps {
+	list-style: none;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+.steps li {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font-size: 13px;
+	color: var(--text-2);
+}
+.steps li > span {
+	display: grid;
+	place-items: center;
+	flex-shrink: 0;
+	width: 24px;
+	height: 24px;
+	border: 1px solid var(--line-control);
+	border-radius: 50%;
+	font-size: 11px;
+	font-weight: 800;
+	color: var(--accent);
+}
+.previewPage {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding: 12px;
+	border-radius: var(--r-m);
+	background: var(--canvas);
+	font-size: 11px;
+	color: var(--text-2);
+}
+
+@media (max-width: 960px) {
+	.featuredRow {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@media (max-width: 760px) {
+	.intro {
+		align-items: flex-start;
+		flex-direction: column;
+		gap: 10px;
+	}
+	.toolGroup:first-of-type .toolList {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.featured {
+		padding: 24px;
+	}
+	.paperArt {
+		inset-inline-end: 28px;
+	}
+	.saveStatus {
+		display: none;
+	}
+}
+@media (max-width: 520px) {
+	.column {
+		padding-inline: 16px;
+		padding-top: 12px;
+		gap: 20px;
+	}
+	.toolList,
+	.toolGroup:first-of-type .toolList {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.toolGroup:first-of-type .toolCard {
+		flex-wrap: nowrap;
+		align-items: center;
+	}
+	.toolGroup:first-of-type .toolText {
+		flex-basis: auto;
+	}
+	.toolGroup:first-of-type .cardArrow {
+		position: static;
+		opacity: 1;
+	}
+	.toolCard {
+		padding: 16px;
+		min-height: 96px;
+	}
+	.featured {
+		padding: 24px 20px;
+		gap: 14px;
+		min-height: 164px;
+	}
+	.featured .toolText strong {
+		font-size: 23px;
+	}
+	.paperArt {
+		display: none;
+	}
+	.featured > .toolText {
+		padding-inline-end: 0;
+	}
+	.taskPanel {
+		padding: 18px;
+	}
+	.taskIntro {
+		align-items: flex-start;
+		gap: 12px;
+	}
+	.taskIntro h2 {
+		font-size: 20px;
+	}
+	.fileRow {
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.fileName {
+		flex-basis: calc(100% - 50px);
+	}
+	.fileMeta {
+		margin-inline-end: auto;
+	}
+	.signGuide {
+		gap: 16px;
+		align-items: flex-start;
+	}
+	.previewPage {
+		display: none;
+	}
+	.go > button {
+		width: 100%;
+	}
+	.fillActions {
+		gap: 8px;
+		padding-inline: 12px;
+	}
+	.fillActions > button {
+		padding-inline: 14px;
+		font-size: 14px;
+	}
+	.fillHint {
+		font-size: 12px;
+		align-items: flex-start;
+	}
+	.tool {
+		flex-direction: column;
+		gap: 4px;
+		padding: 6px 10px;
+		font-size: 12px;
+	}
+}
+
+/* Marking up a PDF: the same frame as filling one in. */
+.fillPages[data-draws] {
+	touch-action: none;
+}
+.fillPages[data-draws] .fillPage {
+	touch-action: none;
+}
+.markOptions {
+	grid-area: hint;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 6px 14px;
+	flex-shrink: 0;
+	/* As tall for every tool, so the page stays under the finger when the
+	 * tool changes. */
+	min-height: 96px;
+	padding: 8px 16px;
+	font-size: 13px;
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+@media (min-width: 700px) {
+	.markOptions {
+		min-height: 52px;
+	}
+}
+.markOptions p {
+	margin: 0;
+	text-align: center;
+}
+/* On a phone every tool shows at once, as an icon, and the bars leave the
+ * page most of the screen. The labels stay for screen readers. */
+@media (max-width: 520px) {
+	.markTools {
+		gap: 0;
+		padding: 4px 6px;
+	}
+	.markTools .tool {
+		flex: 1 1 0;
+		min-width: 0;
+		min-height: 44px;
+		padding: 0;
+	}
+	.markTools .tool span,
+	.markOptions.withSlider p {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	.markOptions {
+		flex-wrap: nowrap;
+		min-height: 52px;
+		padding: 4px 12px;
+		font-size: 12px;
+		line-height: 1.3;
+	}
+	.markWidth {
+		flex: 1;
+		width: auto;
+		min-width: 0;
+	}
+	.fillActions {
+		padding-block: 6px calc(6px + var(--safe-bottom));
+	}
+	.fillPages {
+		padding: 8px 8px 24px;
+	}
+
+	/* The list of tools: the first screen shows tools, not an introduction,
+	 * and the two main ones sit side by side. */
+	.intro {
+		gap: 4px;
+	}
+	.intro .eyebrow,
+	.intro .lead {
+		display: none;
+	}
+	.intro h2 {
+		margin: 0;
+		font-size: 21px;
+	}
+	.column {
+		gap: 14px;
+	}
+	.featuredRow {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 8px;
+	}
+	.featured {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 8px;
+		min-height: 0;
+		padding: 12px;
+	}
+	.featured > .toolIcon {
+		width: 38px;
+		height: 38px;
+	}
+	.featured > .toolText {
+		padding-inline-end: 0;
+	}
+	.featured .toolText strong {
+		font-size: 16px;
+		letter-spacing: normal;
+	}
+	.featured .toolText span,
+	.featured .paperArt {
+		display: none;
+	}
+	.toolCard {
+		gap: 12px;
+		min-height: 0;
+		padding: 10px 12px;
+	}
+	.toolCard .toolIcon {
+		width: 38px;
+		height: 38px;
+	}
+	.toolCard .toolText {
+		flex: 1;
+		gap: 1px;
+	}
+	.toolCard .toolText span {
+		overflow: hidden;
+		font-size: 12px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}
+/* The save button comes first on the narrowest phones. Pages still zoom
+ * with two fingers. */
+@media (max-width: 380px) {
+	.markZoom > span {
+		display: none;
+	}
+}
+@media (max-width: 340px) {
+	.markZoom > :nth-child(n + 3) {
+		display: none;
+	}
+}
+.swatches {
+	display: flex;
+	gap: 8px;
+}
+.swatch {
+	position: relative;
+	width: 28px;
+	height: 28px;
+	border: 2px solid var(--surface);
+	border-radius: 50%;
+	outline: 1px solid var(--line-control);
+}
+.swatch::after {
+	content: "";
+	position: absolute;
+	inset: -8px;
+}
+:global(html.desktop) .swatch::after {
+	inset: 0;
+}
+.swatch[aria-checked="true"] {
+	outline: 2px solid var(--accent);
+}
+.markWidth {
+	width: 120px;
+	accent-color: var(--accent);
+}
+.markUnder,
+.markOver {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+.markUnder {
+	mix-blend-mode: multiply;
+	opacity: 0.65;
+}
+.markInk {
+	fill: none;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.markNote {
+	cursor: pointer;
+	pointer-events: auto;
+}
+
+/* A photo of a signature: the part kept, and how dark its ink reads. */
+.photoTrim {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	width: 100%;
+}
+.photoFrame {
+	position: relative;
+	margin: 0 auto;
+	overflow: hidden;
+	border-radius: var(--r-s);
+	touch-action: none;
+	cursor: crosshair;
+}
+.photoFrame img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: fill;
+	pointer-events: none;
+}
+.photoKeep {
+	position: absolute;
+	border: 2px solid var(--accent);
+	border-radius: 3px;
+	box-shadow: 0 0 0 999px var(--scrim);
+	pointer-events: none;
+}
+.photoResult {
+	display: grid;
+	place-items: center;
+	width: 100%;
+	height: 84px;
+	flex: none;
+}
+.photoResult .photoPreview {
+	max-width: 100%;
+	max-height: 84px;
+	margin: 0;
+}
+.inkDepth {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	font-size: 12px;
+	color: var(--text-3);
+}
+.inkDepth input {
+	flex: 1;
+	min-width: 0;
+}
+/* Keep colours or one ink, for a picture; the inks beside it. */
+.inkChoice {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 8px 12px;
+	width: 100%;
+}
+.inkChoice .shape {
+	padding: 0 12px;
+	font-size: 14px;
+}
+
+/* Measuring: what to measure, and setting the scale. */
+.measureRow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+/* A small choice inside the tool's own bar. */
+.segment {
+	display: inline-flex;
+	gap: 2px;
+	padding: 2px;
+	border-radius: 10px;
+	background: rgba(43, 110, 102, 0.12);
+	background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.segment button {
+	min-height: 32px;
+	padding: 0 12px;
+	border-radius: 8px;
+	color: var(--accent);
+	font-size: 13px;
+	font-weight: 600;
+}
+.segment button[aria-pressed="true"] {
+	background: var(--surface);
+	box-shadow: var(--shadow-2);
+}
+.scaleFields {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 96px;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+/* Mark up has more tools than a title bar has room for: on any desktop
+ * window they keep a row of their own, in the middle. */
+@media (min-width: 700px) {
+	:global(html.desktop) .markFill {
+		grid-template-columns: minmax(160px, 1fr) auto;
+		grid-template-areas: "title actions" "tools tools" "hint hint" "pages pages";
+		grid-template-rows: 44px auto auto minmax(0, 1fr);
+	}
+	:global(html.desktop) .markFill .toolbar {
+		justify-content: safe center;
+		padding: 6px 12px;
+	}
+	:global(html.desktop) .markFill .fillActions {
+		gap: 8px;
+	}
+	:global(html.desktop) .markFill .fillActions > button {
+		margin-inline-start: 0;
+	}
+}
+
+/* On a phone the foot of Mark up keeps Save a copy and Done on screen:
+ * two fingers zoom there, so its zoom buttons can go. A tool with choices
+ * has its hint on a line of its own, above them. */
+@media (max-width: 520px) {
+	.markFill .fillActions {
+		gap: 6px;
+		padding-inline: 8px;
+	}
+	.markFill .fillActions > button {
+		margin-inline-start: 0;
+		padding-inline: 14px;
+		white-space: nowrap;
+	}
+	.markFill .fillActions > button:first-of-type {
+		margin-inline-start: auto;
+	}
+	.markFill .markZoom > :nth-child(n + 3) {
+		display: none;
+	}
+	.markFill .markOptions.withSegment {
+		flex-wrap: wrap;
+		padding-block: 6px;
+	}
+	.markFill .markOptions.withSegment p {
+		flex-basis: 100%;
+	}
+	.measureRow > button {
+		min-height: 36px;
+		padding-inline: 10px;
+	}
+}
+
+/* Desktop: the bar is the window's own row; its title and buttons line
+ * up with the window's buttons. */
+:global(html.desktop) .screenBar {
+	height: var(--bar-h);
+	min-height: 0;
+	padding-top: 0;
+	padding-bottom: 0;
+}
+:global(html.desktop) .screenTitle {
+	font-size: 16px;
+	letter-spacing: -0.01em;
+}
+
+/* Desktop: a window's screens change in place, with a short fade; a
+ * phone's slide reads as the window shaking. */
+:global(html.desktop) .screen {
+	animation: pw-fade-in var(--t-fast) var(--ease);
+}
+
+/* Desktop: the tool library sized for a window. The two featured tools
+ * are banners, not posters; every other tool is one row: icon, name,
+ * what it does. */
+:global(html.desktop) .column {
+	gap: 18px;
+	padding-top: 14px;
+}
+:global(html.desktop) .intro h2 {
+	font-size: 22px;
+	letter-spacing: -0.03em;
+	margin: 4px 0 6px;
+}
+:global(html.desktop) .lead {
+	font-size: 13px;
+}
+:global(html.desktop) .featuredRow,
+:global(html.desktop) .toolList {
+	gap: 8px;
+}
+:global(html.desktop) .featured {
+	gap: 16px;
+	min-height: 118px;
+	padding: 18px 22px;
+}
+:global(html.desktop) .featured > .toolIcon {
+	width: 44px;
+	height: 44px;
+}
+:global(html.desktop) .featured > .toolText {
+	padding-inline-end: 96px;
+}
+:global(html.desktop) .featured .toolText strong {
+	font-size: 19px;
+	letter-spacing: -0.02em;
+}
+:global(html.desktop) .featured .featuredAction {
+	margin-top: 4px;
+}
+:global(html.desktop) .paperArt {
+	inset-inline-end: 24px;
+	top: 14px;
+	transform: rotate(9deg) scale(0.72);
+	transform-origin: top right;
+}
+:global(html.desktop[dir="rtl"]) .paperArt {
+	transform-origin: top left;
+}
+:global(html.desktop) .paperArt[data-art="scan"] {
+	transform: rotate(-7deg) scale(0.72);
+}
+:global(html.desktop) .toolGroup h3 {
+	font-size: 12px;
+	margin-bottom: 8px;
+}
+:global(html.desktop) .toolCard,
+:global(html.desktop) .toolGroup:first-of-type .toolCard {
+	position: relative;
+	align-items: center;
+	flex-wrap: nowrap;
+	gap: 12px;
+	min-height: 62px;
+	padding: 10px 14px;
+}
+:global(html.desktop) .toolGroup:first-of-type .toolText {
+	flex-basis: auto;
+}
+:global(html.desktop) .toolGroup:first-of-type .cardArrow {
+	position: static;
+	opacity: 1;
+}
+:global(html.desktop) .toolList .toolIcon {
+	width: 34px;
+	height: 34px;
+	border-radius: var(--r-m);
+}
+:global(html.desktop) .toolList .toolIcon svg {
+	width: 18px;
+	height: 18px;
+}
+:global(html.desktop) .toolText {
+	gap: 2px;
+}
+:global(html.desktop) .toolText strong {
+	font-size: 14px;
+}
+:global(html.desktop) .toolText span {
+	font-size: 12.5px;
+}
+:global(html.desktop) .taskIntro h2 {
+	font-size: 19px;
+}
+:global(html.desktop) .taskPanel {
+	padding: 20px;
+}
+
+/* Fill & sign on a phone: the page first. Save sits in the top bar,
+ * the tools at the foot within a thumb's reach (four, and More for the
+ * rest, the ink and the zoom), and the hint floats over the page only
+ * while there is a next step. */
+.signFill[data-compact] {
+	grid-template-areas: "title" "pages" "tools";
+	grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.signFill[data-compact] .fillBar {
+	gap: 6px;
+	padding-inline-end: calc(10px + var(--safe-right));
+}
+:global(html[dir="rtl"]) .signFill[data-compact] .fillBar {
+	padding-inline-end: calc(10px + var(--safe-left));
+}
+.signFill[data-compact] .fillBar > button:last-child {
+	flex-shrink: 0;
+	min-height: 40px;
+	padding-inline: 14px;
+	font-size: 14px;
+}
+.signFill[data-compact] .toolbar {
+	gap: 2px;
+	padding: 4px calc(6px + var(--safe-right)) calc(4px + var(--safe-bottom))
+		calc(6px + var(--safe-left));
+	overflow: visible;
+	border-top: 1px solid var(--line);
+	border-bottom: 0;
+}
+.signFill[data-compact] .tool {
+	flex: 1 1 0;
+	min-width: 0;
+	flex-direction: column;
+	gap: 3px;
+	padding: 6px 2px;
+	font-size: 11.5px;
+}
+.signFill[data-compact] .tool span {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.signFill[data-compact] .fillHint {
+	grid-area: pages;
+	align-self: end;
+	justify-self: center;
+	z-index: 2;
+	max-width: calc(100% - 24px);
+	margin-bottom: 12px;
+	padding-block: 6px;
+	padding-inline: 14px 6px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: var(--surface);
+	color: var(--text);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+	align-items: center;
+	animation: pw-fade-in var(--t-fast) var(--ease);
+}
+.signFill[data-compact] .fillHint > svg {
+	display: none;
+}
+/* A message ("Couldn't keep it", Undo) sits above the floating hint, not
+ * on its Cancel. Without :has, it sits where it always did. */
+:global(body):has(.signFill[data-compact] .fillHint) {
+	--toast-bottom: calc(152px + var(--safe-bottom));
+}
+.signFill[data-compact] .cancelTool {
+	min-height: 36px;
+	padding: 0 12px;
+	border-radius: 999px;
+	background: var(--accent-soft);
+	color: var(--accent);
+	text-decoration: none;
+}
+.signFill[data-compact] .fillPages {
+	padding-bottom: 72px;
+}
+/* An ink in the More sheet. */
+.inkSwatch {
+	stroke: var(--line-strong);
+	stroke-width: 1;
+}
+
+/* The stamp pad on a short screen: a smaller preview and the ready
+ * words in one row that scrolls, so the colours, shapes and Use it are
+ * all in view without scrolling. */
+@media (max-height: 880px) {
+	.stampStage {
+		height: clamp(80px, 15vh, 200px);
+		margin-bottom: 10px;
+		padding: 10px;
+	}
+	.stampMake {
+		gap: 10px;
+	}
+	.presets {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		margin-inline: -4px;
+		padding: 2px 4px;
+		scrollbar-width: none;
+	}
+	.preset {
+		flex-shrink: 0;
+	}
+}
+
+/* ---------- Signing with a digital ID ---------- */
+/* Whose ID it is, what readers will make of it, and how it shows. */
+.certificate {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	font-size: 14px;
+	line-height: 1.45;
+}
+.certFacts {
+	display: grid;
+	gap: 8px;
+	margin: 0;
+	padding: 12px 14px;
+	border-radius: var(--r-m);
+	background: var(--surface-2);
+}
+.certFacts > div {
+	display: grid;
+	grid-template-columns: minmax(84px, auto) minmax(0, 1fr);
+	gap: 12px;
+}
+.certFacts dt {
+	color: var(--text-2);
+}
+.certFacts dd {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.certValid {
+	margin: 0;
+	color: var(--text-2);
+}
+.certWarning {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	margin: 0;
+	padding: 10px 12px;
+	border-radius: var(--r-m);
+	/* An older web engine without color-mix gets the plain grey. */
+	background: var(--surface-2);
+	background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+	color: var(--text);
+}
+.certWarning > svg {
+	flex-shrink: 0;
+	margin-top: 2px;
+	color: var(--danger);
+}
+.certNotes {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin: 0;
+	padding-inline-start: 18px;
+	color: var(--text-2);
+	font-size: 13px;
+}
+.certificate .ways {
+	margin: 4px 0 0;
+}
+.certificate .way {
+	height: auto;
+	min-height: 38px;
+	padding: 6px 8px;
+	line-height: 1.25;
+}
+.certificate .way[aria-checked="true"] {
+	color: var(--text);
+}
+.certOther {
+	align-self: flex-start;
+	padding: 6px 0;
+	color: var(--accent);
+	font-weight: 650;
+	text-decoration: underline;
+}
+.certActions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 16px;
+}
+
+/* A visible digital signature on the page: the picture over its
+ * caption, marked as more than a picture. */
+.digitalMark {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+	pointer-events: none;
+}
+.digitalMark > img {
+	flex: 0 0 66%;
+	min-height: 0;
+}
+.digitalCaption {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	justify-content: space-evenly;
+	align-items: center;
+	min-height: 0;
+	overflow: hidden;
+	font-size: var(--caption, 8px);
+	line-height: 1.1;
+	white-space: nowrap;
+}
+.digitalCaption > span:first-child {
+	font-weight: 600;
+}
+.digitalBadge {
+	position: absolute;
+	top: -24px;
+	inset-inline-start: 0;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-size: 11px;
+	font-weight: 650;
+	white-space: nowrap;
+	pointer-events: none;
+}
+/* Tools put aside while a signed PDF takes the digital signature
+ * alone, and one this PDF can't use. */
+.tool:disabled,
+.tool[aria-disabled="true"] {
+	color: var(--text-3);
+}
+.tool:disabled {
+	cursor: not-allowed;
+}
+.tool:disabled:active {
+	transform: none;
+}
+@media (hover: hover) {
+	.tool:disabled:hover {
+		background: transparent;
+		color: var(--text-3);
+	}
+}
+.fillHint[data-warning] {
+	background: var(--surface-2);
+	color: var(--text);
+}
+.fillHint[data-warning] > svg {
+	color: var(--danger);
+}
+/* A contrast theme drops the tinted fills: a warning, the ID's facts
+ * and the badge on a digital signature keep an edge instead. */
+@media (forced-colors: active) {
+	.certFacts,
+	.certWarning,
+	.fillHint[data-warning] {
+		border: 1px solid CanvasText;
+	}
+	.digitalBadge {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
+		border: 1px solid CanvasText;
+	}
+}
+
+.outcome:empty {
+	margin: 0;
+	padding: 0;
+	min-height: 0;
+}
+
+.toolCard:active,
+.featured:active {
+	background: var(--surface-3);
+}
+
+@media (forced-colors: active) {
+	.item[data-selected] {
+		outline: 2px dashed Highlight;
+	}
+	.itemSize {
+		forced-color-adjust: none;
+		background: Highlight;
+		border-color: Canvas;
+	}
+	.ways {
+		border: 1px solid ButtonText;
+	}
+	.ways::before {
+		display: none;
+	}
+	.typedSize[data-chosen] > input {
+		border-color: Highlight;
+		outline: 2px solid Highlight;
+		outline-offset: -1px;
+	}
+	.steps li[data-current] {
+		color: Highlight;
+	}
+	.steps li[data-current] > span {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
+		border-color: Highlight;
+	}
+	.swatch {
+		forced-color-adjust: none;
+		border-color: Canvas;
+		outline: 1px solid ButtonText;
+	}
+	.swatch[aria-checked="true"] {
+		outline: 2px solid Highlight;
+		outline-offset: 2px;
+	}
+	.fillInk > button,
+	.fillInk > button > span,
+	.inkDot,
+	.inkDot > span {
+		forced-color-adjust: none;
+	}
+	.fillInk > button > span,
+	.inkDot > span {
+		border: 1px solid ButtonText;
+	}
+	.inkChoices > button.inkDot[aria-pressed="true"],
+	.fillInk > button[role="radio"][aria-checked="true"] {
+		background: Canvas;
+		color: CanvasText;
+		outline: 2px solid Highlight;
+		outline-offset: 2px;
+	}
+}

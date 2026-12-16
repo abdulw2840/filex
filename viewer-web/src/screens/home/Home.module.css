@@ -1,0 +1,865 @@
+@import "@/styles/motion.css";
+
+.page {
+	position: fixed;
+	inset: var(--tab-strip) 0 0;
+	display: flex;
+	flex-direction: column;
+	background: var(--page-bg);
+	overflow: hidden;
+}
+/* Covered by another screen: keep its box and scroll position intact,
+ * but skip style, layout and paint work for Home's subtree. */
+.page[data-away] {
+	visibility: hidden;
+	pointer-events: none;
+	content-visibility: hidden;
+}
+
+.bar {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: calc(10px + var(--safe-top))
+		calc(8px + var(--safe-right) + var(--bar-controls)) 6px
+		calc(18px + var(--safe-left) + var(--bar-lights));
+	min-height: calc(64px + var(--safe-top));
+}
+/* "Open file" in the bar (desktop). */
+.open {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+	height: 36px;
+	padding-block: 0;
+	padding-inline: 10px 14px;
+	border-radius: var(--r-m);
+	background: var(--accent);
+	color: var(--on-accent);
+	font-weight: 750;
+	font-size: 14px;
+	transition: background-color var(--t-fast) var(--ease);
+}
+@media (hover: hover) {
+	.open:hover {
+		background: var(--accent-hover);
+	}
+}
+:global(html.desktop) .column {
+	padding-bottom: calc(40px + var(--safe-bottom));
+}
+.logo {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 40px;
+	height: 40px;
+	flex-shrink: 0;
+	border-radius: 12px;
+	background: var(--accent-soft);
+}
+.brandCol {
+	flex: 1;
+	min-width: 0;
+	line-height: 1.15;
+}
+.greeting {
+	display: block;
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--text-3);
+}
+.brand {
+	font-size: 23px;
+	font-weight: 800;
+	letter-spacing: -0.03em;
+}
+
+.scroll {
+	position: relative;
+	z-index: 1;
+	flex: 1;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	/* Own compositor layer so scrolling over .page's --page-bg texture does
+	 * not force full-viewport main-thread repaints on every scroll tick. */
+	will-change: scroll-position;
+	transform: translateZ(0);
+	contain: layout style paint;
+}
+.column {
+	max-width: var(--content-max);
+	margin: 0 auto;
+	padding: 6px calc(16px + var(--safe-right)) calc(128px + var(--safe-bottom))
+		calc(16px + var(--safe-left));
+}
+
+.search {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	height: 48px;
+	padding-block: 0;
+	padding-inline: 16px 6px;
+	border-radius: var(--r-m);
+	background: var(--surface);
+	border: 1px solid var(--line-control);
+	color: var(--text-3);
+	transition: border-color var(--t-fast) var(--ease);
+}
+
+.tools {
+	margin-bottom: 20px;
+}
+.toolsHeading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 4px;
+}
+.toolsHeading h2 {
+	font-size: 15px;
+	font-weight: 800;
+}
+.allTools {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 44px;
+	color: var(--accent);
+	font-size: 13px;
+	font-weight: 750;
+}
+:global([dir="rtl"]) .allTools svg {
+	transform: scaleX(-1);
+}
+.toolGrid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px;
+}
+.toolShortcut {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 64px;
+	padding: 10px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-m);
+	background: var(--surface);
+	text-align: start;
+	font-size: 13px;
+	font-weight: 750;
+	overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+	.toolShortcut:hover {
+		background: var(--surface-2);
+		border-color: var(--accent);
+	}
+}
+.toolIcon {
+	display: grid;
+	place-items: center;
+	flex-shrink: 0;
+	width: 34px;
+	height: 34px;
+	border-radius: 10px;
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+@media (min-width: 600px) {
+	/* Six shortcuts: two full rows of three, not four and two. */
+	.toolGrid {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	.toolShortcut {
+		flex-direction: column;
+		align-items: flex-start;
+		padding: 14px;
+	}
+}
+/* On a phone the files are the point: the shortcuts stay in two short
+ * rows, so the first recent file is not pushed down the screen. */
+@media (max-width: 599px) {
+	.tools {
+		margin-bottom: 12px;
+	}
+	.toolGrid {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 6px;
+	}
+	.toolShortcut {
+		flex-direction: column;
+		justify-content: center;
+		gap: 4px;
+		min-height: 66px;
+		padding: 7px 4px;
+		font-size: 11.5px;
+		line-height: 1.2;
+		text-align: center;
+		overflow-wrap: normal;
+	}
+	.toolIcon {
+		width: 28px;
+		height: 28px;
+		border-radius: 8px;
+	}
+	.toolIcon svg {
+		width: 17px;
+		height: 17px;
+	}
+	.column .section {
+		margin-top: 8px;
+		margin-bottom: 4px;
+	}
+}
+/* The field's own ring: a 1px border change alone is too faint to see
+ * (1.4 to 1.7:1), so the border and a 1px shadow make a 2px ring. */
+.search:focus-within {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 1px var(--accent);
+	color: var(--accent);
+}
+.search input {
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	border: none;
+	outline: none;
+	background: none;
+	color: var(--text);
+}
+.search input::placeholder {
+	color: var(--text-3);
+}
+
+/* Where the list looks: recents, or a folder the user chose. */
+.places {
+	display: flex;
+	gap: 6px;
+	overflow-x: auto;
+	margin: 0 -16px 14px;
+	padding: 2px 16px;
+	scrollbar-width: none;
+}
+.place {
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	max-width: 220px;
+	height: 38px;
+	padding: 0 14px;
+	border-radius: var(--r-m);
+	color: var(--text-2);
+	font-size: 14px;
+	font-weight: 750;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	transition: background-color var(--t-fast) var(--ease), color var(--t-fast)
+		var(--ease);
+}
+@media (hover: hover) {
+	.place:hover {
+		background: var(--surface-2);
+	}
+}
+.place[aria-pressed="true"] {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+.addPlace {
+	color: var(--text-3);
+}
+.placeActions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 8px;
+	margin-top: 8px;
+}
+.sectionActions {
+	display: flex;
+	margin-inline-start: auto;
+	text-transform: none;
+}
+.sectionActions button {
+	width: 44px;
+	height: 44px;
+}
+.limit {
+	margin: 12px 4px 0;
+	font-size: 13px;
+	color: var(--text-3);
+	text-align: center;
+}
+.browse {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 14px;
+	height: 42px;
+	padding: 0 18px;
+	border-radius: 999px;
+	background: var(--surface-2);
+	color: var(--text);
+	font-weight: 700;
+	font-size: 14px;
+}
+@media (hover: hover) {
+	.browse:hover {
+		background: var(--surface-3);
+	}
+}
+.chips {
+	display: flex;
+	gap: 8px;
+	overflow-x: auto;
+	margin: 14px -16px 0;
+	padding: 2px 16px 4px;
+	scrollbar-width: none;
+}
+.chip {
+	position: relative;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	height: 34px;
+	padding: 0 14px;
+	border-radius: 999px;
+	border: 1px solid var(--line-control);
+	background: var(--surface);
+	color: var(--text-2);
+	font-size: 14px;
+	font-weight: 700;
+	transition: background-color var(--t-fast) var(--ease), color var(--t-fast)
+		var(--ease);
+}
+.chip[aria-pressed="true"] {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: var(--on-accent);
+}
+.dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 2px;
+	background: var(--c);
+}
+.chip[aria-pressed="true"] .dot {
+	background: var(--on-accent);
+}
+/* On a phone a chip takes a 44px tap, though it looks 34px tall. The
+ * row has the room above and below, inside its own scroll box, so the
+ * extra is not clipped. */
+:global(html:not(.desktop)) .chips {
+	margin-top: 11px;
+	padding-block: 5px;
+}
+:global(html:not(.desktop)) .chip::before {
+	content: "";
+	position: absolute;
+	inset: -6px 0; /* from inside the 1px border */
+}
+.count {
+	color: var(--text-3);
+	font-variant-numeric: tabular-nums;
+}
+
+.section {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 24px 4px 10px;
+	font-size: 12px;
+	font-weight: 800;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--text-3);
+}
+.bubble {
+	min-width: 22px;
+	padding: 1px 7px;
+	border-radius: 999px;
+	background: var(--surface-2);
+	font-size: 12px;
+	text-align: center;
+	color: var(--text-2);
+}
+
+/* One flat card per section; rows are divided by hairlines. */
+.list {
+	display: flex;
+	flex-direction: column;
+	border-radius: var(--r-l);
+	background: var(--surface);
+	border: 1px solid var(--line);
+	overflow: hidden;
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding-block: 8px;
+	padding-inline: 12px 4px;
+	min-height: 70px;
+	contain: layout style;
+	transition: background-color var(--t-fast) var(--ease);
+}
+.row + .row {
+	border-top: 1px solid var(--line);
+}
+
+.row:active {
+	background: var(--surface-2);
+}
+@media (hover: hover) {
+	.row:hover {
+		background: var(--surface-2);
+	}
+}
+.rowMain {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	text-align: start;
+	align-self: stretch;
+}
+.rowText {
+	min-width: 0;
+	flex: 1;
+}
+/* A sub-folder in a browsed folder: a folder where a file's page is. */
+.folderIcon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 46px;
+	flex-shrink: 0;
+	color: var(--accent);
+}
+.folderIcon svg {
+	fill: var(--accent-soft);
+}
+.rowArrow {
+	flex-shrink: 0;
+	margin-inline-end: 8px;
+	color: var(--text-3);
+}
+/* Where in the browsed folder the list is: each step back up is a tap. */
+.crumbs {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	overflow: hidden;
+	text-transform: none;
+	letter-spacing: 0;
+}
+.crumb {
+	min-width: 0;
+	max-width: 14em;
+	padding: 6px;
+	border-radius: var(--r-s);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 13px;
+	font-weight: 700;
+	color: var(--accent);
+}
+.crumb:first-child {
+	padding-inline-start: 0;
+}
+@media (hover: hover) {
+	.crumb:hover:not(:disabled) {
+		background: var(--surface-2);
+	}
+}
+/* The folder on show: named, not a link; never the one cut short. */
+.crumb[aria-current] {
+	flex-shrink: 0;
+	color: var(--text);
+	cursor: default;
+}
+.crumbArrow {
+	flex-shrink: 0;
+	color: var(--text-3);
+}
+.name {
+	display: block;
+	font-weight: 700;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.meta {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+	color: var(--text-3);
+	font-variant-numeric: tabular-nums;
+	overflow: hidden;
+	white-space: nowrap;
+}
+.progress {
+	width: 38px;
+	height: 4px;
+	flex-shrink: 0;
+	border-radius: 999px;
+	background: var(--surface-3);
+	overflow: hidden;
+}
+.progress i {
+	display: block;
+	height: 100%;
+	border-radius: inherit;
+	background: var(--accent);
+}
+.unavailable {
+	color: var(--text-3);
+}
+.warn {
+	color: var(--danger);
+}
+.pin {
+	color: var(--accent);
+	vertical-align: -2px;
+	margin-inline-end: 4px;
+}
+
+.fab {
+	position: fixed;
+	inset-inline-end: calc(18px + var(--safe-right));
+	bottom: calc(20px + var(--safe-bottom));
+	z-index: 10;
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	height: 56px;
+	padding-block: 0;
+	padding-inline: 18px 22px;
+	border-radius: 16px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-weight: 800;
+	font-size: 16px;
+	transition: background-color var(--t-fast) var(--ease);
+}
+:global(html[dir="rtl"]) .fab {
+	inset-inline-end: calc(18px + var(--safe-left));
+}
+
+.fab:active {
+	background: var(--accent-hover);
+}
+@media (hover: hover) {
+	.fab:hover {
+		background: var(--accent-hover);
+	}
+}
+/* On an empty Home: the same button, in its place among the words. */
+.fabInline {
+	position: static;
+	margin-top: 4px;
+}
+
+.empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	gap: 12px;
+	padding: 20px 8px 24px;
+}
+.emptyTitle {
+	font-size: 26px;
+	font-weight: 800;
+	letter-spacing: -0.03em;
+	line-height: 1.15;
+}
+.emptyBody {
+	color: var(--text-2);
+	max-width: 320px;
+}
+.formats {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 6px;
+	max-width: 330px;
+	margin-top: 4px;
+}
+/* The family colour is the dot, as on the filter chips; the letters
+ * are body text, so they read at 4.5:1 in every theme. */
+.fmt {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 3px 9px;
+	border-radius: 6px;
+	font-size: 12px;
+	font-weight: 800;
+	letter-spacing: 0.03em;
+	color: var(--text-2);
+	background: var(--surface);
+	border: 1px solid var(--line);
+}
+.fmt::before {
+	content: "";
+	width: 6px;
+	height: 6px;
+	border-radius: 2px;
+	background: var(--c);
+}
+.privacy {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 10px;
+	padding: 8px 14px;
+	border-radius: 999px;
+	background: var(--surface);
+	border: 1px solid var(--line);
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--text-2);
+}
+.privacy svg {
+	color: var(--success);
+}
+.noMatch {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding: 40px 16px;
+	text-align: center;
+	color: var(--text-2);
+}
+
+/* A recent PDF's first page, in the space a file's badge takes. */
+.rowPicture {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 46px;
+	height: 46px;
+}
+.rowPicture img {
+	display: block;
+	max-width: 46px;
+	max-height: 46px;
+	border-radius: 3px;
+	background: #fff;
+	box-shadow: 0 0 0 1px var(--line-strong);
+}
+.sample {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 40px;
+	margin: 4px auto 0;
+	padding: 0 14px;
+	border-radius: 999px;
+	border: 1px solid var(--line-strong);
+	background: var(--surface);
+	color: var(--accent);
+	font-size: 14px;
+	font-weight: 600;
+}
+@media (hover: hover) {
+	.sample:hover {
+		background: var(--surface-2);
+	}
+}
+
+/* ---------- Desktop: a window, not a phone ----------
+ * The same screen, sized for a pointer: the bar is the window's own
+ * row (its buttons line up with the window's), and the shortcuts,
+ * fields and rows take about two thirds of a phone's height. */
+:global(html.desktop) .bar {
+	gap: 10px;
+	height: var(--bar-h);
+	min-height: 0;
+	padding: 0 calc(6px + var(--bar-controls)) 0 calc(12px + var(--bar-lights));
+}
+:global(html.desktop) .logo {
+	width: 30px;
+	height: 30px;
+	border-radius: var(--r-m);
+}
+:global(html.desktop) .brandCol {
+	line-height: 1.1;
+}
+:global(html.desktop) .brand {
+	font-size: 16.5px;
+}
+:global(html.desktop) .greeting {
+	font-size: 10px;
+	letter-spacing: 0.07em;
+}
+:global(html.desktop) .open {
+	height: 30px;
+	padding-block: 0;
+	padding-inline: 9px 12px;
+	gap: 6px;
+	font-size: 13px;
+	font-weight: 700;
+}
+:global(html.desktop) .column {
+	padding-top: 14px;
+}
+:global(html.desktop) .tools {
+	margin-bottom: 14px;
+}
+:global(html.desktop) .toolsHeading h2 {
+	font-size: 13px;
+}
+:global(html.desktop) .allTools {
+	min-height: 30px;
+	font-size: 12.5px;
+}
+:global(html.desktop) .toolGrid {
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 6px;
+}
+:global(html.desktop) .toolShortcut {
+	flex-direction: row;
+	align-items: center;
+	gap: 10px;
+	min-height: 44px;
+	padding: 7px 10px;
+	font-size: 13px;
+	font-weight: 650;
+}
+:global(html.desktop) .toolIcon {
+	width: 28px;
+	height: 28px;
+	border-radius: var(--r-s);
+}
+:global(html.desktop) .toolIcon svg {
+	width: 16px;
+	height: 16px;
+}
+:global(html.desktop) .search {
+	height: 36px;
+	padding-block: 0;
+	padding-inline: 12px 4px;
+	gap: 8px;
+}
+:global(html.desktop) .search svg {
+	width: 16px;
+	height: 16px;
+}
+:global(html.desktop) .places {
+	margin-bottom: 10px;
+}
+:global(html.desktop) .place {
+	height: 30px;
+	padding: 0 11px;
+	gap: 6px;
+	font-size: 13px;
+	font-weight: 650;
+}
+:global(html.desktop) .place svg {
+	width: 15px;
+	height: 15px;
+}
+:global(html.desktop) .chips {
+	gap: 6px;
+	margin-top: 10px;
+}
+:global(html.desktop) .chip {
+	height: 26px;
+	padding: 0 10px;
+	gap: 6px;
+	font-size: 12.5px;
+	font-weight: 650;
+}
+:global(html.desktop) .section {
+	margin: 18px 2px 8px;
+	font-size: 11px;
+}
+:global(html.desktop) .sectionActions button {
+	width: 30px;
+	height: 30px;
+}
+:global(html.desktop) .row {
+	min-height: 50px;
+	padding-block: 5px;
+	padding-inline: 10px 4px;
+}
+:global(html.desktop) .rowMain {
+	gap: 12px;
+}
+:global(html.desktop) .name {
+	font-size: 13.5px;
+	font-weight: 650;
+}
+:global(html.desktop) .meta {
+	font-size: 12px;
+}
+:global(html.desktop) .rowPicture {
+	width: 34px;
+	height: 34px;
+}
+:global(html.desktop) .rowPicture img {
+	max-width: 34px;
+	max-height: 34px;
+}
+:global(html.desktop) .folderIcon {
+	width: 34px;
+}
+:global(html.desktop) .browse {
+	height: 34px;
+	font-size: 13px;
+}
+
+.chip[aria-pressed="true"] .count {
+	color: var(--on-accent);
+}
+
+.toolShortcut:active,
+.browse:active,
+.place:active,
+.sample:active,
+.chip:active,
+.crumb:active {
+	background: var(--surface-3);
+}
+
+.open:active,
+.fab:active {
+	background: var(--accent-hover);
+	outline: 2px solid var(--on-accent);
+	outline-offset: -4px;
+}
+.chip:active {
+	color: var(--text);
+}
+.chip:active .count {
+	color: var(--text);
+}
+
+/* A contrast theme draws its own plate behind text: on a Highlight fill
+ * that hides the HighlightText label. Both are already system colours
+ * (global.css), so they are kept as they are. */
+@media (forced-colors: active) {
+	.open,
+	.fab {
+		forced-color-adjust: none;
+	}
+}

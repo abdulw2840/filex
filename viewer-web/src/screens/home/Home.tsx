@@ -1,0 +1,895 @@
+import {
+	type FileRef,
+	backend,
+	formatBytes,
+	requestForBytes,
+} from "@/lib/backend";
+import { isDesktop } from "@/lib/env";
+import { type FormatKind, kindOf } from "@/lib/formats";
+import { compareNames, isolate, language, locale, msg, t } from "@/lib/i18n";
+import { keys } from "@/lib/keys";
+import { folderOf, sharedNames } from "@/lib/recents";
+import { samplePdf } from "@/lib/sample";
+import { loadThumb, watchThumb } from "@/lib/thumbs";
+import { relativeTime } from "@/lib/time";
+import { traceMark } from "@/lib/trace";
+import type { OpenRequest, RecentEntry } from "@/lib/types";
+import { FileDetails, HandOffItems } from "@/screens/files/FileActions";
+import type { ToolId } from "@/screens/tools/ToolsScreen";
+import { MAX_FOLDERS, useFolders } from "@/state/folders";
+import { useRecents } from "@/state/recents";
+import {
+	EmptyScene,
+	FileBadge,
+	IconButton,
+	Sheet,
+	SheetItem,
+	Wren,
+	kindColor,
+	toast,
+} from "@/ui";
+import {
+	AppWindow,
+	ArrowRight,
+	ArrowUpDown,
+	BookOpen,
+	Check,
+	Combine,
+	Folder as FolderIcon,
+	FolderPlus,
+	Highlighter,
+	Info,
+	LayoutGrid,
+	MoreVertical,
+	NotebookPen,
+	PencilLine,
+	Pin,
+	PinOff,
+	Plus,
+	ScanLine,
+	SearchX,
+	Settings as SettingsIcon,
+	ShieldCheck,
+	Trash2,
+} from "lucide-react";
+import {
+	type CSSProperties,
+	Suspense,
+	lazy,
+	memo,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import s from "./Home.module.css";
+import {
+	type KindFilter,
+	SearchField,
+	TypeChips,
+	countKinds,
+	filterInForce,
+} from "./ListTools";
+
+// Off the first screen's code: a folder's list and the rename dialog
+// are fetched when they are wanted (see the effects in Home).
+const loadFolderList = () => import("./FolderList");
+const FolderList = lazy(() =>
+	loadFolderList().then((m) => ({ default: m.FolderList })),
+);
+const loadRename = () => import("@/screens/files/RenameDialog");
+const RenameDialog = lazy(() =>
+	loadRename().then((m) => ({ default: m.RenameDialog })),
+);
+
+/** The formats listed on the empty state, each in its family colour. */
+const SUPPORTED: Array<[string, FormatKind]> = [
+	["PDF", "pdf"],
+	["DOCX", "doc"],
+	["DOC", "doc"],
+	["XLSX", "sheet"],
+	["XLS", "sheet"],
+	["CSV", "sheet"],
+	["PPTX", "slides"],
+	["PPT", "slides"],
+	["ODT", "doc"],
+	["ODS", "sheet"],
+	["ODP", "slides"],
+	["RTF", "doc"],
+	["MD", "text"],
+	["TXT", "text"],
+	["JPG", "image"],
+	["PNG", "image"],
+];
+
+/** How the recents are ordered (pinned files always come first). */
+const SORTS = [
+	["opened", msg("Last opened")],
+	["name", msg("Name")],
+	["size", msg("Size")],
+] as const;
+type Sort = (typeof SORTS)[number][0];
+
+function greeting(hour = new Date().getHours()): string {
+	if (hour < 5) return t("Up late");
+	if (hour < 12) return t("Good morning");
+	if (hour < 18) return t("Good afternoon");
+	return t("Good evening");
+}
+
+const rowWatchers = new WeakMap<Element, () => void>();
+let rowObserver: IntersectionObserver | null = null;
+
+function observeRow(el: Element, onVisible: () => void): () => void {
+	if (typeof IntersectionObserver === "undefined") {
+		onVisible();
+		return () => {};
+	}
+	rowObserver ??= new IntersectionObserver((entries) => {
+		for (const spot of entries) {
+			if (!spot.isIntersecting) continue;
+			const cb = rowWatchers.get(spot.target);
+			rowWatchers.delete(spot.target);
+			rowObserver?.unobserve(spot.target);
+			cb?.();
+		}
+	});
+	rowWatchers.set(el, onVisible);
+	rowObserver.observe(el);
+	return () => {
+		rowWatchers.delete(el);
+		rowObserver?.unobserve(el);
+	};
+}
+
+/** The first page of a recent PDF, read once its row is on screen; a
+ * file's badge until then, and for every other kind of file. */
+const RowPicture = memo(function RowPicture({ entry }: { entry: RecentEntry }) {
+	const [url, setUrl] = useState<string | null>(null);
+	const box = useRef<HTMLSpanElement>(null);
+	useEffect(() => {
+		const el = box.current;
+		if (!el || entry.format !== "pdf") return;
+		let alive = true;
+		const read = () =>
+			loadThumb(entry.id).then((found) => alive && setUrl(found));
+		const unobserve = observeRow(el, read);
+		// A file just opened gets its picture a moment later.
+		const stop = watchThumb(entry.id, read);
+		return () => {
+			alive = false;
+			unobserve();
+			stop();
+		};
+	}, [entry.id, entry.format]);
+	return (
+		<span ref={box} className={s.rowPicture}>
+			{url ? (
+				<img src={url} alt="" draggable={false} />
+			) : (
+				<FileBadge format={entry.format} size={isDesktop ? 34 : 46} />
+			)}
+		</span>
+	);
+});
+
+/** What a row says under the name: where the reader is, the size, when
+ * it was opened; and first its folder, when another file has its name. */
+function meta(e: RecentEntry, twin = false, now?: number): string {
+	const parts: string[] = [];
+	if (twin) parts.push(folderOf(e.reopen) ?? "");
+	if (e.position?.kind === "pdf" && e.position.page > 1)
+		parts.push(t("Page {n}", { n: e.position.page }));
+	else if (e.position?.kind === "slides" && e.position.slide > 0)
+		parts.push(t("Slide {n}", { n: e.position.slide + 1 }));
+	else if (e.position?.kind === "pages" && e.position.page > 0)
+		parts.push(t("Page {n}", { n: e.position.page + 1 }));
+	if (e.size > 0) parts.push(formatBytes(e.size));
+	parts.push(relativeTime(e.openedAt, now));
+	return parts.filter(Boolean).map(isolate).join(" · ");
+}
+
+const RecentRow = memo(function RecentRow({
+	entry: e,
+	twin,
+	now,
+	onOpen,
+	onMenu,
+}: {
+	entry: RecentEntry;
+	twin: boolean;
+	now: number;
+	lang: string;
+	onOpen: (entry: RecentEntry) => void;
+	onMenu: (entry: RecentEntry) => void;
+}) {
+	const at = e.position;
+	const ratio =
+		at?.kind === "scroll"
+			? at.ratio
+			: at?.kind === "pdf" && at.pages && at.pages > 1
+				? (at.page - 1) / (at.pages - 1)
+				: null;
+	return (
+		<div
+			className={`${s.row} ${e.unavailable ? s.unavailable : ""}`}
+			data-testid="recent"
+		>
+			<button
+				type="button"
+				className={s.rowMain}
+				onClick={() => onOpen(e)}
+				onContextMenu={(ev) => {
+					ev.preventDefault();
+					onMenu(e);
+				}}
+			>
+				<RowPicture entry={e} />
+				<span className={s.rowText}>
+					<span className={s.name}>
+						{e.pinned && (
+							<Pin
+								size={13}
+								className={s.pin}
+								role="img"
+								aria-label={t("Pinned")}
+							/>
+						)}
+						{e.name}
+					</span>
+					<span className={`${s.meta} ${e.unavailable ? s.warn : ""}`}>
+						{ratio !== null && ratio > 0.01 && !e.unavailable && (
+							<span
+								className={s.progress}
+								role="img"
+								aria-label={t("{n}% read", { n: Math.round(ratio * 100) })}
+							>
+								<i style={{ width: `${Math.max(6, ratio * 100)}%` }} />
+							</span>
+						)}
+						{e.unavailable
+							? isDesktop
+								? t("Unavailable · click to locate")
+								: t("Unavailable · tap to locate")
+							: meta(e, twin, now)}
+					</span>
+				</span>
+			</button>
+			<IconButton
+				label={t("More actions for {name}", { name: e.name })}
+				onClick={() => onMenu(e)}
+			>
+				<MoreVertical size={20} />
+			</IconButton>
+		</div>
+	);
+});
+
+export function Home({
+	away = false,
+	onOpenFile,
+	onOpenRecent,
+	onOpenRequest,
+	onSettings,
+	onTools,
+	onNotes,
+	onNewWindow,
+	onRenamed,
+}: {
+	/** Another screen covers Home; skip Home's subtree once it has settled. */
+	away?: boolean;
+	onOpenFile: () => void;
+	onOpenRecent: (entry: RecentEntry) => void;
+	/** Open a file found in a browsed folder. */
+	onOpenRequest: (request: OpenRequest) => void;
+	onSettings: () => void;
+	onTools: (tool?: ToolId) => void;
+	onNotes: () => void;
+	/** Open another window (a computer: lib/windows). */
+	onNewWindow?: () => void;
+	/** A recent was renamed (`from` its old id): a tab showing it follows. */
+	onRenamed?: (
+		from: string,
+		now: Pick<OpenRequest, "id" | "name" | "reopen">,
+	) => void;
+}) {
+	const [hidden, setHidden] = useState(false);
+	useEffect(() => {
+		if (!away) {
+			setHidden(false);
+			return;
+		}
+		// Wait past the covering screen's 180 ms slide-in entrance so Home stays
+		// visible behind the sliding edge, then skip Home's subtree.
+		const timer = window.setTimeout(() => setHidden(true), 250);
+		return () => window.clearTimeout(timer);
+	}, [away]);
+	const isAway = away && hidden;
+	const { entries, ready, togglePin, remove, restore, settle } = useRecents();
+	// The first screen is on show (PAPERWREN_TRACE, lib/trace.ts).
+	useEffect(() => traceMark("Home ready"), []);
+	const [query, setQuery] = useState("");
+	const [filter, setFilter] = useState<KindFilter>("all");
+	const [sort, setSort] = useState<Sort>("opened");
+	const [sortOpen, setSortOpen] = useState(false);
+	const [menuFor, setMenuFor] = useState<RecentEntry | null>(null);
+	const [detailsFor, setDetailsFor] = useState<RecentEntry | null>(null);
+	const [renameFor, setRenameFor] = useState<RecentEntry | null>(null);
+	// The rename dialog's code is fetched as the menu that offers it
+	// opens, so it is there by the time Rename is pressed.
+	useEffect(() => {
+		if (menuFor) void loadRename().catch(() => {});
+	}, [menuFor]);
+	// Where the list looks: recents, or one of the folders the user chose.
+	const { folders, add: addFolder, remove: removeFolder } = useFolders();
+	// A folder's list is its own chunk, fetched once there is a folder
+	// to show: most readers never add one.
+	const hasFolders = folders.length > 0;
+	useEffect(() => {
+		if (hasFolders) void loadFolderList().catch(() => {});
+	}, [hasFolders]);
+	const [place, setPlace] = useState<string | null>(null);
+	const activeFolder = folders.find((f) => f.id === place) ?? null;
+	const canBrowse = backend.canBrowseFolders();
+	const alive = useRef(true);
+	useEffect(() => {
+		alive.current = true;
+		return () => {
+			alive.current = false;
+		};
+	}, []);
+	const browsingRef = useRef(false);
+	const [browsingFolder, setBrowsingFolder] = useState(false);
+	const browse = () => {
+		if (browsingRef.current) return;
+		if (folders.length >= MAX_FOLDERS) {
+			toast(
+				t("Paperwren keeps up to {n} folders. Remove one to add another.", {
+					n: MAX_FOLDERS,
+				}),
+			);
+			return;
+		}
+		browsingRef.current = true;
+		setBrowsingFolder(true);
+		addFolder()
+			.then((folder) => {
+				if (alive.current && folder) setPlace(folder.id);
+			})
+			.catch(() => {
+				if (alive.current) toast(t("Couldn't open the folder picker"));
+			})
+			.finally(() => {
+				browsingRef.current = false;
+				if (alive.current) setBrowsingFolder(false);
+			});
+	};
+	const sampleRef = useRef(false);
+	const [openingSample, setOpeningSample] = useState(false);
+	const openSample = () => {
+		if (sampleRef.current) return;
+		sampleRef.current = true;
+		setOpeningSample(true);
+		samplePdf()
+			.then((bytes) => {
+				if (alive.current)
+					onOpenRequest(requestForBytes("Welcome to Paperwren.pdf", bytes));
+			})
+			.catch(() => {
+				if (alive.current) toast(t("Couldn't open that file"));
+			})
+			.finally(() => {
+				sampleRef.current = false;
+				if (alive.current) setOpeningSample(false);
+			});
+	};
+	const refOf = (e: RecentEntry): FileRef => ({
+		name: e.name,
+		format: e.format,
+		reopen: e.reopen,
+	});
+
+	const counts = useMemo(
+		() => countKinds(entries.map((e) => kindOf(e.format))),
+		[entries],
+	);
+
+	const shown = filterInForce(filter, counts);
+	const q = query.trim().toLowerCase();
+	const { visible, pinned, recent } = useMemo(() => {
+		const list = entries.filter(
+			(e) =>
+				(shown === "all" || kindOf(e.format) === shown) &&
+				(!q || e.name.toLowerCase().includes(q)),
+		);
+		// The list arrives newest first; the other orders are made here.
+		const ordered =
+			sort === "opened"
+				? list
+				: [...list].sort(
+						sort === "name"
+							? (a, b) => compareNames(a.name, b.name)
+							: (a, b) => b.size - a.size,
+					);
+		return {
+			visible: list,
+			pinned: ordered.filter((e) => e.pinned),
+			recent: ordered.filter((e) => !e.pinned),
+		};
+	}, [entries, shown, q, sort]);
+	const sortButton = (
+		<span className={s.sectionActions}>
+			<IconButton
+				label={t("Sort")}
+				active={sort !== "opened"}
+				onClick={() => setSortOpen(true)}
+				data-testid="sort"
+			>
+				<ArrowUpDown size={18} />
+			</IconButton>
+		</span>
+	);
+
+	const twins = useMemo(() => sharedNames(entries), [entries]);
+	const lang = language();
+	// Granularity of relativeTime is whole minutes/days, so bucket `now`
+	// per minute to keep memoized RecentRow props stable during menu toggles.
+	const nowMinute = Math.floor(Date.now() / 60_000) * 60_000;
+	const row = (e: RecentEntry) => (
+		<RecentRow
+			key={e.id}
+			entry={e}
+			twin={twins.has(e.name.toLowerCase())}
+			now={nowMinute}
+			lang={lang}
+			onOpen={onOpenRecent}
+			onMenu={setMenuFor}
+		/>
+	);
+
+	const hasAny = entries.length > 0;
+	const emptyHome = !activeFolder && ready && !hasAny;
+
+	return (
+		<div
+			className={s.page}
+			data-testid="home"
+			data-away={isAway ? "" : undefined}
+		>
+			{/* Where the app draws the window's frame, this bar moves the window. */}
+			<header className={s.bar} data-tauri-drag-region="deep">
+				<span className={s.logo}>
+					<Wren size={isDesktop ? 24 : 30} />
+				</span>
+				<div className={s.brandCol}>
+					<span className={s.greeting}>{greeting()}</span>
+					<h1 className={s.brand}>
+						Paper<span className="brand-accent">wren</span>
+					</h1>
+				</div>
+				{isDesktop && (
+					<button
+						type="button"
+						className={s.open}
+						onClick={onOpenFile}
+						title={`${t("Open file")} (${keys("Ctrl+O")})`}
+						data-testid="open-file"
+					>
+						<Plus size={16} strokeWidth={2.5} />
+						{t("Open file")}
+					</button>
+				)}
+				{onNewWindow && (
+					<IconButton
+						label={t("New window")}
+						shortcut="Ctrl+Shift+N"
+						onClick={onNewWindow}
+						data-testid="new-window"
+					>
+						<AppWindow size={19} />
+					</IconButton>
+				)}
+				<IconButton
+					label={t("Settings")}
+					onClick={onSettings}
+					data-testid="open-settings"
+				>
+					<SettingsIcon size={isDesktop ? 19 : 22} />
+				</IconButton>
+			</header>
+
+			<main className={s.scroll}>
+				<div className={s.column}>
+					<section className={s.tools} aria-labelledby="home-tools-title">
+						<div className={s.toolsHeading}>
+							<h2 id="home-tools-title">{t("Tools")}</h2>
+							<button
+								type="button"
+								className={s.allTools}
+								onClick={() => onTools()}
+								data-testid="open-tools"
+							>
+								{t("All tools")} <ArrowRight size={16} />
+							</button>
+						</div>
+						<div className={s.toolGrid}>
+							{(
+								[
+									["scan", ScanLine, t("Scan a document")],
+									["sign", PencilLine, t("Fill & sign")],
+									["markup", Highlighter, t("Mark up")],
+									["merge", Combine, t("Merge PDFs")],
+									["organize", LayoutGrid, t("Organize pages")],
+								] as const
+							).map(([id, Icon, label]) => (
+								<button
+									key={id}
+									type="button"
+									className={s.toolShortcut}
+									onClick={() => onTools(id)}
+									data-testid={`home-tool-${id}`}
+								>
+									<span className={s.toolIcon}>
+										<Icon size={20} />
+									</span>
+									<span>{label}</span>
+								</button>
+							))}
+							<button
+								type="button"
+								className={s.toolShortcut}
+								onClick={onNotes}
+								data-testid="home-notes"
+							>
+								<span className={s.toolIcon}>
+									<NotebookPen size={20} />
+								</span>
+								<span>{t("Notes")}</span>
+							</button>
+						</div>
+					</section>
+					{canBrowse && (hasAny || folders.length > 0) && (
+						<div
+							className={s.places}
+							role="toolbar"
+							aria-label={t("Where to look")}
+						>
+							<button
+								type="button"
+								className={s.place}
+								aria-pressed={!activeFolder}
+								onClick={() => setPlace(null)}
+								data-testid="place-recent"
+							>
+								{t("Recent")}
+							</button>
+							{folders.map((f) => (
+								<button
+									type="button"
+									key={f.id}
+									className={s.place}
+									aria-pressed={activeFolder?.id === f.id}
+									onClick={() => setPlace(f.id)}
+									data-testid="place-folder"
+								>
+									<FolderIcon size={16} />
+									{f.name}
+								</button>
+							))}
+							<button
+								type="button"
+								className={`${s.place} ${s.addPlace}`}
+								onClick={browse}
+								disabled={browsingFolder}
+								aria-busy={browsingFolder || undefined}
+								data-testid="add-folder"
+							>
+								<FolderPlus size={16} />
+								{t("Add folder")}
+							</button>
+						</div>
+					)}
+
+					{activeFolder && (
+						<Suspense fallback={null}>
+							<FolderList
+								key={activeFolder.id}
+								folder={activeFolder}
+								onOpen={onOpenRequest}
+								onRemove={() => {
+									removeFolder(activeFolder.id);
+									setPlace(null);
+									toast(
+										t("Removed “{name}”. Its files are untouched.", {
+											name: activeFolder.name,
+										}),
+									);
+								}}
+							/>
+						</Suspense>
+					)}
+
+					{emptyHome && (
+						<div className={s.empty} data-testid="empty-state">
+							<EmptyScene />
+							<h2 className={s.emptyTitle}>{t("Open any document")}</h2>
+							<p className={s.emptyBody}>
+								{t(
+									"Fast, private and offline. Everything you open shows up here.",
+								)}
+							</p>
+							{/* With nothing to scroll past, a phone's button sits with
+							    the words it answers, not on top of them. */}
+							{!isDesktop && (
+								<button
+									type="button"
+									className={`${s.fab} ${s.fabInline}`}
+									onClick={onOpenFile}
+									data-testid="open-file"
+								>
+									<Plus size={22} strokeWidth={2.5} />
+									{t("Open file")}
+								</button>
+							)}
+							<button
+								type="button"
+								className={s.sample}
+								onClick={openSample}
+								disabled={openingSample}
+								aria-busy={openingSample || undefined}
+								data-testid="open-sample"
+							>
+								<BookOpen size={16} /> {t("Try a sample document")}
+							</button>
+							<div className={s.formats}>
+								{SUPPORTED.map(([label, kind]) => (
+									<span
+										key={label}
+										className={s.fmt}
+										style={{ "--c": kindColor(kind) } as CSSProperties}
+									>
+										{label}
+									</span>
+								))}
+							</div>
+							{isDesktop && (
+								<p className={s.emptyBody} data-testid="drop-tip">
+									{keys(
+										t("Drop a file anywhere on this window, or press Ctrl+O."),
+									)}
+								</p>
+							)}
+							<p className={s.privacy}>
+								<ShieldCheck size={16} />{" "}
+								{t("No ads · no accounts · no tracking")}
+							</p>
+							{canBrowse && folders.length === 0 && (
+								<button
+									type="button"
+									className={s.browse}
+									onClick={browse}
+									disabled={browsingFolder}
+									aria-busy={browsingFolder || undefined}
+									data-testid="browse-folder"
+								>
+									<FolderPlus size={18} />
+									{t("Browse a folder")}
+								</button>
+							)}
+						</div>
+					)}
+
+					{!activeFolder && hasAny && (
+						<>
+							<SearchField
+								value={query}
+								onChange={setQuery}
+								placeholder={t("Search your files")}
+								label={t("Search recent files")}
+								testId="search-input"
+							/>
+							<TypeChips counts={counts} value={shown} onChange={setFilter} />
+
+							{visible.length === 0 && (
+								<div className={s.noMatch} data-testid="no-match">
+									<SearchX size={36} strokeWidth={1.5} />
+									{q
+										? t("Nothing matches “{query}”.", { query: query.trim() })
+										: t("No files of this type yet.")}
+								</div>
+							)}
+							{pinned.length > 0 && (
+								<>
+									<div className={s.section}>
+										<h2
+											style={{
+												display: "inline-flex",
+												alignItems: "center",
+												gap: 8,
+												fontSize: "inherit",
+												fontWeight: "inherit",
+												letterSpacing: "inherit",
+												textTransform: "inherit",
+												margin: 0,
+											}}
+										>
+											{t("Pinned")}{" "}
+											<span className={s.bubble}>{pinned.length}</span>
+										</h2>
+										{sortButton}
+									</div>
+									<div className={s.list}>{pinned.map(row)}</div>
+								</>
+							)}
+							{recent.length > 0 && (
+								<>
+									<div className={s.section}>
+										<h2
+											style={{
+												display: "inline-flex",
+												alignItems: "center",
+												gap: 8,
+												fontSize: "inherit",
+												fontWeight: "inherit",
+												letterSpacing: "inherit",
+												textTransform: "inherit",
+												margin: 0,
+											}}
+										>
+											{t("Recent")}{" "}
+											<span className={s.bubble}>{recent.length}</span>
+										</h2>
+										{pinned.length === 0 && sortButton}
+									</div>
+									<div className={s.list}>{recent.map(row)}</div>
+								</>
+							)}
+						</>
+					)}
+				</div>
+			</main>
+
+			{/* A thumb's button at the foot of a phone; on a desktop it is in
+			    the bar, beside Settings. An empty Home has it in its middle. */}
+			{!isDesktop && !emptyHome && (
+				<button
+					type="button"
+					className={s.fab}
+					onClick={onOpenFile}
+					data-testid="open-file"
+				>
+					<Plus size={22} strokeWidth={2.5} />
+					{t("Open file")}
+				</button>
+			)}
+
+			<Sheet
+				open={sortOpen}
+				title={t("Sort by")}
+				onClose={() => setSortOpen(false)}
+				testId="sort-menu"
+			>
+				{sortOpen &&
+					SORTS.map(([value, label]) => (
+						<SheetItem
+							key={value}
+							checked={sort === value}
+							icon={
+								<Check
+									size={20}
+									style={{ visibility: sort === value ? "visible" : "hidden" }}
+								/>
+							}
+							onClick={() => {
+								setSort(value);
+								setSortOpen(false);
+							}}
+							testId={`sort-${value}`}
+						>
+							{t(label)}
+						</SheetItem>
+					))}
+			</Sheet>
+			<Sheet
+				open={menuFor !== null}
+				title={menuFor?.name ?? ""}
+				onClose={() => setMenuFor(null)}
+				testId="recent-menu"
+			>
+				{menuFor && (
+					<>
+						<SheetItem
+							icon={menuFor.pinned ? <PinOff size={20} /> : <Pin size={20} />}
+							onClick={() => {
+								togglePin(menuFor.id);
+								setMenuFor(null);
+								toast(menuFor.pinned ? t("Unpinned") : t("Pinned to the top"));
+							}}
+							testId="menu-pin"
+						>
+							{menuFor.pinned ? t("Unpin") : t("Pin to top")}
+						</SheetItem>
+						{!menuFor.unavailable && (
+							<HandOffItems
+								file={refOf(menuFor)}
+								onDone={() => setMenuFor(null)}
+								onOpen={onOpenRequest}
+								testPrefix="menu"
+							/>
+						)}
+						{!menuFor.unavailable &&
+							backend.abilities(refOf(menuFor)).rename && (
+								<SheetItem
+									icon={<PencilLine size={20} />}
+									onClick={() => {
+										setRenameFor(menuFor);
+										setMenuFor(null);
+									}}
+									testId="menu-rename"
+								>
+									{t("Rename")}
+								</SheetItem>
+							)}
+						<SheetItem
+							icon={<Info size={20} />}
+							onClick={() => {
+								setDetailsFor(menuFor);
+								setMenuFor(null);
+							}}
+							hint={meta(menuFor, twins.has(menuFor.name.toLowerCase()))}
+							testId="menu-details"
+						>
+							{t("Details")}
+						</SheetItem>
+						<SheetItem
+							icon={<Trash2 size={20} />}
+							danger
+							hint={t("The file itself is not deleted")}
+							onClick={() => {
+								const previous = remove(menuFor.id);
+								setMenuFor(null);
+								// Its copy is kept for as long as the Undo is up.
+								toast(t("Removed from recents"), {
+									label: t("Undo"),
+									run: () => restore(previous),
+									onExpire: () => settle(previous),
+								});
+							}}
+							testId="menu-remove"
+						>
+							{t("Remove from recents")}
+						</SheetItem>
+					</>
+				)}
+			</Sheet>
+			{renameFor && (
+				<Suspense fallback={null}>
+					<RenameDialog
+						file={refOf(renameFor)}
+						id={renameFor.id}
+						onClose={() => setRenameFor(null)}
+						onRenamed={(name, reopen, id) =>
+							onRenamed?.(renameFor.id, { id, name, reopen })
+						}
+					/>
+				</Suspense>
+			)}
+			{detailsFor && (
+				<FileDetails
+					file={refOf(detailsFor)}
+					size={detailsFor.size}
+					extra={[
+						[
+							t("Last opened"),
+							new Date(detailsFor.openedAt).toLocaleString(locale(), {
+								dateStyle: "medium",
+								timeStyle: "short",
+							}),
+						],
+					]}
+					onClose={() => setDetailsFor(null)}
+				/>
+			)}
+		</div>
+	);
+}

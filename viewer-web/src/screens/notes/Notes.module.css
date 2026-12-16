@@ -1,0 +1,420 @@
+@import "../../styles/motion.css";
+
+.screen {
+	position: fixed;
+	inset: var(--tab-strip, 0px) 0 0;
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	background: var(--page-bg, var(--canvas));
+	animation: pw-screen-side var(--t-med) var(--ease);
+}
+.bar {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-height: calc(64px + var(--safe-top, 0px));
+	padding: calc(8px + var(--safe-top, 0px))
+		calc(8px + var(--safe-right, 0px) + var(--bar-controls, 0px)) 4px
+		calc(4px + var(--safe-left, 0px) + var(--bar-lights, 0px));
+}
+.title {
+	flex: 1;
+	margin: 0;
+	font-size: 22px;
+	font-weight: 800;
+}
+.scroll {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.column {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-width: 720px;
+	margin: 0 auto;
+	padding: 8px calc(16px + var(--safe-right, 0px))
+		calc(96px + var(--safe-bottom, 0px)) calc(16px + var(--safe-left, 0px));
+}
+.search {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 8px;
+	padding: 0 12px;
+	min-height: 44px;
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-m);
+	background: var(--surface);
+	color: var(--text-2);
+}
+.search input {
+	flex: 1;
+	min-width: 0;
+	border: 0;
+	background: none;
+	color: var(--text);
+	font: inherit;
+}
+.empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding: 48px 16px;
+	text-align: center;
+	color: var(--text-2);
+}
+.empty h2 {
+	margin: 8px 0 0;
+	font-size: 18px;
+	color: var(--text);
+}
+.empty p {
+	margin: 0;
+	max-width: 320px;
+	line-height: 1.5;
+}
+.none {
+	margin: 24px 0;
+	text-align: center;
+	color: var(--text-2);
+}
+.row {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	width: 100%;
+	padding: 12px 14px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-m);
+	background: var(--surface);
+	text-align: start;
+}
+@media (hover: hover) {
+	.row:hover {
+		background: var(--surface-2);
+		border-color: var(--accent);
+	}
+}
+.row strong,
+.snippet {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.snippet {
+	font-size: 14px;
+	color: var(--text-2);
+}
+.when {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+	color: var(--text-2);
+}
+.add {
+	position: absolute;
+	inset-inline-end: calc(20px + var(--safe-right, 0px));
+	bottom: calc(20px + var(--safe-bottom, 0px));
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 12px 18px;
+	border-radius: var(--r-m);
+	background: var(--accent);
+	color: var(--on-accent);
+	font-weight: 750;
+}
+:global(html[dir="rtl"]) .add {
+	inset-inline-end: calc(20px + var(--safe-left, 0px));
+}
+.noteTitle {
+	flex: 1;
+	min-width: 0;
+	padding: 8px;
+	border: 0;
+	background: none;
+	color: var(--text);
+	font: inherit;
+	font-size: 20px;
+	font-weight: 800;
+}
+.tools {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px calc(12px + var(--safe-right, 0px)) 6px
+		calc(12px + var(--safe-left, 0px));
+	overflow-x: auto;
+	flex-shrink: 0;
+	border-bottom: 1px solid var(--line);
+	scrollbar-width: none;
+}
+.tool {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 44px;
+	height: 44px;
+	border-radius: var(--r-m);
+	color: var(--text-2);
+}
+.tool[aria-pressed="true"] {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+.dot {
+	display: block;
+	border-radius: 50%;
+	background: currentColor;
+}
+.swatch {
+	position: relative;
+	flex-shrink: 0;
+	width: 28px;
+	height: 28px;
+	border: 2px solid var(--surface);
+	border-radius: 50%;
+	outline: 1px solid var(--line-control);
+}
+.swatch::after {
+	content: "";
+	position: absolute;
+	inset: -8px;
+}
+.swatch[aria-pressed="true"] {
+	outline: 2px solid var(--accent);
+}
+/* The way out of drawing never scrolls away. */
+.done {
+	position: sticky;
+	inset-inline-end: 0;
+	flex-shrink: 0;
+	margin-inline-start: auto;
+}
+@media (max-width: 520px) {
+	.tools {
+		gap: 4px;
+		padding-left: calc(6px + var(--safe-left, 0px));
+		padding-right: calc(6px + var(--safe-right, 0px));
+	}
+	.tool {
+		width: 44px;
+		height: 44px;
+	}
+	.swatch {
+		width: 24px;
+		height: 24px;
+	}
+	.swatch::after {
+		inset: -10px;
+	}
+	.done {
+		width: 44px;
+		min-width: 44px;
+		height: 44px;
+		min-height: 44px;
+		padding: 0;
+	}
+	.done span {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+}
+.page {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-width: 720px;
+	min-height: 100%;
+	margin: 0 auto;
+	padding: 16px calc(16px + var(--safe-right, 0px))
+		calc(32px + var(--safe-bottom, 0px)) calc(16px + var(--safe-left, 0px));
+}
+.text {
+	width: 100%;
+	min-height: 48px;
+	padding: 4px;
+	border: 0;
+	resize: none;
+	overflow: hidden;
+	background: none;
+	color: var(--text);
+	font: inherit;
+	font-size: 16px;
+	line-height: 1.6;
+}
+/* Ink is the colour it was written in, so its paper stays white. */
+.sketch {
+	display: block;
+	width: 100%;
+	height: auto;
+	flex-shrink: 0;
+	border: 1px solid var(--line);
+	border-radius: var(--r-m);
+	background: #fff;
+	touch-action: pan-y;
+}
+.sketch[data-drawing] {
+	cursor: crosshair;
+	touch-action: none;
+}
+
+/* Desktop: the bar is the window's own row; its title and buttons line
+ * up with the window's buttons. */
+:global(html.desktop) .bar {
+	height: var(--bar-h);
+	min-height: 0;
+	padding-top: 0;
+	padding-bottom: 0;
+}
+:global(html.desktop) .title {
+	font-size: 16px;
+	letter-spacing: -0.01em;
+}
+
+/* Desktop: a window's screens change in place, with a short fade; a
+ * phone's slide reads as the window shaking. */
+:global(html.desktop) .screen {
+	animation: pw-fade-in var(--t-fast) var(--ease);
+}
+:global(html.desktop) .tool {
+	width: 36px;
+	height: 36px;
+}
+:global(html.desktop) .swatch::after {
+	inset: 0;
+}
+:global(html.desktop) .add {
+	padding-block: 8px;
+	padding-inline: 11px 14px;
+	gap: 6px;
+	font-size: 13px;
+	font-weight: 700;
+}
+:global(html.desktop) .add svg {
+	width: 16px;
+	height: 16px;
+}
+
+.row:active,
+.tool:active {
+	background: var(--surface-3);
+}
+
+.swatch:active {
+	outline: 2px solid var(--line-control);
+	outline-offset: 2px;
+}
+
+/* Locked notes: the mark on a row and in the editor's bar. */
+.lockMark {
+	flex-shrink: 0;
+	color: var(--accent);
+}
+.rowLocked strong {
+	color: var(--text-2);
+}
+
+/* The Notes password dialogs. */
+.lockText {
+	margin: 0 0 12px;
+	line-height: 1.5;
+}
+.label {
+	display: block;
+	margin: 10px 0 6px;
+	font-size: 13px;
+	font-weight: 700;
+	color: var(--text-2);
+}
+.field {
+	width: 100%;
+	height: 44px;
+	padding: 0 12px;
+	border: 1px solid var(--line-control);
+	border-radius: var(--r-m);
+	background: var(--surface-2);
+	color: var(--text);
+	font: inherit;
+}
+.field:focus {
+	border-color: var(--accent);
+}
+.field[aria-invalid="true"] {
+	border-color: var(--danger);
+}
+.lockHint {
+	margin: 6px 0 0;
+	font-size: 13px;
+	color: var(--text-3);
+}
+.wrong {
+	margin: 6px 0 0;
+	font-size: 14px;
+	color: var(--danger);
+}
+.lockWarn {
+	margin: 16px 0 0;
+	font-weight: 700;
+	line-height: 1.5;
+	color: var(--text);
+}
+.lockList {
+	margin: 8px 0 0;
+	padding-inline-start: 20px;
+	font-size: 14px;
+	line-height: 1.5;
+	color: var(--text-2);
+}
+.check {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	margin-top: 14px;
+	font-size: 14px;
+	line-height: 1.4;
+}
+.check input {
+	flex-shrink: 0;
+	width: 18px;
+	height: 18px;
+	margin-top: 1px;
+	accent-color: var(--accent);
+}
+
+@media (forced-colors: active) {
+	.lockMark {
+		color: CanvasText;
+	}
+	.field {
+		border-color: ButtonText;
+	}
+	.field[aria-invalid="true"] {
+		border: 2px solid Highlight;
+	}
+	/* Highlight fill, HighlightText label: keep both (see Button). */
+	.add {
+		forced-color-adjust: none;
+	}
+	.swatch {
+		forced-color-adjust: none;
+		border-color: Canvas;
+		outline: 1px solid ButtonText;
+	}
+	.swatch[aria-pressed="true"] {
+		outline: 2px solid Highlight;
+		outline-offset: 2px;
+	}
+}

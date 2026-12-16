@@ -1,0 +1,551 @@
+@import "@/styles/motion.css";
+
+.scrim {
+	position: fixed;
+	inset: 0;
+	background: var(--scrim);
+	z-index: 100;
+	animation: pw-fade-in var(--t-fast) var(--ease);
+}
+
+.sheet {
+	position: fixed;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 101;
+	margin: 0 auto;
+	max-width: 560px;
+	max-height: calc(100vh - 48px - var(--safe-top));
+	max-height: calc(100dvh - 48px - var(--safe-top));
+	display: flex;
+	flex-direction: column;
+	background: var(--surface);
+	border-radius: var(--r-xl) var(--r-xl) 0 0;
+	border: 1px solid var(--line);
+	border-bottom: none;
+	padding-bottom: var(--safe-bottom);
+	animation: pw-sheet-up var(--t-slow) var(--ease);
+	outline: none;
+	touch-action: pan-y;
+}
+.handle {
+	width: 36px;
+	height: 4px;
+	border-radius: 999px;
+	background: var(--line-strong);
+	margin: 10px auto 2px;
+	flex-shrink: 0;
+}
+.sheetHead {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding-block: 6px;
+	padding-inline: 20px 12px;
+	min-height: 52px;
+}
+.sheetTitle {
+	flex: 1;
+	min-width: 0;
+	font-size: 17px;
+	font-weight: 700;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sheetBody {
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 0 12px 16px;
+	flex: 1;
+	min-height: 0;
+}
+
+/* ---------- Desktop: a sheet of actions is a menu ---------- */
+/* Catches the click that dismisses the menu; it dims nothing. */
+.veil {
+	position: fixed;
+	inset: 0;
+	z-index: 100;
+}
+.menu {
+	position: fixed;
+	z-index: 101;
+	min-width: 220px;
+	max-width: min(360px, calc(100vw - 16px));
+	max-height: calc(100vh - 16px);
+	max-height: calc(100dvh - 16px);
+	display: flex;
+	flex-direction: column;
+	background: var(--surface);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-m);
+	outline: none;
+	animation: pw-fade-in var(--t-fast) var(--ease);
+}
+/* The items scroll inside the menu's own edge. */
+.menuBody {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 6px;
+	border-radius: inherit;
+}
+/* Where more of a scrolling menu is, its items fade out. */
+.menuBody[data-more] {
+	--fade-top: 0px;
+	--fade-bottom: 0px;
+	-webkit-mask-image: linear-gradient(
+		transparent,
+		#000 var(--fade-top),
+		#000 calc(100% - var(--fade-bottom)),
+		transparent
+	);
+	mask-image: linear-gradient(
+		transparent,
+		#000 var(--fade-top),
+		#000 calc(100% - var(--fade-bottom)),
+		transparent
+	);
+}
+.menuBody[data-more~="above"] {
+	--fade-top: 28px;
+}
+.menuBody[data-more~="below"] {
+	--fade-bottom: 36px;
+}
+.menu .item {
+	min-height: 36px;
+	padding: 6px 10px;
+	gap: 12px;
+	border-radius: var(--r-s);
+	font-size: 14px;
+}
+.menu .item svg {
+	width: 18px;
+	height: 18px;
+}
+/* A menu with tiles keeps one width, three tiles to a row. */
+.menu:has(.tiles) {
+	width: 312px;
+}
+.menu .tiles {
+	padding: 2px 0;
+}
+.menu .tile {
+	min-height: 62px;
+	padding: 8px 4px 6px;
+	gap: 5px;
+	border-radius: var(--r-s);
+	font-size: 12px;
+}
+.menu .tile svg {
+	width: 18px;
+	height: 18px;
+}
+.itemKeys {
+	flex-shrink: 0;
+	margin-inline-start: 16px;
+	font: inherit;
+	font-size: 12px;
+	color: var(--text-3);
+	white-space: nowrap;
+}
+/* The keys are written left to right in every language (dir="ltr"), so
+ * their own inline start is the left: in a right-to-left menu the gap
+ * belongs on their right, beside the item's name. */
+:global([dir="rtl"]) .itemKeys {
+	margin-inline: 0 16px;
+}
+
+.dialogWrap {
+	position: fixed;
+	inset: 0;
+	z-index: 110;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+}
+/* Title and buttons stay put; only what is between them scrolls, so a
+ * long dialog in a short window never hides its buttons, and its
+ * scrollbar never runs into the rounded corners. */
+.dialog {
+	--pad-x: 24px;
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	max-width: 400px;
+	max-height: calc(100vh - 48px - var(--safe-top) - var(--safe-bottom));
+	max-height: calc(100dvh - 48px - var(--safe-top) - var(--safe-bottom));
+	overflow: hidden;
+	background: var(--surface);
+	border-radius: var(--r-xl);
+	border: 1px solid var(--line);
+	padding: 24px var(--pad-x) 16px;
+	text-align: center;
+	animation: pw-rise var(--t-med) var(--ease);
+}
+.dialogTitle {
+	flex-shrink: 0;
+	font-size: 19px;
+	font-weight: 700;
+	margin-bottom: 8px;
+}
+.dialogBody {
+	flex: 0 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	/* Reach the dialog's edges, so the scrollbar sits at its side and a
+	 * field's focus ring is not cut off. */
+	margin: -3px calc(-1 * var(--pad-x)) 17px;
+	padding: 3px var(--pad-x);
+	color: var(--text-2);
+	/* A soft shade at an edge with more beyond it, so a cut-off list
+	 * reads as one to scroll. The covers move with the content and hide
+	 * the shades at either end. */
+	background:
+		linear-gradient(var(--surface) 40%, transparent) center top / 100% 28px
+		no-repeat local,
+		linear-gradient(transparent, var(--surface) 60%) center bottom / 100%
+		28px no-repeat local,
+		linear-gradient(
+			color-mix(in srgb, var(--text) 12%, transparent),
+			transparent
+		)
+		center top / 100% 10px no-repeat scroll,
+		linear-gradient(
+			transparent,
+			color-mix(in srgb, var(--text) 12%, transparent)
+		)
+		center bottom / 100% 10px no-repeat scroll;
+}
+/* A value the dialog is about (an address): selectable, wraps anywhere. */
+.dialogNote {
+	display: block;
+	margin-top: 12px;
+	padding: 10px 12px;
+	border-radius: var(--r-m);
+	background: var(--surface-2);
+	color: var(--text);
+	font-size: 13px;
+	text-align: start;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+.dialogArt {
+	display: flex;
+	justify-content: center;
+	margin-bottom: 12px;
+}
+.dialogActions {
+	flex-shrink: 0;
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 8px;
+}
+
+/* A desktop dialog reads like one: title and text from the start, the
+ * buttons at the end, a lone icon button (Delete) at the far start. */
+:global(html.desktop) .dialog:not(.fullScreen .dialog) {
+	--pad-x: 22px;
+	padding-top: 20px;
+	text-align: start;
+	box-shadow: 0 16px 48px rgba(0, 0, 0, 0.18);
+}
+:global(html.desktop) .dialog {
+	animation: pw-fade-in var(--t-fast) var(--ease);
+}
+:global(html.desktop) .dialogTitle {
+	font-size: 17px;
+	margin-bottom: 10px;
+}
+:global(html.desktop) .dialogActions {
+	justify-content: flex-end;
+}
+:global(html.desktop)
+	.dialogActions
+	> button[aria-label]:first-child:not(:only-child) {
+	margin-inline-end: auto;
+}
+
+/* A dialog to make something in (a signature, a stamp): room for it. */
+.wide .dialog {
+	--pad-x: 28px;
+	max-width: 600px;
+	padding: 26px var(--pad-x) 20px;
+	animation: pw-pop var(--t-slow) var(--ease);
+	box-shadow: 0 24px 64px rgba(0, 0, 0, 0.22);
+}
+@media (max-width: 560px) {
+	.wide {
+		padding: 12px;
+	}
+	.wide .dialog {
+		--pad-x: 16px;
+		padding: 20px var(--pad-x) 14px;
+	}
+}
+
+.fullScreen {
+	padding: 0;
+}
+.fullScreen .dialog {
+	--pad-x: 12px;
+	overflow-y: auto;
+	max-width: none;
+	max-height: none;
+	height: 100%;
+	min-height: 0;
+	border: 0;
+	border-radius: 0;
+	padding: calc(12px + var(--safe-top)) calc(12px + var(--safe-right))
+		calc(12px + var(--safe-bottom)) calc(12px + var(--safe-left));
+	animation: none;
+}
+.fullScreen .dialogBody {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+	margin: 0 0 8px;
+	padding: 0;
+	overflow: visible;
+}
+.fullScreen .dialogActions {
+	flex-shrink: 0;
+}
+
+.item {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	width: 100%;
+	min-height: 52px;
+	padding: 10px 12px;
+	border-radius: var(--r-m);
+	text-align: start;
+	color: var(--text);
+}
+
+.item:active:not(:disabled) {
+	background: var(--surface-2);
+}
+@media (hover: hover) {
+	.item:hover:not(:disabled) {
+		background: var(--surface-2);
+	}
+}
+.item:disabled {
+	color: var(--text-3);
+	cursor: default;
+}
+.item:disabled svg {
+	color: var(--text-3);
+}
+.item svg {
+	flex-shrink: 0;
+	color: var(--text-2);
+}
+.itemDanger,
+.itemDanger svg {
+	color: var(--danger);
+}
+.itemOn,
+.itemOn svg {
+	color: var(--accent);
+}
+.itemText {
+	flex: 1;
+	min-width: 0;
+}
+.itemHint {
+	display: block;
+	font-size: 13px;
+	color: var(--text-3);
+}
+/* A row with a small button of its own at its end. */
+.itemRow {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+.itemRow > .item {
+	flex: 1;
+	min-width: 0;
+}
+/* Tiles: a picture over a word or two, four to a row on a phone,
+ * three in a desktop menu. */
+.tiles {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 4px;
+	padding: 4px 0;
+}
+/* Rows come out even: four to a row when there are four, seven or
+ * eight, three otherwise (never one tile left alone on a row of four). */
+.tiles:has(> :nth-child(4):last-child),
+.tiles:has(> :nth-child(7):last-child),
+.tiles:has(> :nth-child(8):last-child) {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.tile {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 6px;
+	min-height: 72px;
+	padding: 10px 4px 8px;
+	border-radius: var(--r-m);
+	color: var(--text);
+	font-size: 12.5px;
+	line-height: 1.25;
+	text-align: center;
+}
+.tile svg {
+	flex-shrink: 0;
+	color: var(--text-2);
+}
+
+.tile:active:not(:disabled) {
+	background: var(--surface-2);
+}
+@media (hover: hover) {
+	.tile:hover:not(:disabled) {
+		background: var(--surface-2);
+	}
+}
+.tile:disabled {
+	color: var(--text-3);
+	cursor: default;
+}
+.tile:disabled svg {
+	color: var(--text-3);
+}
+.tileText {
+	overflow-wrap: anywhere;
+}
+.divider {
+	height: 1px;
+	margin: 6px 4px;
+	border: 0;
+	background: var(--line);
+}
+
+/* Holds the message; takes no room and no clicks of its own. */
+.toastRegion {
+	position: fixed;
+	inset: auto 0 0;
+	z-index: 120;
+	pointer-events: none;
+}
+.toast {
+	pointer-events: auto;
+	position: fixed;
+	left: 16px;
+	right: 16px;
+	/* Above Home's "Open file" button and a viewer's bottom bar: a
+	 * message must never sit on the next thing to tap. A screen with
+	 * more at its foot lifts it with --toast-bottom. */
+	bottom: var(--toast-bottom, calc(88px + var(--safe-bottom)));
+	z-index: 120;
+	margin: 0 auto;
+	max-width: 480px;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding-block: 12px;
+	padding-inline: 16px 12px;
+	border-radius: var(--r-m);
+	background: var(--text);
+	color: var(--bg);
+	font-size: 14px;
+	font-weight: 600;
+	animation: pw-rise var(--t-med) var(--ease);
+}
+.toast span {
+	flex: 1;
+}
+/* A sheet or dialog open on a phone fills the foot of the screen, and the
+ * message would sit on it: it goes to the top while one is open, kept
+ * slim to fit the 48px a full-height sheet leaves above its title and
+ * Close button. */
+:global(html:not(.desktop)) .toast[data-over] {
+	top: calc(6px + var(--safe-top));
+	bottom: auto;
+	padding-block: 4px;
+}
+.toastAction {
+	font-weight: 800;
+	color: var(--accent-soft);
+	/* A finger's size on a phone, without making the message taller. */
+	min-height: 44px;
+	margin-block: -8px;
+	padding: 6px 10px;
+	border-radius: var(--r-s);
+}
+/* A desktop's message is a small one at the foot of the window. */
+:global(html.desktop) .toast {
+	bottom: calc(20px + var(--safe-bottom));
+	max-width: 420px;
+	padding-block: 8px;
+	padding-inline: 14px 8px;
+	font-size: 13px;
+	font-weight: 550;
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+:global(html.desktop) .toastAction {
+	min-height: 0;
+	margin-block: 0;
+	padding: 4px 10px;
+	font-weight: 700;
+}
+@media (hover: hover) {
+	:global(html.desktop) .toastAction:hover {
+		background: var(--text-2);
+		background: color-mix(in srgb, var(--bg) 16%, transparent);
+	}
+}
+
+.sheet {
+	transition: transform var(--t-fast) var(--ease);
+}
+[data-exiting]:is(.menu, .scrim, .dialogWrap, .toast) {
+	animation: overlayExit var(--t-fast) var(--ease-exit) both;
+}
+[data-exiting] * {
+	pointer-events: none !important;
+	animation: none !important;
+}
+@keyframes overlayExit {
+	to {
+		opacity: 0;
+	}
+}
+
+.pending {
+	position: fixed;
+	top: calc(var(--bar-h) + var(--safe-top) + 8px);
+	left: 50%;
+	transform: translateX(-50%);
+	padding: 8px 16px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-m);
+	background: var(--surface);
+	color: var(--text);
+	pointer-events: none;
+}
+.toastAction:active {
+	background: var(--surface-3);
+	color: var(--text);
+}
+.item:active:not(:disabled),
+.tile:active:not(:disabled) {
+	background: var(--surface-3);
+}

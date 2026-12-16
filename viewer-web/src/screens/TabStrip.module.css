@@ -1,0 +1,174 @@
+/* The window's top row while several documents are open. */
+.strip {
+	position: fixed;
+	inset: 0 0 auto;
+	z-index: 40;
+	display: flex;
+	align-items: flex-end;
+	gap: 4px;
+	height: var(--bar-h);
+	padding: 0 calc(6px + var(--win-controls)) 0 calc(6px + var(--win-lights));
+	background: var(--surface-2);
+	border-bottom: 1px solid var(--line);
+}
+.tabs {
+	display: flex;
+	align-items: flex-end;
+	gap: 2px;
+	min-width: 0;
+	height: 100%;
+	overflow-x: auto;
+	overflow-y: hidden;
+	/* Back to auto (global.css sets thin for every element): Chromium
+	 * only uses the 3 px bar below, with no arrow buttons, while both
+	 * are auto. */
+	scrollbar-width: auto;
+	scrollbar-color: auto;
+}
+.tabs::-webkit-scrollbar {
+	height: 3px;
+}
+.tabs::-webkit-scrollbar-thumb {
+	background: var(--line-control);
+	border-radius: 3px;
+}
+.tab {
+	display: flex;
+	align-items: center;
+	flex: 0 1 auto;
+	width: 220px;
+	min-width: 120px;
+	height: calc(100% - 6px);
+	padding-inline-start: 10px;
+	border-radius: var(--r-s) var(--r-s) 0 0;
+	color: var(--text-2);
+}
+@media (hover: hover) {
+	.tab:hover {
+		background: var(--surface-3);
+	}
+}
+/* A tab dragged to another place: the others step aside smoothly, the
+ * one taken up follows the pointer, above them. Only while dragging:
+ * once it is let go the row is simply in its new order. */
+.strip[data-dragging] .tab {
+	transition: transform var(--t-fast) var(--ease);
+}
+.strip[data-dragging] .tab[data-lifted] {
+	position: relative;
+	z-index: 1;
+	transition: none;
+	background: var(--surface-3);
+	box-shadow: var(--shadow-3);
+	cursor: grabbing;
+}
+.strip[data-dragging] .tab.on[data-lifted] {
+	background: var(--canvas);
+}
+.strip[data-dragging] .tab[data-lifted] .main {
+	cursor: grabbing;
+}
+.on {
+	background: var(--canvas);
+	color: var(--text);
+}
+@media (hover: hover) {
+	.on:hover {
+		background: var(--canvas);
+		color: var(--text);
+	}
+}
+/* Shown beside the current tab, side by side: on show too, without the
+ * keyboard. */
+.tab[data-beside]:not(.on) {
+	background: color-mix(in srgb, var(--canvas) 55%, transparent);
+	color: var(--text);
+}
+.main {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	font-size: 13px;
+	font-weight: 650;
+	text-align: start;
+}
+.dot {
+	flex-shrink: 0;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+}
+/* The name is cut in its middle, so three tabs of "sample" still say
+ * which is the .docx and which the .xlsx. */
+.name {
+	display: flex;
+	min-width: 0;
+	white-space: nowrap;
+}
+.stem {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ext {
+	flex-shrink: 0;
+}
+.close {
+	display: grid;
+	place-items: center;
+	flex-shrink: 0;
+	width: 24px;
+	height: 24px;
+	margin-inline-end: 4px;
+	border-radius: var(--r-s);
+	color: var(--text-3);
+}
+.home {
+	display: grid;
+	place-items: center;
+	flex-shrink: 0;
+	width: 32px;
+	height: 32px;
+	margin-bottom: 4px;
+	border-radius: var(--r-s);
+	color: var(--text-2);
+}
+@media (hover: hover) {
+	.close:hover {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+	.home:hover {
+		background: var(--surface-3);
+		color: var(--text);
+	}
+}
+:global(html[data-fullscreen]) .strip {
+	display: none;
+}
+/* Going into full screen or out, it fades with the bars and leaves or
+ * comes back under the veil (lib/fullscreen.ts), not at once. */
+.strip {
+	transition: opacity var(--t-fast) var(--ease);
+}
+:global(html[data-fs-bars]) .strip {
+	opacity: 0;
+	transition-duration: var(--t-instant);
+}
+
+.main:focus-visible,
+.close:focus-visible {
+	outline-offset: -3px;
+}
+
+@media (forced-colors: active) {
+	.on {
+		forced-color-adjust: none;
+		background: Highlight;
+		color: HighlightText;
+		border: 1px solid ButtonText;
+	}
+}

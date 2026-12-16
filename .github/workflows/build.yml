@@ -23,6 +23,20 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: viewer-web/package-lock.json
+
+      # Document viewer (Paperwren renderers, MIT) -> app/src/main/assets/viewer
+      - name: Build document viewer
+        working-directory: viewer-web
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          node node_modules/vite/bin/vite.js build -c vite.filex.config.ts
+          test -f ../app/src/main/assets/viewer/filex.html
+
       - name: Write signing keystore
         env:
           KEYSTORE: ${{ secrets.KEYSTORE }}

@@ -1,0 +1,145 @@
+package com.filex.app.ui.viewer
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.WebViewAssetLoader
+import com.filex.app.core.fs.PathUtils
+import com.filex.app.util.Intents
+import java.io.File
+import java.io.FileInputStream
+import java.util.UUID
+
+/**
+ * Office / ODF / RTF documents shown by the Paperwren renderers bundled in assets/viewer
+ * (built from viewer-web/ by CI). Everything is served from inside the app through
+ * WebViewAssetLoader: the page can reach its own assets and the one document, nothing else
+ * (no network, no file:// access). The viewer's own bar is the screen's bar, coloured with
+ * filex's Material You scheme, so it reads as part of filex.
+ */
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+@Composable
+fun WebDocumentViewer(path: String, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val close by rememberUpdatedState(onClose)
+    var web by remember { mutableStateOf<WebView?>(null) }
+    val token = remember(path) { UUID.randomUUID().toString() }
+    val url = remember(path, cs) { viewerUrl(path, token, cs) }
+
+    BackHandler {
+        val w = web
+        if (w == null) close()
+        // Let the viewer close its own sheets/dialogs first; only then leave the screen.
+        else w.evaluateJavascript("(window.__paperwrenHandleBack ? window.__paperwrenHandleBack() : false) === true") { handled ->
+            if (handled != "true") close()
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(cs.surface).systemBarsPadding()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { ctx ->
+                val file = File(path)
+                val loader = WebViewAssetLoader.Builder()
+                    .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
+                    .addPathHandler("/doc/") { p ->
+                        if (p == token && file.canRead()) WebResourceResponse("application/octet-stream", null, FileInputStream(file))
+                        else WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), "".byteInputStream())
+                    }
+                    .build()
+                val main = Handler(Looper.getMainLooper())
+                WebView(ctx).apply {
+                    setBackgroundColor(cs.surface.toArgb())
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        setSupportZoom(false)
+                        builtInZoomControls = false
+                        mediaPlaybackRequiresUserGesture = true
+                    }
+                    addJavascriptInterface(object {
+                        @JavascriptInterface fun close() { main.post { close() } }
+                        @JavascriptInterface fun share() { main.post { Intents.share(ctx, listOf(path)) } }
+                        @JavascriptInterface fun openWith() { main.post { Intents.open(ctx, path, forceChooser = true) } }
+                        @JavascriptInterface fun failed(message: String) { /* the page shows the message itself */ }
+                    }, "filexHost")
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                            val u = request.url
+                            if (u.host == WebViewAssetLoader.DEFAULT_DOMAIN) return loader.shouldInterceptRequest(u)
+                            if (u.scheme == "blob" || u.scheme == "data") return null
+                            // Offline sandbox: nothing outside the app is ever fetched.
+                            return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), "".byteInputStream())
+                        }
+
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                            val u = request.url
+                            if (u.host == WebViewAssetLoader.DEFAULT_DOMAIN) return false
+                            if (u.scheme in setOf("http", "https", "mailto", "tel")) {
+                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            }
+                            return true
+                        }
+                    }
+                    loadUrl(url)
+                    web = this
+                }
+            },
+            onRelease = { it.removeJavascriptInterface("filexHost"); it.destroy(); web = null },
+        )
+    }
+}
+
+private fun hex(c: Color) = "%06x".format(c.toArgb() and 0xFFFFFF)
+
+private fun viewerUrl(path: String, token: String, cs: ColorScheme): String {
+    val b = Uri.Builder().scheme("https").authority(WebViewAssetLoader.DEFAULT_DOMAIN).path("/assets/viewer/filex.html")
+        .appendQueryParameter("name", PathUtils.name(path))
+        .appendQueryParameter("src", "/doc/$token")
+        .appendQueryParameter("dark", if (cs.surface.luminance() < 0.5f) "1" else "0")
+    mapOf(
+        "surface" to cs.surface, "surfaceLow" to cs.surfaceContainerLow, "surfaceMid" to cs.surfaceContainer,
+        "surfaceHigh" to cs.surfaceContainerHigh, "outlineVariant" to cs.outlineVariant, "outline" to cs.outline,
+        "onSurface" to cs.onSurface, "onSurfaceVariant" to cs.onSurfaceVariant, "primary" to cs.primary,
+        "onPrimary" to cs.onPrimary, "primaryContainer" to cs.primaryContainer, "error" to cs.error,
+    ).forEach { (k, v) -> b.appendQueryParameter(k, hex(v)) }
+    return b.build().toString()
+}
+
+/** Formats handled by the bundled Paperwren viewer. */
+object WebDocumentFormats {
+    val extensions = setOf(
+        "docx", "docm", "dotx", "dotm", "doc", "dot", "odt", "ott", "rtf",
+        "pptx", "pptm", "ppsx", "ppsm", "potx", "potm", "ppt", "pps", "pot", "odp", "otp",
+        "xlsx", "xlsm", "xltx", "xltm", "xls", "xlt", "ods", "ots",
+    )
+}

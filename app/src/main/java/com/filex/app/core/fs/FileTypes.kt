@@ -9,6 +9,7 @@ object FileTypes {
     private val doc = setOf(
         "doc", "docx", "docm", "dotx", "dotm", "xls", "xlsx", "xlsm", "xltx", "xltm",
         "ppt", "pptx", "pptm", "ppsx", "ppsm", "potx", "potm", "odt", "ods", "odp", "rtf", "epub",
+        "dot", "xlt", "pps", "pot", "ott", "ots", "otp",
     )
     private val text = setOf("txt", "md", "markdown", "csv", "tsv", "log", "ini", "conf", "cfg", "prop", "properties", "srt", "nfo")
     private val code = setOf(

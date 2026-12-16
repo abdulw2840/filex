@@ -1,0 +1,51 @@
+/* Shared keyframes. CSS Modules scope keyframe names per file, so
+ * each module that animates @imports this file; the imported
+ * keyframes are then scoped together with the rules that use them.
+ *
+ * Motion is deliberately quiet: short, one-shot, no overshoot and no
+ * loops (the loading indicator is the only exception). Screen-level
+ * entrances animate transform only: an opacity keyframe can freeze at
+ * 0 when the Android WebView pauses animations around the system file
+ * picker. */
+
+@keyframes pw-fade-in {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes pw-rise {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+@keyframes pw-screen-in {
+	from {
+		transform: translateY(12px);
+	}
+}
+@keyframes pw-screen-side {
+	from {
+		transform: translateX(24px);
+	}
+}
+@keyframes pw-sheet-up {
+	from {
+		transform: translateY(100%);
+	}
+}
+/* Something placed or made appearing: it settles into place. */
+@keyframes pw-settle {
+	from {
+		opacity: 0;
+		transform: scale(1.06);
+	}
+}
+/* A dialog to make something in rises a little further than a question.
+ * No scale: a pad inside measures itself as it opens. */
+@keyframes pw-pop {
+	from {
+		opacity: 0;
+		transform: translateY(14px);
+	}
+}
