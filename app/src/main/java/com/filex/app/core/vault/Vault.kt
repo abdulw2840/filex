@@ -1,0 +1,386 @@
+package com.filex.app.core.vault
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.ThumbnailUtils
+import android.os.Build
+import android.util.Base64
+import android.util.LruCache
+import android.util.Size
+import com.filex.app.core.fs.FileKind
+import com.filex.app.core.fs.FileTypes
+import com.filex.app.core.fs.StorageRoots
+import com.google.crypto.tink.Aead
+import com.google.crypto.tink.KeyTemplates
+import com.google.crypto.tink.KeysetHandle
+import com.google.crypto.tink.RegistryConfiguration
+import com.google.crypto.tink.StreamingAead
+import com.google.crypto.tink.TinkProtoKeysetFormat
+import com.google.crypto.tink.aead.AeadConfig
+import com.google.crypto.tink.streamingaead.StreamingAeadConfig
+import com.google.crypto.tink.subtle.AesGcmJce
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.security.GeneralSecurityException
+import java.security.SecureRandom
+import java.util.UUID
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+
+enum class VaultCategory(val label: String) {
+    PHOTOS("Photos"), VIDEOS("Videos"), AUDIO("Audio"), DOCUMENTS("Documents"), ARCHIVES("Archives"), OTHER("Other");
+
+    companion object {
+        fun of(name: String): VaultCategory {
+            val f = com.filex.app.core.fs.FileItem(name, name, false, 0, 0)
+            return when (FileTypes.kindOf(f)) {
+                FileKind.IMAGE -> PHOTOS
+                FileKind.VIDEO -> VIDEOS
+                FileKind.AUDIO -> AUDIO
+                FileKind.ARCHIVE, FileKind.APK -> ARCHIVES
+                FileKind.PDF, FileKind.DOCUMENT, FileKind.TEXT, FileKind.CODE -> DOCUMENTS
+                else -> OTHER
+            }
+        }
+    }
+}
+
+data class VaultItem(
+    val id: String,
+    val name: String,
+    /** Where it was before it went into the vault (for Restore). */
+    val origin: String,
+    val size: Long,
+    val category: VaultCategory,
+    val added: Long,
+    val modified: Long,
+    val hasThumb: Boolean,
+)
+
+class WrongPinException : Exception("Wrong PIN")
+
+/**
+ * Encrypted vault.
+ *
+ * - Files are encrypted with AES-256-GCM in 1 MB segments (Tink StreamingAead, AES256_GCM_HKDF_1MB),
+ *   so huge videos stream through without loading into memory, and any tampering is detected.
+ * - The keys are random. They're stored in vault.key, encrypted with a key derived from the PIN
+ *   (PBKDF2-HMAC-SHA256, 210 000 rounds). Nothing secret is kept anywhere else: without the PIN the
+ *   vault can't be opened, by filex or anyone — including after reinstalling filex.
+ * - The vault folder lives on internal storage (Android/.. would be deleted on uninstall) as
+ *   ".filex_vault" with .nomedia; file names and folders are hidden inside the encrypted index.
+ */
+class Vault(private val context: Context) {
+    val dir: File get() = File(StorageRoots.internal, ".filex_vault")
+    private val dataDir get() = File(dir, "data")
+    private val thumbDir get() = File(dir, "thumbs")
+    private val keyFile get() = File(dir, "vault.key")
+    private val indexFile get() = File(dir, "index.bin")
+
+    private var files: StreamingAead? = null
+    private var aead: Aead? = null
+
+    /** Everything in the vault while the keys are loaded (may outlive the UI being unlocked, see [lock]). */
+    private var all: List<VaultItem> = emptyList()
+    private val jobs = java.util.concurrent.atomic.AtomicInteger(0)
+    private val _items = MutableStateFlow<List<VaultItem>>(emptyList())
+    val items: StateFlow<List<VaultItem>> = _items.asStateFlow()
+
+    private val _unlocked = MutableStateFlow(false)
+    val unlocked: StateFlow<Boolean> = _unlocked.asStateFlow()
+
+    private val thumbs = LruCache<String, Bitmap>(120)
+    private val prefs = context.getSharedPreferences("vault", Context.MODE_PRIVATE)
+
+    init {
+        runCatching { AeadConfig.register(); StreamingAeadConfig.register() }
+    }
+
+    fun exists(): Boolean = keyFile.isFile
+
+    /** Hidden vault: no menu entry, opened by long-pressing "filex" in the side menu. */
+    var hiddenFromMenu: Boolean
+        get() = prefs.getBoolean("hidden", false)
+        set(v) { prefs.edit().putBoolean("hidden", v).apply() }
+
+    // ------------------------------------------------------------------ PIN / keys
+
+    private fun kek(pin: String, salt: ByteArray, rounds: Int): Aead {
+        val spec = PBEKeySpec(pin.toCharArray(), salt, rounds, 256)
+        val raw = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        spec.clearPassword()
+        return AesGcmJce(raw)
+    }
+
+    /** Creates a new vault protected by [pin]. Blocking (key derivation takes ~0.5 s). */
+    fun create(pin: String) {
+        check(!exists()) { "A vault already exists" }
+        dir.mkdirs(); dataDir.mkdirs(); thumbDir.mkdirs()
+        File(dir, ".nomedia").createNewFile()
+        val fileKeys = KeysetHandle.generateNew(KeyTemplates.get("AES256_GCM_HKDF_1MB"))
+        val indexKeys = KeysetHandle.generateNew(KeyTemplates.get("AES256_GCM"))
+        writeKeys(pin, fileKeys, indexKeys)
+        open(fileKeys, indexKeys)
+        all = emptyList()
+        publish()
+        saveIndex()
+    }
+
+    private fun writeKeys(pin: String, fileKeys: KeysetHandle, indexKeys: KeysetHandle) {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val k = kek(pin, salt, ROUNDS)
+        val json = JSONObject()
+            .put("v", 1)
+            .put("salt", b64(salt))
+            .put("rounds", ROUNDS)
+            .put("files", b64(TinkProtoKeysetFormat.serializeEncryptedKeyset(fileKeys, k, AD_FILES)))
+            .put("index", b64(TinkProtoKeysetFormat.serializeEncryptedKeyset(indexKeys, k, AD_INDEX)))
+        atomicWrite(keyFile, json.toString().toByteArray())
+    }
+
+    /** Opens the vault. Throws [WrongPinException] for a wrong PIN. Blocking. */
+    fun unlock(pin: String) {
+        val json = JSONObject(keyFile.readText())
+        val k = kek(pin, unb64(json.getString("salt")), json.getInt("rounds"))
+        val (fileKeys, indexKeys) = try {
+            TinkProtoKeysetFormat.parseEncryptedKeyset(unb64(json.getString("files")), k, AD_FILES) to
+                TinkProtoKeysetFormat.parseEncryptedKeyset(unb64(json.getString("index")), k, AD_INDEX)
+        } catch (e: GeneralSecurityException) {
+            throw WrongPinException()
+        }
+        open(fileKeys, indexKeys)
+        loadIndex()
+        publish()
+    }
+
+    fun changePin(old: String, new: String) {
+        val json = JSONObject(keyFile.readText())
+        val k = kek(old, unb64(json.getString("salt")), json.getInt("rounds"))
+        val (fileKeys, indexKeys) = try {
+            TinkProtoKeysetFormat.parseEncryptedKeyset(unb64(json.getString("files")), k, AD_FILES) to
+                TinkProtoKeysetFormat.parseEncryptedKeyset(unb64(json.getString("index")), k, AD_INDEX)
+        } catch (e: GeneralSecurityException) {
+            throw WrongPinException()
+        }
+        writeKeys(new, fileKeys, indexKeys)
+    }
+
+    private fun open(fileKeys: KeysetHandle, indexKeys: KeysetHandle) {
+        val cfg = RegistryConfiguration.get()
+        files = fileKeys.getPrimitive(cfg, StreamingAead::class.java)
+        aead = indexKeys.getPrimitive(cfg, Aead::class.java)
+        _unlocked.value = true
+    }
+
+    /**
+     * Locks the vault: the screen shows the PIN pad again and decrypted copies made for viewing are
+     * wiped. Keys are forgotten right away, unless a vault task (moving files in or out) is still
+     * running: it keeps them until it ends, so a long import isn't broken by switching apps.
+     */
+    @Synchronized
+    fun lock() {
+        _unlocked.value = false
+        _items.value = emptyList()
+        thumbs.evictAll()
+        runCatching { viewDir().deleteRecursively() }
+        if (jobs.get() == 0) wipeKeys()
+    }
+
+    @Synchronized
+    private fun wipeKeys() { files = null; aead = null; all = emptyList() }
+
+    /** Wraps a background task that needs the keys. */
+    inline fun <T> working(block: () -> T): T {
+        beginJob()
+        try { return block() } finally { endJob() }
+    }
+
+    fun beginJob() { jobs.incrementAndGet() }
+
+    fun endJob() {
+        if (jobs.decrementAndGet() == 0) synchronized(this) { if (!_unlocked.value) wipeKeys() }
+    }
+
+    @Synchronized
+    private fun publish() { _items.value = if (_unlocked.value) all else emptyList() }
+
+    fun viewDir() = File(context.cacheDir, "vault-view")
+
+    // ------------------------------------------------------------------ wrong-PIN back-off
+
+    /** Milliseconds to wait before the next attempt (after 5 wrong PINs: 30 s, doubling). */
+    fun lockoutRemaining(): Long = (prefs.getLong("lockedUntil", 0) - System.currentTimeMillis()).coerceAtLeast(0)
+
+    fun recordAttempt(ok: Boolean) {
+        if (ok) { prefs.edit().putInt("fails", 0).putLong("lockedUntil", 0).apply(); return }
+        val fails = prefs.getInt("fails", 0) + 1
+        val wait = if (fails >= 5) 30_000L shl (fails - 5).coerceAtMost(6) else 0L
+        prefs.edit().putInt("fails", fails).putLong("lockedUntil", System.currentTimeMillis() + wait).apply()
+    }
+
+    // ------------------------------------------------------------------ index
+
+    private fun loadIndex() {
+        val a = aead ?: return
+        val list = ArrayList<VaultItem>()
+        val bytes = sequenceOf(indexFile, File(dir, "index.bak")).firstNotNullOfOrNull { f ->
+            runCatching { a.decrypt(f.readBytes(), AD_INDEX) }.getOrNull()
+        }
+        if (bytes != null) {
+            val arr = JSONArray(String(bytes))
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                list += VaultItem(
+                    o.getString("id"), o.getString("name"), o.optString("origin"), o.optLong("size"),
+                    runCatching { VaultCategory.valueOf(o.getString("cat")) }.getOrDefault(VaultCategory.OTHER),
+                    o.optLong("added"), o.optLong("modified"), o.optBoolean("thumb"),
+                )
+            }
+        }
+        synchronized(this) { all = list.filter { File(dataDir, it.id).isFile } }
+    }
+
+    @Synchronized
+    private fun saveIndex() {
+        val a = aead ?: throw IllegalStateException("Vault is locked")
+        val arr = JSONArray()
+        all.forEach {
+            arr.put(
+                JSONObject().put("id", it.id).put("name", it.name).put("origin", it.origin).put("size", it.size)
+                    .put("cat", it.category.name).put("added", it.added).put("modified", it.modified).put("thumb", it.hasThumb),
+            )
+        }
+        val enc = a.encrypt(arr.toString().toByteArray(), AD_INDEX)
+        if (indexFile.isFile) indexFile.copyTo(File(dir, "index.bak"), overwrite = true)
+        atomicWrite(indexFile, enc)
+    }
+
+    // ------------------------------------------------------------------ files
+
+    private fun requireFiles() = files ?: throw IllegalStateException("Vault is locked")
+
+    /**
+     * Encrypts [src] into the vault. The original is left alone (the caller deletes it once this
+     * returns). [onBytes] reports progress. Blocking.
+     */
+    fun add(src: File, onBytes: (Long) -> Unit): VaultItem {
+        val sa = requireFiles()
+        dataDir.mkdirs(); thumbDir.mkdirs()
+        val id = UUID.randomUUID().toString()
+        val out = File(dataDir, id)
+        val tmp = File(dataDir, "$id.part")
+        try {
+            FileOutputStream(tmp).use { fos ->
+                sa.newEncryptingStream(fos, id.toByteArray()).use { enc ->
+                    src.inputStream().use { copy(it, enc, onBytes) }
+                }
+                fos.fd.sync()
+            }
+            if (!tmp.renameTo(out)) throw java.io.IOException("Couldn't store ${src.name}")
+        } catch (e: Throwable) {
+            tmp.delete(); throw e
+        }
+        val cat = VaultCategory.of(src.name)
+        val thumb = runCatching { makeThumb(src, cat) }.getOrNull()
+        if (thumb != null) runCatching { atomicWrite(File(thumbDir, id), aead!!.encrypt(thumb, id.toByteArray())) }
+        val item = VaultItem(id, src.name, src.path, src.length(), cat, System.currentTimeMillis(), src.lastModified(), thumb != null)
+        synchronized(this) {
+            all = all + item
+            saveIndex()
+            publish()
+        }
+        return item
+    }
+
+    /** Decrypts an item to [dest] (written to a temp name first). Blocking. */
+    fun extract(item: VaultItem, dest: File, onBytes: (Long) -> Unit) {
+        val sa = requireFiles()
+        dest.parentFile?.mkdirs()
+        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        try {
+            File(dataDir, item.id).inputStream().use { input ->
+                sa.newDecryptingStream(input, item.id.toByteArray()).use { dec ->
+                    FileOutputStream(tmp).use { o -> copy(dec, o, onBytes); o.fd.sync() }
+                }
+            }
+            if (!tmp.renameTo(dest)) { tmp.copyTo(dest); tmp.delete() }
+            if (item.modified > 0) dest.setLastModified(item.modified)
+        } catch (e: Throwable) {
+            tmp.delete(); throw e
+        }
+    }
+
+    /** Removes items from the vault for good. */
+    fun remove(ids: Collection<String>) {
+        val set = ids.toHashSet()
+        synchronized(this) {
+            all = all.filterNot { it.id in set }
+            saveIndex()
+            publish()
+        }
+        set.forEach { File(dataDir, it).delete(); File(thumbDir, it).delete(); thumbs.remove(it) }
+    }
+
+    fun thumbnail(item: VaultItem): Bitmap? {
+        if (!item.hasThumb) return null
+        thumbs.get(item.id)?.let { return it }
+        val a = aead ?: return null
+        val bytes = runCatching { a.decrypt(File(thumbDir, item.id).readBytes(), item.id.toByteArray()) }.getOrNull() ?: return null
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { thumbs.put(item.id, it) }
+    }
+
+    private fun makeThumb(src: File, cat: VaultCategory): ByteArray? {
+        val size = Size(320, 320)
+        val bmp: Bitmap = when (cat) {
+            VaultCategory.PHOTOS -> if (Build.VERSION.SDK_INT >= 29) ThumbnailUtils.createImageThumbnail(src, size, null) else {
+                val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(src.path, o)
+                var s = 1; while (o.outWidth / (s * 2) >= 320 && o.outHeight / (s * 2) >= 320) s *= 2
+                BitmapFactory.decodeFile(src.path, BitmapFactory.Options().apply { inSampleSize = s }) ?: return null
+            }
+            VaultCategory.VIDEOS -> if (Build.VERSION.SDK_INT >= 29) ThumbnailUtils.createVideoThumbnail(src, size, null) else {
+                val r = android.media.MediaMetadataRetriever()
+                try { r.setDataSource(src.path); r.getFrameAtTime(1_000_000) ?: return null } finally { r.release() }
+            }
+            else -> return null
+        }
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        return out.toByteArray()
+    }
+
+    private fun copy(i: InputStream, o: java.io.OutputStream, onBytes: (Long) -> Unit) {
+        val buf = ByteArray(256 * 1024)
+        while (true) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val n = i.read(buf)
+            if (n < 0) break
+            o.write(buf, 0, n)
+            onBytes(n.toLong())
+        }
+    }
+
+    private fun atomicWrite(f: File, bytes: ByteArray) {
+        f.parentFile?.mkdirs()
+        val tmp = File(f.parentFile, "${f.name}.tmp")
+        FileOutputStream(tmp).use { it.write(bytes); it.fd.sync() }
+        if (!tmp.renameTo(f)) { f.delete(); if (!tmp.renameTo(f)) throw java.io.IOException("Couldn't write ${f.name}") }
+    }
+
+    private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
+    private fun unb64(s: String) = Base64.decode(s, Base64.NO_WRAP)
+
+    companion object {
+        private const val ROUNDS = 210_000
+        private val AD_FILES = "filex-vault-files".toByteArray()
+        private val AD_INDEX = "filex-vault-index".toByteArray()
+    }
+}

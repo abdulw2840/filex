@@ -50,10 +50,20 @@ class MainActivity : ComponentActivity() {
             intent.putExtra("filex.handled", true)
             vm.openIncoming(intent.data!!)
         }
+        if (intent?.getBooleanExtra(com.filex.app.core.recorder.RecorderService.EXTRA_OPEN, false) == true) {
+            intent.removeExtra(com.filex.app.core.recorder.RecorderService.EXTRA_OPEN)
+            vm.openScreen(com.filex.app.ui.Screen.Recorder)
+        }
         if (intent?.getBooleanExtra(com.filex.app.core.media.PlaybackService.EXTRA_OPEN_PLAYER, false) == true) {
             intent.removeExtra(com.filex.app.core.media.PlaybackService.EXTRA_OPEN_PLAYER)
             openPlayer.value = true
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Leaving filex locks the vault (and wipes anything decrypted for viewing).
+        if (!isChangingConfigurations) (application as FilexApp).graph.vault.lock()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -103,6 +113,15 @@ class MainActivity : ComponentActivity() {
                     is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     Screen.Cleaner -> CleanerScreen { pop(); vm.refreshAll() }
+                    Screen.Recorder -> com.filex.app.ui.recorder.RecorderScreen(
+                        onClose = pop,
+                        onPlay = { paths, i -> stack.add(Screen.Music(paths, i)) },
+                        onLocate = locate,
+                        onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) },
+                    )
+                    is Screen.Vault -> key(top) {
+                        com.filex.app.ui.vault.VaultScreen(top.importPaths, onClose = { pop(); vm.refreshAll() }, onOpenLocal = { vm.openPath(it) })
+                    }
                     is Screen.TeleDrive -> key(top) {
                         com.filex.app.ui.teledrive.TeleDriveScreen(
                             top.request, onClose = { pop(); vm.refreshAll() },

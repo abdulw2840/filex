@@ -13,6 +13,8 @@ enum class OpKind(val verb: String, val ing: String) {
     CLEAN("Clean", "Cleaning"),
     UPLOAD("Upload", "Uploading"),
     DOWNLOAD("Download", "Downloading"),
+    VAULT_IN("Move to vault", "Moving to vault"),
+    VAULT_OUT("Take out of vault", "Decrypting"),
 }
 
 enum class ConflictChoice { OVERWRITE, SKIP, KEEP_BOTH }

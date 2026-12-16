@@ -74,7 +74,30 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         reload()
-        viewModelScope.launch { opts.value = opts.value.copy(root = withContext(Dispatchers.IO) { RootShell.available() }) }
+        refreshAccess(askShizuku = true)
+        rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuListener)
+    }
+
+    private val shizukuListener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> refreshAccess(askShizuku = false) }
+
+    override fun onCleared() {
+        runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(shizukuListener) }
+    }
+
+    /** "root", "Shizuku" or "" (none): shown in the header. */
+    private val _access = MutableStateFlow("")
+    val access: StateFlow<String> = _access
+
+    /** Root first; without it, Shizuku (asking for its permission once if it's running). */
+    fun refreshAccess(askShizuku: Boolean) {
+        viewModelScope.launch {
+            val mode = withContext(Dispatchers.IO) {
+                if (askShizuku && !RootShell.available() && RootShell.shizukuNeedsPermission()) RootShell.requestShizuku()
+                RootShell.mode()
+            }
+            _access.value = when (mode) { RootShell.Mode.ROOT -> "root"; RootShell.Mode.SHIZUKU -> "Shizuku"; RootShell.Mode.NONE -> "" }
+            opts.value = opts.value.copy(root = mode != RootShell.Mode.NONE)
+        }
     }
 
     fun reload() {
@@ -103,7 +126,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Runs a root action on each app, then reloads. */
     fun act(apps: List<AppEntry>, name: String, action: (AppEntry) -> String) {
-        if (!opts.value.root) { _messages.tryEmit("Root access is required for \"$name\""); return }
+        if (!opts.value.root) { _messages.tryEmit("\"$name\" needs root or Shizuku"); return }
         viewModelScope.launch {
             _busy.value = true
             val results = withContext(Dispatchers.IO) { apps.map { a -> a.label to runCatching { action(a) }.getOrElse { e -> e.message ?: "Failed" } } }

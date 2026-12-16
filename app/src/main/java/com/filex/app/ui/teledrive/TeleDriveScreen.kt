@@ -219,6 +219,8 @@ private sealed interface DriveDialog {
     data object Delete : DriveDialog
     data class RenameFile(val f: DriveFile) : DriveDialog
     data class RenameFolder(val path: String) : DriveDialog
+    /** Some files exceed Telegram's per-file limit: say so before starting. */
+    data class TooLarge(val paths: List<String>, val big: List<Pair<String, Long>>) : DriveDialog
 }
 
 @Composable
@@ -249,6 +251,19 @@ private fun DriveBrowser(
     val uploading = request !is DriveRequest.Browse
 
     fun clearSel() { selFiles = emptySet(); selFolders = emptySet() }
+
+    /** Uploads local paths, but first warns about files Telegram won't take. */
+    fun uploadChecked(paths: List<String>, after: () -> Unit) {
+        scope.launch {
+            val limit = drive.maxFileSize
+            val big = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                paths.flatMap { p -> File(p).walkTopDown().filter { it.isFile && it.length() > limit }.map { it.name to it.length() }.take(20).toList() }
+            }
+            if (big.isEmpty()) { tasks.uploadPaths(paths, folder); after() }
+            else dialog = DriveDialog.TooLarge(paths, big)
+        }
+    }
+    var afterUpload by remember { mutableStateOf<() -> Unit>({}) }
     fun say(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
 
     val idx = index ?: DriveIndex()
@@ -344,7 +359,10 @@ private fun DriveBrowser(
                 uploading -> UploadHereBar(request, folder, preparing, onCancel = onClose) {
                     val toast = { android.widget.Toast.makeText(context, "Uploading to TeleDrive — progress is in the notification", android.widget.Toast.LENGTH_SHORT).show() }
                     when (request) {
-                        is DriveRequest.UploadPaths -> { tasks.uploadPaths(request.paths, folder); toast(); onClose() }
+                        is DriveRequest.UploadPaths -> {
+                            afterUpload = { toast(); onClose() }
+                            uploadChecked(request.paths) { toast(); onClose() }
+                        }
                         is DriveRequest.UploadShared -> {
                             preparing = true
                             tasks.uploadShared(request.uris, request.text, request.subject, folder) { scope.launch { toast(); onClose() } }
@@ -443,7 +461,10 @@ private fun DriveBrowser(
             onDismiss = { dialog = null }, memoryKey = "teledrive-upload",
         ) { paths ->
             dialog = null
-            if (paths.isNotEmpty()) { tasks.uploadPaths(paths, folder); say("Uploading ${paths.size} item(s)…") }
+            if (paths.isNotEmpty()) {
+                afterUpload = { say("Uploading ${paths.size} item(s)…") }
+                uploadChecked(paths) { say("Uploading ${paths.size} item(s)…") }
+            }
         }
         DriveDialog.Download -> FolderPickerDialog(
             graph.fs, File(StorageRoots.internal, "Download").path, { dialog = null }, memoryKey = "teledrive-download",
@@ -493,6 +514,30 @@ private fun DriveBrowser(
             )
         }
         DriveDialog.Storage -> StorageDialog(chat, { dialog = null }) { c -> dialog = null; folder = "/"; drive.useChat(c) }
+        is DriveDialog.TooLarge -> {
+            val limitGb = if (me.premium) 4 else 2
+            val all = d.paths.size == 1 && File(d.paths.first()).isFile
+            AlertDialog(
+                onDismissRequest = { dialog = null },
+                icon = { Icon(Icons.Rounded.Warning, null) },
+                title = { Text("Too large for Telegram") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Telegram stores files up to $limitGb GB each${if (me.premium) "" else " (4 GB with Premium)"}. These will be skipped:")
+                        d.big.forEach { (n, size) -> Text("• $n — ${Format.size(size)}", style = MaterialTheme.typography.bodySmall) }
+                        Text(
+                            "Tip: split it into parts smaller than the limit first, then upload the parts.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                confirmButton = {
+                    if (!all) TextButton(onClick = { dialog = null; tasks.uploadPaths(d.paths, folder); afterUpload() }) { Text("Upload the rest") }
+                    else TextButton(onClick = { dialog = null }) { Text("OK") }
+                },
+                dismissButton = { if (!all) TextButton(onClick = { dialog = null }) { Text("Cancel") } },
+            )
+        }
         DriveDialog.SignOut -> AlertDialog(
             onDismissRequest = { dialog = null },
             title = { Text("Sign out of Telegram?") },

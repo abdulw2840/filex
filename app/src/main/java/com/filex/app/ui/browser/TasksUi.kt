@@ -110,6 +110,8 @@ fun ConflictDialog(
 fun TasksSheet(
     tasks: List<TaskState>,
     onDismiss: () -> Unit,
+    /** Brings a running task's progress dialog back. */
+    onOpen: (Long) -> Unit,
     onCancel: (Long) -> Unit,
     onRemove: (Long) -> Unit,
     onClearFinished: () -> Unit,
@@ -128,7 +130,10 @@ fun TasksSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(tasks, key = { it.id }) { t ->
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                Card(
+                    onClick = { if (t.isActive) onOpen(t.id) },
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("${t.kind.verb} ${t.title}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         when (val s = t.status) {
@@ -142,7 +147,10 @@ fun TasksSheet(
                         }
                         if (t.errors.size > 20) Text("…and ${t.errors.size - 20} more", style = MaterialTheme.typography.bodySmall)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            if (t.isActive) TextButton(onClick = { onCancel(t.id) }) { Text("Cancel") }
+                            if (t.isActive) {
+                                TextButton(onClick = { onOpen(t.id) }) { Text("Show") }
+                                TextButton(onClick = { onCancel(t.id) }) { Text("Cancel") }
+                            }
                             else TextButton(onClick = { onRemove(t.id) }) { Text("Remove") }
                         }
                     }

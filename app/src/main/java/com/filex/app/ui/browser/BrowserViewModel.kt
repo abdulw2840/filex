@@ -156,6 +156,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun openAppManager() { _nav.trySend(Screen.AppManager) }
     fun openQr() { _nav.trySend(Screen.Qr) }
     fun openCleaner() { _nav.trySend(Screen.Cleaner) }
+    fun openScreen(s: Screen) { _nav.trySend(s) }
     fun openTeleDrive(uploadPaths: List<String> = emptyList()) {
         activePane.clearSelection()
         _nav.trySend(Screen.TeleDrive(
@@ -370,7 +371,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (readOnlyGuard(dest)) return
         activePane.clearSelection()
         val folder = if (intoFolder) archiveBaseName(item.name) else null
-        val start = { operations.extract(ArchivePaths.root(item.path), dest, folder); Unit }
+        val start = { show(operations.extract(ArchivePaths.root(item.path), dest, folder)); Unit }
         viewModelScope.launch {
             val locked = withContext(Dispatchers.IO) { graph.archives.needsPassword(item.path) }
             if (locked) askPassword(item.path, onUnlocked = start) else start()
@@ -382,7 +383,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (readOnlyGuard(dest)) return
         activePane.clearSelection()
         val folder = if (intoFolder) archiveBaseName(item.name) else null
-        val start = { operations.extract(ArchivePaths.root(item.path), dest, folder); Unit }
+        val start = { show(operations.extract(ArchivePaths.root(item.path), dest, folder)); Unit }
         viewModelScope.launch {
             val locked = withContext(Dispatchers.IO) { graph.archives.needsPassword(item.path) }
             if (locked) askPassword(item.path, onUnlocked = start) else start()
@@ -398,7 +399,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (readOnlyGuard(dir)) return
         activePane.clearSelection()
         val name = if (zipName.endsWith(".zip", true)) zipName else "$zipName.zip"
-        operations.compress(paths, PathUtils.join(dir, name), password, level, storeCompressed)
+        show(operations.compress(paths, PathUtils.join(dir, name), password, level, storeCompressed))
     }
 
     fun navigateActive(path: String) = activePane.navigate(path)
@@ -460,7 +461,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         activePane.clearSelection()
         val dest = otherPane.path
         if (readOnlyGuard(dest) || (move && readOnlyGuard(*paths.toTypedArray()))) return
-        if (move) operations.move(paths, dest) else operations.copy(paths, dest)
+        show(if (move) operations.move(paths, dest) else operations.copy(paths, dest))
     }
 
     fun clipSelection(cut: Boolean) {
@@ -477,17 +478,27 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val c = _clip.value ?: return
         val dest = activePane.path
         if (readOnlyGuard(dest) || (c.cut && readOnlyGuard(*c.paths.toTypedArray()))) return
-        if (c.cut) operations.move(c.paths, dest) else operations.copy(c.paths, dest)
+        show(if (c.cut) operations.move(c.paths, dest) else operations.copy(c.paths, dest))
         _clip.value = null
     }
 
     fun delete(paths: List<String>) {
         if (paths.isEmpty() || readOnlyGuard(*paths.toTypedArray())) return
         panes.forEach { it.clearSelection() }
-        operations.delete(paths)
+        show(operations.delete(paths))
     }
 
     fun cancelTask(id: Long) = operations.cancel(id)
+
+    /**
+     * The task whose progress dialog is on screen. Kept here (not in the screen) so a dialog sent to
+     * the background stays there when the browser is rebuilt; tasks from other tools never pop up.
+     */
+    private val _shownTask = MutableStateFlow<Long?>(null)
+    val shownTask: StateFlow<Long?> = _shownTask.asStateFlow()
+    private fun show(id: Long) { _shownTask.value = id }
+    fun showTask(id: Long) { _shownTask.value = id }
+    fun backgroundTask() { _shownTask.value = null }
     fun answerConflict(id: Long, choice: ConflictChoice, all: Boolean) = operations.answerConflict(id, choice, all)
 
     // ---------------------------------------------------------------- settings

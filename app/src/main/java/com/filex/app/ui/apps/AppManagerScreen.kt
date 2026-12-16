@@ -104,6 +104,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
     val vm: AppManagerViewModel = viewModel()
     val ui by vm.ui.collectAsState()
     val busy by vm.busy.collectAsState()
+    val access by vm.access.collectAsState()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var sortMenu by remember { mutableStateOf(false) }
@@ -140,7 +141,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                     else Column {
                         Text("Apps", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "${ui.apps.size} shown" + if (!ui.root) " · no root, limited" else " · root",
+                            "${ui.apps.size} shown" + if (!ui.root) " · no root or Shizuku, limited" else " · via $access",
                             style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                         )
                     }
@@ -439,7 +440,7 @@ private fun AppDetailsDialog(
                     }
                 }
                 if (!root) Text(
-                    "Freeze, hide, clear and system-app removal need root.",
+                    "Freeze, hide, clear and system-app removal need root or Shizuku.",
                     style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                 )
             }

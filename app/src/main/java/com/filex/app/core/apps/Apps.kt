@@ -119,7 +119,7 @@ object AppRepository {
     }
 }
 
-/** Root-backed package actions. Each returns a short user-facing result. Blocking: call from IO. */
+/** Package actions through root or Shizuku. Each returns a short user-facing result. Blocking: call from IO. */
 object AppActions {
     private fun q(s: String) = RootShell.q(s)
     private fun cmd(c: String, ok: String): String {
@@ -129,8 +129,30 @@ object AppActions {
 
     fun freeze(pkg: String) = cmd("pm disable-user --user 0 ${q(pkg)}", "Frozen")
     fun unfreeze(pkg: String) = cmd("pm enable --user 0 ${q(pkg)}", "Unfrozen")
-    fun hide(pkg: String) = cmd("pm hide --user 0 ${q(pkg)}", "Hidden")
-    fun unhide(pkg: String) = cmd("pm unhide --user 0 ${q(pkg)}", "Unhidden")
+    /**
+     * Hides an app the way Amarok does: disabled first (so it can't run, and Settings doesn't list it
+     * among disabled apps once hidden), then hidden from the launcher, Settings and the app list.
+     */
+    fun hide(pkg: String): String {
+        val p = q(pkg)
+        val disable = if (RootShell.mode() == RootShell.Mode.ROOT) "pm disable $p 2>/dev/null || pm disable-user --user 0 $p" else "pm disable-user --user 0 $p"
+        val d = RootShell.run(disable)
+        val h = RootShell.run("pm hide --user 0 $p")
+        val hidden = h.ok && (h.out + h.err).any { it.contains("hidden state: true", true) || it.contains("true") }
+        return when {
+            hidden -> "Hidden"
+            d.ok -> "Disabled, but this phone didn't allow hiding it (${h.message})"
+            else -> h.message
+        }
+    }
+
+    /** Undoes [hide] (and a plain freeze): unhidden and enabled again. */
+    fun unhide(pkg: String): String {
+        val p = q(pkg)
+        RootShell.run("pm unhide --user 0 $p")
+        val e = RootShell.run("pm enable --user 0 $p")
+        return if (e.ok) "Visible again" else e.message
+    }
     fun forceStop(pkg: String) = cmd("am force-stop ${q(pkg)}", "Stopped")
     fun clearData(pkg: String) = cmd("pm clear ${q(pkg)}", "Data cleared")
 

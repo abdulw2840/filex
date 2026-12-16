@@ -19,6 +19,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
@@ -73,6 +75,10 @@ fun BrowserDrawer(
     onQr: () -> Unit,
     onCleaner: () -> Unit,
     onTeleDrive: () -> Unit = {},
+    onRecorder: () -> Unit = {},
+    onVault: () -> Unit = {},
+    /** Vault hidden from the list: opened by long-pressing the "filex" title instead. */
+    vaultHidden: Boolean = false,
     onRemoveFolder: (String) -> Unit = {},
 ) {
     var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
@@ -87,7 +93,8 @@ fun BrowserDrawer(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Text(
                 "filex", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 12.dp),
+                modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 12.dp)
+                    .combinedClickable(onClick = {}, onLongClick = onVault),
             )
             Section("Storage")
             roots.forEach { r ->
@@ -123,6 +130,8 @@ fun BrowserDrawer(
 
             Section("Tools")
             Item(Icons.Rounded.CloudQueue, "TeleDrive", false, onTeleDrive)
+            if (!vaultHidden) Item(Icons.Rounded.Lock, "Vault", false, onVault)
+            Item(Icons.Rounded.Mic, "Voice recorder", false, onRecorder)
             Item(Icons.Rounded.Apps, "App manager", false, onAppManager)
             Item(Icons.Rounded.EditNote, "Text editor", false, onTextEditor)
             Item(Icons.Rounded.CleaningServices, "Storage cleaner", false, onCleaner)
