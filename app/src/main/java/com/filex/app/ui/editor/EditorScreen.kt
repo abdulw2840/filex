@@ -105,17 +105,26 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
         SoraSetup.setTheme(dark)
         runCatching { editor.colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance()) }
     }
-    LaunchedEffect(path) { editor.setEditorLanguage(SoraSetup.languageFor(path?.let { PathUtils.name(it) } ?: "")) }
+    LaunchedEffect(path) {
+        if (editor.text.length <= 1_500_000) editor.setEditorLanguage(SoraSetup.languageFor(path?.let { PathUtils.name(it) } ?: ""))
+    }
     LaunchedEffect(initialPath) {
         if (initialPath == null) return@LaunchedEffect
         try {
             val loaded = withContext(Dispatchers.IO) { TextFiles.read(fs, initialPath) }
             charset = loaded.charset
             bom = loaded.bom
+            // Syntax highlighting on multi-MB files makes the editor crawl: show them as plain text.
+            if (loaded.text.length > 1_500_000) {
+                editor.setEditorLanguage(io.github.rosemoe.sora.lang.EmptyLanguage())
+                editor.isWordwrap = false
+            }
             ignoreChanges = true
             editor.setText(loaded.text)
             ignoreChanges = false
             modified = false
+        } catch (e: OutOfMemoryError) {
+            loadError = "Not enough memory to open this file as text"
         } catch (e: Exception) {
             loadError = e.message ?: "Cannot open file"
         }

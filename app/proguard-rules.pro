@@ -40,6 +40,12 @@
 -dontwarn com.gemalto.jp2.**
 -dontwarn org.bouncycastle.**
 
-# media3 UI views are inflated from XML (exo_player_view); R8 stripped their (Context, AttributeSet) constructors -> crash on video open.
+# ARSCLib bundles its own copies of android.util.AttributeSet and android.content.res.XmlResourceParser.
+# R8 then treats them as app classes and renames them, which breaks every View constructor
+# (Context, AttributeSet) -> crash whenever a layout is inflated (media3 PlayerView, etc.).
+# Keeping the names makes them resolve to the real framework classes at runtime.
+-keep class android.util.AttributeSet { *; }
+-keep class android.content.res.XmlResourceParser { *; }
+-keep class org.xmlpull.v1.** { *; }
+-dontwarn org.xmlpull.v1.**
 -keep class androidx.media3.ui.** { *; }
--keep class androidx.media3.exoplayer.** { <init>(...); }

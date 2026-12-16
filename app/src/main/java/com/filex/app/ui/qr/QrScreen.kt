@@ -1,28 +1,48 @@
 package com.filex.app.ui.qr
 
 import android.graphics.Bitmap
-import android.graphics.Color as AColor
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Message
+import androidx.compose.material.icons.rounded.ContactPhone
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,9 +50,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,15 +72,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.filex.app.FilexApp
+import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.fs.StorageRoots
+import com.filex.app.core.pdf.PdfTools
+import com.filex.app.core.qr.EyeShape
+import com.filex.app.core.qr.ModuleShape
+import com.filex.app.core.qr.QrFields
+import com.filex.app.core.qr.QrPayload
+import com.filex.app.core.qr.QrRenderer
+import com.filex.app.core.qr.QrStyle
+import com.filex.app.core.qr.QrType
+import com.filex.app.ui.common.FilePickerDialog
+import com.filex.app.ui.common.FolderPickerDialog
 import com.filex.app.util.Intents
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -61,54 +102,86 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private enum class QrType(val label: String) { TEXT("Text"), URL("Link"), WIFI("Wi-Fi"), PHONE("Phone"), EMAIL("Email"), SMS("SMS") }
+private data class Palette(val name: String, val fg: Color, val bg: Color, val fg2: Color? = null)
 
-private fun esc(s: String) = s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace(":", "\\:").replace("\"", "\\\"")
+private val palettes = listOf(
+    Palette("Classic", Color(0xFF111111), Color.White),
+    Palette("Indigo", Color(0xFF1E3A8A), Color(0xFFF0F4FF)),
+    Palette("Emerald", Color(0xFF065F46), Color(0xFFECFDF5)),
+    Palette("Crimson", Color(0xFF881337), Color(0xFFFFF1F2)),
+    Palette("Violet", Color(0xFF4C1D95), Color(0xFFF5F3FF)),
+    Palette("Amber", Color(0xFF78350F), Color(0xFFFFFBEB)),
+    Palette("Midnight", Color(0xFFE2E8F0), Color(0xFF0F172A)),
+    Palette("Sunset", Color(0xFFDB2777), Color.White, Color(0xFFF59E0B)),
+    Palette("Ocean", Color(0xFF0EA5E9), Color.White, Color(0xFF4F46E5)),
+    Palette("Forest", Color(0xFF16A34A), Color(0xFFF7FEE7), Color(0xFF065F46)),
+)
 
-object QrCodes {
-    /** zxing matrix -> crisp bitmap (1 px per module + quiet zone; scaled without smoothing in UI). */
-    fun render(content: String, size: Int = 1024): Bitmap {
-        val hints = mapOf(EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M, EncodeHintType.MARGIN to 2, EncodeHintType.CHARACTER_SET to "UTF-8")
-        val m = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size, hints)
-        val px = IntArray(m.width * m.height) { i -> if (m.get(i % m.width, i / m.width)) AColor.BLACK else AColor.WHITE }
-        return Bitmap.createBitmap(px, m.width, m.height, Bitmap.Config.ARGB_8888)
-    }
+private val swatches = listOf(
+    Color(0xFF111111), Color(0xFF475569), Color(0xFFFFFFFF), Color(0xFFDC2626), Color(0xFFEA580C), Color(0xFFF59E0B),
+    Color(0xFF16A34A), Color(0xFF0D9488), Color(0xFF0284C7), Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFFDB2777),
+    Color(0xFFF1F5F9), Color(0xFFFEF3C7), Color(0xFFDCFCE7), Color(0xFFE0F2FE), Color(0xFF0F172A),
+)
+
+private fun QrType.icon(): ImageVector = when (this) {
+    QrType.TEXT -> Icons.Rounded.TextFields; QrType.URL -> Icons.Rounded.Link; QrType.WIFI -> Icons.Rounded.Wifi
+    QrType.CONTACT -> Icons.Rounded.ContactPhone; QrType.EMAIL -> Icons.Rounded.Email; QrType.PHONE -> Icons.Rounded.Phone
+    QrType.SMS -> Icons.AutoMirrored.Rounded.Message; QrType.LOCATION -> Icons.Rounded.LocationOn; QrType.EVENT -> Icons.Rounded.Event
 }
+
+private enum class Picker { LOGO, FOLDER }
 
 @Composable
 fun QrScreen(onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
+    val fs = (context.applicationContext as FilexApp).graph.fs
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var type by remember { mutableStateOf(QrType.TEXT) }
-    var a by remember { mutableStateOf("") }
-    var b by remember { mutableStateOf("") }
-    var wifiSecurity by remember { mutableStateOf("WPA") }
 
-    val content = when (type) {
-        QrType.TEXT -> a
-        QrType.URL -> a.trim().let { if (it.isEmpty() || it.contains("://")) it else "https://$it" }
-        QrType.WIFI -> if (a.isBlank()) "" else "WIFI:T:${if (b.isEmpty()) "nopass" else wifiSecurity};S:${esc(a)};P:${esc(b)};;"
-        QrType.PHONE -> a.trim().let { if (it.isEmpty()) "" else "tel:$it" }
-        QrType.EMAIL -> a.trim().let { if (it.isEmpty()) "" else "mailto:$it" + if (b.isNotEmpty()) "?subject=${android.net.Uri.encode(b)}" else "" }
-        QrType.SMS -> a.trim().let { if (it.isEmpty()) "" else "SMSTO:$it:$b" }
-    }
-    val bitmap by produceState<Bitmap?>(null, content) {
-        if (content.isEmpty()) { value = null; return@produceState }
-        delay(150) // debounce typing
-        value = withContext(Dispatchers.Default) { runCatching { QrCodes.render(content) }.getOrNull() }
+    var type by remember { mutableStateOf(QrType.URL) }
+    var f by remember { mutableStateOf(QrFields()) }
+    var style by remember { mutableStateOf(QrStyle()) }
+    var gradient by remember { mutableStateOf(false) }
+    var logo by remember { mutableStateOf<File?>(null) }
+    var sizePx by remember { mutableStateOf(1024) }
+    var outDir by remember { mutableStateOf("${StorageRoots.internal}/Pictures") }
+    var outName by remember { mutableStateOf("qr_code") }
+    var picker by remember { mutableStateOf<Picker?>(null) }
+
+    val payload = QrPayload.build(type, f)
+    val logoBmp by produceState<Bitmap?>(null, logo) { value = logo?.let { withContext(Dispatchers.IO) { PdfTools.decodeSampled(it, 512) } } }
+    val effectiveStyle = if (gradient) style else style.copy(fg2 = null)
+    val preview by produceState<Result<Bitmap>?>(null, payload, effectiveStyle, logoBmp) {
+        if (payload == null) { value = null; return@produceState }
+        delay(120) // let typing settle
+        value = withContext(Dispatchers.Default) { runCatching { QrRenderer.bitmap(payload, effectiveStyle, 720, logoBmp) } }
     }
 
-    fun save(share: Boolean) {
-        val bmp = bitmap ?: return
+    fun say(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
+
+    /** Renders at full size off the main thread; every failure becomes a message, never a crash. */
+    fun export(svg: Boolean, share: Boolean) {
+        val data = payload ?: return say("Fill in the fields first")
         scope.launch {
-            val file = withContext(Dispatchers.IO) {
-                val dir = if (share) File(context.cacheDir, "qr").apply { mkdirs() }
-                else File("${StorageRoots.internal}/filex/qr").apply { mkdirs() }
-                File(dir, "qr_${System.currentTimeMillis()}.png").also { f -> f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val name = outName.trim().removeSuffix(".png").removeSuffix(".svg").ifEmpty { "qr_code" }
+                    PathUtils.validateName(name)
+                    val dir = if (share) File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } } else File(outDir)
+                    if (!dir.isDirectory) throw IllegalArgumentException("Folder doesn't exist: $outDir")
+                    val file = if (share) File(dir, "$name.${if (svg) "svg" else "png"}") else PdfTools.unique(dir, "$name.${if (svg) "svg" else "png"}")
+                    if (svg) file.writeText(QrRenderer.svg(data, effectiveStyle))
+                    else {
+                        val bmp = QrRenderer.bitmap(data, effectiveStyle, sizePx, logoBmp)
+                        file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        bmp.recycle()
+                    }
+                    file
+                }
             }
-            if (share) Intents.share(context, listOf(file.path)) else snackbar.showSnackbar("Saved to ${file.path}")
+            res.onSuccess { file -> if (share) Intents.share(context, listOf(file.path)) else say("Saved ${file.name} in ${file.parent}") }
+                .onFailure { say(it.message ?: "Couldn't save") }
         }
     }
 
@@ -117,46 +190,224 @@ fun QrScreen(onClose: () -> Unit) {
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-                title = { Text("QR code generator") },
+                title = {
+                    Column {
+                        Text("QR studio")
+                        Text("Offline · PNG & SVG", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                actions = {
+                    IconButton(enabled = payload != null, onClick = { payload?.let { Intents.copyText(context, "QR content", it) } }) { Icon(Icons.Rounded.ContentCopy, "Copy content") }
+                    IconButton(enabled = payload != null, onClick = { export(svg = false, share = true) }) { Icon(Icons.Rounded.Share, "Share") }
+                },
             )
         },
     ) { padding ->
         Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(QrType.entries) { t -> FilterChip(type == t, { type = t; a = ""; b = "" }, label = { Text(t.label) }) }
+            PreviewCard(preview, payload, style)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                QrType.entries.forEach { t ->
+                    FilterChip(type == t, { type = t }, label = { Text(t.label) }, leadingIcon = { Icon(t.icon(), null, Modifier.size(18.dp)) })
+                }
             }
+            Card("Content") { ContentForm(type, f) { f = it } }
+            Card("Colours") {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    palettes.forEach { p ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
+                            style = style.copy(fg = p.fg.toArgb(), bg = p.bg.toArgb(), fg2 = p.fg2?.toArgb(), eye = null); gradient = p.fg2 != null
+                        }) {
+                            Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(p.bg).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(p.fg))
+                            }
+                            Text(p.name, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                SwatchRow("Dots", style.fg) { style = style.copy(fg = it) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Gradient", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(gradient, { gradient = it; if (it && style.fg2 == null) style = style.copy(fg2 = 0xFF4F46E5.toInt()) })
+                }
+                if (gradient) SwatchRow("Gradient end", style.fg2 ?: style.fg) { style = style.copy(fg2 = it) }
+                SwatchRow("Corner eyes", style.eye ?: style.fg) { style = style.copy(eye = it) }
+                SwatchRow("Background", style.bg) { style = style.copy(bg = it) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Transparent background (PNG/SVG)", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(style.transparentBg, { style = style.copy(transparentBg = it) })
+                }
+            }
+            Card("Shape") {
+                Label("Dots")
+                Chips { ModuleShape.entries.forEach { s -> FilterChip(style.module == s, { style = style.copy(module = s) }, label = { Text(s.label) }) } }
+                Label("Corner eyes")
+                Chips { EyeShape.entries.forEach { s -> FilterChip(style.eyeShape == s, { style = style.copy(eyeShape = s) }, label = { Text(s.label) }) } }
+                Label("Error correction (higher survives damage / logos)")
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    ErrorCorrectionLevel.entries.forEachIndexed { i, l ->
+                        SegmentedButton(style.ecc == l, { style = style.copy(ecc = l) }, SegmentedButtonDefaults.itemShape(i, 4)) { Text(l.name) }
+                    }
+                }
+                Label("Margin: ${style.quiet}")
+                Slider(style.quiet.toFloat(), { style = style.copy(quiet = it.toInt()) }, valueRange = 0f..6f, steps = 5)
+            }
+            Card("Logo & caption") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Image, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(10.dp))
+                    Text(logo?.name ?: "No centre logo", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    if (logo != null) TextButton(onClick = { logo = null }) { Text("Remove") }
+                    OutlinedButton(onClick = { picker = Picker.LOGO }) { Text(if (logo == null) "Add" else "Change") }
+                }
+                if (logo != null) Text("A logo forces error correction H so the code still scans.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(style.caption, { style = style.copy(caption = it.take(48)) }, singleLine = true, label = { Text("Caption under the code (optional)") }, modifier = Modifier.fillMaxWidth())
+            }
+            Card("Save") {
+                Label("PNG size")
+                Chips { listOf(512, 1024, 2048).forEach { s -> FilterChip(sizePx == s, { sizePx = s }, label = { Text("$s px") }) } }
+                OutlinedTextField(outName, { outName = it }, singleLine = true, label = { Text("File name") }, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(outDir, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                    OutlinedButton(onClick = { picker = Picker.FOLDER }) { Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Browse") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(enabled = payload != null, onClick = { export(svg = false, share = false) }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.Save, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("PNG")
+                    }
+                    FilledTonalButton(enabled = payload != null, onClick = { export(svg = true, share = false) }, modifier = Modifier.weight(1f)) { Text("SVG") }
+                    OutlinedButton(enabled = payload != null, onClick = { export(svg = false, share = true) }, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Share")
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    when (picker) {
+        Picker.LOGO -> FilePickerDialog(fs, outDir, setOf("png", "jpg", "jpeg", "webp"), false, "Choose logo", onDismiss = { picker = null }) {
+            logo = it.firstOrNull()?.let(::File); picker = null
+        }
+        Picker.FOLDER -> FolderPickerDialog(fs, outDir, onDismiss = { picker = null }) { outDir = it; picker = null }
+        null -> Unit
+    }
+}
+
+@Composable
+private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrStyle) {
+    Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            val bmp = preview?.getOrNull()
             Box(
-                Modifier.padding(horizontal = 32.dp).widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f)
-                    .clip(RoundedCornerShape(28.dp)).background(Color.White),
+                Modifier.fillMaxWidth(0.78f).aspectRatio(if (bmp != null) bmp.width.toFloat() / bmp.height else 1f)
+                    .clip(RoundedCornerShape(24.dp)).background(if (style.transparentBg) Color(0xFFE5E7EB) else Color(style.bg)),
                 contentAlignment = Alignment.Center,
             ) {
-                val bmp = bitmap
-                if (bmp != null) Image(bmp.asImageBitmap(), "QR code", Modifier.fillMaxSize().padding(12.dp), filterQuality = FilterQuality.None)
-                else Text("Type something to make a QR code", color = Color.Gray, modifier = Modifier.padding(24.dp))
-            }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val (la, lb) = when (type) {
-                    QrType.TEXT -> "Text" to null
-                    QrType.URL -> "Link" to null
-                    QrType.WIFI -> "Network name (SSID)" to "Password (empty = open)"
-                    QrType.PHONE -> "Phone number" to null
-                    QrType.EMAIL -> "Email address" to "Subject (optional)"
-                    QrType.SMS -> "Phone number" to "Message"
-                }
-                OutlinedTextField(a, { a = it }, Modifier.fillMaxWidth(), label = { Text(la) }, minLines = if (type == QrType.TEXT) 3 else 1)
-                if (lb != null) OutlinedTextField(b, { b = it }, Modifier.fillMaxWidth(), label = { Text(lb) }, singleLine = type != QrType.SMS)
-                if (type == QrType.WIFI && b.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("WPA", "WEP").forEach { s -> FilterChip(wifiSecurity == s, { wifiSecurity = s }, label = { Text(if (s == "WPA") "WPA/WPA2/WPA3" else s) }) }
-                }
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { save(true) }, enabled = bitmap != null, modifier = Modifier.weight(1f)) { Text("Share") }
-                    Button(onClick = { save(false) }, enabled = bitmap != null, modifier = Modifier.weight(1f)) { Text("Save PNG") }
+                when {
+                    bmp != null -> Image(bmp.asImageBitmap(), "QR preview", Modifier.fillMaxSize())
+                    preview?.isFailure == true -> Text("Too much content for a QR code", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                    else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Rounded.QrCode2, null, Modifier.size(72.dp), tint = Color(0xFF9CA3AF))
+                        Text(if (payload == null) "Fill in the fields below" else "Drawing…", color = Color(0xFF6B7280))
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ContentForm(type: QrType, f: QrFields, set: (QrFields) -> Unit) {
+    @Composable
+    fun field(value: String, label: String, kb: KeyboardType = KeyboardType.Text, lines: Int = 1, password: Boolean = false, on: (String) -> Unit) =
+        OutlinedTextField(
+            value, on, label = { Text(label) }, singleLine = lines == 1, minLines = lines,
+            keyboardOptions = KeyboardOptions(keyboardType = kb),
+            visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    when (type) {
+        QrType.TEXT -> field(f.text, "Text", lines = 4) { set(f.copy(text = it)) }
+        QrType.URL -> field(f.url, "Website address", KeyboardType.Uri) { set(f.copy(url = it)) }
+        QrType.WIFI -> {
+            field(f.ssid, "Network name (SSID)") { set(f.copy(ssid = it)) }
+            if (f.wifiSecurity != "nopass") field(f.wifiPassword, "Password", KeyboardType.Password, password = true) { set(f.copy(wifiPassword = it)) }
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf("WPA" to "WPA/WPA2/3", "WEP" to "WEP", "nopass" to "Open").forEachIndexed { i, (k, l) ->
+                    SegmentedButton(f.wifiSecurity == k, { set(f.copy(wifiSecurity = k)) }, SegmentedButtonDefaults.itemShape(i, 3)) { Text(l) }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Hidden network", Modifier.weight(1f)); Switch(f.wifiHidden, { set(f.copy(wifiHidden = it)) })
+            }
+        }
+        QrType.CONTACT -> {
+            field(f.name, "Full name") { set(f.copy(name = it)) }
+            field(f.phone, "Phone", KeyboardType.Phone) { set(f.copy(phone = it)) }
+            field(f.email, "Email", KeyboardType.Email) { set(f.copy(email = it)) }
+            field(f.org, "Company") { set(f.copy(org = it)) }
+            field(f.title, "Job title") { set(f.copy(title = it)) }
+            field(f.website, "Website", KeyboardType.Uri) { set(f.copy(website = it)) }
+            field(f.address, "Address") { set(f.copy(address = it)) }
+            field(f.note, "Note") { set(f.copy(note = it)) }
+        }
+        QrType.EMAIL -> {
+            field(f.email, "To", KeyboardType.Email) { set(f.copy(email = it)) }
+            field(f.subject, "Subject") { set(f.copy(subject = it)) }
+            field(f.body, "Message", lines = 3) { set(f.copy(body = it)) }
+        }
+        QrType.PHONE -> field(f.phone, "Phone number", KeyboardType.Phone) { set(f.copy(phone = it)) }
+        QrType.SMS -> {
+            field(f.phone, "Phone number", KeyboardType.Phone) { set(f.copy(phone = it)) }
+            field(f.body, "Message", lines = 3) { set(f.copy(body = it)) }
+        }
+        QrType.LOCATION -> {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { field(f.lat, "Latitude", KeyboardType.Decimal) { set(f.copy(lat = it)) } }
+                Box(Modifier.weight(1f)) { field(f.lon, "Longitude", KeyboardType.Decimal) { set(f.copy(lon = it)) } }
+            }
+            field(f.place, "Place name (optional)") { set(f.copy(place = it)) }
+        }
+        QrType.EVENT -> {
+            field(f.eventTitle, "Title") { set(f.copy(eventTitle = it)) }
+            field(f.eventStart, "Starts (2026-12-31 18:30)") { set(f.copy(eventStart = it)) }
+            field(f.eventEnd, "Ends (optional)") { set(f.copy(eventEnd = it)) }
+            field(f.eventLocation, "Location") { set(f.copy(eventLocation = it)) }
+        }
+    }
+}
+
+@Composable
+private fun Card(title: String, content: @Composable () -> Unit) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Label(t: String) = Text(t, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun Chips(content: @Composable () -> Unit) =
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+
+@Composable
+private fun SwatchRow(label: String, current: Int, onPick: (Int) -> Unit) {
+    Label(label)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        swatches.forEach { c ->
+            val sel = c.toArgb() == current
+            Box(
+                Modifier.size(32.dp).clip(CircleShape).background(c)
+                    .border(if (sel) 3.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                    .clickable { onPick(c.toArgb()) },
+            )
         }
     }
 }

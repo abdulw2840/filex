@@ -110,6 +110,8 @@ dependencies {
     implementation(libs.sora.editor)
     implementation(libs.sora.textmate)
     implementation(libs.arsclib)
+    implementation(libs.reorderable)
+    implementation(libs.markdown.m3)
     implementation(libs.apksig)
     implementation(libs.pdfbox.android)
     implementation(libs.zxing.core)
