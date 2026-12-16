@@ -36,7 +36,7 @@ class PptxHtml(private val pkg: OoxmlPackage, private val outDir: File) {
         val presRels = pkg.rels("ppt/presentation.xml")
         presRels.values.firstOrNull { it.type == "theme" }?.let { loadTheme(it.target) }
         if (theme.isEmpty()) loadTheme("ppt/theme/theme1.xml")
-        val slides = pres.child("sldIdLst")?.children("sldId")?.mapNotNull { s -> s.attr("id")?.let { presRels[it] } }
+        val slides = pres.child("sldIdLst")?.children("sldId")?.mapNotNull { s -> s.relId()?.let { presRels[it] } }
             ?.filter { it.type == "slide" }?.map { it.target }?.toList().orEmpty()
 
         val sb = StringBuilder(64 * 1024)

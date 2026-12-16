@@ -61,6 +61,16 @@ internal fun Element.attr(name: String): String? {
     return null
 }
 
+/** Relationship id ("r:id"), never a plain "id" attribute that may sit next to it. */
+internal fun Element.relId(): String? {
+    val a = attributes
+    for (i in 0 until a.length) {
+        val n = a.item(i)
+        if (n.nodeName.endsWith(":id")) return n.nodeValue
+    }
+    return null
+}
+
 /** OOXML on/off property: present = on, unless w:val is 0/false/off. */
 internal fun Element?.flag(): Boolean = this != null && attr("val")?.lowercase() !in setOf("0", "false", "off", "none")
 
