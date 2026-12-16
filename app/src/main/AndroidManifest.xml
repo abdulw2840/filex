@@ -85,6 +85,35 @@
             </intent-filter>
         </activity>
 
+        <!-- Extra "Open with" entries, like MT Manager: show the file in filex, or edit it as text. -->
+        <activity-alias
+            android:name=".LocateInFilex"
+            android:targetActivity=".MainActivity"
+            android:exported="true"
+            android:label="Locate in filex">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".EditInFilex"
+            android:targetActivity=".MainActivity"
+            android:exported="true"
+            android:label="filex text editor">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity-alias>
+
         <service
             android:name=".core.ops.OperationService"
             android:exported="false"

@@ -67,11 +67,11 @@ fun FileRow(
     val pulse = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
     androidx.compose.runtime.LaunchedEffect(highlighted) {
         if (highlighted) {
-            repeat(3) {
-                pulse.animateTo(1f, androidx.compose.animation.core.tween(380))
-                pulse.animateTo(0.35f, androidx.compose.animation.core.tween(380))
+            // Pulses for as long as it's highlighted (5 s), then fades out.
+            while (true) {
+                pulse.animateTo(1f, androidx.compose.animation.core.tween(450))
+                pulse.animateTo(0.35f, androidx.compose.animation.core.tween(450))
             }
-            pulse.animateTo(1f, androidx.compose.animation.core.tween(300))
         } else pulse.animateTo(0f, androidx.compose.animation.core.tween(600))
     }
     val base = if (selected) cs.secondaryContainer else Color.Transparent

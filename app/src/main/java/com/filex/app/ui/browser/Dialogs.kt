@@ -18,6 +18,8 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -51,6 +53,7 @@ import com.filex.app.core.ops.TreeStats
 import com.filex.app.data.SortBy
 import com.filex.app.data.SortOptions
 import com.filex.app.util.Format
+import com.filex.app.util.Intents
 
 /** Everything the browser can pop up. One at a time. */
 sealed interface BrowserDialog {
@@ -65,6 +68,7 @@ sealed interface BrowserDialog {
     /** New folder or file, chosen inside the dialog. */
     data object New : BrowserDialog
     data class ExtractTo(val item: FileItem) : BrowserDialog
+    data class Checksum(val item: FileItem) : BrowserDialog
 }
 
 /** One centred dialog for "New": pick Folder or File, type the name. */
@@ -272,12 +276,13 @@ private fun Prop(label: String, value: String) {
 fun CompressDialog(
     items: List<FileItem>,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, password: String?, level: com.filex.app.core.archive.ZipLevel, storeCompressed: Boolean) -> Unit,
+    onConfirm: (name: String, password: String?, level: com.filex.app.core.archive.ZipLevel, sevenZ: Boolean) -> Unit,
 ) {
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("zip", android.content.Context.MODE_PRIVATE)
     val default = (items.singleOrNull()?.let { if (it.isDirectory) it.name else it.name.substringBeforeLast('.').ifEmpty { it.name } }
         ?: PathUtils.name(PathUtils.parent(items.first().path) ?: "archive").ifEmpty { "archive" }) + ".zip"
     var name by remember { mutableStateOf(default) }
+    var sevenZ by remember { mutableStateOf(prefs.getBoolean("7z", false)) }
     var level by remember { mutableStateOf(com.filex.app.core.archive.ZipLevel.fromSaved(prefs.getString("level", null))) }
     var usePassword by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
@@ -287,7 +292,7 @@ fun CompressDialog(
     val cs = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Compress to ZIP") },
+        title = { Text(if (sevenZ) "Compress to 7z" else "Compress to ZIP") },
         text = {
             Column(
                 Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
@@ -297,6 +302,23 @@ fun CompressDialog(
                     value = name, onValueChange = { name = it }, singleLine = true, label = { Text("File name") },
                     isError = error != null, supportingText = error?.let { { Text(it) } },
                     modifier = Modifier.fillMaxWidth(),
+                )
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    listOf(false to "ZIP", true to "7z").forEachIndexed { i, (v, label) ->
+                        SegmentedButton(
+                            selected = sevenZ == v,
+                            onClick = {
+                                sevenZ = v
+                                val base = name.substringBeforeLast('.', name)
+                                name = base + if (v) ".7z" else ".zip"
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(i, 2), icon = {},
+                        ) { Text(label) }
+                    }
+                }
+                Text(
+                    if (sevenZ) "7z: smaller files, opens in most archive apps." else "ZIP: opens everywhere, can have a password.",
+                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                 )
                 Text("Compression", style = MaterialTheme.typography.labelLarge, color = cs.primary, modifier = Modifier.padding(top = 4.dp))
                 com.filex.app.core.archive.ZipLevel.entries.forEach { l ->
@@ -316,8 +338,8 @@ fun CompressDialog(
                         }
                     }
                 }
-                CheckRow("Protect with a password", usePassword) { usePassword = it }
-                if (usePassword) {
+                if (!sevenZ) CheckRow("Protect with a password", usePassword) { usePassword = it }
+                if (usePassword && !sevenZ) {
                     OutlinedTextField(
                         value = password, onValueChange = { password = it }, singleLine = true, label = { Text("Password") },
                         visualTransformation = if (showPassword) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
@@ -338,9 +360,9 @@ fun CompressDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                prefs.edit().putString("level", level.name).apply()
+                prefs.edit().putString("level", level.name).putBoolean("7z", sevenZ).apply()
                 // Photos, videos, music and archives are already compressed: always stored as-is (faster, same size).
-                onConfirm(name.trim(), password.takeIf { usePassword }, level, true)
+                onConfirm(name.trim(), password.takeIf { usePassword && !sevenZ }, level, sevenZ)
             }, enabled = valid) { Text("Compress") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
@@ -372,5 +394,78 @@ fun PasswordDialog(archive: String, error: String?, checking: Boolean, onDismiss
         },
         confirmButton = { TextButton(onClick = { onConfirm(password) }, enabled = password.isNotEmpty() && !checking) { Text("Unlock") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** CRC32 / MD5 / SHA-1 / SHA-256 / SHA-512 of a file, with "paste a checksum to verify". */
+@Composable
+fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val file = remember { java.io.File(path) }
+    var done by remember { mutableStateOf(0L) }
+    var results by remember { mutableStateOf<Map<String, String>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var compare by remember {
+        // Pre-fill from the clipboard when it holds something that looks like a checksum.
+        val clip = runCatching {
+            (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                .primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+        }.getOrNull()
+        mutableStateOf(clip?.takeIf { it.length in 8..128 && it.all { c -> c.isLetterOrDigit() } }.orEmpty())
+    }
+    LaunchedEffect(path) {
+        try {
+            results = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                kotlinx.coroutines.runInterruptible { com.filex.app.core.util.Checksums.compute(file, { done = it }) }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            error = e.message ?: "Couldn't read the file"
+        }
+    }
+    val cs = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Checksums") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${file.name} · ${Format.size(file.length())}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                val r = results
+                when {
+                    error != null -> Text(error!!, color = cs.error)
+                    r == null -> {
+                        val p = if (file.length() > 0) done.toFloat() / file.length() else 0f
+                        androidx.compose.material3.LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                        Text("Reading… ${Format.size(done)}", style = MaterialTheme.typography.labelSmall)
+                    }
+                    else -> {
+                        val matched = com.filex.app.core.util.Checksums.match(r, compare)
+                        r.forEach { (algo, value) ->
+                            Column(
+                                Modifier.fillMaxWidth()
+                                    .background(if (algo == matched) cs.tertiaryContainer else androidx.compose.ui.graphics.Color.Transparent, MaterialTheme.shapes.small)
+                                    .clickable { Intents.copyText(ctx, algo, value); Intents.toast(ctx, "$algo copied") }
+                                    .padding(6.dp),
+                            ) {
+                                Text(algo, style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                                SelectionContainer { Text(value, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+                            }
+                        }
+                        OutlinedTextField(
+                            compare, { compare = it.trim() }, singleLine = true, label = { Text("Paste a checksum to verify") },
+                            modifier = Modifier.fillMaxWidth(),
+                            supportingText = {
+                                if (compare.isNotBlank()) Text(
+                                    if (matched != null) "Matches $matched — the file is intact" else "Doesn't match any checksum above",
+                                    color = if (matched != null) cs.tertiary else cs.error,
+                                )
+                                else Text("Tap a value to copy it")
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }

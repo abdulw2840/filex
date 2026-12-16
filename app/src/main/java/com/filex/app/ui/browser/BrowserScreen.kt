@@ -123,6 +123,17 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onTeleDrive = { scope.launch { drawer.close() }; vm.openTeleDrive() },
                 onRecorder = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Recorder) },
                 onVault = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Vault()) },
+                dark = when (settings.themeMode) {
+                    com.filex.app.data.ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
+                    com.filex.app.data.ThemeMode.DARK -> true
+                    com.filex.app.data.ThemeMode.LIGHT -> false
+                },
+                onToggleTheme = {
+                    val nowDark = settings.themeMode == com.filex.app.data.ThemeMode.DARK ||
+                        (settings.themeMode == com.filex.app.data.ThemeMode.SYSTEM &&
+                            (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES)
+                    vm.setTheme(if (nowDark) com.filex.app.data.ThemeMode.LIGHT else com.filex.app.data.ThemeMode.DARK)
+                },
                 vaultHidden = remember(drawer.isOpen) { (context.applicationContext as FilexApp).graph.vault.hiddenFromMenu },
                 onRemoveFolder = { vm.toggleBookmark(it) })
         },
@@ -198,6 +209,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             },
                             onPdfTools = { val paths = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openPdfTools(paths) },
                             onTeleDrive = { vm.openTeleDrive(active.selectedItems.map { it.path }) },
+                            onChecksum = { active.selectedItems.singleOrNull()?.let { dialog = BrowserDialog.Checksum(it) } },
                             onVault = { val p = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.Vault(p)) },
                             onClipCopy = { vm.clipSelection(false) },
                             onClipCut = { vm.clipSelection(true) },
@@ -263,6 +275,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     // ---- Dialogs
     when (val d = dialog) {
         null -> Unit
+        is BrowserDialog.Checksum -> ChecksumDialog(d.item.path) { dialog = null }
         BrowserDialog.New -> NewItemDialog({ dialog = null }, onFolder = { vm.createFolder(it); dialog = null }, onFile = { vm.createFile(it); dialog = null })
         is BrowserDialog.ExtractTo -> com.filex.app.ui.common.FolderPickerDialog(
             (context.applicationContext as FilexApp).graph.fs, vm.activePane.path, { dialog = null }, memoryKey = "extract-to",
@@ -279,8 +292,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             onClipboard = { vm.clipSelection(d.move); dialog = null },
         )
         is BrowserDialog.Properties -> PropertiesDialog((context.applicationContext as FilexApp).graph.fs, d.items) { dialog = null }
-        is BrowserDialog.Compress -> CompressDialog(d.items, { dialog = null }) { name, pw, level, storeCompressed ->
-            vm.compress(d.items.map { it.path }, name, pw, level, storeCompressed); dialog = null
+        is BrowserDialog.Compress -> CompressDialog(d.items, { dialog = null }) { name, pw, level, sevenZ ->
+            vm.compress(d.items.map { it.path }, name, pw, level, sevenZ = sevenZ); dialog = null
         }
         BrowserDialog.Sort -> SortDialog(settings.sort, { dialog = null }) { vm.setSort(it); dialog = null }
     }
@@ -455,6 +468,7 @@ private fun SelectionBottomBar(
     onPdfTools: () -> Unit,
     onTeleDrive: () -> Unit,
     onVault: () -> Unit,
+    onChecksum: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -472,6 +486,7 @@ private fun SelectionBottomBar(
                     if (count == 1 && !isSingleDir) {
                         DropdownMenuItem(text = { Text("Open with…") }, onClick = { more = false; onOpenWith() })
                         DropdownMenuItem(text = { Text("Open in text editor") }, onClick = { more = false; onOpenInEditor() })
+                        DropdownMenuItem(text = { Text("Checksum (MD5, SHA…)") }, onClick = { more = false; onChecksum() })
                     }
                     if (count == 1 && isSingleDir) DropdownMenuItem(text = { Text("Bookmark") }, onClick = { more = false; onBookmark() })
                     if (archiveItem != null) {
@@ -481,7 +496,7 @@ private fun SelectionBottomBar(
                         if (dual) DropdownMenuItem(text = { Text("Extract to other pane") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_OTHER) })
                         DropdownMenuItem(text = { Text("Extract to…") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_PICK) })
                     }
-                    DropdownMenuItem(text = { Text("Compress to ZIP…") }, onClick = { more = false; onCompress() })
+                    DropdownMenuItem(text = { Text("Compress (ZIP / 7z)…") }, onClick = { more = false; onCompress() })
                     DropdownMenuItem(text = { Text("Upload to TeleDrive") }, onClick = { more = false; onTeleDrive() })
                     DropdownMenuItem(text = { Text("Move to vault") }, onClick = { more = false; onVault() })
                     if (pdfCapable) DropdownMenuItem(text = { Text("PDF tools…") }, onClick = { more = false; onPdfTools() })

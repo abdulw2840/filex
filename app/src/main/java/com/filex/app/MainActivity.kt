@@ -46,9 +46,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun checkPlayerIntent(intent: android.content.Intent?) {
-        if (intent?.action == android.content.Intent.ACTION_VIEW && intent.data != null && intent.getBooleanExtra("filex.handled", false).not()) {
+        val action = intent?.action
+        if ((action == android.content.Intent.ACTION_VIEW || action == android.content.Intent.ACTION_EDIT) &&
+            intent.data != null && intent.getBooleanExtra("filex.handled", false).not()
+        ) {
             intent.putExtra("filex.handled", true)
-            vm.openIncoming(intent.data!!)
+            // Which "Open with" entry was picked: the alias name tells.
+            val mode = when (intent.component?.className?.substringAfterLast('.')) {
+                "LocateInFilex" -> com.filex.app.ui.browser.IncomingMode.LOCATE
+                "EditInFilex" -> com.filex.app.ui.browser.IncomingMode.EDIT
+                else -> com.filex.app.ui.browser.IncomingMode.OPEN
+            }
+            vm.openIncoming(intent.data!!, mode)
         }
         if (intent?.getBooleanExtra(com.filex.app.core.recorder.RecorderService.EXTRA_OPEN, false) == true) {
             intent.removeExtra(com.filex.app.core.recorder.RecorderService.EXTRA_OPEN)
@@ -78,6 +87,7 @@ class MainActivity : ComponentActivity() {
                 val stack = remember { mutableStateListOf<Screen>() }
                 val pop: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
                 LaunchedEffect(Unit) { vm.nav.collect { stack.add(it) } }
+                LaunchedEffect(Unit) { vm.home.collect { stack.clear() } }
                 // Tapping the music notification brings the player back.
                 LaunchedEffect(Unit) {
                     openPlayer.collect { if (it && stack.lastOrNull() !is Screen.Music) stack.add(Screen.Music(emptyList(), 0)); openPlayer.value = false }
