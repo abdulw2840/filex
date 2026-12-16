@@ -75,12 +75,13 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     init {
         reload()
         refreshAccess(askShizuku = true)
-        rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuListener)
     }
 
     private val shizukuListener: rikka.shizuku.Shizuku.OnRequestPermissionResultListener by lazy {
         rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> refreshAccess(askShizuku = false) }
     }
+
+    init { runCatching { rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuListener) } }
 
     override fun onCleared() {
         runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(shizukuListener) }
