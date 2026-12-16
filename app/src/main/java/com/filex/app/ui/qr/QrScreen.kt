@@ -239,13 +239,17 @@ fun QrScreen(onClose: () -> Unit) {
                 Chips { ModuleShape.entries.forEach { s -> FilterChip(style.module == s, { style = style.copy(module = s) }, label = { Text(s.label) }) } }
                 Label("Corner eyes")
                 Chips { EyeShape.entries.forEach { s -> FilterChip(style.eyeShape == s, { style = style.copy(eyeShape = s) }, label = { Text(s.label) }) } }
-                Label("Error correction (higher survives damage / logos)")
+                Label("Scan reliability (stronger = still scans when scratched or covered)")
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    val names = mapOf(
+                        ErrorCorrectionLevel.L to "Basic", ErrorCorrectionLevel.M to "Normal",
+                        ErrorCorrectionLevel.Q to "Strong", ErrorCorrectionLevel.H to "Max",
+                    )
                     ErrorCorrectionLevel.entries.forEachIndexed { i, l ->
-                        SegmentedButton(style.ecc == l, { style = style.copy(ecc = l) }, SegmentedButtonDefaults.itemShape(i, 4)) { Text(l.name) }
+                        SegmentedButton(style.ecc == l, { style = style.copy(ecc = l) }, SegmentedButtonDefaults.itemShape(i, 4)) { Text(names[l] ?: l.name, maxLines = 1) }
                     }
                 }
-                Label("Margin: ${style.quiet}")
+                Label("Border around the code: ${style.quiet}")
                 Slider(style.quiet.toFloat(), { style = style.copy(quiet = it.toInt()) }, valueRange = 0f..6f, steps = 5)
             }
             Card("Logo & caption") {
@@ -256,12 +260,12 @@ fun QrScreen(onClose: () -> Unit) {
                     if (logo != null) TextButton(onClick = { logo = null }) { Text("Remove") }
                     OutlinedButton(onClick = { picker = Picker.LOGO }) { Text(if (logo == null) "Add" else "Change") }
                 }
-                if (logo != null) Text("A logo forces error correction H so the code still scans.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (logo != null) Text("A logo needs "Max" scan reliability, so it is switched on automatically.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(style.caption, { style = style.copy(caption = it.take(48)) }, singleLine = true, label = { Text("Caption under the code (optional)") }, modifier = Modifier.fillMaxWidth())
             }
             Card("Save") {
                 Label("PNG size")
-                Chips { listOf(512, 1024, 2048).forEach { s -> FilterChip(sizePx == s, { sizePx = s }, label = { Text("$s px") }) } }
+                Chips { listOf(512 to "Small", 1024 to "Medium", 2048 to "Large").forEach { (s, n) -> FilterChip(sizePx == s, { sizePx = s }, label = { Text("$n · $s px") }) } }
                 OutlinedTextField(outName, { outName = it }, singleLine = true, label = { Text("File name") }, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(outDir, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)

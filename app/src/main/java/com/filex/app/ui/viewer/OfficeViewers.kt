@@ -121,6 +121,10 @@ private object DocCache {
 @SuppressLint("SetJavaScriptEnabled")
 private fun docWebView(context: Context, root: File, background: Int, onLocalLink: ((File, String?) -> Boolean)? = null) =
     WebView(context).apply {
+        // MATCH_PARENT, not AndroidView's default WRAP_CONTENT (which zeroes CSS vh units and grows the view to its content).
+        layoutParams = android.view.ViewGroup.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        )
         setBackgroundColor(background)
         settings.apply {
             javaScriptEnabled = false

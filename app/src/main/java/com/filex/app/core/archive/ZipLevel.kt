@@ -2,16 +2,25 @@ package com.filex.app.core.archive
 
 import net.lingala.zip4j.model.enums.CompressionLevel
 
-/** User-facing ZIP compression levels (deflate 0–9). */
+/** ZIP compression, in plain words. (Deflate levels 1 / 5 / 9, or stored.) */
 enum class ZipLevel(val label: String, val hint: String, val deflate: CompressionLevel?) {
-    STORE("Store", "No compression · fastest", null),
-    FASTEST("Fastest", "Level 1", CompressionLevel.FASTEST),
-    FAST("Fast", "Level 3", CompressionLevel.FAST),
-    NORMAL("Normal", "Level 5", CompressionLevel.NORMAL),
-    MAXIMUM("Maximum", "Level 7", CompressionLevel.MAXIMUM),
-    ULTRA("Ultra", "Level 9 · smallest, slowest", CompressionLevel.ULTRA);
+    FAST("Fast", "Finishes quickest, file is a bit bigger", CompressionLevel.FASTEST),
+    BALANCED("Balanced", "Good size at good speed — best for most files", CompressionLevel.NORMAL),
+    SMALLEST("Smallest", "Smallest file, takes longer", CompressionLevel.ULTRA),
+    STORE("No compression", "Just bundles the files together, instantly", null);
 
     companion object {
+        val DEFAULT = BALANCED
+
+        /** Reads a saved choice, including names from older versions. */
+        fun fromSaved(name: String?): ZipLevel = when (name) {
+            null -> DEFAULT
+            "FASTEST" -> FAST
+            "NORMAL", "FAST" -> BALANCED
+            "MAXIMUM", "ULTRA" -> SMALLEST
+            else -> entries.firstOrNull { it.name == name } ?: DEFAULT
+        }
+
         /** Formats that are already compressed: deflating them again only costs time. */
         private val precompressed = setOf(
             "jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "gif",

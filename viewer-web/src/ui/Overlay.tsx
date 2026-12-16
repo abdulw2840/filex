@@ -147,7 +147,7 @@ export function useModalFocus(
 		const field = root.current?.querySelector<HTMLElement>(
 			"input:not([data-no-focus]), textarea:not([data-no-focus])",
 		);
-		(field ?? root.current)?.focus();
+		(field ?? root.current)?.focus({ preventScroll: true });
 		// Overlays are portalled beside the app, so the app itself can be
 		// taken out of reach of Tab and assistive tech while one is open.
 		const app = document.getElementById("root");

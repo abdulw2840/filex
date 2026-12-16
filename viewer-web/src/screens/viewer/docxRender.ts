@@ -1,3 +1,4 @@
+import { bulletGlyph } from "@/lib/pptx/bullets";
 /**
  * docx-preview, with two things it gets wrong put right between its
  * reading of the file and its drawing of it.
@@ -379,7 +380,10 @@ export function sanitizeDocx(root: ParentNode): void {
 	}
 	const scope = !!root.querySelector(".docx-wrapper");
 	for (const style of root.querySelectorAll("style")) {
-		style.textContent = sanitizeDocxCss(style.textContent ?? "", scope);
+		style.textContent = sanitizeDocxCss(
+			symbolBullets(style.textContent ?? ""),
+			scope,
+		);
 	}
 	for (const el of root.querySelectorAll<HTMLElement>("[style]")) {
 		const raw = el.getAttribute("style");
@@ -392,6 +396,28 @@ export function sanitizeDocx(root: ParentNode): void {
 		const href = (a.getAttribute("href") ?? "").trim();
 		if (!SAFE_HREF.test(href)) a.removeAttribute("href");
 	}
+}
+
+/** filex: list bullets set in Symbol/Wingdings use private-use codes
+ * (\f0b7 …) that no phone font has, so they showed as boxes. Each rule
+ * that draws one gets the real Unicode shape and drops the symbol font. */
+export function symbolBullets(css: string): string {
+	return css.replace(/\{[^{}]*\}/g, (block) => {
+		if (!/content\s*:/.test(block)) return block;
+		const font = /font-family\s*:\s*([^;}]+)/i.exec(block)?.[1]?.replace(/["']/g, "").trim();
+		let changed = false;
+		let out = block.replace(/\\f0([0-9a-fA-F]{2})\s?/g, (_m, hex: string) => {
+			changed = true;
+			return bulletGlyph(String.fromCharCode(0xf000 | Number.parseInt(hex, 16)), font);
+		});
+		out = out.replace(/[\uF000-\uF0FF]/g, (ch) => {
+			changed = true;
+			return bulletGlyph(ch, font);
+		});
+		if (changed && font && /symbol|wingdings|webdings/i.test(font))
+			out = out.replace(/font-family\s*:[^;}]+;?/i, "");
+		return out;
+	});
 }
 
 /** docx-preview's renderAsync, with the repairs above. `paper` is false

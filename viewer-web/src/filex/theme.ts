@@ -12,12 +12,16 @@ export function applyFilexTheme(params: URLSearchParams): "plain-light" | "plain
 		const key = "paperwren.settings_v2";
 		const cur = JSON.parse(localStorage.getItem(key) ?? "{}") ?? {};
 		cur.theme = theme;
+		// Clean reading: bars float over the document, slide away while scrolling
+		// and come back on a tap or a scroll back up.
+		cur.readingBars = "scroll";
 		localStorage.setItem(key, JSON.stringify(cur));
 		localStorage.setItem("paperwren.theme-hint", theme);
 	} catch {
 		// no storage: Paperwren falls back to its default and our colours still apply
 	}
 	document.documentElement.dataset.theme = theme;
+	document.documentElement.classList.add("filex");
 	const c = (k: string) => hex(params.get(k));
 	const vars: Record<string, string | null> = {
 		"--bg": c("surface"),
@@ -51,7 +55,11 @@ export function applyFilexTheme(params: URLSearchParams): "plain-light" | "plain
 		`--safe-left:0px !important;--safe-right:0px !important}` +
 		`html,body,#root{height:100%;margin:0;background:var(--bg)}` +
 		`.filex-msg{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:12px;` +
-		`padding:32px;text-align:center;font-family:var(--font);color:var(--text)}`;
+		`padding:32px;text-align:center;font-family:var(--font);color:var(--text)}` +
+		// The "page breaks may differ" note: a quiet line, not a bordered box eating the top of the page.
+		`html.filex [data-testid=doc-layout-notice]{border:0 !important;background:transparent !important;` +
+		`box-shadow:none !important;font-size:12px !important;opacity:.7;text-align:center;` +
+		`margin:2px 12px 0 !important;padding:4px 8px !important;min-height:0 !important}`;
 	document.head.appendChild(style);
 	return theme;
 }

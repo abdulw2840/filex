@@ -666,8 +666,9 @@ const browserBackend: Backend = {
 	},
 	keepDocument: keepAndroidDocument,
 	releaseDocument: releaseAndroidDocument,
-	async printPage() {
-		return false;
+	async printPage(jobName) {
+		// filex: Android's print service prints this page (its print stylesheet shows only the document).
+		return window.filexHost?.printPage?.(jobName) ?? false;
 	},
 	async printOriginal() {
 		return false;

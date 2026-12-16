@@ -376,11 +376,15 @@ private fun ToImagesPanel(ws: PdfWorkspace) {
     var zip by remember { mutableStateOf(false) }
     var pages by remember { mutableStateOf("") }
     SectionCard("Images") {
-        Text("Resolution", style = MaterialTheme.typography.labelMedium)
-        Chips { listOf(72, 150, 200, 300).forEach { d -> FilterChip(dpi == d, { dpi = d }, label = { Text("$d dpi") }) } }
+        Text("Quality", style = MaterialTheme.typography.labelMedium)
+        Chips {
+            listOf(96 to "Small", 150 to "Standard", 220 to "High", 300 to "Print").forEach { (d, label) ->
+                FilterChip(dpi == d, { dpi = d }, label = { Text(label) })
+            }
+        }
         Text("Format", style = MaterialTheme.typography.labelMedium)
         Chips {
-            FilterChip(!jpeg, { jpeg = false }, label = { Text("PNG") }, leadingIcon = { Icon(Icons.Rounded.Image, null, Modifier.size(18.dp)) })
+            FilterChip(!jpeg, { jpeg = false }, label = { Text("PNG (sharpest)") }, leadingIcon = { Icon(Icons.Rounded.Image, null, Modifier.size(18.dp)) })
             FilterChip(jpeg, { jpeg = true }, label = { Text("JPG (smaller)") })
         }
         Text("Save as", style = MaterialTheme.typography.labelMedium)

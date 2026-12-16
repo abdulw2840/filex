@@ -90,7 +90,7 @@ class OperationManager(
     /** Creates a ZIP (AES-256 when [password] is set) at [destZip] from [sources]. */
     fun compress(
         sources: List<String>, destZip: String, password: String?,
-        level: com.filex.app.core.archive.ZipLevel = com.filex.app.core.archive.ZipLevel.NORMAL,
+        level: com.filex.app.core.archive.ZipLevel = com.filex.app.core.archive.ZipLevel.DEFAULT,
         storeCompressed: Boolean = true,
     ) = start(OpKind.COMPRESS, sources, destZip) {
         zipLevel = level; zipStoreCompressed = storeCompressed
@@ -469,7 +469,7 @@ class OperationManager(
 
         // ---------------------------------------------------------------- compress
 
-        var zipLevel = com.filex.app.core.archive.ZipLevel.NORMAL
+        var zipLevel = com.filex.app.core.archive.ZipLevel.DEFAULT
         var zipStoreCompressed = true
 
         suspend fun compress(sources: List<String>, destZip: String, password: String?) {

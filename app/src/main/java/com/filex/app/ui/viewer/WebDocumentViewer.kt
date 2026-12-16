@@ -48,17 +48,30 @@ import java.util.UUID
 fun WebDocumentViewer(path: String, onClose: () -> Unit) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    val close by rememberUpdatedState(onClose)
+    val exit by rememberUpdatedState(onClose)
     var web by remember { mutableStateOf<WebView?>(null) }
     val token = remember(path) { UUID.randomUUID().toString() }
     val url = remember(path, cs) { viewerUrl(path, token, cs) }
+    val activity = androidx.activity.compose.LocalActivity.current
+    val setImmersive: (Boolean) -> Unit = remember(activity) {
+        { on ->
+            activity?.window?.let { win ->
+                val c = androidx.core.view.WindowCompat.getInsetsController(win, win.decorView)
+                c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (on) c.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                else c.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+    // Leaving the viewer always gives the system bars back.
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { setImmersive(false) } }
 
     BackHandler {
         val w = web
-        if (w == null) close()
+        if (w == null) exit()
         // Let the viewer close its own sheets/dialogs first; only then leave the screen.
         else w.evaluateJavascript("(window.__paperwrenHandleBack ? window.__paperwrenHandleBack() : false) === true") { handled ->
-            if (handled != "true") close()
+            if (handled != "true") exit()
         }
     }
 
@@ -76,6 +89,12 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
                     .build()
                 val main = Handler(Looper.getMainLooper())
                 WebView(ctx).apply {
+                    // Must be MATCH_PARENT: AndroidView defaults to WRAP_CONTENT, and a wrap-content WebView
+                    // reports 0 for CSS viewport heights (100vh / 100dvh), which collapsed the viewer's
+                    // menus and sheets to nothing (only the dimmed backdrop showed).
+                    layoutParams = android.view.ViewGroup.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
                     setBackgroundColor(cs.surface.toArgb())
                     settings.apply {
                         javaScriptEnabled = true
@@ -87,10 +106,24 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
                         mediaPlaybackRequiresUserGesture = true
                     }
                     addJavascriptInterface(object {
-                        @JavascriptInterface fun close() { main.post { close() } }
+                        @JavascriptInterface fun close() { main.post { exit() } }
                         @JavascriptInterface fun share() { main.post { Intents.share(ctx, listOf(path)) } }
                         @JavascriptInterface fun openWith() { main.post { Intents.open(ctx, path, forceChooser = true) } }
                         @JavascriptInterface fun failed(message: String) { /* the page shows the message itself */ }
+
+                        /** Print the page (the viewer's print stylesheet leaves only the document) with Android's print service. */
+                        @JavascriptInterface fun printPage(jobName: String): Boolean {
+                            main.post {
+                                val w = web ?: return@post
+                                val pm = ctx.getSystemService(android.content.Context.PRINT_SERVICE) as? android.print.PrintManager ?: return@post
+                                val name = jobName.ifBlank { PathUtils.name(path) }
+                                runCatching { pm.print(name, w.createPrintDocumentAdapter(name), android.print.PrintAttributes.Builder().build()) }
+                            }
+                            return true
+                        }
+
+                        /** Viewer full screen / slide show: hide or restore the status and navigation bars. */
+                        @JavascriptInterface fun immersive(on: Boolean) { main.post { setImmersive(on) } }
                     }, "filexHost")
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {

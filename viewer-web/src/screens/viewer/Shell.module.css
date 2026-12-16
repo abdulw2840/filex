@@ -962,3 +962,91 @@ button.findCount {
 	border: 1px solid var(--line);
 	border-radius: var(--r-s);
 }
+
+/* ---------- filex: clean, floating chrome ----------
+ * Inside filex the document gets the whole screen: the top bar is a
+ * translucent sheet over it, the page counter and zoom are a floating
+ * pill, find is a floating rounded field, and the scroll handle is a
+ * slim pill that shows only while scrolling. (html.filex is set by the
+ * filex host, src/filex/theme.ts.) */
+:global(html.filex) .top {
+	background: var(--surface);
+	background: color-mix(in srgb, var(--surface) 90%, transparent);
+	-webkit-backdrop-filter: blur(14px);
+	backdrop-filter: blur(14px);
+	border-bottom: none;
+	box-shadow: 0 1px 0 color-mix(in srgb, var(--line) 70%, transparent);
+}
+:global(html.filex) .bottom {
+	background: transparent;
+	border-top: none;
+	pointer-events: none;
+}
+:global(html.filex) .bottom > * {
+	pointer-events: auto;
+}
+:global(html.filex) .pager {
+	height: 48px;
+	margin: 0 auto 12px;
+	width: fit-content;
+	max-width: calc(100% - 24px);
+	gap: 4px;
+	padding: 0 4px;
+	border-radius: 999px;
+	background: var(--surface-2);
+	background: color-mix(in srgb, var(--surface-2) 92%, transparent);
+	-webkit-backdrop-filter: blur(14px);
+	backdrop-filter: blur(14px);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), 0 0 0 1px
+		color-mix(in srgb, var(--line) 60%, transparent);
+}
+:global(html.filex) .pager .zoom {
+	background: transparent;
+}
+:global(html.filex) .pill {
+	min-width: 64px;
+	height: 36px;
+	padding: 0 12px;
+}
+:global(html.filex) .find {
+	height: 48px;
+	margin: 0 10px 10px;
+	padding: 0 4px 0 6px;
+	border: none;
+	border-radius: 999px;
+	background: var(--surface-2);
+	box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+}
+:global(html.filex) .find input {
+	height: 40px;
+	border: none;
+	border-radius: 999px;
+	background: transparent;
+	padding: 0 10px;
+	font-size: 15px;
+}
+:global(html.filex) .find input:focus-visible {
+	box-shadow: none;
+}
+:global(html.filex) .scrub {
+	width: 16px;
+}
+:global(html.filex) .scrubKnob {
+	width: 16px;
+	height: 40px;
+}
+:global(html.filex) .scrubKnob::before {
+	inset-inline-end: 4px;
+	width: 4px;
+	background: color-mix(in srgb, var(--text-3) 70%, transparent);
+	box-shadow: none;
+}
+:global(html.filex) .scrub[data-held] .scrubKnob::before {
+	transform: scaleX(1.75);
+	background: var(--accent);
+}
+:global(html.filex) .scrubLabel {
+	background: var(--accent);
+	color: var(--on-accent);
+	inset-inline-end: 22px;
+}

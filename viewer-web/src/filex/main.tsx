@@ -24,6 +24,8 @@ declare global {
 			share(): void;
 			openWith(): void;
 			failed(message: string): void;
+			printPage?(jobName: string): boolean;
+			immersive?(on: boolean): void;
 		};
 	}
 }
