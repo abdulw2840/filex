@@ -185,8 +185,19 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     val name = ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                         ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
                         ?.replace('/', '_')?.takeIf { it.isNotBlank() } ?: "document"
+                    // No extension in the name: take it from the type, so the right viewer opens it.
+                    val named = if (name.contains('.')) name else {
+                        val type = ctx.contentResolver.getType(uri)
+                        val ext = when (type) {
+                            "text/comma-separated-values", "text/x-csv", "application/csv", "application/x-csv", "text/x-comma-separated-values" -> "csv"
+                            "text/tab-separated-values" -> "tsv"
+                            "text/x-markdown" -> "md"
+                            else -> type?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+                        }
+                        if (ext != null) "$name.$ext" else name
+                    }
                     val dir = java.io.File(ctx.cacheDir, "incoming/" + System.currentTimeMillis()).apply { mkdirs() }
-                    val out = java.io.File(dir, name)
+                    val out = java.io.File(dir, named)
                     ctx.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().use { o -> i.copyTo(o, 256 * 1024) } }
                     // Keep the incoming folder small: drop copies from earlier sessions.
                     java.io.File(ctx.cacheDir, "incoming").listFiles()?.filter { it != dir && System.currentTimeMillis() - it.lastModified() > 86_400_000 }
@@ -349,7 +360,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun compress(
         paths: List<String>, zipName: String, password: String?,
-        level: com.filex.app.core.archive.ZipLevel = com.filex.app.core.archive.ZipLevel.NORMAL,
+        level: com.filex.app.core.archive.ZipLevel = com.filex.app.core.archive.ZipLevel.DEFAULT,
         storeCompressed: Boolean = true,
     ) {
         val dir = activePane.path

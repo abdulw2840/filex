@@ -1,5 +1,6 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
@@ -215,49 +219,62 @@ fun CompressDialog(
     onConfirm: (name: String, password: String?, level: com.filex.app.core.archive.ZipLevel, storeCompressed: Boolean) -> Unit,
 ) {
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("zip", android.content.Context.MODE_PRIVATE)
-    var level by remember {
-        mutableStateOf(runCatching { com.filex.app.core.archive.ZipLevel.valueOf(prefs.getString("level", null)!!) }
-            .getOrDefault(com.filex.app.core.archive.ZipLevel.NORMAL))
-    }
-    var storeCompressed by remember { mutableStateOf(prefs.getBoolean("storeCompressed", true)) }
     val default = (items.singleOrNull()?.let { if (it.isDirectory) it.name else it.name.substringBeforeLast('.').ifEmpty { it.name } }
         ?: PathUtils.name(PathUtils.parent(items.first().path) ?: "archive").ifEmpty { "archive" }) + ".zip"
     var name by remember { mutableStateOf(default) }
+    var level by remember { mutableStateOf(com.filex.app.core.archive.ZipLevel.fromSaved(prefs.getString("level", null))) }
     var usePassword by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
     val error = PathUtils.validateName(name)
     val valid = error == null && (!usePassword || password.isNotEmpty())
+    val cs = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Compress to ZIP") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 OutlinedTextField(
                     value = name, onValueChange = { name = it }, singleLine = true, label = { Text("File name") },
-                    isError = error != null, supportingText = { error?.let { Text(it) } },
+                    isError = error != null, supportingText = error?.let { { Text(it) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("Compression level", style = MaterialTheme.typography.labelLarge)
-                androidx.compose.foundation.layout.FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    com.filex.app.core.archive.ZipLevel.entries.forEach { l ->
-                        androidx.compose.material3.FilterChip(
-                            selected = level == l, onClick = { level = l },
-                            label = { Text(l.label) },
-                        )
+                Text("Compression", style = MaterialTheme.typography.labelLarge, color = cs.primary, modifier = Modifier.padding(top = 4.dp))
+                com.filex.app.core.archive.ZipLevel.entries.forEach { l ->
+                    val selected = level == l
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                            .background(if (selected) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { level = l }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.RadioButton(selected = selected, onClick = { level = l })
+                        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                            Text(l.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(l.hint, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
                     }
                 }
-                Text(level.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (level != com.filex.app.core.archive.ZipLevel.STORE) {
-                    CheckRow("Don't re-compress photos, videos, music & archives", storeCompressed) { storeCompressed = it }
-                }
-                CheckRow("Password (AES-256)", usePassword) { usePassword = it }
+                CheckRow("Protect with a password", usePassword) { usePassword = it }
                 if (usePassword) {
                     OutlinedTextField(
                         value = password, onValueChange = { password = it }, singleLine = true, label = { Text("Password") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showPassword) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            androidx.compose.material3.IconButton(onClick = { showPassword = !showPassword }) {
+                                androidx.compose.material3.Icon(
+                                    if (showPassword) androidx.compose.material.icons.Icons.Rounded.VisibilityOff else androidx.compose.material.icons.Icons.Rounded.Visibility,
+                                    if (showPassword) "Hide password" else "Show password",
+                                )
+                            }
+                        },
+                        supportingText = { Text("Strong AES-256 encryption. You'll need this password to open the ZIP.") },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -265,8 +282,9 @@ fun CompressDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                prefs.edit().putString("level", level.name).putBoolean("storeCompressed", storeCompressed).apply()
-                onConfirm(name.trim(), password.takeIf { usePassword }, level, storeCompressed)
+                prefs.edit().putString("level", level.name).apply()
+                // Photos, videos, music and archives are already compressed: always stored as-is (faster, same size).
+                onConfirm(name.trim(), password.takeIf { usePassword }, level, true)
             }, enabled = valid) { Text("Compress") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

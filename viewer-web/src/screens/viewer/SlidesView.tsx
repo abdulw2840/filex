@@ -1136,18 +1136,45 @@ export default function SlidesView({
 			chromeHidden={chromeHidden && !find.open}
 			onFind={deck ? find.start : undefined}
 			menu={
-				deck && total > 1 && !isDesktop
+				deck && !isDesktop
 					? (close) => (
-							<SheetItem
-								icon={<LayoutGrid size={20} />}
-								onClick={() => {
-									close();
-									setThumbsOpen(true);
-								}}
-								testId="slides-grid"
-							>
-								{t("All slides")}
-							</SheetItem>
+							<>
+								{total > 0 && (
+									<SheetItem
+										icon={<SlideShowIcon size={20} />}
+										onClick={() => {
+											close();
+											setPresenting(true);
+										}}
+										testId="slides-present"
+									>
+										{t("Slide show")}
+									</SheetItem>
+								)}
+								{hasNotes && (
+									<SheetItem
+										icon={<StickyNote size={20} />}
+										onClick={() => {
+											close();
+											setNotes((n) => !n);
+										}}
+									>
+										{notes ? t("Hide speaker notes") : t("Show speaker notes")}
+									</SheetItem>
+								)}
+								{total > 1 && (
+									<SheetItem
+										icon={<LayoutGrid size={20} />}
+										onClick={() => {
+											close();
+											setThumbsOpen(true);
+										}}
+										testId="slides-grid"
+									>
+										{t("All slides")}
+									</SheetItem>
+								)}
+							</>
 						)
 					: undefined
 			}
@@ -1163,7 +1190,7 @@ export default function SlidesView({
 			}
 			actions={
 				<>
-					{hasNotes && (
+					{isDesktop && hasNotes && (
 						<IconButton
 							label={notes ? t("Hide speaker notes") : t("Show speaker notes")}
 							active={notes}
@@ -1172,15 +1199,17 @@ export default function SlidesView({
 							<StickyNote size={20} />
 						</IconButton>
 					)}
-					<IconButton
-						label={t("Slide show")}
-						shortcut={hintFor("slideShow")}
-						onClick={() => setPresenting(true)}
-						disabled={!total}
-						data-testid="slides-present"
-					>
-						<SlideShowIcon size={20} />
-					</IconButton>
+					{isDesktop && (
+						<IconButton
+							label={t("Slide show")}
+							shortcut={hintFor("slideShow")}
+							onClick={() => setPresenting(true)}
+							disabled={!total}
+							data-testid="slides-present"
+						>
+							<SlideShowIcon size={20} />
+						</IconButton>
+					)}
 					<IconButton
 						label={t("Find")}
 						shortcut={hintFor("find")}

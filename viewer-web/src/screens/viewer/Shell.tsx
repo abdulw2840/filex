@@ -373,6 +373,7 @@ export const inPhoneFull = () => phoneFull;
 function systemBars(hidden: boolean) {
 	try {
 		window.__paperwrenAndroidExtras?.immersive?.(hidden, false);
+		window.filexHost?.immersive?.(hidden);
 	} catch {
 		// An older shell: the app's bars still go.
 	}

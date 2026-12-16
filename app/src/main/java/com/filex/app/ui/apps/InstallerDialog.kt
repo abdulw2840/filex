@@ -1,6 +1,5 @@
 package com.filex.app.ui.apps
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,8 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
@@ -116,31 +115,20 @@ fun InstallerDialog(path: String, onClose: () -> Unit) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    "${selected.size} of ${b.parts.size} parts · ${Format.size(selected.sumOf { it.size })}",
+                                    "Install ${selected.size} of ${b.parts.size} parts · ${Format.size(selected.sumOf { it.size })}",
                                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
                                 )
                                 Icon(if (showParts) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, "Parts")
                             }
-                            AnimatedVisibility(showParts) {
-                                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 220.dp)) {
-                                    items(b.parts, key = { it.entry ?: it.name }) { part ->
-                                        val locked = part.kind == BundlePart.Kind.BASE
-                                        Row(
-                                            Modifier.fillMaxWidth()
-                                                .clickable(enabled = !locked) { selected = if (part in selected) selected - part else selected + part },
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Checkbox(part in selected, onCheckedChange = null, enabled = !locked, modifier = Modifier.padding(6.dp))
-                                            Text(part.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
-                                            Text(Format.size(part.size), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                            }
+                            // Plain (non-animated) list: animating a dialog's height re-lays out the whole window every frame and stutters.
+                            if (showParts) PartsList(b, selected, recommended = remember(b) { b.defaultSelection() }) { selected = it }
                         }
                         if (root) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Silent install (root)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Install silently", style = MaterialTheme.typography.bodyMedium)
+                                    Text("Uses root, no system prompts", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 Switch(useRoot, { useRoot = it })
                             }
                         }
@@ -160,7 +148,7 @@ fun InstallerDialog(path: String, onClose: () -> Unit) {
                                         touched(dir.path)
                                     }
                                     onClose()
-                                }) { Text("To APK") }
+                                }) { Text("Save as APK") }
                             }
                             Spacer(Modifier.weight(1f))
                             TextButton(onClick = onClose) { Text("Cancel") }
@@ -206,6 +194,60 @@ private fun Header(m: ApkMeta, b: ApkBundle) {
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+private val kindLabels = linkedMapOf(
+    BundlePart.Kind.BASE to "App",
+    BundlePart.Kind.SPLIT_ABI to "Processor (CPU)",
+    BundlePart.Kind.SPLIT_DENSITY to "Screen size",
+    BundlePart.Kind.SPLIT_LANG to "Languages",
+    BundlePart.Kind.SPLIT_FEATURE to "Extra features",
+    BundlePart.Kind.OBB to "Game data",
+)
+
+/** "split_config.arm64_v8a.apk" → "arm64_v8a"; base → "Base app". */
+private fun friendly(part: BundlePart): String =
+    if (part.kind == BundlePart.Kind.BASE) "Base app (required)"
+    else part.name.substringAfterLast('/').removeSuffix(".apk").removePrefix("split_config.").removePrefix("config.").removePrefix("split_")
+
+@Composable
+private fun PartsList(b: ApkBundle, selected: Set<BundlePart>, recommended: Set<BundlePart>, onChange: (Set<BundlePart>) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val groups = remember(b) { b.parts.groupBy { it.kind }.toSortedMap(compareBy { kindLabels.keys.indexOf(it) }) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { onChange(recommended) }) { Text("Recommended") }
+            TextButton(onClick = { onChange(b.parts.toSet()) }) { Text("All") }
+        }
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(RoundedCornerShape(14.dp))
+                .background(cs.surfaceContainer).verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+        ) {
+            groups.forEach { (kind, parts) ->
+                Text(
+                    kindLabels[kind] ?: kind.name, style = MaterialTheme.typography.labelMedium, color = cs.primary,
+                    modifier = Modifier.padding(start = 14.dp, top = 8.dp, bottom = 2.dp),
+                )
+                parts.forEach { part ->
+                    val locked = part.kind == BundlePart.Kind.BASE
+                    val on = part in selected
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable(enabled = !locked) { onChange(if (on) selected - part else selected + part) }
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(on, onCheckedChange = null, enabled = !locked, modifier = Modifier.padding(8.dp))
+                        Text(friendly(part), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+                        if (part in recommended && !locked && kind == BundlePart.Kind.SPLIT_ABI) {
+                            Text("this phone", style = MaterialTheme.typography.labelSmall, color = cs.tertiary, modifier = Modifier.padding(end = 6.dp))
+                        }
+                        Text(Format.size(part.size), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp))
+                    }
+                }
+            }
         }
     }
 }
