@@ -10,7 +10,7 @@ package com.filex.app.core.archive
 object ArchivePaths {
     enum class Format { ZIP, SEVEN_Z, RAR, TAR, TAR_GZ, TAR_BZ2, TAR_XZ, GZ, BZ2, XZ }
 
-    private val zipLike = listOf(".zip", ".jar", ".apk", ".apks", ".apkm", ".xapk", ".aab", ".epub")
+    private val zipLike = listOf(".zip", ".jar", ".apk", ".apks", ".apkm", ".xapk", ".aab")
 
     fun formatOf(name: String): Format? {
         val n = name.lowercase()
