@@ -277,9 +277,9 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         null -> Unit
         is BrowserDialog.Checksum -> ChecksumDialog(d.item.path) { dialog = null }
         BrowserDialog.New -> NewItemDialog({ dialog = null }, onFolder = { vm.createFolder(it); dialog = null }, onFile = { vm.createFile(it); dialog = null })
-        is BrowserDialog.ExtractTo -> com.filex.app.ui.common.FolderPickerDialog(
-            (context.applicationContext as FilexApp).graph.fs, vm.activePane.path, { dialog = null }, memoryKey = "extract-to",
-        ) { dest -> dialog = null; vm.extractTo(d.item, dest) }
+        is BrowserDialog.ExtractTo -> ExtractDialog(
+            d.item, here = vm.activePane.path, other = if (dual) vm.otherPane.path else null, onDismiss = { dialog = null },
+        ) { dest, intoFolder, deleteAfter -> dialog = null; vm.extractTo(d.item, dest, intoFolder, deleteAfter) }
         BrowserDialog.NewFolder -> NameDialog("New folder", "", "Create", { dialog = null }) { vm.createFolder(it); dialog = null }
         BrowserDialog.NewFile -> NameDialog("New file", "", "Create", { dialog = null }) { vm.createFile(it); dialog = null }
         is BrowserDialog.Rename -> NameDialog("Rename", d.item.name, "Rename", { dialog = null }) {
@@ -491,10 +491,7 @@ private fun SelectionBottomBar(
                     if (count == 1 && isSingleDir) DropdownMenuItem(text = { Text("Bookmark") }, onClick = { more = false; onBookmark() })
                     if (archiveItem != null) {
                         DropdownMenuItem(text = { Text("Open as archive") }, onClick = { more = false; onArchive(ArchiveAction.OPEN) })
-                        DropdownMenuItem(text = { Text("Extract here") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_HERE) })
-                        DropdownMenuItem(text = { Text("Extract to folder") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_FOLDER) })
-                        if (dual) DropdownMenuItem(text = { Text("Extract to other pane") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_OTHER) })
-                        DropdownMenuItem(text = { Text("Extract to…") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_PICK) })
+                        DropdownMenuItem(text = { Text("Extract…") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_PICK) })
                     }
                     DropdownMenuItem(text = { Text("Compress") }, onClick = { more = false; onCompress() })
                     DropdownMenuItem(text = { Text("Upload to TeleDrive") }, onClick = { more = false; onTeleDrive() })

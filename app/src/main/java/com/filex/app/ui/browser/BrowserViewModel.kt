@@ -486,11 +486,24 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Extracts into a folder the user picked, inside a sub-folder named after the archive. */
-    fun extractTo(item: FileItem, dest: String, intoFolder: Boolean = true) {
+    fun extractTo(item: FileItem, dest: String, intoFolder: Boolean = true, deleteAfter: Boolean = false) {
         if (readOnlyGuard(dest)) return
         activePane.clearSelection()
         val folder = if (intoFolder) archiveBaseName(item.name) else null
-        val start = { show(operations.extract(ArchivePaths.root(item.path), dest, folder)); Unit }
+        val start = {
+            val id = operations.extract(ArchivePaths.root(item.path), dest, folder)
+            show(id)
+            // "Delete the archive afterwards": only when everything came out without problems.
+            if (deleteAfter) viewModelScope.launch {
+                val t = operations.tasks.first { l -> l.none { it.id == id && it.isActive } }.firstOrNull { it.id == id }
+                // Clean successes are dismissed from the list right away, so "gone" also means done.
+                if (t == null || (t.status is TaskStatus.Done && t.errors.isEmpty())) {
+                    withContext(Dispatchers.IO) { runCatching { fs.deleteSingle(item.path) } }
+                    panes.forEach { it.refresh() }
+                } else _messages.tryEmit("Kept ${item.name}: extraction didn't finish cleanly")
+            }
+            Unit
+        }
         viewModelScope.launch {
             val locked = withContext(Dispatchers.IO) { graph.archives.needsPassword(item.path) }
             if (locked) askPassword(item.path, onUnlocked = start) else start()

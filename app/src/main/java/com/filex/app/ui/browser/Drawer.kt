@@ -4,6 +4,7 @@ import android.os.StatFs
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -104,11 +105,13 @@ fun BrowserDrawer(
                     modifier = Modifier.padding(start = 16.dp).weight(1f)
                         .combinedClickable(onClick = {}, onLongClick = onVault),
                 )
-                androidx.compose.material3.IconButton(onClick = onToggleTheme) {
-                    androidx.compose.material3.Icon(
-                        if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                        if (dark) "Switch to light mode" else "Switch to dark mode",
-                    )
+                // The real current look (follows "System" too): moon lit up = dark mode on.
+                val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+                androidx.compose.material3.FilledTonalIconToggleButton(checked = isDark, onCheckedChange = { onToggleTheme() }) {
+                    androidx.compose.material3.Icon(Icons.Rounded.DarkMode, if (isDark) "Dark mode on — switch to light" else "Dark mode off — switch to dark")
+                }
+                androidx.compose.material3.IconButton(onClick = onSettings, modifier = Modifier.padding(end = 4.dp)) {
+                    androidx.compose.material3.Icon(Icons.Rounded.Settings, "Settings")
                 }
             }
             Section("Storage")
@@ -154,8 +157,6 @@ fun BrowserDrawer(
             Item(Icons.Rounded.PictureAsPdf, "PDF tools", false, onPdfTools)
             Item(Icons.Rounded.QrCode2, "QR generator", false, onQr)
 
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Item(Icons.Rounded.Settings, "Settings", false, onSettings)
             Spacer(Modifier.height(16.dp))
         }
     }
