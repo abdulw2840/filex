@@ -1,5 +1,8 @@
 # Versions pinned to the set already proven to build in CI (old Files project).
 [versions]
+shizuku = "13.1.5"
+jump3r = "1.0.5"
+tink = "1.18.0"
 tdlib = "1.8.56"
 webkit = "1.14.0"
 agp = "9.5.3"
@@ -29,6 +32,10 @@ zxing = "3.5.3"
 junit = "4.13.2"
 
 [libraries]
+shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
+shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
+jump3r = { group = "de.sciss", name = "jump3r", version.ref = "jump3r" }
+tink = { group = "com.google.crypto.tink", name = "tink-android", version.ref = "tink" }
 tdlib = { group = "com.github.tdlibx", name = "td", version.ref = "tdlib" }
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }

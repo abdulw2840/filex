@@ -503,7 +503,9 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
                     val u = withTimeoutOrNull(30_000) { ch.receive() } as TdApi.UpdateFile?
                     file = u?.file ?: send(TdApi.DownloadFile(f.fileId, 16, 0, 0, false))
                     if (!file.local.isDownloadingActive && !file.local.isDownloadingCompleted && u != null) {
-                        // Stopped without finishing: ask again (TDLib resumes from where it was).
+                        // Stopped without finishing (network dropped): wait a moment, then ask again.
+                        // TDLib resumes from where it was.
+                        kotlinx.coroutines.delay(1000)
                         file = send(TdApi.DownloadFile(f.fileId, 16, 0, 0, false))
                     }
                 }

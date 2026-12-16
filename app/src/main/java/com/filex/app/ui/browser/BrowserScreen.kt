@@ -93,7 +93,6 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     var dialog by remember { mutableStateOf<BrowserDialog?>(null) }
     var showTasks by remember { mutableStateOf(false) }
-    var backgrounded by remember { mutableStateOf(setOf<Long>()) }
     var searching by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
@@ -122,6 +121,9 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onQr = { scope.launch { drawer.close() }; vm.openQr() },
                 onCleaner = { scope.launch { drawer.close() }; vm.openCleaner() },
                 onTeleDrive = { scope.launch { drawer.close() }; vm.openTeleDrive() },
+                onRecorder = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Recorder) },
+                onVault = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Vault()) },
+                vaultHidden = remember(drawer.isOpen) { (context.applicationContext as FilexApp).graph.vault.hiddenFromMenu },
                 onRemoveFolder = { vm.toggleBookmark(it) })
         },
     ) {
@@ -196,6 +198,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             },
                             onPdfTools = { val paths = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openPdfTools(paths) },
                             onTeleDrive = { vm.openTeleDrive(active.selectedItems.map { it.path }) },
+                            onVault = { val p = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.Vault(p)) },
                             onClipCopy = { vm.clipSelection(false) },
                             onClipCut = { vm.clipSelection(true) },
                             onBookmark = { active.selectedItems.singleOrNull()?.let { vm.toggleBookmark(it.path); vm.activePane.clearSelection() } },
@@ -297,7 +300,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
 
     // ---- Task UI: conflicts always surface; progress dialog until sent to background.
     val conflict = tasks.firstOrNull { it.status is TaskStatus.Conflict }
-    val foreground = tasks.firstOrNull { it.isActive && it.id !in backgrounded }
+    val shownId by vm.shownTask.collectAsState()
+    val foreground = tasks.firstOrNull { it.id == shownId && it.isActive }
     when {
         conflict != null -> ConflictDialog(
             (conflict.status as TaskStatus.Conflict).request,
@@ -306,7 +310,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         )
         foreground != null && dialog == null -> TaskDialog(
             foreground,
-            onBackground = { backgrounded = backgrounded + foreground.id },
+            onBackground = vm::backgroundTask,
             onCancel = { vm.cancelTask(foreground.id) },
         )
     }
@@ -314,6 +318,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         TasksSheet(
             tasks = tasks,
             onDismiss = { showTasks = false },
+            onOpen = { id -> showTasks = false; vm.showTask(id) },
             onCancel = vm::cancelTask,
             onRemove = { vm.operations.dismiss(it) },
             onClearFinished = { vm.operations.clearFinished() },
@@ -449,6 +454,7 @@ private fun SelectionBottomBar(
     pdfCapable: Boolean,
     onPdfTools: () -> Unit,
     onTeleDrive: () -> Unit,
+    onVault: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -477,6 +483,7 @@ private fun SelectionBottomBar(
                     }
                     DropdownMenuItem(text = { Text("Compress to ZIP…") }, onClick = { more = false; onCompress() })
                     DropdownMenuItem(text = { Text("Upload to TeleDrive") }, onClick = { more = false; onTeleDrive() })
+                    DropdownMenuItem(text = { Text("Move to vault") }, onClick = { more = false; onVault() })
                     if (pdfCapable) DropdownMenuItem(text = { Text("PDF tools…") }, onClick = { more = false; onPdfTools() })
                     if (dual) {
                         DropdownMenuItem(text = { Text("Copy to clipboard") }, onClick = { more = false; onClipCopy() })

@@ -14,7 +14,6 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.filex.app.FilexApp
 import com.filex.app.MainActivity
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
@@ -25,7 +24,34 @@ class OperationService : LifecycleService() {
     /** Keeps the CPU running while copying with the screen off (otherwise long USB copies stall). */
     private var wakeLock: android.os.PowerManager.WakeLock? = null
 
+    /** Set once the service is shutting down: no progress notification may be posted after that. */
+    @Volatile private var stopped = false
+
+    private fun postResult(t: TaskState) {
+        val (title, text) = when (val s = t.status) {
+            is TaskStatus.Failed -> "${t.kind.verb} failed: ${t.title}" to s.message
+            is TaskStatus.Cancelled -> return
+            // Plain successes of ordinary file work don't need a notification; uploads/downloads do.
+            else -> if (t.errors.isEmpty() && t.kind != OpKind.UPLOAD && t.kind != OpKind.DOWNLOAD) return
+            else if (t.errors.isEmpty()) "${t.kind.verb} done: ${t.title}" to (t.destination?.let { "to $it" } ?: "Finished")
+            else "${t.kind.verb} finished with ${t.errors.size} problem${if (t.errors.size == 1) "" else "s"}" to t.errors.first()
+        }
+        val n = NotificationCompat.Builder(this, RESULTS)
+            .setSmallIcon(if (t.status is TaskStatus.Done && t.errors.isEmpty()) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(
+                PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
+            )
+            .build()
+        runCatching { getSystemService(NotificationManager::class.java)?.notify(RESULT_BASE + (t.id % 500).toInt(), n) }
+    }
+
     override fun onDestroy() {
+        stopped = true
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID) }
         runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
         super.onDestroy()
     }
@@ -49,13 +75,20 @@ class OperationService : LifecycleService() {
         }
         val manager = (application as FilexApp).graph.operations
         lifecycleScope.launch {
-            manager.tasks.collectLatest { tasks ->
+            var watching = emptySet<Long>()
+            manager.tasks.collect { tasks ->
+                // Tasks that just ended get their own short result notification.
+                tasks.filter { it.id in watching && !it.isActive }.forEach { postResult(it) }
                 val active = tasks.filter { it.isActive }
+                watching = active.mapTo(HashSet()) { it.id }
                 if (active.isEmpty()) {
+                    stopped = true
                     ServiceCompat.stopForeground(this@OperationService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
                     stopSelf()
-                    return@collectLatest
+                    return@collect
                 }
+                if (stopped) return@collect
                 val t = active.first()
                 val title = "${t.kind.ing} ${t.title}"
                 val text = buildString {
@@ -109,6 +142,8 @@ class OperationService : LifecycleService() {
     companion object {
         private const val CHANNEL = "operations"
         private const val NOTIF_ID = 1001
+        private const val RESULTS = "results"
+        private const val RESULT_BASE = 3000
         private const val ACTION_CANCEL = "com.filex.app.CANCEL_TASK"
         private const val EXTRA_TASK = "task"
 
@@ -122,6 +157,9 @@ class OperationService : LifecycleService() {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL, "File operations", NotificationManager.IMPORTANCE_LOW),
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(RESULTS, "Finished operations", NotificationManager.IMPORTANCE_DEFAULT),
             )
         }
     }

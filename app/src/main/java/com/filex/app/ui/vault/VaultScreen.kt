@@ -1,0 +1,473 @@
+package com.filex.app.ui.vault
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.filex.app.FilexApp
+import com.filex.app.core.fs.FileItem
+import com.filex.app.core.fs.StorageRoots
+import com.filex.app.core.vault.VaultCategory
+import com.filex.app.core.vault.VaultItem
+import com.filex.app.core.vault.WrongPinException
+import com.filex.app.ui.browser.FileIcon
+import com.filex.app.ui.common.FilePickerDialog
+import com.filex.app.ui.common.FolderPickerDialog
+import com.filex.app.util.Format
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun VaultScreen(importPaths: List<String>, onClose: () -> Unit, onOpenLocal: (String) -> Unit) {
+    val graph = (LocalContext.current.applicationContext as FilexApp).graph
+    val vault = graph.vault
+    val unlocked by vault.unlocked.collectAsState()
+    BackHandler(onBack = onClose)
+    if (!unlocked) PinScreen(create = !vault.exists(), importing = importPaths.size, onClose = onClose)
+    else VaultBrowser(importPaths, onClose, onOpenLocal)
+}
+
+// ---------------------------------------------------------------------------------------- PIN
+
+@Composable
+private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
+    val vault = (LocalContext.current.applicationContext as FilexApp).graph.vault
+    val scope = rememberCoroutineScope()
+    var pin by remember { mutableStateOf("") }
+    var first by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var waitMs by remember { mutableLongStateOf(vault.lockoutRemaining()) }
+    val shake = remember { Animatable(0f) }
+    val cs = MaterialTheme.colorScheme
+
+    LaunchedEffect(waitMs) { if (waitMs > 0) { delay(1000); waitMs = vault.lockoutRemaining() } }
+
+    fun submit() {
+        if (busy || pin.length < 4 || waitMs > 0) return
+        if (create && first == null) { first = pin; pin = ""; return }
+        if (create && first != pin) {
+            error = "PINs didn't match — start again"; first = null; pin = ""
+            scope.launch { repeat(3) { shake.animateTo(14f, tween(40)); shake.animateTo(-14f, tween(40)) }; shake.animateTo(0f) }
+            return
+        }
+        busy = true; error = null
+        val entered = pin
+        scope.launch {
+            try {
+                withContext(Dispatchers.Default) { if (create) vault.create(entered) else vault.unlock(entered) }
+                vault.recordAttempt(true)
+            } catch (e: WrongPinException) {
+                vault.recordAttempt(false)
+                waitMs = vault.lockoutRemaining()
+                error = if (waitMs > 0) "Too many wrong PINs" else "Wrong PIN"
+                pin = ""
+                repeat(3) { shake.animateTo(14f, tween(40)); shake.animateTo(-14f, tween(40)) }; shake.animateTo(0f)
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn't open the vault"
+                pin = ""
+            }
+            busy = false
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Vault") },
+                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+            )
+        },
+    ) { pad ->
+        Column(
+            Modifier.padding(pad).fillMaxSize().padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.weight(0.6f))
+            Box(
+                Modifier.size(88.dp).clip(RoundedCornerShape(30.dp)).background(cs.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) { Icon(if (create) Icons.Rounded.Shield else Icons.Rounded.Lock, null, Modifier.size(44.dp), tint = cs.onPrimaryContainer) }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                when {
+                    create && first == null -> "Choose a PIN"
+                    create -> "Enter it again"
+                    else -> "Enter your PIN"
+                },
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                when {
+                    waitMs > 0 -> "Try again in ${(waitMs + 999) / 1000} s"
+                    error != null -> error!!
+                    create -> "4 to 12 digits. Files in the vault are encrypted with it. If you forget it, nobody can open them — there's no reset."
+                    importing > 0 -> "Unlock to move $importing item${if (importing == 1) "" else "s"} into the vault"
+                    else -> "Your files are encrypted until you unlock"
+                },
+                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+                color = if (error != null || waitMs > 0) cs.error else cs.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(24.dp))
+            Row(Modifier.graphicsLayer { translationX = shake.value }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val shown = maxOf(4, pin.length)
+                repeat(shown) { i ->
+                    val filled = i < pin.length
+                    Box(
+                        Modifier.size(16.dp).clip(CircleShape)
+                            .background(if (filled) cs.primary else Color.Transparent)
+                            .border(2.dp, if (filled) cs.primary else cs.outline, CircleShape),
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            if (busy) LinearWavyProgressIndicator(Modifier.width(140.dp)) else Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.weight(0.4f))
+            PinPad(
+                enabled = !busy && waitMs == 0L,
+                canSubmit = pin.length >= 4,
+                onDigit = { if (pin.length < 12) { pin += it; error = null } },
+                onBack = { pin = pin.dropLast(1) },
+                onSubmit = ::submit,
+            )
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun PinPad(enabled: Boolean, canSubmit: Boolean, onDigit: (Char) -> Unit, onBack: () -> Unit, onSubmit: () -> Unit) {
+    val rows = listOf("123", "456", "789")
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        rows.forEach { r ->
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) { r.forEach { d -> Key(d.toString(), enabled) { onDigit(d) } } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            FilledTonalIconButton(onClick = onBack, enabled = enabled, modifier = Modifier.size(76.dp)) { Icon(Icons.AutoMirrored.Rounded.Backspace, "Delete") }
+            Key("0", enabled) { onDigit('0') }
+            FilledIconButton(onClick = onSubmit, enabled = enabled && canSubmit, modifier = Modifier.size(76.dp)) { Icon(Icons.Rounded.Check, "OK") }
+        }
+    }
+}
+
+@Composable
+private fun Key(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick, enabled = enabled, shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.size(76.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) { Text(label, style = MaterialTheme.typography.headlineMedium) }
+    }
+}
+
+// ---------------------------------------------------------------------------------------- browser
+
+private sealed interface VaultDialog {
+    data object Add : VaultDialog
+    data object Export : VaultDialog
+    data object Delete : VaultDialog
+    data object Restore : VaultDialog
+    data object ChangePin : VaultDialog
+}
+
+@Composable
+private fun VaultBrowser(importPaths: List<String>, onClose: () -> Unit, onOpenLocal: (String) -> Unit) {
+    val context = LocalContext.current
+    val graph = (context.applicationContext as FilexApp).graph
+    val vault = graph.vault
+    val tasks = graph.vaultTasks
+    val items by vault.items.collectAsState()
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var tab by rememberSaveable { mutableStateOf<VaultCategory?>(null) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var dialog by remember { mutableStateOf<VaultDialog?>(null) }
+    var hidden by remember { mutableStateOf(vault.hiddenFromMenu) }
+    var imported by rememberSaveable { mutableStateOf(false) }
+    val cs = MaterialTheme.colorScheme
+
+    LaunchedEffect(Unit) {
+        if (importPaths.isNotEmpty() && !imported) {
+            imported = true
+            tasks.moveIn(importPaths)
+            snackbar.showSnackbar("Moving ${importPaths.size} item(s) into the vault…")
+        }
+    }
+
+    val shown = remember(items, tab) { items.filter { tab == null || it.category == tab }.sortedByDescending { it.added } }
+    val counts = remember(items) { items.groupingBy { it.category }.eachCount() }
+    val selecting = selected.isNotEmpty()
+    val selItems = items.filter { it.id in selected }
+
+    BackHandler(enabled = selecting) { selected = emptySet() }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    if (selecting) Text("${selected.size} selected")
+                    else Column {
+                        Text("Vault", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${items.size} item${if (items.size == 1) "" else "s"} · ${Format.size(items.sumOf { it.size })} · encrypted",
+                            style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+                        )
+                    }
+                },
+                navigationIcon = {
+                    if (selecting) IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Rounded.Close, "Clear selection") }
+                    else IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                },
+                actions = {
+                    if (selecting) IconButton(onClick = { selected = shown.map { it.id }.toSet() }) { Icon(Icons.Rounded.SelectAll, "Select all") }
+                    else {
+                        IconButton(onClick = { vault.lock() }) { Icon(Icons.Rounded.Lock, "Lock now") }
+                        var menu by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(text = { Text("Change PIN") }, leadingIcon = { Icon(Icons.Rounded.Password, null) }, onClick = { menu = false; dialog = VaultDialog.ChangePin })
+                                DropdownMenuItem(
+                                    text = { Text("Hide vault from the menu") },
+                                    leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null) },
+                                    trailingIcon = { Checkbox(hidden, onCheckedChange = null) },
+                                    onClick = {
+                                        hidden = !hidden; vault.hiddenFromMenu = hidden
+                                        scope.launch { snackbar.showSnackbar(if (hidden) "Hidden. To open it: side menu → long-press \"filex\"" else "Vault is back in the menu") }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            if (!selecting) ExtendedFloatingActionButton(onClick = { dialog = VaultDialog.Add }, icon = { Icon(Icons.Rounded.Add, null) }, text = { Text("Add files") })
+        },
+        bottomBar = {
+            if (selecting) Surface(color = cs.surfaceContainer) {
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().height(60.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    BarAction(Icons.Rounded.Restore, "Restore") { dialog = VaultDialog.Restore }
+                    BarAction(Icons.Rounded.Download, "Export copy") { dialog = VaultDialog.Export }
+                    BarAction(Icons.Rounded.DeleteForever, "Delete") { dialog = VaultDialog.Delete }
+                }
+            }
+        },
+    ) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            PrimaryScrollableTabRow(selectedTabIndex = if (tab == null) 0 else tab!!.ordinal + 1, edgePadding = 8.dp) {
+                Tab(tab == null, { tab = null; selected = emptySet() }, text = { Text("All · ${items.size}") })
+                VaultCategory.entries.forEach { c ->
+                    Tab(tab == c, { tab = c; selected = emptySet() }, text = { Text("${c.label} · ${counts[c] ?: 0}") }, icon = null)
+                }
+            }
+            if (shown.isEmpty()) {
+                Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Icon(Icons.Rounded.Shield, null, Modifier.size(64.dp), tint = cs.primary)
+                    Spacer(Modifier.height(12.dp))
+                    Text(if (tab == null) "Your vault is empty" else "No ${tab!!.label.lowercase()} yet", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Files you add are encrypted (AES-256) and removed from their old place, so they vanish from the gallery and other apps. " +
+                            "You can also select files in the browser → More → Move to vault.",
+                        style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(108.dp),
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 96.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(shown, key = { it.id }) { item ->
+                        Tile(
+                            item, item.id in selected,
+                            onClick = {
+                                if (selecting) selected = if (item.id in selected) selected - item.id else selected + item.id
+                                else {
+                                    val id = tasks.open(item) { path -> scope.launch { onOpenLocal(path) } }
+                                    if (id != null) scope.launch { snackbar.showSnackbar("Decrypting ${item.name}…") }
+                                }
+                            },
+                            onLongClick = { selected = if (item.id in selected) selected - item.id else selected + item.id },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    when (dialog) {
+        null -> Unit
+        VaultDialog.Add -> FilePickerDialog(
+            graph.fs, StorageRoots.internal, emptySet(), multiple = true, title = "Move into the vault",
+            onDismiss = { dialog = null }, memoryKey = "vault-add",
+        ) { paths ->
+            dialog = null
+            if (paths.isNotEmpty()) { tasks.moveIn(paths); scope.launch { snackbar.showSnackbar("Moving ${paths.size} item(s) into the vault…") } }
+        }
+        VaultDialog.Export -> FolderPickerDialog(graph.fs, StorageRoots.internal, { dialog = null }, memoryKey = "vault-export") { dir ->
+            dialog = null; tasks.takeOut(selItems, dir, keep = true); selected = emptySet()
+        }
+        VaultDialog.Restore -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            icon = { Icon(Icons.Rounded.Restore, null) },
+            title = { Text("Restore ${selItems.size} item${if (selItems.size == 1) "" else "s"}?") },
+            text = { Text("They're decrypted back to the folders they came from and leave the vault.") },
+            confirmButton = { TextButton(onClick = { dialog = null; tasks.takeOut(selItems, null, keep = false); selected = emptySet() }) { Text("Restore") } },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
+        )
+        VaultDialog.Delete -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            icon = { Icon(Icons.Rounded.DeleteForever, null) },
+            title = { Text("Delete for good?") },
+            text = { Text("${selItems.size} item${if (selItems.size == 1) "" else "s"} will be destroyed. They exist only in the vault, so this can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    dialog = null
+                    val ids = selected
+                    selected = emptySet()
+                    scope.launch { withContext(Dispatchers.IO) { vault.remove(ids) } }
+                }) { Text("Delete", color = cs.error) }
+            },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
+        )
+        VaultDialog.ChangePin -> ChangePinDialog({ dialog = null }) { msg -> dialog = null; scope.launch { snackbar.showSnackbar(msg) } }
+    }
+}
+
+@Composable
+private fun BarAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Column(
+        Modifier.clip(RoundedCornerShape(16.dp)).combinedClickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null)
+        Text(label, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+private fun Tile(item: VaultItem, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val vault = (LocalContext.current.applicationContext as FilexApp).graph.vault
+    val cs = MaterialTheme.colorScheme
+    val thumb by produceState<ImageBitmap?>(null, item.id) {
+        value = withContext(Dispatchers.IO) { vault.thumbnail(item)?.asImageBitmap() }
+    }
+    Column(
+        Modifier.clip(RoundedCornerShape(18.dp))
+            .background(if (selected) cs.secondaryContainer else cs.surfaceContainerLow)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(4.dp),
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+            val t = thumb
+            if (t != null) Image(t, item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else FileIcon(FileItem(item.name, item.name, false, item.size, item.modified), 48.dp, false)
+            if (item.category == VaultCategory.VIDEOS) {
+                Icon(
+                    Icons.Rounded.PlayCircle, null, tint = Color.White,
+                    modifier = Modifier.align(Alignment.Center).size(34.dp).background(Color.Black.copy(alpha = 0.3f), CircleShape),
+                )
+            }
+            if (selected) {
+                Icon(
+                    Icons.Rounded.CheckCircle, null, tint = cs.primary,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).background(cs.surface, CircleShape),
+                )
+            }
+        }
+        if (showsName(item)) {
+            Text(item.name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
+        }
+    }
+}
+
+/** Media tiles are just the picture; other files get their name under the icon. */
+private fun showsName(item: VaultItem) = item.category != VaultCategory.PHOTOS && item.category != VaultCategory.VIDEOS
+
+@Composable
+private fun ChangePinDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    val vault = (LocalContext.current.applicationContext as FilexApp).graph.vault
+    val scope = rememberCoroutineScope()
+    var old by remember { mutableStateOf("") }
+    var new by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    @Composable
+    fun field(v: String, label: String, on: (String) -> Unit) = OutlinedTextField(
+        v, { on(it.filter(Char::isDigit).take(12)) }, label = { Text(label) }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Change PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                field(old, "Current PIN") { old = it }
+                field(new, "New PIN (4–12 digits)") { new = it }
+                field(again, "New PIN again") { again = it }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && old.length >= 4 && new.length >= 4 && new == again, onClick = {
+                busy = true; error = null
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.Default) { vault.changePin(old, new) }
+                        onDone("PIN changed")
+                    } catch (e: WrongPinException) {
+                        error = "The current PIN is wrong"
+                    } catch (e: Exception) {
+                        error = e.message
+                    }
+                    busy = false
+                }
+            }) { Text("Change") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}

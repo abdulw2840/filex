@@ -17,6 +17,9 @@ sealed interface Screen {
     /** Word / PowerPoint / Excel / EPUB built-in viewer. */
     data class Document(val path: String) : Screen
     data object Cleaner : Screen
+    data object Recorder : Screen
+    /** [importPaths]: files to move in once unlocked ("Move to vault" from the browser). */
+    data class Vault(val importPaths: List<String> = emptyList()) : Screen
     data class TeleDrive(val request: com.filex.app.ui.teledrive.DriveRequest) : Screen
     /** Music: plays in the background service. Empty [paths] = show what is already playing. */
     data class Music(val paths: List<String>, val index: Int) : Screen

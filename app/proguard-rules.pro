@@ -53,3 +53,12 @@
 # TDLib: the native side creates TdApi objects by class/field name (JNI).
 -keep class org.drinkless.tdlib.** { *; }
 -dontwarn org.drinkless.tdlib.**
+
+# Shizuku: newProcess is reached by reflection.
+-keep class rikka.shizuku.** { *; }
+# jump3r (pure-Java LAME) and Tink use reflection in places.
+-keep class de.sciss.jump3r.** { *; }
+-dontwarn de.sciss.jump3r.**
+-dontwarn javax.sound.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**

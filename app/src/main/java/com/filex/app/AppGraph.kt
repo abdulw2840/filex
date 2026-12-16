@@ -39,5 +39,7 @@ class AppGraph(context: Context) {
 
     /** Telegram storage; TDLib only starts when TeleDrive is first used. */
     val teleDrive by lazy { com.filex.app.core.teledrive.TeleDrive(app, appScope) }
+    val vault by lazy { com.filex.app.core.vault.Vault(app) }
+    val vaultTasks by lazy { com.filex.app.core.vault.VaultTasks(app, vault, operations) }
     val driveTasks by lazy { com.filex.app.core.teledrive.DriveTasks(app, teleDrive, operations) }
 }

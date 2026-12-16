@@ -1,22 +1,76 @@
 package com.filex.app.core.apps
 
+import android.content.pm.PackageManager
 import com.topjohnwu.superuser.Shell
+import rikka.shizuku.Shizuku
 
-/** Thin libsu wrapper for one-shot root commands (pm/am/cmd). Blocking: call from IO. */
+/**
+ * One-shot privileged commands (pm / am / cmd) through root (libsu) or, without root, Shizuku.
+ * Blocking: call from IO.
+ *
+ * Shizuku runs commands as the shell user (adb level): enough for freezing, hiding, clearing data
+ * and uninstalling for the current user. Things that need real root (reading /data) still check
+ * [available], which means root only.
+ */
 object RootShell {
+    enum class Mode { ROOT, SHIZUKU, NONE }
+
+    /** Real root (needed to touch /data). */
     fun available(): Boolean = runCatching { Shell.getShell().isRoot }.getOrDefault(false)
+
+    /** Shizuku is installed, running and has granted filex access. */
+    fun hasShizuku(): Boolean = runCatching {
+        Shizuku.pingBinder() && !Shizuku.isPreV11() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    /** Shizuku is running but filex hasn't been allowed yet. */
+    fun shizukuNeedsPermission(): Boolean = runCatching {
+        Shizuku.pingBinder() && !Shizuku.isPreV11() && Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    /** Shows Shizuku's "Allow filex?" prompt. */
+    fun requestShizuku() { runCatching { Shizuku.requestPermission(SHIZUKU_REQUEST) } }
+
+    fun mode(): Mode = when {
+        available() -> Mode.ROOT
+        hasShizuku() -> Mode.SHIZUKU
+        else -> Mode.NONE
+    }
+
+    /** Root or Shizuku: enough for package-manager actions. */
+    fun privileged(): Boolean = mode() != Mode.NONE
 
     data class Result(val ok: Boolean, val out: List<String>, val err: List<String>) {
         val message: String get() = (err + out).firstOrNull { it.isNotBlank() } ?: if (ok) "OK" else "Failed"
     }
 
-    fun run(vararg cmd: String): Result {
-        if (!available()) return Result(false, emptyList(), listOf("Root access not granted"))
-        val out = ArrayList<String>()
-        val err = ArrayList<String>()
-        val r = Shell.cmd(*cmd).to(out, err).exec()
-        return Result(r.isSuccess, out, err)
+    fun run(vararg cmd: String): Result = when (mode()) {
+        Mode.ROOT -> {
+            val out = ArrayList<String>()
+            val err = ArrayList<String>()
+            val r = Shell.cmd(*cmd).to(out, err).exec()
+            Result(r.isSuccess, out, err)
+        }
+        Mode.SHIZUKU -> runShizuku(cmd.joinToString("\n"))
+        Mode.NONE -> Result(false, emptyList(), listOf("Needs root or Shizuku"))
+    }
+
+    private fun runShizuku(script: String): Result = try {
+        // Shizuku.newProcess is hidden in API 13 but remains the simple way to run a shell command.
+        val m = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
+        m.isAccessible = true
+        val p = m.invoke(null, arrayOf("sh", "-c", script), null, null) as Process
+        val out = p.inputStream.bufferedReader().readLines()
+        val err = p.errorStream.bufferedReader().readLines()
+        val code = p.waitFor()
+        // pm prints "Failure [...]" or an exception with exit code 0 on some versions.
+        val failed = code != 0 || (out + err).any { it.startsWith("Failure") || it.contains("Exception") }
+        Result(!failed, out, err)
+    } catch (e: Throwable) {
+        Result(false, emptyList(), listOf("Shizuku: ${e.cause?.message ?: e.message ?: e.javaClass.simpleName}"))
     }
 
     fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
+
+    const val SHIZUKU_REQUEST = 4711
 }
