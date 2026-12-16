@@ -78,15 +78,17 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
         rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuListener)
     }
 
-    private val shizukuListener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> refreshAccess(askShizuku = false) }
+    private val shizukuListener: rikka.shizuku.Shizuku.OnRequestPermissionResultListener by lazy {
+        rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> refreshAccess(askShizuku = false) }
+    }
 
     override fun onCleared() {
         runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(shizukuListener) }
     }
 
     /** "root", "Shizuku" or "" (none): shown in the header. */
-    private val _access = MutableStateFlow("")
-    val access: StateFlow<String> = _access
+    private val _access by lazy { MutableStateFlow("") }
+    val access: StateFlow<String> get() = _access
 
     /** Root first; without it, Shizuku (asking for its permission once if it's running). */
     fun refreshAccess(askShizuku: Boolean) {
