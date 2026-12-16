@@ -148,7 +148,9 @@ fun InstallerDialog(path: String, onClose: () -> Unit) {
                             if (b.isBundle) {
                                 TextButton(onClick = {
                                     val parts = b.parts.filter { it in selected && it.isApk }
-                                    val dir = File(path).parentFile!!
+                                    // Next to the bundle, unless that's our cache (opened from an archive) or read-only.
+                                    val dir = File(path).parentFile?.takeIf { it.canWrite() && !it.path.startsWith(context.cacheDir.path) }
+                                        ?: File(com.filex.app.core.fs.StorageRoots.internal, "filex/apks").apply { mkdirs() }
                                     val base = "${m.label}_${m.versionName}".replace(Regex("[\\\\/:*?\"<>|]"), "_")
                                     var out = File(dir, "$base.apk"); var i = 1
                                     while (out.exists()) out = File(dir, "$base (${i++}).apk")

@@ -66,6 +66,8 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         index(archive); false
     } catch (e: ArchivePasswordException) {
         true
+    } catch (e: Exception) {
+        false // unreadable/corrupt: let the extract task report the real error
     }
 
     /**

@@ -267,7 +267,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val p = _passwordPrompt.value ?: return
         _passwordPrompt.value = p.copy(checking = true, error = null)
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) { graph.archives.checkPassword(p.archive, password) }
+            val ok = withContext(Dispatchers.IO) { runCatching { graph.archives.checkPassword(p.archive, password) }.getOrDefault(false) }
             if (ok) {
                 graph.archives.setPassword(p.archive, password)
                 _passwordPrompt.value = null

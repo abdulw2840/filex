@@ -1,5 +1,7 @@
 package com.filex.app.ui.viewer
 
+import androidx.compose.ui.graphics.asImageBitmap
+
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.view.View
@@ -70,6 +72,7 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
     var title by remember { mutableStateOf(PathUtils.name(paths.getOrElse(startIndex) { "" })) }
     var meta by remember { mutableStateOf<MediaMetadata?>(null) }
     var controls by remember { mutableStateOf(true) }
+    var playError by remember { mutableStateOf<String?>(null) }
 
     val player = remember {
         ExoPlayer.Builder(context).build().apply {
@@ -87,6 +90,10 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
                 title = PathUtils.name(mediaItem?.mediaId ?: "")
             }
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) { meta = mediaMetadata }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                playError = "Can't play ${PathUtils.name(player.currentMediaItem?.mediaId ?: "")}: ${error.errorCodeName.removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')}"
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) playError = null }
         }
         player.addListener(listener)
         onDispose {
@@ -128,6 +135,9 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
                     }
                 },
             )
+            playError?.let {
+                Text(it, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center).padding(24.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp)).padding(16.dp))
+            }
             AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
                 TopRow(title, onClose, Modifier.background(Color.Black.copy(alpha = 0.45f)).statusBarsPadding())
             }
@@ -144,8 +154,15 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
                 Box(
                     Modifier.size(220.dp).clip(RoundedCornerShape(48.dp)).background(cs.tertiaryContainer),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.MusicNote, null, Modifier.size(96.dp), tint = cs.onTertiaryContainer) }
+                ) {
+                    val art = remember(meta?.artworkData) {
+                        meta?.artworkData?.let { d -> runCatching { android.graphics.BitmapFactory.decodeByteArray(d, 0, d.size)?.asImageBitmap() }.getOrNull() }
+                    }
+                    if (art != null) androidx.compose.foundation.Image(art, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                    else Icon(Icons.Rounded.MusicNote, null, Modifier.size(96.dp), tint = cs.onTertiaryContainer)
+                }
                 Text(meta?.title?.toString() ?: title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                playError?.let { Text(it, color = cs.error, textAlign = TextAlign.Center) }
                 (meta?.artist ?: meta?.albumArtist)?.let {
                     Text(it.toString(), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
                 }

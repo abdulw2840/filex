@@ -80,7 +80,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun reload() {
         viewModelScope.launch {
             opts.value = opts.value.copy(loading = true)
-            all.value = withContext(Dispatchers.IO) { AppRepository.load(getApplication()) }
+            all.value = withContext(Dispatchers.IO) { runCatching { AppRepository.load(getApplication()) }.getOrDefault(all.value) }
             opts.value = opts.value.copy(loading = false, selection = opts.value.selection.filterTo(HashSet()) { p -> all.value.any { it.pkg == p } })
         }
     }
@@ -103,7 +103,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
         if (!opts.value.root) { _messages.tryEmit("Root access is required for \"$name\""); return }
         viewModelScope.launch {
             _busy.value = true
-            val results = withContext(Dispatchers.IO) { apps.map { it.label to action(it) } }
+            val results = withContext(Dispatchers.IO) { apps.map { a -> a.label to runCatching { action(a) }.getOrElse { e -> e.message ?: "Failed" } } }
             _busy.value = false
             _messages.tryEmit(
                 if (results.size == 1) "${results[0].first}: ${results[0].second}"
