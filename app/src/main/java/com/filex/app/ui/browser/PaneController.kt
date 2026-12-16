@@ -37,6 +37,8 @@ data class PaneState(
     val passwordFor: String? = null,
     /** A refresh the user asked for (pull / refresh button): shows the refresh indicator. */
     val refreshing: Boolean = false,
+    /** Item to scroll to and flash after "Show in folder". */
+    val highlight: String? = null,
 ) {
     val selectionMode: Boolean get() = selection.isNotEmpty()
     val selectedItems: List<FileItem> get() = items.filter { it.path in selection }
@@ -72,7 +74,7 @@ class PaneController(
 
     fun navigate(path: String) {
         if (path != this.path) {
-            _state.update { it.copy(path = path, selection = emptySet(), filter = "", items = emptyList(), error = null) }
+            _state.update { it.copy(path = path, selection = emptySet(), filter = "", items = emptyList(), error = null, highlight = null) }
             raw = emptyList()
             onPathChanged(path)
         }
@@ -80,6 +82,25 @@ class PaneController(
     }
 
     fun refresh() = load(keepSelection = true)
+
+    /** Opens [folder] and highlights [item] in it for a few seconds. */
+    fun locate(folder: String, item: String) {
+        if (folder != path) {
+            _state.update { it.copy(path = folder, selection = emptySet(), filter = "", items = emptyList(), error = null, highlight = item) }
+            raw = emptyList()
+            onPathChanged(folder)
+        } else {
+            _state.update { it.copy(selection = emptySet(), filter = "", highlight = item) }
+        }
+        load(keepSelection = false)
+        highlightJob?.cancel()
+        highlightJob = scope.launch {
+            kotlinx.coroutines.delay(4500)
+            _state.update { if (it.highlight == item) it.copy(highlight = null) else it }
+        }
+    }
+
+    private var highlightJob: Job? = null
 
     /** Refresh with visible feedback: the indicator stays up at least ~0.5 s so it's noticeable. */
     fun userRefresh() {

@@ -121,6 +121,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onPdfTools = { scope.launch { drawer.close() }; vm.openPdfTools() },
                 onQr = { scope.launch { drawer.close() }; vm.openQr() },
                 onCleaner = { scope.launch { drawer.close() }; vm.openCleaner() },
+                onTeleDrive = { scope.launch { drawer.close() }; vm.openTeleDrive() },
                 onRemoveFolder = { vm.toggleBookmark(it) })
         },
     ) {
@@ -185,6 +186,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                     ArchiveAction.EXTRACT_HERE -> vm.extract(item, toOtherPane = false, intoFolder = false)
                                     ArchiveAction.EXTRACT_FOLDER -> vm.extract(item, toOtherPane = false, intoFolder = true)
                                     ArchiveAction.EXTRACT_OTHER -> vm.extract(item, toOtherPane = true, intoFolder = true)
+                                    ArchiveAction.EXTRACT_PICK -> { dialog = BrowserDialog.ExtractTo(item) }
                                 }
                             },
                             onCompress = { dialog = BrowserDialog.Compress(active.selectedItems) },
@@ -193,6 +195,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                 k == com.filex.app.core.fs.FileKind.PDF || k == com.filex.app.core.fs.FileKind.IMAGE
                             },
                             onPdfTools = { val paths = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openPdfTools(paths) },
+                            onTeleDrive = { vm.openTeleDrive(active.selectedItems.map { it.path }) },
                             onClipCopy = { vm.clipSelection(false) },
                             onClipCut = { vm.clipSelection(true) },
                             onBookmark = { active.selectedItems.singleOrNull()?.let { vm.toggleBookmark(it.path); vm.activePane.clearSelection() } },
@@ -202,8 +205,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             dual = dual,
                             onUp = { vm.activePane.up() },
                             onHome = { vm.navigateActive(StorageRoots.internal) },
-                            onNewFolder = { dialog = BrowserDialog.NewFolder },
-                            onNewFile = { dialog = BrowserDialog.NewFile },
+                            onNew = { dialog = BrowserDialog.New },
                             onRefresh = { vm.userRefreshAll() },
                             onSyncOrSwap = { if (dual) vm.syncOtherToActive() else vm.swapActive() },
                         )
@@ -258,6 +260,10 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     // ---- Dialogs
     when (val d = dialog) {
         null -> Unit
+        BrowserDialog.New -> NewItemDialog({ dialog = null }, onFolder = { vm.createFolder(it); dialog = null }, onFile = { vm.createFile(it); dialog = null })
+        is BrowserDialog.ExtractTo -> com.filex.app.ui.common.FolderPickerDialog(
+            (context.applicationContext as FilexApp).graph.fs, vm.activePane.path, { dialog = null }, memoryKey = "extract-to",
+        ) { dest -> dialog = null; vm.extractTo(d.item, dest) }
         BrowserDialog.NewFolder -> NameDialog("New folder", "", "Create", { dialog = null }) { vm.createFolder(it); dialog = null }
         BrowserDialog.NewFile -> NameDialog("New file", "", "Create", { dialog = null }) { vm.createFile(it); dialog = null }
         is BrowserDialog.Rename -> NameDialog("Rename", d.item.name, "Rename", { dialog = null }) {
@@ -404,23 +410,15 @@ private fun MainBottomBar(
     dual: Boolean,
     onUp: () -> Unit,
     onHome: () -> Unit,
-    onNewFolder: () -> Unit,
-    onNewFile: () -> Unit,
+    onNew: () -> Unit,
     onRefresh: () -> Unit,
     onSyncOrSwap: () -> Unit,
 ) {
-    var newMenu by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.fillMaxWidth().navigationBarsPadding().height(52.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             BarButton(Icons.Rounded.ArrowUpward, "Up", onClick = onUp)
             BarButton(Icons.Rounded.Home, "Home", onClick = onHome)
-            Box {
-                BarButton(Icons.Rounded.CreateNewFolder, "New") { newMenu = true }
-                DropdownMenu(expanded = newMenu, onDismissRequest = { newMenu = false }) {
-                    DropdownMenuItem(text = { Text("Folder") }, onClick = { newMenu = false; onNewFolder() })
-                    DropdownMenuItem(text = { Text("File") }, onClick = { newMenu = false; onNewFile() })
-                }
-            }
+            BarButton(Icons.Rounded.CreateNewFolder, "New folder or file", onClick = onNew)
             BarButton(Icons.Rounded.Refresh, "Refresh", onClick = onRefresh)
             if (dual) BarButton(Icons.Rounded.SyncAlt, "Open same folder in other pane", onClick = onSyncOrSwap)
             else BarButton(Icons.Rounded.SwapHoriz, "Switch to other pane", onClick = onSyncOrSwap)
@@ -450,6 +448,7 @@ private fun SelectionBottomBar(
     onOpenInEditor: () -> Unit,
     pdfCapable: Boolean,
     onPdfTools: () -> Unit,
+    onTeleDrive: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -474,8 +473,10 @@ private fun SelectionBottomBar(
                         DropdownMenuItem(text = { Text("Extract here") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_HERE) })
                         DropdownMenuItem(text = { Text("Extract to folder") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_FOLDER) })
                         if (dual) DropdownMenuItem(text = { Text("Extract to other pane") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_OTHER) })
+                        DropdownMenuItem(text = { Text("Extract to…") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_PICK) })
                     }
                     DropdownMenuItem(text = { Text("Compress to ZIP…") }, onClick = { more = false; onCompress() })
+                    DropdownMenuItem(text = { Text("Upload to TeleDrive") }, onClick = { more = false; onTeleDrive() })
                     if (pdfCapable) DropdownMenuItem(text = { Text("PDF tools…") }, onClick = { more = false; onPdfTools() })
                     if (dual) {
                         DropdownMenuItem(text = { Text("Copy to clipboard") }, onClick = { more = false; onClipCopy() })
@@ -504,4 +505,4 @@ private fun PasteBar(clip: Clip, onCancel: () -> Unit, onPaste: () -> Unit) {
 }
 
 
-enum class ArchiveAction { OPEN, EXTRACT_HERE, EXTRACT_FOLDER, EXTRACT_OTHER }
+enum class ArchiveAction { OPEN, EXTRACT_HERE, EXTRACT_FOLDER, EXTRACT_OTHER, EXTRACT_PICK }

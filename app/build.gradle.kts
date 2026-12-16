@@ -21,6 +21,8 @@ android {
         applicationId = "com.filex.app"
         minSdk = 26
         targetSdk = 35
+        // TDLib (TeleDrive) ships native code for 4 ABIs; phones only need the ARM ones.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
@@ -92,6 +94,7 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
+    implementation(libs.tdlib)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.datastore.preferences)

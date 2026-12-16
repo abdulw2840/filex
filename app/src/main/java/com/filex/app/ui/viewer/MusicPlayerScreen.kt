@@ -195,6 +195,7 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
                 Text("Now playing", style = MaterialTheme.typography.titleMedium)
                 if (count > 1) Text("${index + 1} of $count", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             }
+            com.filex.app.ui.common.LocateButton(path)
             IconButton(onClick = { showSleep = true }) {
                 Icon(Icons.Rounded.Bedtime, "Sleep timer", tint = if (sleepAt != null || stopAfterTrack) cs.primary else cs.onSurfaceVariant)
             }

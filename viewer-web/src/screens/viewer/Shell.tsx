@@ -43,6 +43,7 @@ import {
 	Plus,
 	ScrollText,
 	SunDim,
+	FolderOpen,
 	SwatchBook,
 	Volume2,
 	X,
@@ -712,8 +713,23 @@ export function Shell({
 		};
 	}, [floating, footed]);
 
+	// filex: "Show in folder" closes the viewer and highlights the file in the file browser.
+	const host = (window as unknown as { filexHost?: { canLocate?: () => boolean; locate?: () => void } }).filexHost;
+	const canLocate = !!host?.canLocate?.();
 	const fileMenu = (close: () => void) => (
 		<>
+			{canLocate && (
+				<SheetItem
+					icon={<FolderOpen size={20} />}
+					onClick={() => {
+						close();
+						host?.locate?.();
+					}}
+					testId="filex-locate"
+				>
+					{t("Show in folder")}
+				</SheetItem>
+			)}
 			{menu && (
 				<>
 					{menu(close)}

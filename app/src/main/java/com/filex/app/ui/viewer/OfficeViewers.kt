@@ -173,6 +173,7 @@ private fun DocTopBar(path: String, subtitle: String?, onClose: () -> Unit, web:
             actions = {
                 if (web != null) IconButton(onClick = { finding = !finding; if (!finding) { web.clearMatches(); query = ""; matches = null } }) { Icon(Icons.Rounded.Search, "Find") }
                 extra()
+                com.filex.app.ui.common.LocateButton(path)
                 IconButton(onClick = { Intents.open(context, path, forceChooser = true) }) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open with") }
                 IconButton(onClick = { Intents.share(context, listOf(path)) }) { Icon(Icons.Rounded.Share, "Share") }
             },

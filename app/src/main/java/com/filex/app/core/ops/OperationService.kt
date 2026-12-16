@@ -40,7 +40,7 @@ class OperationService : LifecycleService() {
         createChannel(this)
         try {
             ServiceCompat.startForeground(
-                this, NOTIF_ID, build("Preparing…", null),
+                this, NOTIF_ID, build("filex", "Preparing…", null, null),
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
             )
         } catch (e: Exception) {
@@ -57,20 +57,43 @@ class OperationService : LifecycleService() {
                     return@collectLatest
                 }
                 val t = active.first()
+                val title = "${t.kind.ing} ${t.title}"
                 val text = buildString {
-                    append(t.kind.ing).append(' ').append(t.title)
+                    if (t.totalBytes > 0 && t.kind != OpKind.DELETE) {
+                        append(com.filex.app.util.Format.size(t.doneBytes)).append(" of ").append(com.filex.app.util.Format.size(t.totalBytes))
+                    } else if (t.totalItems > 0) append("${t.doneItems} of ${t.totalItems}")
+                    t.progress?.let { append(" · ").append((it * 100).toInt()).append('%') }
+                    if (t.currentName.isNotBlank() && t.currentName != t.title) append(" · ").append(t.currentName)
                     if (active.size > 1) append("  (+${active.size - 1} more)")
                 }
-                getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, build(text, t.progress))
+                getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, build(title, text, t.progress, t.id))
             }
         }
     }
 
-    private fun build(text: String, progress: Float?) =
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_CANCEL) {
+            val id = intent.getLongExtra(EXTRA_TASK, -1)
+            if (id >= 0) (application as FilexApp).graph.operations.cancel(id)
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun build(title: String, text: String, progress: Float?, taskId: Long?) =
         NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("filex")
+            .setContentTitle(title)
             .setContentText(text)
+            .apply {
+                if (taskId != null) addAction(
+                    0, "Cancel",
+                    PendingIntent.getService(
+                        this@OperationService, taskId.toInt(),
+                        Intent(this@OperationService, OperationService::class.java).setAction(ACTION_CANCEL).putExtra(EXTRA_TASK, taskId),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    ),
+                )
+            }
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -86,6 +109,8 @@ class OperationService : LifecycleService() {
     companion object {
         private const val CHANNEL = "operations"
         private const val NOTIF_ID = 1001
+        private const val ACTION_CANCEL = "com.filex.app.CANCEL_TASK"
+        private const val EXTRA_TASK = "task"
 
         fun start(context: Context) {
             // Best effort: if the system refuses (background start limits), operations still run.

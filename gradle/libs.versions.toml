@@ -1,5 +1,6 @@
 # Versions pinned to the set already proven to build in CI (old Files project).
 [versions]
+tdlib = "1.8.56"
 webkit = "1.14.0"
 agp = "9.5.3"
 kotlin = "2.4.21"
@@ -28,6 +29,7 @@ zxing = "3.5.3"
 junit = "4.13.2"
 
 [libraries]
+tdlib = { group = "com.github.tdlibx", name = "td", version.ref = "tdlib" }
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }

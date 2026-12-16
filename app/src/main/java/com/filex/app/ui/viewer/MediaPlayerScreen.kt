@@ -70,6 +70,7 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
     val context = LocalContext.current
     val activity = LocalActivity.current
     var title by remember { mutableStateOf(PathUtils.name(paths.getOrElse(startIndex) { "" })) }
+    var current by remember { mutableStateOf(paths.getOrElse(startIndex) { "" }) }
     var meta by remember { mutableStateOf<MediaMetadata?>(null) }
     var controls by remember { mutableStateOf(true) }
     var playError by remember { mutableStateOf<String?>(null) }
@@ -91,6 +92,7 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 title = PathUtils.name(mediaItem?.mediaId ?: "")
+                mediaItem?.mediaId?.let { current = it }
             }
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) { meta = mediaMetadata }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -142,16 +144,17 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
                 Text(it, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center).padding(24.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp)).padding(16.dp))
             }
             AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
-                TopRow(title, onClose, Modifier.background(Color.Black.copy(alpha = 0.45f)).statusBarsPadding())
+                TopRow(title, current, onClose, Modifier.background(Color.Black.copy(alpha = 0.45f)).statusBarsPadding())
             }
         }
     }
 }
 
 @Composable
-private fun TopRow(title: String, onClose: () -> Unit, modifier: Modifier, tint: Color = Color.White) {
+private fun TopRow(title: String, path: String, onClose: () -> Unit, modifier: Modifier, tint: Color = Color.White) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = tint) }
-        Text(title, color = tint, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleSmall)
+        Text(title, color = tint, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        com.filex.app.ui.common.LocateButton(path, tint = tint)
     }
 }

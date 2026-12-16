@@ -36,4 +36,8 @@ class AppGraph(context: Context) {
         appScope.launch { settings.settings.map { it.rootEnabled }.distinctUntilChanged().collect { rootEnabled = it } }
     }
     val operations = OperationManager(fs, appScope) { OperationService.start(app) }
+
+    /** Telegram storage; TDLib only starts when TeleDrive is first used. */
+    val teleDrive by lazy { com.filex.app.core.teledrive.TeleDrive(app, appScope) }
+    val driveTasks by lazy { com.filex.app.core.teledrive.DriveTasks(app, teleDrive, operations) }
 }

@@ -11,6 +11,8 @@ enum class OpKind(val verb: String, val ing: String) {
     CONVERT("Convert", "Converting"),
     PDF("PDF", "Processing PDF"),
     CLEAN("Clean", "Cleaning"),
+    UPLOAD("Upload", "Uploading"),
+    DOWNLOAD("Download", "Downloading"),
 }
 
 enum class ConflictChoice { OVERWRITE, SKIP, KEEP_BOTH }

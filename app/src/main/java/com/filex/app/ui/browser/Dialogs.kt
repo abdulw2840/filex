@@ -12,6 +12,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -59,6 +61,59 @@ sealed interface BrowserDialog {
     data class Properties(val items: List<FileItem>) : BrowserDialog
     data object Sort : BrowserDialog
     data class Compress(val items: List<FileItem>) : BrowserDialog
+    /** New folder or file, chosen inside the dialog. */
+    data object New : BrowserDialog
+    data class ExtractTo(val item: FileItem) : BrowserDialog
+}
+
+/** One centred dialog for "New": pick Folder or File, type the name. */
+@Composable
+fun NewItemDialog(onDismiss: () -> Unit, onFolder: (String) -> Unit, onFile: (String) -> Unit) {
+    var folder by remember { mutableStateOf(true) }
+    var value by remember { mutableStateOf(TextFieldValue("")) }
+    val error = PathUtils.validateName(value.text)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val submit = { if (error == null) (if (folder) onFolder else onFile)(value.text.trim()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            androidx.compose.material3.Icon(
+                if (folder) androidx.compose.material.icons.Icons.Rounded.CreateNewFolder else androidx.compose.material.icons.Icons.Rounded.NoteAdd,
+                null,
+            )
+        },
+        title = { Text(if (folder) "New folder" else "New file") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    androidx.compose.material3.SegmentedButton(
+                        selected = folder, onClick = { folder = true },
+                        shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(0, 2),
+                        icon = {},
+                    ) { Text("Folder") }
+                    androidx.compose.material3.SegmentedButton(
+                        selected = !folder, onClick = { folder = false },
+                        shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(1, 2),
+                        icon = {},
+                    ) { Text("File") }
+                }
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    singleLine = true,
+                    label = { Text(if (folder) "Folder name" else "File name (e.g. notes.txt)") },
+                    isError = error != null && value.text.isNotEmpty(),
+                    supportingText = { if (error != null && value.text.isNotEmpty()) Text(error) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = submit, enabled = error == null) { Text("Create") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

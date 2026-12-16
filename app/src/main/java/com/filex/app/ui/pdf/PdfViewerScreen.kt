@@ -147,6 +147,7 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
                     }
                 },
                 actions = {
+                    com.filex.app.ui.common.LocateButton(path)
                     IconButton(onClick = onTools) { Icon(Icons.Rounded.Build, "PDF tools") }
                     IconButton(onClick = { Intents.share(context, listOf(path)) }) { Icon(Icons.Rounded.Share, "Share") }
                     IconButton(onClick = { Intents.open(context, path, forceChooser = true) }) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open with") }

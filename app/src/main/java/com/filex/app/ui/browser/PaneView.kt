@@ -122,6 +122,16 @@ private fun FileList(
         }
     }
     val parent = PathUtils.parent(path)
+    // "Show in folder": bring the highlighted item to about a third of the way down.
+    val target = state.highlight
+    LaunchedEffect(target, state.items) {
+        if (target == null) return@LaunchedEffect
+        val i = state.items.indexOfFirst { it.path == target }
+        if (i >= 0) {
+            val row = i + (if (parent != null) 1 else 0)
+            listState.scrollToItem((row - 3).coerceAtLeast(0))
+        }
+    }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
         if (parent != null) {
             item(key = "..") { UpRow(dual) { controller.up() } }  // stays put in selection mode (no list jump)
@@ -143,6 +153,7 @@ private fun FileList(
                 thumbnails = thumbnails,
                 onClick = { if (state.selectionMode) controller.toggleSelect(item) else onOpen(item) },
                 onLongClick = { controller.toggleSelect(item) },
+                highlighted = item.path == state.highlight,
             )
         }
     }

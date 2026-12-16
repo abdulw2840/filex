@@ -386,9 +386,9 @@ export function SidewaysItem({
 }) {
 	const [on, set] = useSideways();
 	return (
+		// Reads as the action it will take, so it's clear how to go back.
 		<SheetItem
-			icon={<GalleryHorizontal size={20} />}
-			checked={on && !disabled}
+			icon={on && !disabled ? <GalleryVertical size={20} /> : <GalleryHorizontal size={20} />}
 			disabled={disabled}
 			hint={hint}
 			onClick={() => {
@@ -397,7 +397,7 @@ export function SidewaysItem({
 			}}
 			testId="pages-sideways"
 		>
-			{t("Scroll pages sideways")}
+			{on && !disabled ? t("Scroll pages up and down") : t("Scroll pages sideways")}
 		</SheetItem>
 	);
 }

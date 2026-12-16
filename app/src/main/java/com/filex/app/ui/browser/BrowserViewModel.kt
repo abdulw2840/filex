@@ -156,6 +156,25 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun openAppManager() { _nav.trySend(Screen.AppManager) }
     fun openQr() { _nav.trySend(Screen.Qr) }
     fun openCleaner() { _nav.trySend(Screen.Cleaner) }
+    fun openTeleDrive(uploadPaths: List<String> = emptyList()) {
+        activePane.clearSelection()
+        _nav.trySend(Screen.TeleDrive(
+            if (uploadPaths.isEmpty()) com.filex.app.ui.teledrive.DriveRequest.Browse
+            else com.filex.app.ui.teledrive.DriveRequest.UploadPaths(uploadPaths),
+        ))
+    }
+
+    /** Opens a local file by path in filex's own viewers (e.g. a file downloaded from TeleDrive). */
+    fun openPath(path: String) {
+        val f = File(path)
+        openFile(FileItem(path, f.name, false, f.length(), f.lastModified()))
+    }
+
+    /** "Show in folder": the active pane goes to the file's folder and highlights it for a few seconds. */
+    fun locate(path: String) {
+        val parent = PathUtils.parent(path) ?: return
+        activePane.locate(parent, path)
+    }
 
     private fun realDir(path: String?) =
         path?.let { PathUtils.parent(it) }?.takeUnless { ArchivePaths.isInside(it) }
@@ -348,6 +367,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun extract(item: FileItem, toOtherPane: Boolean, intoFolder: Boolean) {
         val dest = if (toOtherPane) otherPane.path else activePane.path
+        if (readOnlyGuard(dest)) return
+        activePane.clearSelection()
+        val folder = if (intoFolder) archiveBaseName(item.name) else null
+        val start = { operations.extract(ArchivePaths.root(item.path), dest, folder); Unit }
+        viewModelScope.launch {
+            val locked = withContext(Dispatchers.IO) { graph.archives.needsPassword(item.path) }
+            if (locked) askPassword(item.path, onUnlocked = start) else start()
+        }
+    }
+
+    /** Extracts into a folder the user picked, inside a sub-folder named after the archive. */
+    fun extractTo(item: FileItem, dest: String, intoFolder: Boolean = true) {
         if (readOnlyGuard(dest)) return
         activePane.clearSelection()
         val folder = if (intoFolder) archiveBaseName(item.name) else null
