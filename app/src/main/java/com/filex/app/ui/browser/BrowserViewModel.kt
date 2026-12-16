@@ -209,6 +209,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 "com.android.providers.downloads.documents" -> if (id.startsWith("raw:")) candidates += id.removePrefix("raw:")
             }
         }
+        // MediaStore (browser downloads, gallery): folder + name relative to the storage root.
+        runCatching {
+            ctx.contentResolver.query(
+                uri, arrayOf(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.provider.MediaStore.MediaColumns.DISPLAY_NAME), null, null, null,
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val rel = c.getString(0); val name = c.getString(1)
+                    if (rel != null && name != null) candidates += "${StorageRoots.internal}/${rel.trimEnd('/')}/$name"
+                }
+            }
+        }
         // Many providers (MediaStore, Downloads, file managers) still report the path in _data.
         runCatching {
             ctx.contentResolver.query(uri, arrayOf("_data"), null, null, null)?.use { c ->
@@ -257,11 +268,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 }.getOrNull()
             }
             val item = path?.let { withContext(Dispatchers.IO) { fs.stat(it) } }
-            if (item == null) Intents.toast(ctx, "Couldn't open that file") else openFile(item)
+            if (item == null) Intents.toast(ctx, "Couldn't open that file") else openFile(item, fromOutside = true)
         }
     }
 
-    fun openFile(item: FileItem, siblings: List<FileItem> = listOf(item)) {
+    /**
+     * [fromOutside]: opened from another app. Then a type filex can't show is revealed in its folder
+     * (or reported) instead of being handed back to Android, which would reopen the chooser.
+     */
+    fun openFile(item: FileItem, siblings: List<FileItem> = listOf(item), fromOutside: Boolean = false) {
+        val external: (String) -> Unit = { p ->
+            if (!fromOutside) openExternal(p)
+            else if (!p.startsWith(getApplication<Application>().cacheDir.path)) locate(p)
+            else Intents.toast(getApplication(), "filex can't open this kind of file")
+        }
         viewModelScope.launch {
             // No / unknown extension: look at the content so e.g. a PDF named "vscodes" isn't opened as text.
             val kind = FileTypes.kindOf(item).let { k ->
@@ -269,6 +289,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 else withContext(Dispatchers.IO) { FileSniffer.kind(fs, item.path) }?.takeIf { it != FileKind.ARCHIVE } ?: k
             }
             when (kind) {
+                FileKind.APK -> openInstaller(item.path)
+                FileKind.ARCHIVE -> when {
+                    ApkBundle.isBundleName(item.name) -> openInstaller(item.path)
+                    ArchivePaths.isArchive(item.name) && !ArchivePaths.isInside(item.path) -> activePane.navigate(ArchivePaths.root(item.path))
+                    else -> external(item.path)
+                }
                 FileKind.TEXT, FileKind.CODE -> when (item.extension) {
                     "md", "markdown", "mdown", "mkd" -> _nav.send(Screen.Markdown(item.path))
                     "csv", "tsv" -> _nav.send(Screen.Table(item.path))
@@ -294,7 +320,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     })
                 }
                 FileKind.DOCUMENT -> {
-                    if (!com.filex.app.ui.viewer.DocumentFormats.supports(item.extension)) { openExternal(item.path); return@launch }
+                    if (!com.filex.app.ui.viewer.DocumentFormats.supports(item.extension)) { external(item.path); return@launch }
                     val direct = withContext(Dispatchers.IO) { isDirectlyReadable(item.path) }
                     _nav.send(Screen.Document(if (direct) item.path else cacheCopy(item.path) ?: return@launch))
                 }
@@ -306,9 +332,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 FileKind.OTHER -> {
                     val text = item.size <= 2L * 1024 * 1024 &&
                         withContext(Dispatchers.IO) { TextFiles.looksLikeText(fs, item.path) }
-                    if (text) openEditor(item.path) else openExternal(item.path)
+                    if (text) openEditor(item.path) else external(item.path)
                 }
-                else -> openExternal(item.path)
+                else -> external(item.path)
             }
         }
     }
