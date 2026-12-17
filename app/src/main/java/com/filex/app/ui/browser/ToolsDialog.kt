@@ -47,13 +47,13 @@ import androidx.compose.ui.unit.dp
 import com.filex.app.core.fs.FileItem
 import com.filex.app.util.Format
 
-private enum class Tool { SPLIT, MERGE, ENCRYPT, DECRYPT, SWAP, LINK, SHORTCUT, LIST }
+private enum class FxTool { SPLIT, MERGE, ENCRYPT, DECRYPT, SWAP, LINK, SHORTCUT, LIST }
 
 /** MT-style "Tools" for the selection; each entry is available only when it makes sense for what's selected. */
 @Composable
 fun ToolsDialog(items: List<FileItem>, vm: BrowserViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    var step by remember { mutableStateOf<Tool?>(null) }
+    var step by remember { mutableStateOf<FxTool?>(null) }
     val files = items.filter { !it.isDirectory }
     val allFiles = items.isNotEmpty() && files.size == items.size
     when (step) {
@@ -62,7 +62,7 @@ fun ToolsDialog(items: List<FileItem>, vm: BrowserViewModel, onDismiss: () -> Un
             title = { Text("Tools") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    @Composable fun entry(t: Tool, icon: ImageVector, label: String, hint: String, enabled: Boolean, run: () -> Unit = { step = t }) {
+                    @Composable fun entry(t: FxTool, icon: ImageVector, label: String, hint: String, enabled: Boolean, run: () -> Unit = { step = t }) {
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, onClick = run)
                                 .alpha(if (enabled) 1f else 0.38f).padding(horizontal = 8.dp, vertical = 10.dp),
@@ -76,20 +76,20 @@ fun ToolsDialog(items: List<FileItem>, vm: BrowserViewModel, onDismiss: () -> Un
                             }
                         }
                     }
-                    entry(Tool.SPLIT, Icons.Rounded.CallSplit, "Split file", "Cut one file into numbered parts", files.size == 1 && items.size == 1)
-                    entry(Tool.MERGE, Icons.Rounded.CallMerge, "Merge files", "Join parts back in name order", allFiles && files.size >= 2) {
+                    entry(FxTool.SPLIT, Icons.Rounded.CallSplit, "Split file", "Cut one file into numbered parts", files.size == 1 && items.size == 1)
+                    entry(FxTool.MERGE, Icons.Rounded.CallMerge, "Merge files", "Join parts back in name order", allFiles && files.size >= 2) {
                         onDismiss(); vm.mergeFiles(files.map { it.path })
                     }
-                    entry(Tool.ENCRYPT, Icons.Rounded.Lock, "Encrypt file", "Make a password-locked .enc copy", allFiles)
-                    entry(Tool.DECRYPT, Icons.Rounded.LockOpen, "Decrypt file", "Unlock a .enc file made by filex", allFiles && files.all { it.name.endsWith(".enc") })
-                    entry(Tool.SWAP, Icons.Rounded.SwapHoriz, "Swap file names", "Exchange the names of two items", items.size == 2) {
+                    entry(FxTool.ENCRYPT, Icons.Rounded.Lock, "Encrypt file", "Make a password-locked .enc copy", allFiles)
+                    entry(FxTool.DECRYPT, Icons.Rounded.LockOpen, "Decrypt file", "Unlock a .enc file made by filex", allFiles && files.all { it.name.endsWith(".enc") })
+                    entry(FxTool.SWAP, Icons.Rounded.SwapHoriz, "Swap file names", "Exchange the names of two items", items.size == 2) {
                         onDismiss(); vm.swapNames(items[0].path, items[1].path)
                     }
-                    entry(Tool.LINK, Icons.Rounded.Link, "Create soft link", "A link that points to this item", items.size == 1)
-                    entry(Tool.SHORTCUT, Icons.Rounded.AddToHomeScreen, "Create shortcut", "Open it from the home screen", items.size == 1) {
+                    entry(FxTool.LINK, Icons.Rounded.Link, "Create soft link", "A link that points to this item", items.size == 1)
+                    entry(FxTool.SHORTCUT, Icons.Rounded.AddToHomeScreen, "Create shortcut", "Open it from the home screen", items.size == 1) {
                         onDismiss(); vm.createShortcut(context, items[0].path)
                     }
-                    entry(Tool.LIST, Icons.Rounded.ListAlt, "Export file list", "Names, sizes and dates as a text file", items.isNotEmpty()) {
+                    entry(FxTool.LIST, Icons.Rounded.ListAlt, "Export file list", "Names, sizes and dates as a text file", items.isNotEmpty()) {
                         onDismiss(); vm.exportFileList(items.map { it.path })
                     }
                 }
@@ -97,11 +97,11 @@ fun ToolsDialog(items: List<FileItem>, vm: BrowserViewModel, onDismiss: () -> Un
             confirmButton = {},
             dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
         )
-        Tool.SPLIT -> SplitDialog(files.first(), onDismiss) { bytes -> onDismiss(); vm.splitFile(files.first().path, bytes) }
-        Tool.ENCRYPT, Tool.DECRYPT -> PasswordToolDialog(step == Tool.DECRYPT, files.size, onDismiss) { pw ->
-            onDismiss(); vm.encryptFiles(files.map { it.path }, pw, step == Tool.DECRYPT)
+        FxTool.SPLIT -> SplitDialog(files.first(), onDismiss) { bytes -> onDismiss(); vm.splitFile(files.first().path, bytes) }
+        FxTool.ENCRYPT, FxTool.DECRYPT -> PasswordToolDialog(step == FxTool.DECRYPT, files.size, onDismiss) { pw ->
+            onDismiss(); vm.encryptFiles(files.map { it.path }, pw, step == FxTool.DECRYPT)
         }
-        Tool.LINK -> NameDialog("Create soft link", items.first().name + " link", "Create", onDismiss) { name ->
+        FxTool.LINK -> NameDialog("Create soft link", items.first().name + " link", "Create", onDismiss) { name ->
             onDismiss(); vm.createSymlink(items.first().path, name)
         }
         else -> Unit
