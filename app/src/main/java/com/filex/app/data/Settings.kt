@@ -30,6 +30,9 @@ data class Settings(
     val confirmDelete: Boolean = true,
     /** Reopen the folders that were open last time (off = start at internal storage). */
     val rememberFolders: Boolean = false,
+    /** Picture behind the file lists (a copy in app storage); empty = none. */
+    val wallpaper: String = "",
+    val wallpaperAlpha: Float = 0.35f,
     val rootEnabled: Boolean = false,
     val sort: SortOptions = SortOptions(),
     val leftPath: String? = null,
@@ -48,6 +51,8 @@ class SettingsRepository(private val context: Context) {
         val thumbs = booleanPreferencesKey("thumbnails")
         val confirmDelete = booleanPreferencesKey("confirm_delete")
         val remember = booleanPreferencesKey("remember_folders")
+        val wallpaper = stringPreferencesKey("wallpaper")
+        val wallpaperAlpha = androidx.datastore.preferences.core.floatPreferencesKey("wallpaper_alpha")
         val root = booleanPreferencesKey("root_enabled")
         val sortBy = stringPreferencesKey("sort_by")
         val sortAsc = booleanPreferencesKey("sort_asc")
@@ -69,6 +74,8 @@ class SettingsRepository(private val context: Context) {
         thumbnails = this[K.thumbs] ?: true,
         confirmDelete = this[K.confirmDelete] ?: true,
         rememberFolders = this[K.remember] ?: false,
+        wallpaper = this[K.wallpaper] ?: "",
+        wallpaperAlpha = this[K.wallpaperAlpha] ?: 0.35f,
         rootEnabled = this[K.root] ?: false,
         sort = SortOptions(
             by = enumOr(this[K.sortBy], SortBy.NAME),
@@ -91,6 +98,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setRootEnabled(v: Boolean) = context.store.edit { it[K.root] = v }
     suspend fun setConfirmDelete(v: Boolean) = context.store.edit { it[K.confirmDelete] = v }
     suspend fun setRememberFolders(v: Boolean) = context.store.edit { it[K.remember] = v }
+    suspend fun setWallpaper(v: String) = context.store.edit { it[K.wallpaper] = v }
+    suspend fun setWallpaperAlpha(v: Float) = context.store.edit { it[K.wallpaperAlpha] = v }
     suspend fun setSort(v: SortOptions) = context.store.edit {
         it[K.sortBy] = v.by.name
         it[K.sortAsc] = v.ascending

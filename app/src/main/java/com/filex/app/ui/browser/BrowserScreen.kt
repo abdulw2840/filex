@@ -1,5 +1,7 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.paint
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -153,7 +155,14 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onRemoveFolder = { vm.toggleBookmark(it) })
         },
     ) {
+        val wallpaper = settings.wallpaper.takeIf { it.isNotEmpty() }
+        val wpPainter = wallpaper?.let { coil3.compose.rememberAsyncImagePainter(java.io.File(it)) }
+        androidx.compose.runtime.SideEffect { WallpaperState.on = wpPainter != null }
         Scaffold(
+            modifier = if (wpPainter == null) Modifier else Modifier
+                .background(MaterialTheme.colorScheme.background)
+                .paint(wpPainter, contentScale = androidx.compose.ui.layout.ContentScale.Crop, alpha = settings.wallpaperAlpha),
+            containerColor = if (wpPainter == null) MaterialTheme.colorScheme.background else androidx.compose.ui.graphics.Color.Transparent,
             snackbarHost = { SnackbarHost(snackbar) },
             topBar = {
                 if (active.selectionMode) {

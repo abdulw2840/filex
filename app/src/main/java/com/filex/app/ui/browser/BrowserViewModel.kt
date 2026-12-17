@@ -866,6 +866,21 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setThumbnails(v: Boolean) = saveSetting { it.setThumbnails(v) }
     fun setConfirmDelete(v: Boolean) = saveSetting { it.setConfirmDelete(v) }
     fun setRememberFolders(v: Boolean) = saveSetting { it.setRememberFolders(v) }
+    fun setWallpaperAlpha(v: Float) = saveSetting { it.setWallpaperAlpha(v) }
+
+    /** Copies the picked picture into app storage (new name each time so it reloads) and uses it as the background. */
+    fun setWallpaper(uri: android.net.Uri?) = viewModelScope.launch {
+        val app = getApplication<Application>()
+        val dir = File(app.filesDir, "wallpaper")
+        val path = withContext(Dispatchers.IO) {
+            dir.listFiles()?.forEach { it.delete() }
+            if (uri == null) return@withContext ""
+            dir.mkdirs()
+            val out = File(dir, "bg_${System.currentTimeMillis()}")
+            runCatching { app.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().use { i.copyTo(it) } }; out.path }.getOrDefault("")
+        }
+        graph.settings.setWallpaper(path)
+    }
 
     /** Turning root on first asks the root manager; the setting only sticks if granted. */
     fun setRootEnabled(v: Boolean) {
