@@ -244,6 +244,22 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         }
     }
 
+    /** Adds a device by its IP (for networks where discovery doesn't work). Returns it, or null. */
+    suspend fun addByIp(ip: String): Peer? = withContext(Dispatchers.IO) {
+        for (https in listOf(true, false)) {
+            val found = runCatching {
+                val c = connection(Peer(ip, PORT, https, ip, null, null, ""), "/api/localsend/v2/register", 2500)
+                c.requestMethod = "POST"; c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(info().toString().toByteArray()) }
+                val p = if (c.responseCode == 200) peerFrom(JSONObject(c.inputStream.bufferedReader().readText()), ip).copy(https = https) else null
+                c.disconnect(); p
+            }.getOrNull()
+            if (found != null) { upsert(found); return@withContext found }
+        }
+        null
+    }
+
     private fun register(p: Peer) {
         val c = connection(p, "/api/localsend/v2/register", 3000)
         c.requestMethod = "POST"; c.doOutput = true

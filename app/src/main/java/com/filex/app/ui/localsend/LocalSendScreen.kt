@@ -25,6 +25,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextAlign
 import com.filex.app.FilexApp
 import com.filex.app.core.fs.StorageRoots
 import com.filex.app.core.localsend.LocalSendService
@@ -36,7 +38,7 @@ import com.filex.app.util.Format
 import com.filex.app.util.Intents
 import java.io.File
 
-/** LocalSend: send to / receive from any LocalSend app nearby (same Wi-Fi). */
+/** LocalSend: send to / receive from any LocalSend app nearby (same Wi-Fi). Tabs: Receive · Send · Settings. */
 @Composable
 fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String) -> Unit, onLocate: (String) -> Unit) {
     val context = LocalContext.current
@@ -46,25 +48,31 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     val running by ls.running.collectAsState()
     val history by ls.history.collectAsState()
     val status by ls.status.collectAsState()
+    val tasks by graph.operations.tasks.collectAsState()
+    var tab by remember { mutableIntStateOf(if (initial.isNotEmpty()) 1 else 0) }
     var files by remember { mutableStateOf(initial) }
     var picking by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
+    var pickingFolder by remember { mutableStateOf(false) }
+    var writingText by remember { mutableStateOf(false) }
+    var manualIp by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
+    var pickDir by remember { mutableStateOf(false) }
     var pinFor by remember { mutableStateOf<Peer?>(null) }
     var settings by remember { mutableStateOf(ls.settings) }
     val cs = MaterialTheme.colorScheme
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val ip = ls.localIp() ?: "no Wi-Fi"
+    val shortFp = ls.fingerprint.take(6).uppercase()
 
-    // Opening the screen makes filex visible; it stays receiving until you switch it off.
     LaunchedEffect(Unit) { if (!running) LocalSendService.start(context); kotlinx.coroutines.delay(800); ls.scan() }
-    BackHandler(onBack = onClose)
+    BackHandler { if (tab != 0 && initial.isEmpty()) tab = 0 else onClose() }
 
+    fun save(s: com.filex.app.core.localsend.Settings) { settings = s; ls.settings = s }
     fun sendTo(p: Peer, pin: String? = null) {
-        if (files.isEmpty()) { picking = true; return }
-        val list = files.map(::File)
-        ls.send(p, list, pin) { result ->
-            if (result == "PIN") pinFor = p
-            else scope.launch { snackbar.showSnackbar("Sent to ${p.alias}") }
+        if (files.isEmpty()) { scope.launch { snackbar.showSnackbar("Pick files to send first") }; return }
+        ls.send(p, files.map(::File), pin) { result ->
+            if (result == "PIN") pinFor = p else scope.launch { snackbar.showSnackbar("Sent to ${p.alias}") }
         }
         scope.launch { snackbar.showSnackbar("Waiting for ${p.alias} to accept…") }
     }
@@ -73,143 +81,217 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text("LocalSend") },
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-                actions = { IconButton(onClick = { editing = true }) { Icon(Icons.Rounded.Settings, "LocalSend settings") } },
+                title = {
+                    Column {
+                        Text("LocalSend", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(
+                            "$ip:${com.filex.app.core.localsend.LocalSend.PORT} · " + if (running) "receiving" else "offline",
+                            style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                actions = {
+                    when (tab) {
+                        0 -> IconButton(onClick = { showHistory = true }) { Icon(Icons.Rounded.History, "Transfer history") }
+                        1 -> IconButton(onClick = { ls.scan() }) { Icon(Icons.Rounded.Refresh, "Scan") }
+                    }
+                },
             )
         },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(tab == 0, { tab = 0 }, icon = { Icon(Icons.Rounded.Download, null) }, label = { Text("Receive", maxLines = 1) })
+                NavigationBarItem(tab == 1, { tab = 1 }, icon = {
+                    BadgedBox(badge = { if (files.isNotEmpty()) Badge { Text("${files.size}") } }) { Icon(Icons.Rounded.Upload, null) }
+                }, label = { Text("Send", maxLines = 1) })
+                NavigationBarItem(tab == 2, { tab = 2 }, icon = { Icon(Icons.Rounded.Settings, null) }, label = { Text("Settings", maxLines = 1) })
+            }
+        },
     ) { pad ->
-        LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            // ---------------------------------------------------------------- this phone
-            item {
-                Surface(shape = RoundedCornerShape(32.dp), color = cs.primaryContainer, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(vertical = 22.dp, horizontal = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Radar(running, cs.primary)
-                        Spacer(Modifier.height(12.dp))
-                        Text(settings.alias, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = cs.onPrimaryContainer,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        Text(
-                            if (running) "Visible to nearby devices · ${ls.localIp() ?: "no Wi-Fi"}" else "Hidden: turn on to receive",
-                            style = MaterialTheme.typography.labelMedium, color = cs.onPrimaryContainer.copy(alpha = 0.75f),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        Surface(shape = RoundedCornerShape(50), color = cs.surface.copy(alpha = 0.6f), modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.WifiTethering, null, tint = cs.primary, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(10.dp))
-                                Text("Receive files", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 1)
-                                Switch(running, { on -> if (on) LocalSendService.start(context) else LocalSendService.stop(context) })
-                            }
-                        }
-                    }
-                }
-                status?.let { Text(it, color = cs.error, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp, start = 4.dp)) }
-            }
-            // ---------------------------------------------------------------- what to send
-            item {
-                Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(
+            Modifier.padding(pad).fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Live transfers, on every tab.
+            val live = tasks.filter { it.origin == "localsend" && it.isActive }
+            items(live, key = { "t" + it.id }) { t ->
+                Surface(shape = MaterialTheme.shapes.extraLarge, color = cs.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("To send", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
-                            if (files.isNotEmpty()) Badge(containerColor = cs.primary) { Text("${files.size}", modifier = Modifier.padding(horizontal = 4.dp)) }
+                            Icon(if (t.kind == com.filex.app.core.ops.OpKind.RECEIVE) Icons.Rounded.Download else Icons.Rounded.Upload, null, tint = cs.onPrimaryContainer)
+                            Spacer(Modifier.width(10.dp))
+                            Text("${t.kind.ing} ${t.title}", style = MaterialTheme.typography.titleSmall, color = cs.onPrimaryContainer,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { graph.operations.cancel(t.id) }) { Text("Cancel", maxLines = 1, softWrap = false) }
                         }
-                        if (files.isEmpty()) Text("Pick files, then tap a device below.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                        else androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(files, key = { it }) { p ->
-                                AssistChip(
-                                    onClick = { files = files - p },
-                                    label = { Text(File(p).name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.widthIn(max = 140.dp)) },
-                                    trailingIcon = { Icon(Icons.Rounded.Close, "Remove", Modifier.size(16.dp)) },
-                                )
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FilledTonalButton(onClick = { picking = true }, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Add files", maxLines = 1)
-                            }
-                            OutlinedButton(onClick = { files = emptyList() }, enabled = files.isNotEmpty(), modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Rounded.ClearAll, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Clear", maxLines = 1)
-                            }
+                        val p = t.progress
+                        if (p != null) LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth()) else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                        Row {
+                            Text("${t.doneItems}/${t.totalItems} · ${Format.size(t.doneBytes)} / ${Format.size(t.totalBytes)}",
+                                style = MaterialTheme.typography.labelSmall, color = cs.onPrimaryContainer, modifier = Modifier.weight(1f), maxLines = 1)
+                            Text(t.speedText, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = cs.onPrimaryContainer, maxLines = 1)
                         }
                     }
                 }
             }
-            // ---------------------------------------------------------------- nearby
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp)) {
-                    Text("Nearby devices", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
-                    FilledTonalIconButton(onClick = { ls.scan() }) { Icon(Icons.Rounded.Refresh, "Scan again") }
-                }
-            }
-            if (peers.isEmpty()) item {
-                Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LinearWavyProgressIndicator(Modifier.fillMaxWidth(0.6f))
-                        Text("Looking for devices…", style = MaterialTheme.typography.titleSmall)
-                        Text("Open LocalSend on the other device, on the same Wi-Fi or hotspot.", style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            when (tab) {
+                // ------------------------------------------------------------ RECEIVE
+                0 -> {
+                    item {
+                        val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "pulse")
+                        val scale by pulse.animateFloat(
+                            0.94f, if (running) 1.07f else 0.94f,
+                            androidx.compose.animation.core.infiniteRepeatable<Float>(androidx.compose.animation.core.tween<Float>(1300), androidx.compose.animation.core.RepeatMode.Reverse),
+                            label = "scale",
+                        )
+                        Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                Modifier.size(124.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
+                                    .background(if (running) cs.primaryContainer else cs.surfaceContainerHigh)
+                                    .clickable { if (running) LocalSendService.stop(context) else LocalSendService.start(context) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Rounded.WifiTethering, "Turn receiving on or off", Modifier.size(56.dp), tint = if (running) cs.onPrimaryContainer else cs.onSurfaceVariant)
+                            }
+                            Text(settings.alias, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Surface(shape = CircleShape, color = cs.secondaryContainer) {
+                                Text("#$shortFp · $ip", style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp), maxLines = 1)
+                            }
+                            Text(
+                                if (running) "Ready to receive (encrypted)" else "Offline: tap the circle to receive",
+                                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+                            )
+                            status?.let { Text(it, color = cs.error, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center) }
+                        }
+                    }
+                    item {
+                        Card("Quick save") {
+                            Text("When incoming files are accepted without asking.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                                listOf("ask" to "Off", "favorites" to "Favourites", "all" to "On").forEachIndexed { i, (k, l) ->
+                                    SegmentedButton(settings.autoAccept == k, { save(settings.copy(autoAccept = k)) }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(l, maxLines = 1) }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Card("Saving to") {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Folder, null, tint = cs.primary)
+                                Spacer(Modifier.width(10.dp))
+                                Text(settings.dir.removePrefix(StorageRoots.internal).ifEmpty { "Internal storage" }, style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { pickDir = true }) { Text("Change", maxLines = 1, softWrap = false) }
+                            }
+                        }
                     }
                 }
-            }
-            items(peers.chunked(2), key = { row -> row.joinToString { it.fingerprint + it.ip } }) { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    row.forEach { p ->
-                        val fav = p.fingerprint in settings.favorites
-                        Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainer, onClick = { sendTo(p) }, modifier = Modifier.weight(1f).height(150.dp)) {
-                            Column(Modifier.padding(14.dp)) {
-                                Row(verticalAlignment = Alignment.Top) {
-                                    Box(Modifier.size(44.dp).clip(CircleShape).background(cs.secondaryContainer), contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            when (p.type) { "desktop" -> Icons.Rounded.Computer; "web" -> Icons.Rounded.Language; "server" -> Icons.Rounded.Dns; else -> Icons.Rounded.PhoneAndroid },
-                                            null, tint = cs.onSecondaryContainer,
-                                        )
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    IconButton(onClick = {
-                                        settings = settings.copy(favorites = if (fav) settings.favorites - p.fingerprint else settings.favorites + p.fingerprint)
-                                        ls.settings = settings
-                                    }, modifier = Modifier.size(36.dp)) {
-                                        Icon(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (fav) "Remove favourite" else "Favourite",
-                                            tint = if (fav) cs.tertiary else cs.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                // ------------------------------------------------------------ SEND
+                1 -> {
+                    item {
+                        Card("Selection") {
+                            if (files.isEmpty()) Text("Nothing selected yet.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            else {
+                                Text("${files.size} item${if (files.size == 1) "" else "s"}", style = MaterialTheme.typography.bodyMedium)
+                                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(files, key = { it }) { p ->
+                                        InputChip(selected = false, onClick = { files = files - p },
+                                            label = { Text(File(p).name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.widthIn(max = 140.dp)) },
+                                            trailingIcon = { Icon(Icons.Rounded.Close, "Remove", Modifier.size(16.dp)) })
                                     }
                                 }
-                                Spacer(Modifier.weight(1f))
-                                Text(p.alias, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(p.model ?: p.ip, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SmallAction(Icons.Rounded.Description, "Files", Modifier.weight(1f)) { picking = true }
+                                SmallAction(Icons.Rounded.Folder, "Folder", Modifier.weight(1f)) { pickingFolder = true }
+                                SmallAction(Icons.Rounded.TextFields, "Text", Modifier.weight(1f)) { writingText = true }
+                            }
+                            if (files.isNotEmpty()) TextButton(onClick = { files = emptyList() }) { Text("Clear selection") }
+                        }
+                    }
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) {
+                            Text("Nearby devices", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { manualIp = true }) { Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Manual IP", maxLines = 1, softWrap = false) }
+                        }
+                    }
+                    if (peers.isEmpty()) item {
+                        Surface(shape = MaterialTheme.shapes.extraLarge, color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                LinearWavyProgressIndicator(Modifier.fillMaxWidth(0.5f))
+                                Text("No nearby LocalSend devices found", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+                                Text("Open LocalSend on the other device, on the same Wi-Fi or hotspot.", style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
                             }
                         }
                     }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-            if (peers.isNotEmpty()) item {
-                Text(if (files.isEmpty()) "Tap a device to pick files and send." else "Tap a device to send ${files.size} item${if (files.size == 1) "" else "s"}.",
-                    style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
-            }
-            // ---------------------------------------------------------------- history
-            if (history.isNotEmpty()) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) {
-                        Text("This session", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { ls.clearHistory() }) { Text("Clear") }
+                    items(peers, key = { "p" + it.fingerprint + it.ip }) { p ->
+                        val fav = p.fingerprint in settings.favorites
+                        Surface(shape = MaterialTheme.shapes.extraLarge, color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(44.dp).clip(CircleShape).background(cs.secondaryContainer), contentAlignment = Alignment.Center) {
+                                    Icon(when (p.type) { "desktop" -> Icons.Rounded.Computer; "web" -> Icons.Rounded.Language; "server" -> Icons.Rounded.Dns; else -> Icons.Rounded.PhoneAndroid },
+                                        null, tint = cs.onSecondaryContainer)
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(p.alias, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(listOfNotNull(p.model, p.ip).joinToString(" · "), style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                IconButton(onClick = { save(settings.copy(favorites = if (fav) settings.favorites - p.fingerprint else settings.favorites + p.fingerprint)) }) {
+                                    Icon(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (fav) "Remove favourite" else "Favourite", tint = if (fav) cs.tertiary else cs.onSurfaceVariant)
+                                }
+                                Button(onClick = { sendTo(p) }, enabled = files.isNotEmpty(), contentPadding = PaddingValues(horizontal = 16.dp)) { Text("Send", maxLines = 1, softWrap = false) }
+                            }
+                        }
                     }
                 }
-                items(history.take(100)) { h ->
-                    Surface(shape = RoundedCornerShape(18.dp), color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth(),
-                        onClick = { if (h.incoming && h.path != null) onOpen(h.path) }) {
-                        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(36.dp).clip(CircleShape).background(if (h.incoming) cs.primaryContainer else cs.tertiaryContainer), contentAlignment = Alignment.Center) {
-                                Icon(if (h.incoming) Icons.Rounded.Download else Icons.Rounded.Upload, null, Modifier.size(18.dp),
-                                    tint = if (h.incoming) cs.onPrimaryContainer else cs.onTertiaryContainer)
+                // ------------------------------------------------------------ SETTINGS
+                else -> {
+                    item {
+                        Card("General") {
+                            var alias by remember { mutableStateOf(settings.alias) }
+                            OutlinedTextField(alias, { alias = it.take(40) }, singleLine = true, label = { Text("Device name") }, modifier = Modifier.fillMaxWidth(),
+                                trailingIcon = { if (alias != settings.alias && alias.isNotBlank()) TextButton(onClick = { save(settings.copy(alias = alias.trim())); ls.announce() }) { Text("Save") } })
+                            OutlinedButton(onClick = { pickDir = true }, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
+                                Text(settings.dir.removePrefix(StorageRoots.internal).ifEmpty { "Internal storage" }, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(h.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                                Text("${if (h.incoming) "From" else "To"} ${h.peer} · ${Format.size(h.size)}", style = MaterialTheme.typography.labelSmall,
-                                    color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    item {
+                        Card("Network & security") {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Receive server", fontWeight = FontWeight.Medium)
+                                    Text("Port ${com.filex.app.core.localsend.LocalSend.PORT} · encrypted (HTTPS)", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                }
+                                Switch(running, { on -> if (on) LocalSendService.start(context) else LocalSendService.stop(context) })
                             }
-                            if (h.incoming && h.path != null) IconButton(onClick = { onLocate(h.path) }) { Icon(Icons.Rounded.FolderOpen, "Show in folder", Modifier.size(20.dp)) }
+                            var pin by remember { mutableStateOf(settings.pin) }
+                            OutlinedTextField(pin, { pin = it.take(12) }, singleLine = true, label = { Text("PIN for senders (optional)") }, modifier = Modifier.fillMaxWidth(),
+                                trailingIcon = { if (pin != settings.pin) TextButton(onClick = { save(settings.copy(pin = pin.trim())) }) { Text("Save") } },
+                                supportingText = { Text("If set, others must type it before sending to you") })
+                            Text("This phone's fingerprint: #${ls.fingerprint.take(16).uppercase()}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        }
+                    }
+                    item {
+                        Card("Favourites (${settings.favorites.size})") {
+                            if (settings.favorites.isEmpty()) Text("Star a device in Send to trust it for Quick save.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            settings.favorites.forEach { fp ->
+                                val name = peers.firstOrNull { it.fingerprint == fp }?.alias ?: "#${fp.take(12).uppercase()}"
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Star, null, tint = cs.tertiary, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    IconButton(onClick = { save(settings.copy(favorites = settings.favorites - fp)) }) { Icon(Icons.Rounded.Close, "Remove") }
+                                }
+                            }
                         }
                     }
                 }
@@ -223,6 +305,73 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     if (picking) FilePickerDialog(graph.fs, StorageRoots.internal, emptySet(), multiple = true, title = "Files to send", onDismiss = { picking = false }, memoryKey = "localsend") { p ->
         picking = false; files = (files + p).distinct()
     }
+    if (pickingFolder) FolderPickerDialog(graph.fs, StorageRoots.internal, { pickingFolder = false }, memoryKey = "localsend-folder") { p ->
+        pickingFolder = false; files = (files + p).distinct()
+    }
+    if (pickDir) FolderPickerDialog(graph.fs, settings.dir, { pickDir = false }, memoryKey = "localsend-dir") { d -> pickDir = false; save(settings.copy(dir = d)) }
+    if (writingText) {
+        var text by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { writingText = false },
+            title = { Text("Send text") },
+            text = { OutlinedTextField(text, { text = it }, label = { Text("Message or link") }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)) },
+            confirmButton = {
+                TextButton(enabled = text.isNotBlank(), onClick = {
+                    val f = File(context.cacheDir, "localsend/Message ${java.text.SimpleDateFormat("HH.mm.ss", java.util.Locale.US).format(java.util.Date())}.txt")
+                    f.parentFile?.mkdirs(); f.writeText(text)
+                    files = files + f.path; writingText = false
+                }) { Text("Add") }
+            },
+            dismissButton = { TextButton(onClick = { writingText = false }) { Text("Cancel") } },
+        )
+    }
+    if (manualIp) {
+        var addr by remember { mutableStateOf(ls.localIp()?.substringBeforeLast('.')?.plus(".") ?: "") }
+        var busy by remember { mutableStateOf(false) }
+        var err by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { manualIp = false },
+            title = { Text("Add device by IP") },
+            text = {
+                OutlinedTextField(addr, { addr = it.trim() }, singleLine = true, label = { Text("IP address (e.g. 192.168.1.42)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), isError = err != null, supportingText = { err?.let { Text(it) } })
+            },
+            confirmButton = {
+                TextButton(enabled = !busy && addr.count { it == '.' } == 3, onClick = {
+                    busy = true; err = null
+                    scope.launch {
+                        val p = ls.addByIp(addr)
+                        busy = false
+                        if (p != null) { manualIp = false; snackbar.showSnackbar("Added ${p.alias}") } else err = "No LocalSend found at $addr"
+                    }
+                }) { Text(if (busy) "Checking…" else "Add") }
+            },
+            dismissButton = { TextButton(onClick = { manualIp = false }) { Text("Cancel") } },
+        )
+    }
+    if (showHistory) AlertDialog(
+        onDismissRequest = { showHistory = false },
+        title = { Text("Transfer history (${history.size})") },
+        text = {
+            if (history.isEmpty()) Text("No transfers yet.")
+            else LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                items(history) { h ->
+                    Row(Modifier.fillMaxWidth().clickable(enabled = h.incoming && h.path != null) { showHistory = false; h.path?.let(onOpen) }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (h.incoming) Icons.Rounded.Download else Icons.Rounded.Upload, null, tint = if (h.incoming) cs.primary else cs.tertiary)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(h.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)
+                            Text("${if (h.incoming) "From" else "To"} ${h.peer} · ${Format.size(h.size)}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1)
+                        }
+                        if (h.incoming && h.path != null) IconButton(onClick = { showHistory = false; onLocate(h.path) }) { Icon(Icons.Rounded.FolderOpen, "Show in folder", Modifier.size(20.dp)) }
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { showHistory = false }) { Text("Close") } },
+        dismissButton = { if (history.isNotEmpty()) TextButton(onClick = { ls.clearHistory() }) { Text("Clear") } },
+    )
     pinFor?.let { p ->
         var pin by remember { mutableStateOf("") }
         AlertDialog(
@@ -233,7 +382,23 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
             dismissButton = { TextButton(onClick = { pinFor = null }) { Text("Cancel") } },
         )
     }
-    if (editing) SettingsDialog(settings, { editing = false }) { s -> settings = s; ls.settings = s; editing = false; ls.announce() }
+}
+
+@Composable
+private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SmallAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, modifier = modifier, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
+        Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(label, maxLines = 1, softWrap = false)
+    }
 }
 
 private fun Modifier.androidxClickable(onClick: () -> Unit) = this.clickable(onClick = onClick)
@@ -269,58 +434,4 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
     )
 }
 
-@Composable
-private fun SettingsDialog(s: com.filex.app.core.localsend.Settings, onDismiss: () -> Unit, onSave: (com.filex.app.core.localsend.Settings) -> Unit) {
-    val graph = (LocalContext.current.applicationContext as FilexApp).graph
-    var alias by remember { mutableStateOf(s.alias) }
-    var dir by remember { mutableStateOf(s.dir) }
-    var auto by remember { mutableStateOf(s.autoAccept) }
-    var pin by remember { mutableStateOf(s.pin) }
-    var pickDir by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("LocalSend settings") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(alias, { alias = it.take(40) }, singleLine = true, label = { Text("Device name others see") }, modifier = Modifier.fillMaxWidth())
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Save received files to", style = MaterialTheme.typography.labelMedium)
-                        Text(dir.removePrefix(StorageRoots.internal).ifEmpty { "Internal storage" }, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                    }
-                    TextButton(onClick = { pickDir = true }) { Text("Change") }
-                }
-                Text("Accept automatically", style = MaterialTheme.typography.labelMedium)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf("ask" to "Always ask", "favorites" to "Favourites", "all" to "Everyone").forEachIndexed { i, (k, l) ->
-                        SegmentedButton(auto == k, { auto = k }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(l, maxLines = 1) }
-                    }
-                }
-                OutlinedTextField(pin, { pin = it.take(12) }, singleLine = true, label = { Text("PIN for senders (optional)") }, modifier = Modifier.fillMaxWidth(),
-                    supportingText = { Text("If set, others must type it before sending to you") })
-            }
-        },
-        confirmButton = { TextButton(enabled = alias.isNotBlank(), onClick = { onSave(s.copy(alias = alias.trim(), dir = dir, autoAccept = auto, pin = pin.trim())) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-    if (pickDir) FolderPickerDialog(graph.fs, dir, { pickDir = false }, memoryKey = "localsend-dir") { dir = it; pickDir = false }
-}
 
-/** Avatar with soft radar rings while receiving. */
-@Composable
-private fun Radar(on: Boolean, color: androidx.compose.ui.graphics.Color) {
-    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "radar")
-    val wave by t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable<Float>(androidx.compose.animation.core.tween<Float>(2200)), label = "wave")
-    Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
-        if (on) androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            for (k in 0..1) {
-                val f = (wave + k * 0.5f) % 1f
-                drawCircle(color.copy(alpha = (1f - f) * 0.35f), radius = size.minDimension / 2 * (0.45f + 0.55f * f))
-            }
-        }
-        Box(Modifier.size(64.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Smartphone, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(30.dp))
-        }
-    }
-}
