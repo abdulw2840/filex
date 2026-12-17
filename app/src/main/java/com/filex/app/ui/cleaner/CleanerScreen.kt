@@ -239,12 +239,11 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
                 PrimaryTabRow(selectedTabIndex = tab) {
                     Tab(tab == 0, { tab = 0 }, text = { Text("Overview") })
                     Tab(tab == 1, { tab = 1 }, text = { Text("Clean up") })
-                    Tab(tab == 2, { tab = 2 }, text = { Text("Duplicates" + if (dupeSets > 0) " · $dupeSets" else "") })
                 }
                 when {
                     tab == 0 -> AnalyzerOverview(
                         ui, Modifier.weight(1f), onLocate, onShowFolder,
-                        onCleanUp = { tab = 1 }, onDuplicates = { tab = 2 }, onRescan = vm::scan,
+                        onCleanUp = { tab = 1 }, onDuplicates = { expanded = expanded + CleanCategory.DUPLICATES; tab = 1 }, onRescan = vm::scan,
                     )
                     res == null -> Column(
                         Modifier.weight(1f).fillMaxWidth().padding(32.dp),
@@ -253,7 +252,6 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
                         LoadingIndicator(Modifier.size(64.dp))
                         Text("Scanning… ${ui.progress}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     }
-                    tab == 2 -> DuplicatesList(dupes, ui.selected, Modifier.weight(1f), onLocate) { vm.toggle(it) }
                     else -> CleanUpList(res, ui, expanded, { expanded = it }, vm, Modifier.weight(1f))
                 }
             }
@@ -474,7 +472,17 @@ private fun CleanUpList(
             Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
                 }
                 if (open) {
-            list.take(300).forEach { item -> CleanRow(item, item.path in ui.selected) { vm.toggle(item) } }
+            if (cat == CleanCategory.DUPLICATES) {
+                // Grouped: each set of identical files together, the kept copy unticked.
+                list.groupBy { it.group }.values.sortedByDescending { g -> g.first().size * (g.size - 1) }.take(150).forEach { g ->
+                    Text(
+                        "${g.size} identical · ${Format.size(g.first().size)} each",
+                        style = MaterialTheme.typography.labelMedium, color = cs.primary,
+                        modifier = Modifier.padding(start = 16.dp, top = 8.dp),
+                    )
+                    g.forEach { item -> CleanRow(item, item.path in ui.selected) { vm.toggle(item) } }
+                }
+            } else list.take(300).forEach { item -> CleanRow(item, item.path in ui.selected) { vm.toggle(item) } }
             if (list.size > 300) Text("…and ${list.size - 300} more", Modifier.padding(12.dp), style = MaterialTheme.typography.labelSmall)
                 }
             }

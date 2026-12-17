@@ -49,6 +49,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Tab
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -102,7 +104,11 @@ private enum class Pick { PRIMARY, MORE, STAMP, FOLDER }
  * Jobs run as normal background tasks; the result card offers Open / Share when done.
  */
 @Composable
-fun PdfToolsScreen(preselected: List<String>, startDir: String, onClose: () -> Unit, onShowFolder: (String) -> Unit = {}) {
+fun PdfToolsScreen(
+    preselected: List<String>, startDir: String, onClose: () -> Unit, onShowFolder: (String) -> Unit = {},
+    onOpen: (List<String>, Int) -> Unit = { _, _ -> }, onLocate: (String) -> Unit = {},
+) {
+    var homeTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     var ws by remember { mutableStateOf<PdfWorkspace?>(null) }
@@ -179,9 +185,14 @@ fun PdfToolsScreen(preselected: List<String>, startDir: String, onClose: () -> U
         } },
     ) { padding ->
         val w = ws
-        if (w == null) {
-            LazyVerticalGrid(
-                GridCells.Fixed(2), Modifier.padding(padding).fillMaxSize(),
+        if (w == null) Column(Modifier.padding(padding).fillMaxSize()) {
+            PrimaryTabRow(selectedTabIndex = homeTab) {
+                Tab(homeTab == 0, { homeTab = 0 }, text = { Text("Tools") })
+                Tab(homeTab == 1, { homeTab = 1 }, text = { Text("Recent") })
+            }
+            if (homeTab == 1) com.filex.app.ui.common.RecentGallery("pdf", onOpen, onLocate, onShowFolder)
+            else LazyVerticalGrid(
+                GridCells.Fixed(2), Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 PdfTool.entries.groupBy { it.category }.forEach { (cat, tools) ->
@@ -215,6 +226,7 @@ fun PdfToolsScreen(preselected: List<String>, startDir: String, onClose: () -> U
             askSave = false
             runId = graph.operations.custom(OpKind.PDF, "${w.tool.title}: ${w.primary?.name ?: base}", dir.path) {
                 results = PdfTools.run(job, this)
+                results.forEach { com.filex.app.core.media.RecentEdits.add(context, it.path, "pdf") }
                 touched(dir.path)
             }
             shownResult = null

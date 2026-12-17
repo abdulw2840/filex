@@ -105,6 +105,18 @@ class MainActivity : ComponentActivity() {
                 val fs = (application as FilexApp).graph.fs
                 // "Show in folder" from any viewer: back to the browser, file highlighted.
                 val locate: (String) -> Unit = { p -> stack.clear(); vm.locate(p) }
+                // Open one item of a list (Recent galleries): swipe through the pictures / videos of that list.
+                val openList: (List<String>, Int) -> Unit = { list, i ->
+                    val p = list[i]
+                    val kind = com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(p, java.io.File(p).name, false, 0, 0))
+                    val same = list.filter { com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(it, java.io.File(it).name, false, 0, 0)) == kind }
+                    when (kind) {
+                        com.filex.app.core.fs.FileKind.IMAGE -> stack.add(Screen.Images(same, same.indexOf(p)))
+                        com.filex.app.core.fs.FileKind.VIDEO -> stack.add(Screen.Media(same, same.indexOf(p), video = true))
+                        com.filex.app.core.fs.FileKind.AUDIO -> stack.add(Screen.Music(same, same.indexOf(p)))
+                        else -> vm.openPath(p)
+                    }
+                }
                 com.filex.app.ui.common.CrashReportDialog()
                 if (!granted) {
                     PermissionScreen { granted = StoragePermission.granted(this); if (granted) vm.start() }
@@ -118,7 +130,7 @@ class MainActivity : ComponentActivity() {
                     is Screen.Media -> key(top) { MediaPlayerScreen(top.paths, top.index, top.video, pop) }
                     Screen.AppManager -> AppManagerScreen(pop)
                     is Screen.Pdf -> key(top) { PdfViewerScreen(top.path, pop) { stack.add(Screen.PdfTools(listOf(top.path), top.dir)) } }
-                    is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) }) }
+                    is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) }, onOpen = openList, onLocate = locate) }
                     Screen.Qr -> QrScreen(pop)
                     is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
@@ -126,7 +138,7 @@ class MainActivity : ComponentActivity() {
                     Screen.RecycleBin -> com.filex.app.ui.trash.RecycleBinScreen(onClose = { pop(); vm.refreshAll() }) { dir -> stack.clear(); vm.navigateActive(dir) }
                     is Screen.MediaTools -> key(top) { com.filex.app.ui.media.MediaToolsScreen(
                         top.paths, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) },
-                        onOpen = { vm.openPath(it) }, onLocate = locate,
+                        onOpen = openList, onLocate = locate,
                     ) }
                     Screen.Recorder -> com.filex.app.ui.recorder.RecorderScreen(
                         onClose = pop,
