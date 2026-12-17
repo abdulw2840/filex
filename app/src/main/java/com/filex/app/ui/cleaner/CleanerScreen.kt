@@ -54,6 +54,11 @@ import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -93,6 +98,7 @@ data class CleanerUi(
     val scanning: Boolean = false,
     val progress: String = "",
     val results: Map<CleanCategory, List<CleanItem>>? = null,
+    val analysis: com.filex.app.core.cleaner.Analysis? = null,
     val selected: Set<String> = emptySet(),
     val root: Boolean = false,
     val free: Long = 0,
@@ -127,11 +133,12 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
         job?.cancel()
         _ui.value = _ui.value.copy(scanning = true, results = null, selected = emptySet(), progress = "Starting…")
         job = viewModelScope.launch {
+            val cleaner = Cleaner(getApplication())
             val res = withContext(Dispatchers.IO) {
-                Cleaner(getApplication()).scan { p -> _ui.value = _ui.value.copy(progress = p) }
+                cleaner.scan { p -> _ui.value = _ui.value.copy(progress = p) }
             }
             val sel = res.flatMap { (cat, items) -> if (cat.selectByDefault) items.filter { !it.keep } else emptyList() }.mapTo(HashSet()) { it.path }
-            _ui.value = _ui.value.copy(scanning = false, results = res, selected = sel)
+            _ui.value = _ui.value.copy(scanning = false, results = res, selected = sel, analysis = cleaner.analysis)
         }
     }
 
@@ -154,7 +161,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
         val items = selectedItems().ifEmpty { return }
         val f = File(StorageRoots.internal)
         val usedBefore = f.totalSpace - f.usableSpace
-        val id = graph.operations.custom(OpKind.CLEAN, "${items.size} items", null) { Cleaner.clean(items, this) }
+        val id = graph.operations.custom(OpKind.CLEAN, "${items.size} items", null) { Cleaner.clean(items, this, graph.recycleBin) }
         _ui.value = _ui.value.copy(results = null, selected = emptySet(), cleaning = true, done = null)
         viewModelScope.launch {
             graph.operations.tasks.first { list -> list.none { it.id == id && it.isActive } }
@@ -170,11 +177,12 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 @Composable
-fun CleanerScreen(onClose: () -> Unit) {
+fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFolder: (String) -> Unit = {}) {
     val vm: CleanerViewModel = viewModel()
     val ui by vm.ui.collectAsState()
     var confirm by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(setOf<CleanCategory>()) }
+    var tab by remember { mutableIntStateOf(0) }
     val cs = MaterialTheme.colorScheme
     BackHandler { if (ui.scanning) vm.cancel() else onClose() }
 
@@ -182,7 +190,7 @@ fun CleanerScreen(onClose: () -> Unit) {
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-                title = { Text("Storage cleaner") },
+                title = { Text("Storage analyzer") },
             )
         },
         bottomBar = {
@@ -220,41 +228,17 @@ fun CleanerScreen(onClose: () -> Unit) {
             }
             ui.done != null -> CleanDone(ui.done!!, Modifier.padding(padding), onScan = { vm.dismissDone(); vm.scan() }, onClose = onClose)
             res == null -> IdleCleaner(ui, Modifier.padding(padding), vm::scan)
-            else -> LazyColumn(
-                Modifier.padding(padding).fillMaxSize(),
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                val total = res.values.flatten().sumOf { it.size }
-                item { Text("Found ${Format.size(total)} in ${res.values.sumOf { it.size }} items", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp)) }
-                for (cat in CleanCategory.entries) {
-                    val list = res[cat].orEmpty()
-                    if (list.isEmpty()) continue
-                    item(key = cat.name) {
-                        val selCount = list.count { it.path in ui.selected }
-                        val state = when (selCount) { 0 -> ToggleableState.Off; list.size -> ToggleableState.On; else -> ToggleableState.Indeterminate }
-                        val open = cat in expanded
-                        Surface(shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerLow) {
-                            Column {
-                                Row(
-                                    Modifier.fillMaxWidth().clickable { expanded = if (open) expanded - cat else expanded + cat }.padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    TriStateCheckbox(state, onClick = { vm.toggleCategory(cat, state != ToggleableState.On) })
-                                    Column(Modifier.weight(1f)) {
-                                        Text(cat.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                        Text("${list.size} · ${cat.description}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 2)
-                                    }
-                                    Text(Format.size(list.sumOf { it.size }), style = MaterialTheme.typography.labelLarge, color = cs.primary)
-                                    Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
-                                }
-                                if (open) {
-                                    list.take(300).forEach { item -> CleanRow(item, item.path in ui.selected) { vm.toggle(item) } }
-                                    if (list.size > 300) Text("…and ${list.size - 300} more", Modifier.padding(12.dp), style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                    }
+            else -> Column(Modifier.padding(padding).fillMaxSize()) {
+                val dupes = res[CleanCategory.DUPLICATES].orEmpty()
+                PrimaryTabRow(selectedTabIndex = tab) {
+                    Tab(tab == 0, { tab = 0 }, text = { Text("Overview") })
+                    Tab(tab == 1, { tab = 1 }, text = { Text("Clean up") })
+                    Tab(tab == 2, { tab = 2 }, text = { Text("Duplicates" + if (dupes.isNotEmpty()) " · ${dupes.groupBy { it.group }.size}" else "") })
+                }
+                when (tab) {
+                    0 -> ui.analysis?.let { AnalyzerOverview(it, ui, Modifier.weight(1f), onLocate, onShowFolder) }
+                    2 -> DuplicatesList(dupes, ui.selected, Modifier.weight(1f), onLocate) { vm.toggle(it) }
+                    else -> CleanUpList(res, ui, expanded, { expanded = it }, vm, Modifier.weight(1f))
                 }
             }
         }
@@ -434,6 +418,218 @@ private fun CleanDone(r: CleanResult, modifier: Modifier, onScan: () -> Unit, on
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = onScan) { Text("Scan again") }
             Button(onClick = onClose) { Text("Done") }
+        }
+    }
+}
+
+@Composable
+private fun CleanUpList(
+    res: Map<CleanCategory, List<CleanItem>>, ui: CleanerUi, expanded: Set<CleanCategory>, setExpanded: (Set<CleanCategory>) -> Unit,
+    vm: CleanerViewModel, modifier: Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    var expanded by remember(expanded) { mutableStateOf(expanded) }
+    androidx.compose.runtime.SideEffect { setExpanded(expanded) }
+    LazyColumn(
+        modifier.fillMaxSize(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        val total = res.values.flatten().sumOf { it.size }
+        item { Text("Found ${Format.size(total)} in ${res.values.sumOf { it.size }} items", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp)) }
+        for (cat in CleanCategory.entries) {
+            val list = res[cat].orEmpty()
+            if (list.isEmpty()) continue
+            item(key = cat.name) {
+        val selCount = list.count { it.path in ui.selected }
+        val state = when (selCount) { 0 -> ToggleableState.Off; list.size -> ToggleableState.On; else -> ToggleableState.Indeterminate }
+        val open = cat in expanded
+        Surface(shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerLow) {
+            Column {
+                Row(
+            Modifier.fillMaxWidth().clickable { expanded = if (open) expanded - cat else expanded + cat }.padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+                ) {
+            TriStateCheckbox(state, onClick = { vm.toggleCategory(cat, state != ToggleableState.On) })
+            Column(Modifier.weight(1f)) {
+                Text(cat.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text("${list.size} · ${cat.description}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 2)
+            }
+            Text(Format.size(list.sumOf { it.size }), style = MaterialTheme.typography.labelLarge, color = cs.primary)
+            Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+                }
+                if (open) {
+            list.take(300).forEach { item -> CleanRow(item, item.path in ui.selected) { vm.toggle(item) } }
+            if (list.size > 300) Text("…and ${list.size - 300} more", Modifier.padding(12.dp), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+            }
+        }
+    }
+}
+
+private val KIND_LABELS = linkedMapOf(
+    com.filex.app.core.fs.FileKind.IMAGE to "Photos",
+    com.filex.app.core.fs.FileKind.VIDEO to "Videos",
+    com.filex.app.core.fs.FileKind.AUDIO to "Audio",
+    com.filex.app.core.fs.FileKind.DOCUMENT to "Documents",
+    com.filex.app.core.fs.FileKind.PDF to "PDFs",
+    com.filex.app.core.fs.FileKind.APK to "Apps (APK)",
+    com.filex.app.core.fs.FileKind.ARCHIVE to "Archives",
+    com.filex.app.core.fs.FileKind.TEXT to "Text & code",
+    com.filex.app.core.fs.FileKind.OTHER to "Other & app media",
+)
+
+@Composable
+private fun kindColor(i: Int): androidx.compose.ui.graphics.Color {
+    val cs = MaterialTheme.colorScheme
+    return listOf(
+        cs.primary, cs.tertiary, cs.secondary, androidx.compose.ui.graphics.Color(0xFFE6A23C), cs.error,
+        androidx.compose.ui.graphics.Color(0xFF4CAF50), androidx.compose.ui.graphics.Color(0xFF8D6E63),
+        androidx.compose.ui.graphics.Color(0xFF26A69A), cs.outline,
+    )[i % 9]
+}
+
+/** Storage analyzer: what takes space, by type, by folder (tap to go deeper), and the biggest files. */
+@Composable
+private fun AnalyzerOverview(a: com.filex.app.core.cleaner.Analysis, ui: CleanerUi, modifier: Modifier, onLocate: (String) -> Unit, onShowFolder: (String) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    var at by remember { mutableStateOf(a.root) }
+    val kinds = KIND_LABELS.keys.map { k -> k to (a.byKind[k] ?: 0L) + (if (k == com.filex.app.core.fs.FileKind.TEXT) a.byKind[com.filex.app.core.fs.FileKind.CODE] ?: 0L else 0L) }
+        .filter { it.second > 0 }.sortedByDescending { it.second }
+    val totalFiles = kinds.sumOf { it.second }.coerceAtLeast(1)
+    val used = (ui.total - ui.free).coerceAtLeast(0)
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(Format.size(used), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text("  used of ${Format.size(ui.total)}", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                    }
+                    // One bar, split by file type.
+                    val colors = kinds.indices.map { kindColor(KIND_LABELS.keys.indexOf(kinds[it].first)) }
+                    val track = cs.surfaceContainerHighest
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(18.dp).clip(RoundedCornerShape(9.dp))) {
+                        drawRect(track)
+                        var x = 0f
+                        val scale = if (ui.total > 0) size.width / ui.total else 0f
+                        kinds.forEachIndexed { i, (_, bytes) ->
+                            val w = bytes * scale
+                            drawRect(colors[i], androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Size(w, size.height))
+                            x += w + 1.5f
+                        }
+                    }
+                    kinds.forEachIndexed { i, (k, bytes) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(12.dp).clip(RoundedCornerShape(4.dp)).background(colors[i]))
+                            Spacer(Modifier.width(10.dp))
+                            Text(KIND_LABELS[k] ?: k.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            a.countByKind[k]?.let { Text("$it  ·  ", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant) }
+                            Text(Format.size(bytes), style = MaterialTheme.typography.labelLarge)
+                            Text("  ${(bytes * 100 / totalFiles)}%", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.width(40.dp))
+                        }
+                    }
+                }
+            }
+        }
+        // ---------------------------------------------------------------- folders
+        item {
+            Row(Modifier.padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Folders", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
+                TextButton(onClick = { onShowFolder(at) }) { Text("Open in browser") }
+            }
+            Text(
+                at.removePrefix(a.root).ifEmpty { "Internal storage" } + "  ·  " + Format.size(a.dirSizes[at] ?: 0),
+                style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp),
+                maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+            )
+        }
+        val subs = a.children[at].orEmpty().map { it to (a.dirSizes[it] ?: 0L) }.filter { it.second > 0 }.sortedByDescending { it.second }
+        val parentSize = (a.dirSizes[at] ?: 1L).coerceAtLeast(1)
+        if (at != a.root) item(key = "up:$at") {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { at = java.io.File(at).parent ?: a.root }.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) { Icon(Icons.Rounded.ArrowUpward, null); Spacer(Modifier.width(12.dp)); Text("..") }
+        }
+        items(subs.take(60), key = { "d:" + it.first }) { (path, bytes) ->
+            val frac = bytes.toFloat() / parentSize
+            Surface(shape = RoundedCornerShape(16.dp), color = cs.surfaceContainerLow, onClick = { if (a.children[path].orEmpty().isNotEmpty()) at = path else onShowFolder(path) }) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Folder, null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(java.io.File(path).name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(Format.size(bytes), style = MaterialTheme.typography.labelLarge)
+                    }
+                    LinearProgressIndicator(
+                        progress = { frac.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp),
+                        gapSize = 0.dp, drawStopIndicator = {}, trackColor = cs.surfaceContainerHighest,
+                    )
+                }
+            }
+        }
+        // ---------------------------------------------------------------- biggest files
+        item { Text("Largest files", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.padding(start = 4.dp, top = 12.dp)) }
+        items(a.largest.take(30), key = { "f:" + it.first }) { (path, bytes) ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onLocate(path) }.padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FileIcon(FileItem(path, java.io.File(path).name, false, bytes, 0), 38.dp, true)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(java.io.File(path).name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    Text(path.removePrefix(a.root + "/").substringBeforeLast('/', ""), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                }
+                Text(Format.size(bytes), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+/** Duplicate groups: each card is one set of identical files; the kept copy starts unticked. */
+@Composable
+private fun DuplicatesList(items: List<CleanItem>, selected: Set<String>, modifier: Modifier, onLocate: (String) -> Unit, onToggle: (CleanItem) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val groups = remember(items) { items.groupBy { it.group }.values.sortedByDescending { g -> g.first().size * (g.size - 1) } }
+    if (groups.isEmpty()) {
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No duplicate files found", color = cs.onSurfaceVariant) }
+        return
+    }
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Text(
+                "${groups.size} sets · ${Format.size(groups.sumOf { g -> g.first().size * (g.size - 1) })} can be freed. Ticked copies are removed.",
+                style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(4.dp),
+            )
+        }
+        items(groups, key = { it.first().group }) { g ->
+            Surface(shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerLow) {
+                Column(Modifier.padding(vertical = 6.dp)) {
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FileIcon(FileItem(g.first().path, java.io.File(g.first().path).name, false, g.first().size, 0), 34.dp, true)
+                        Spacer(Modifier.width(10.dp))
+                        Text(java.io.File(g.first().path).name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+                        Text("${g.size} × ${Format.size(g.first().size)}", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                    }
+                    g.forEach { item ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onToggle(item) }.padding(start = 4.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(item.path in selected, onCheckedChange = { onToggle(item) })
+                            Column(Modifier.weight(1f)) {
+                                Text(item.label.substringBeforeLast('/', "Internal storage"), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                                Text(Format.date(item.modified), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { onLocate(item.path) }) { Icon(Icons.Rounded.FolderOpen, "Show in folder", Modifier.size(20.dp)) }
+                        }
+                    }
+                }
+            }
         }
     }
 }

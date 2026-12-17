@@ -69,6 +69,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
             Toggle("Show hidden files", "Files and folders starting with a dot", s.showHidden, vm::setShowHidden)
             Toggle("Thumbnails", "Previews for images and videos", s.thumbnails, vm::setThumbnails)
             Toggle("Confirm before deleting", null, s.confirmDelete, vm::setConfirmDelete)
+            RecycleBinSettings()
             Header("Advanced")
             Toggle(
                 "Root access",
@@ -161,5 +162,26 @@ private fun DisposableShizukuListener(onChange: () -> Unit) {
         val l = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> cb.value() }
         runCatching { rikka.shizuku.Shizuku.addRequestPermissionResultListener(l) }
         onDispose { runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(l) } }
+    }
+}
+
+@Composable
+private fun RecycleBinSettings() {
+    val bin = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph.recycleBin
+    var on by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(bin.enabled == true) }
+    var days by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(bin.retentionDays) }
+    Header("Recycle bin")
+    Toggle("Use the recycle bin", "Deleted files can be restored until the bin is emptied", on) { on = it; bin.enabled = it }
+    if (on) Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Text("Keep deleted files for", style = MaterialTheme.typography.bodyLarge)
+        val opts = listOf(7 to "7 days", 30 to "30 days", 90 to "90 days", 0 to "Until emptied")
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            opts.forEachIndexed { i, (d, label) ->
+                SegmentedButton(
+                    selected = days == d, onClick = { days = d; bin.retentionDays = d },
+                    shape = SegmentedButtonDefaults.itemShape(i, opts.size), icon = {},
+                ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+            }
+        }
     }
 }

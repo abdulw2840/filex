@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Menu
@@ -120,6 +121,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onPdfTools = { scope.launch { drawer.close() }; vm.openPdfTools() },
                 onQr = { scope.launch { drawer.close() }; vm.openQr() },
                 onCleaner = { scope.launch { drawer.close() }; vm.openCleaner() },
+                onMediaTools = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.MediaTools()) },
+                onRecycleBin = { scope.launch { drawer.close() }; vm.openRecycleBin() },
                 onTeleDrive = { scope.launch { drawer.close() }; vm.openTeleDrive() },
                 onRecorder = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Recorder) },
                 onVault = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Vault()) },
@@ -285,7 +288,9 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         is BrowserDialog.Rename -> NameDialog("Rename", d.item.name, "Rename", { dialog = null }) {
             vm.rename(d.item, it); vm.activePane.clearSelection(); dialog = null
         }
-        is BrowserDialog.Delete -> DeleteDialog(d.items, { dialog = null }) { vm.delete(d.items.map { it.path }); dialog = null }
+        is BrowserDialog.Delete -> DeleteDialog(d.items, toBin = vm.recycleBinEnabled == true, { dialog = null }) { permanent ->
+            vm.delete(d.items.map { it.path }, permanent); dialog = null
+        }
         is BrowserDialog.Transfer -> TransferDialog(
             d, onDismiss = { dialog = null },
             onConfirm = { vm.transferToOther(d.move); dialog = null },
@@ -310,6 +315,22 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             onDismiss = vm::cancelPassword, onConfirm = vm::submitPassword,
         )
     }
+
+    // ---- First start: recycle bin on or off?
+    var askBin by remember { mutableStateOf(vm.recycleBinEnabled == null) }
+    if (askBin) AlertDialog(
+        onDismissRequest = {},
+        icon = { Icon(Icons.Rounded.Delete, null) },
+        title = { Text("Use a recycle bin?") },
+        text = {
+            Text(
+                "Deleted files go to the recycle bin first, so you can restore them. They're removed for good after 30 days, " +
+                    "or when you empty the bin. You can change this any time in Settings.",
+            )
+        },
+        confirmButton = { TextButton(onClick = { vm.setRecycleBin(true); askBin = false }) { Text("Use recycle bin") } },
+        dismissButton = { TextButton(onClick = { vm.setRecycleBin(false); askBin = false }) { Text("Delete right away") } },
+    )
 
     // ---- Task UI: conflicts always surface; progress dialog until sent to background.
     val conflict = tasks.firstOrNull { it.status is TaskStatus.Conflict }

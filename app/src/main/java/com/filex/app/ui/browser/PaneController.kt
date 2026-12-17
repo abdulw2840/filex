@@ -170,6 +170,8 @@ class PaneController(
         val q = s.filter.trim()
         val visible = raw.asSequence()
             .filter { options.showHidden || !it.isHidden }
+            // filex's own recycle bin and vault folders are never shown as folders.
+            .filter { it.name !in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS }
             .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
             .sortedWith(comparator(options.sort))
             .toList()

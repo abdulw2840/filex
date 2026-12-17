@@ -155,13 +155,22 @@ fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () ->
 }
 
 @Composable
-fun DeleteDialog(items: List<FileItem>, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+fun DeleteDialog(items: List<FileItem>, toBin: Boolean, onDismiss: () -> Unit, onConfirm: (permanent: Boolean) -> Unit) {
+    var permanent by remember { mutableStateOf(!toBin) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Delete ${if (items.size == 1) "\"${items[0].name}\"" else "${items.size} items"}?") },
-        text = { Text("This permanently deletes the selected items, including everything inside folders.") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    if (permanent) "Deleted for good, including everything inside folders. This can't be undone."
+                    else "Moved to the recycle bin. You can restore them from there.",
+                )
+                if (toBin) CheckRow("Delete permanently instead", permanent) { permanent = it }
+            }
+        },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            TextButton(onClick = { onConfirm(permanent) }) { Text(if (permanent) "Delete" else "Move to bin", color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

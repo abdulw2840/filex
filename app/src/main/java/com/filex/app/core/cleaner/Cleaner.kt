@@ -38,7 +38,30 @@ data class CleanItem(
  * SD-Maid-style scanner. Walks shared storage once (skipping Android/data & obb), and uses root
  * for app caches and per-app leftovers when available. Nothing is deleted here — see [clean].
  */
+/** What the storage analyzer shows, collected in the same walk as the cleaner. */
+data class Analysis(
+    val byKind: Map<com.filex.app.core.fs.FileKind, Long>,
+    val countByKind: Map<com.filex.app.core.fs.FileKind, Int>,
+    /** Total size of every folder walked. */
+    val dirSizes: Map<String, Long>,
+    /** Sub-folders of every folder walked. */
+    val children: Map<String, List<String>>,
+    val largest: List<Pair<String, Long>>,
+    val files: Int,
+    val root: String,
+)
+
 class Cleaner(private val context: Context) {
+    private val byKind = HashMap<com.filex.app.core.fs.FileKind, Long>()
+    private val countByKind = HashMap<com.filex.app.core.fs.FileKind, Int>()
+    private val dirSizes = HashMap<String, Long>()
+    private val childDirs = HashMap<String, MutableList<String>>()
+    private val largest = java.util.PriorityQueue<Pair<String, Long>>(compareBy { it.second })
+    private var files = 0
+
+    /** Filled by [scan]. */
+    var analysis: Analysis? = null
+        private set
     private val home = File(StorageRoots.internal)
     private val protectedTop = setOf(
         "Android", "DCIM", "Download", "Documents", "Pictures", "Music", "Movies", "Alarms", "Notifications",
@@ -59,6 +82,18 @@ class Cleaner(private val context: Context) {
 
         val bySize = HashMap<Long, MutableList<File>>()
         walk(home, 0, out, bySize, onProgress)
+        // Android/media and obb aren't cleaned, but they do take space: count them for the analyzer.
+        listOf("Android/media", "Android/obb").map { File(home, it) }.filter { it.isDirectory }.forEach { d ->
+            val s = dirSize(d)
+            dirSizes[d.path] = s
+            childDirs.getOrPut(File(home, "Android").path) { ArrayList() } += d.path
+            byKind.merge(com.filex.app.core.fs.FileKind.OTHER, s, Long::plus)
+        }
+        dirSizes[File(home, "Android").path] = childDirs[File(home, "Android").path].orEmpty().sumOf { dirSizes[it] ?: 0 }
+        dirSizes[home.path] = (dirSizes[home.path] ?: 0) + (dirSizes[File(home, "Android").path] ?: 0)
+        childDirs.getOrPut(home.path) { ArrayList() }.let { if (File(home, "Android").path !in it) it += File(home, "Android").path }
+        analysis = Analysis(byKind.toMap(), countByKind.toMap(), dirSizes.toMap(), childDirs.mapValues { it.value.toList() },
+            largest.toList().sortedByDescending { it.second }, files, home.path)
         onProgress("Duplicates")
         out.getValue(CleanCategory.DUPLICATES) += duplicates(bySize)
         return out.mapValues { (_, v) -> v.sortedByDescending { it.size } }
@@ -119,12 +154,16 @@ class Cleaner(private val context: Context) {
         if (depth <= 2) onProgress(dir.path.removePrefix(home.path).ifEmpty { "/" })
         val children = dir.listFiles() ?: return false
         var empty = true
+        var total = 0L
+        val subdirs = ArrayList<String>()
         val emptyKids = ArrayList<File>()
         for (c in children) {
             val isLink = runCatching { java.nio.file.Files.isSymbolicLink(c.toPath()) }.getOrDefault(false)
             if (isLink) { empty = false; continue }
             if (c.isDirectory) {
                 if (depth == 0 && c.name == "Android") { empty = false; continue }
+                // filex's own recycle bin and vault: not junk, not duplicates.
+                if (depth == 0 && c.name in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS) { empty = false; continue }
                 if (c.name.equals(".thumbnails", true) || (depth == 0 && c.name == "LOST.DIR")) {
                     val size = dirSize(c)
                     if (size > 0) out.getValue(CleanCategory.JUNK) += CleanItem(c.path, size, CleanCategory.JUNK, c.path.removePrefix(home.path + "/"), isDir = true)
@@ -132,10 +171,19 @@ class Cleaner(private val context: Context) {
                     continue
                 }
                 if (walk(c, depth + 1, out, bySize, onProgress)) emptyKids += c else empty = false
+                total += dirSizes[c.path] ?: 0
+                subdirs += c.path
             } else {
                 empty = false
                 val n = c.name.lowercase()
                 val len = c.length()
+                total += len
+                files++
+                val kind = com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(c.path, c.name, false, len, 0))
+                byKind.merge(kind, len, Long::plus)
+                countByKind.merge(kind, 1, Int::plus)
+                largest += c.path to len
+                if (largest.size > 40) largest.poll()
                 when {
                     n in junkNames || n.substringAfterLast('.', "") in junkExt ->
                         out.getValue(CleanCategory.JUNK) += CleanItem(c.path, len, CleanCategory.JUNK, c.path.removePrefix(home.path + "/"), modified = c.lastModified())
@@ -145,6 +193,8 @@ class Cleaner(private val context: Context) {
                 if (len >= 512 * 1024) bySize.getOrPut(len) { ArrayList() } += c
             }
         }
+        dirSizes[dir.path] = total
+        childDirs[dir.path] = subdirs
         // A fully empty folder is reported once at its top; keep standard top-level folders.
         if (empty && depth > 0) return true
         emptyKids.filterNot { depth == 0 && it.name in protectedTop }.forEach {
@@ -191,7 +241,7 @@ class Cleaner(private val context: Context) {
 
     companion object {
         /** Deletes the chosen items as a task. Root-only paths go through `rm -rf`. */
-        suspend fun clean(items: List<CleanItem>, task: TaskContext) {
+        suspend fun clean(items: List<CleanItem>, task: TaskContext, bin: com.filex.app.core.trash.RecycleBin? = null) {
             task.setTotals(items.size, items.sumOf { it.size })
             for (item in items) {
                 currentCoroutineContext().ensureActive()
@@ -199,6 +249,9 @@ class Cleaner(private val context: Context) {
                     item.category == CleanCategory.APP_CACHE ->
                         RootShell.run(item.path.lines().joinToString("; ") { "rm -rf ${RootShell.q(it)}/* ${RootShell.q(it)}/.[!.]*" } + "; true").ok
                     item.root -> RootShell.run("rm -rf ${RootShell.q(item.path)}").ok
+                    // Your own files (duplicates, big files) go to the recycle bin when it's on.
+                    bin != null && bin.enabled == true && (item.category == CleanCategory.DUPLICATES || item.category == CleanCategory.LARGE) &&
+                        bin.canBin(item.path) -> bin.moveOne(item.path)
                     else -> File(item.path).let { f -> if (f.isDirectory) f.deleteRecursively() else f.delete() || !f.exists() }
                 }
                 if (!ok) task.warn("${item.label}: could not delete")
