@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -34,6 +35,10 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -163,13 +168,8 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
                         path?.let { Text(PathUtils.parent(it) ?: "", maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall) }
                     }
                 },
+                // Only Save and ⋮ up here so the file name has room; editing tools sit in the bar below.
                 actions = {
-                    if (!modified) com.filex.app.ui.common.LocateButton(path)
-                    IconButton(onClick = { editor.undo() }) { Icon(Icons.AutoMirrored.Rounded.Undo, "Undo") }
-                    IconButton(onClick = { editor.redo() }) { Icon(Icons.AutoMirrored.Rounded.Redo, "Redo") }
-                    IconButton(onClick = { searching = !searching; if (!searching) runCatching { editor.searcher.stopSearch() } }) {
-                        Icon(Icons.Rounded.Search, "Find")
-                    }
                     IconButton(onClick = { path?.let { save(it) } ?: run { showSaveAs = true } }) { Icon(Icons.Rounded.Save, "Save") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
@@ -185,8 +185,26 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
                 },
             )
         },
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Row(
+                    Modifier.fillMaxWidth().navigationBarsPadding().imePadding().height(48.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { editor.undo() }) { Icon(Icons.AutoMirrored.Rounded.Undo, "Undo") }
+                    IconButton(onClick = { editor.redo() }) { Icon(Icons.AutoMirrored.Rounded.Redo, "Redo") }
+                    IconButton(onClick = { searching = !searching; if (!searching) runCatching { editor.searcher.stopSearch() } }) {
+                        Icon(Icons.Rounded.Search, "Find")
+                    }
+                    IconButton(onClick = { wrap = !wrap; editor.isWordwrap = wrap }) {
+                        Icon(Icons.AutoMirrored.Rounded.WrapText, if (wrap) "Word wrap on" else "Word wrap off", tint = if (wrap) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                    }
+                    if (!modified) com.filex.app.ui.common.LocateButton(path)
+                }
+            }
+        },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().imePadding()) {
+        Column(Modifier.padding(padding).fillMaxSize().consumeWindowInsets(padding)) {
             if (searching) SearchBar(
                 query = query, replacement = replacement,
                 onQuery = {
