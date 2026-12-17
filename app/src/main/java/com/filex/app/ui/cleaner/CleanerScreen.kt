@@ -54,6 +54,10 @@ import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
@@ -184,7 +188,17 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
     var expanded by remember { mutableStateOf(setOf<CleanCategory>()) }
     var tab by remember { mutableIntStateOf(0) }
     val cs = MaterialTheme.colorScheme
-    BackHandler { if (ui.scanning) vm.cancel() else onClose() }
+    // The analyzer opens straight on its overview: scanning starts by itself.
+    LaunchedEffect(Unit) { if (ui.results == null && !ui.scanning && !ui.cleaning && ui.done == null) vm.scan() }
+    val backToOverview = { vm.dismissDone(); tab = 0; vm.scan() }
+    BackHandler {
+        when {
+            ui.done != null -> backToOverview()
+            ui.cleaning -> Unit
+            tab != 0 -> tab = 0
+            else -> { vm.cancel(); onClose() }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -195,7 +209,7 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
         },
         bottomBar = {
             val res = ui.results
-            if (res != null) {
+            if (res != null && tab != 0 && ui.done == null && !ui.cleaning) {
                 val items = vm.selectedItems()
                 Surface(color = cs.surfaceContainer) {
                     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -210,15 +224,6 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
     ) { padding ->
         val res = ui.results
         when {
-            ui.scanning -> Column(
-                Modifier.padding(padding).fillMaxSize().padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-            ) {
-                LoadingIndicator(Modifier.size(72.dp))
-                Text("Scanning", style = MaterialTheme.typography.titleMedium)
-                Text(ui.progress, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                TextButton(onClick = vm::cancel) { Text("Cancel") }
-            }
             ui.cleaning -> Column(
                 Modifier.padding(padding).fillMaxSize().padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
@@ -226,18 +231,28 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
                 LoadingIndicator(Modifier.size(96.dp))
                 Text("Cleaning…", style = MaterialTheme.typography.titleMedium)
             }
-            ui.done != null -> CleanDone(ui.done!!, Modifier.padding(padding), onScan = { vm.dismissDone(); vm.scan() }, onClose = onClose)
-            res == null -> IdleCleaner(ui, Modifier.padding(padding), vm::scan)
+            ui.done != null -> CleanDone(ui.done!!, Modifier.padding(padding), onScan = backToOverview, onClose = backToOverview)
             else -> Column(Modifier.padding(padding).fillMaxSize()) {
-                val dupes = res[CleanCategory.DUPLICATES].orEmpty()
+                val dupes = res?.get(CleanCategory.DUPLICATES).orEmpty()
+                val dupeSets = dupes.groupBy { it.group }.size
                 PrimaryTabRow(selectedTabIndex = tab) {
                     Tab(tab == 0, { tab = 0 }, text = { Text("Overview") })
                     Tab(tab == 1, { tab = 1 }, text = { Text("Clean up") })
-                    Tab(tab == 2, { tab = 2 }, text = { Text("Duplicates" + if (dupes.isNotEmpty()) " · ${dupes.groupBy { it.group }.size}" else "") })
+                    Tab(tab == 2, { tab = 2 }, text = { Text("Duplicates" + if (dupeSets > 0) " · $dupeSets" else "") })
                 }
-                when (tab) {
-                    0 -> ui.analysis?.let { AnalyzerOverview(it, ui, Modifier.weight(1f), onLocate, onShowFolder) }
-                    2 -> DuplicatesList(dupes, ui.selected, Modifier.weight(1f), onLocate) { vm.toggle(it) }
+                when {
+                    tab == 0 -> AnalyzerOverview(
+                        ui, Modifier.weight(1f), onLocate, onShowFolder,
+                        onCleanUp = { tab = 1 }, onDuplicates = { tab = 2 }, onRescan = vm::scan,
+                    )
+                    res == null -> Column(
+                        Modifier.weight(1f).fillMaxWidth().padding(32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                    ) {
+                        LoadingIndicator(Modifier.size(64.dp))
+                        Text("Scanning… ${ui.progress}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    }
+                    tab == 2 -> DuplicatesList(dupes, ui.selected, Modifier.weight(1f), onLocate) { vm.toggle(it) }
                     else -> CleanUpList(res, ui, expanded, { expanded = it }, vm, Modifier.weight(1f))
                 }
             }
@@ -416,8 +431,7 @@ private fun CleanDone(r: CleanResult, modifier: Modifier, onScan: () -> Unit, on
             style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = onScan) { Text("Scan again") }
-            Button(onClick = onClose) { Text("Done") }
+            Button(onClick = onClose) { Text("Back to overview") }
         }
     }
 }
@@ -491,89 +505,135 @@ private fun kindColor(i: Int): androidx.compose.ui.graphics.Color {
     )[i % 9]
 }
 
-/** Storage analyzer: what takes space, by type, by folder (tap to go deeper), and the biggest files. */
+/**
+ * Storage analyzer overview: an interactive ring. Each slice is a file type (tap it, or its chip,
+ * to see its biggest files); the rest of the used space is system & apps, the grey part is free.
+ */
 @Composable
-private fun AnalyzerOverview(a: com.filex.app.core.cleaner.Analysis, ui: CleanerUi, modifier: Modifier, onLocate: (String) -> Unit, onShowFolder: (String) -> Unit) {
+private fun AnalyzerOverview(
+    ui: CleanerUi, modifier: Modifier, onLocate: (String) -> Unit, onShowFolder: (String) -> Unit,
+    onCleanUp: () -> Unit, onDuplicates: () -> Unit, onRescan: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
-    var at by remember { mutableStateOf(a.root) }
-    val kinds = KIND_LABELS.keys.map { k -> k to (a.byKind[k] ?: 0L) + (if (k == com.filex.app.core.fs.FileKind.TEXT) a.byKind[com.filex.app.core.fs.FileKind.CODE] ?: 0L else 0L) }
-        .filter { it.second > 0 }.sortedByDescending { it.second }
-    val totalFiles = kinds.sumOf { it.second }.coerceAtLeast(1)
+    val a = ui.analysis
+    var selected by remember { mutableStateOf<com.filex.app.core.fs.FileKind?>(null) }
+    var at by remember(a?.root) { mutableStateOf(a?.root.orEmpty()) }
+    val total = ui.total.coerceAtLeast(1)
     val used = (ui.total - ui.free).coerceAtLeast(0)
+    val kinds = a?.let { an ->
+        KIND_LABELS.keys.map { k -> k to (an.byKind[k] ?: 0L) + (if (k == com.filex.app.core.fs.FileKind.TEXT) an.byKind[com.filex.app.core.fs.FileKind.CODE] ?: 0L else 0L) }
+            .filter { it.second > 0 }.sortedByDescending { it.second }
+    }.orEmpty()
+    val system = (used - kinds.sumOf { it.second }).coerceAtLeast(0)
+    // Slices: (key, label, bytes, color). Key null = system/apps.
+    data class Slice(val kind: com.filex.app.core.fs.FileKind?, val label: String, val bytes: Long, val color: androidx.compose.ui.graphics.Color)
+    val slices = buildList {
+        kinds.forEach { (k, b) -> add(Slice(k, KIND_LABELS[k] ?: k.name, b, kindColor(KIND_LABELS.keys.indexOf(k)))) }
+        if (a == null) add(Slice(null, "Used", used, cs.primary))
+        else if (system > 0) add(Slice(null, "System & apps", system, cs.outline))
+    }
+    val sweepAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(a) { sweepAnim.snapTo(0f); sweepAnim.animateTo(1f, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+    val cleanable = ui.results?.let { r -> r.filterKeys { it.selectByDefault }.values.flatten().sumOf { it.size } }
+    val dupes = ui.results?.get(CleanCategory.DUPLICATES).orEmpty()
+    val dupeBytes = dupes.groupBy { it.group }.values.sumOf { g -> g.first().size * (g.size - 1) }
+
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(Format.size(used), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                        Text("  used of ${Format.size(ui.total)}", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                    }
-                    // One bar, split by file type.
-                    val colors = kinds.indices.map { kindColor(KIND_LABELS.keys.indexOf(kinds[it].first)) }
-                    val track = cs.surfaceContainerHighest
-                    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(18.dp).clip(RoundedCornerShape(9.dp))) {
-                        drawRect(track)
-                        var x = 0f
-                        val scale = if (ui.total > 0) size.width / ui.total else 0f
-                        kinds.forEachIndexed { i, (_, bytes) ->
-                            val w = bytes * scale
-                            drawRect(colors[i], androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Size(w, size.height))
-                            x += w + 1.5f
+            Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerLow) {
+                Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(260.dp), contentAlignment = Alignment.Center) {
+                        val track = cs.surfaceContainerHighest
+                        androidx.compose.foundation.Canvas(
+                            Modifier.fillMaxSize().pointerInput(slices) {
+                                detectTapGestures { pos ->
+                                    val c = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+                                    val d = pos - c
+                                    val r = kotlin.math.sqrt(d.x * d.x + d.y * d.y)
+                                    if (r < size.width * 0.28f || r > size.width / 2f) { selected = null; return@detectTapGestures }
+                                    var ang = Math.toDegrees(kotlin.math.atan2(d.y, d.x).toDouble()).toFloat() + 90f
+                                    if (ang < 0) ang += 360f
+                                    var start = 0f
+                                    val hit = slices.firstOrNull { s -> val sw = s.bytes * 360f / total; val inSlice = ang >= start && ang < start + sw; start += sw; inSlice }
+                                    selected = if (hit?.kind == selected) null else hit?.kind
+                                }
+                            },
+                        ) {
+                            val stroke = 34.dp.toPx()
+                            val inset = stroke / 2 + 6.dp.toPx()
+                            val arc = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2)
+                            val tl = androidx.compose.ui.geometry.Offset(inset, inset)
+                            drawArc(track, 0f, 360f, false, tl, arc, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                            var start = -90f
+                            slices.forEach { sl ->
+                                val sw = sl.bytes * 360f / total * sweepAnim.value
+                                val focus = selected == null || selected == sl.kind
+                                val w = if (selected != null && selected == sl.kind) stroke + 10.dp.toPx() else stroke
+                                drawArc(sl.color.copy(alpha = if (focus) 1f else 0.3f), start, (sw - 0.8f).coerceAtLeast(0.1f), false, tl, arc,
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+                                start += sw
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            val sel = slices.firstOrNull { it.kind == selected && selected != null }
+                            if (sel != null) {
+                                Text(sel.label, style = MaterialTheme.typography.titleSmall, color = cs.onSurfaceVariant)
+                                Text(Format.size(sel.bytes), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                Text("${sel.bytes * 100 / total}% of storage" + (a?.countByKind?.get(sel.kind)?.let { " · $it files" } ?: ""),
+                                    style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            } else {
+                                Text(Format.size(ui.free), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = cs.primary)
+                                Text("free of ${Format.size(ui.total)}", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                                Text("${used * 100 / total}% used", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            }
                         }
                     }
-                    kinds.forEachIndexed { i, (k, bytes) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(12.dp).clip(RoundedCornerShape(4.dp)).background(colors[i]))
-                            Spacer(Modifier.width(10.dp))
-                            Text(KIND_LABELS[k] ?: k.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                            a.countByKind[k]?.let { Text("$it  ·  ", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant) }
-                            Text(Format.size(bytes), style = MaterialTheme.typography.labelLarge)
-                            Text("  ${(bytes * 100 / totalFiles)}%", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.width(40.dp))
+                    if (ui.scanning) {
+                        LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                        Text("Analyzing… ${ui.progress}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.padding(top = 4.dp))
+                    } else Text("Tap a slice for details", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                    // Legend: two even columns of tappable chips.
+                    Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        (slices + Slice(null, "Free", ui.free, track)).chunked(2).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                row.forEach { sl ->
+                                    val on = sl.kind != null && sl.kind == selected
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp), color = if (on) cs.secondaryContainer else cs.surfaceContainer,
+                                        onClick = { if (sl.kind != null) selected = if (on) null else sl.kind }, modifier = Modifier.weight(1f),
+                                    ) {
+                                        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(sl.color))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(sl.label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            Text(Format.size(sl.bytes), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                                if (row.size == 1) Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }
             }
         }
-        // ---------------------------------------------------------------- folders
+        // Quick actions: what can be freed.
         item {
-            Row(Modifier.padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Folders", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
-                TextButton(onClick = { onShowFolder(at) }) { Text("Open in browser") }
-            }
-            Text(
-                at.removePrefix(a.root).ifEmpty { "Internal storage" } + "  ·  " + Format.size(a.dirSizes[at] ?: 0),
-                style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp),
-                maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
-            )
-        }
-        val subs = a.children[at].orEmpty().map { it to (a.dirSizes[it] ?: 0L) }.filter { it.second > 0 }.sortedByDescending { it.second }
-        val parentSize = (a.dirSizes[at] ?: 1L).coerceAtLeast(1)
-        if (at != a.root) item(key = "up:$at") {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { at = java.io.File(at).parent ?: a.root }.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) { Icon(Icons.Rounded.ArrowUpward, null); Spacer(Modifier.width(12.dp)); Text("..") }
-        }
-        items(subs.take(60), key = { "d:" + it.first }) { (path, bytes) ->
-            val frac = bytes.toFloat() / parentSize
-            Surface(shape = RoundedCornerShape(16.dp), color = cs.surfaceContainerLow, onClick = { if (a.children[path].orEmpty().isNotEmpty()) at = path else onShowFolder(path) }) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Folder, null, tint = cs.primary, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(java.io.File(path).name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text(Format.size(bytes), style = MaterialTheme.typography.labelLarge)
-                    }
-                    LinearProgressIndicator(
-                        progress = { frac.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp),
-                        gapSize = 0.dp, drawStopIndicator = {}, trackColor = cs.surfaceContainerHighest,
-                    )
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionTile(Icons.Rounded.CleaningServices, "Clean up", cleanable?.let { "${Format.size(it)} to free" } ?: "Scanning…", Modifier.weight(1f), onCleanUp)
+                ActionTile(Icons.Rounded.ContentCopy, "Duplicates", if (ui.results == null) "Scanning…" else if (dupes.isEmpty()) "None found" else "${Format.size(dupeBytes)} extra", Modifier.weight(1f), onDuplicates)
             }
         }
-        // ---------------------------------------------------------------- biggest files
-        item { Text("Largest files", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.padding(start = 4.dp, top = 12.dp)) }
-        items(a.largest.take(30), key = { "f:" + it.first }) { (path, bytes) ->
+        if (a == null) return@LazyColumn
+        // Selected type → its biggest files; otherwise the biggest files overall.
+        val files = selected?.let { k -> a.largestByKind[k].orEmpty() + if (k == com.filex.app.core.fs.FileKind.TEXT) a.largestByKind[com.filex.app.core.fs.FileKind.CODE].orEmpty() else emptyList() }
+            ?.sortedByDescending { it.second } ?: a.largest
+        item {
+            Text(selected?.let { "Biggest ${(KIND_LABELS[it] ?: it.name).lowercase()}" } ?: "Biggest files",
+                style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+        }
+        items(files.take(15), key = { "f:" + it.first }) { (path, bytes) ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onLocate(path) }.padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -585,6 +645,52 @@ private fun AnalyzerOverview(a: com.filex.app.core.cleaner.Analysis, ui: Cleaner
                     Text(path.removePrefix(a.root + "/").substringBeforeLast('/', ""), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 }
                 Text(Format.size(bytes), style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        // Folders, with drill-down.
+        item {
+            Row(Modifier.padding(start = 4.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Folders", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
+                TextButton(onClick = { onShowFolder(at) }) { Text("Open in browser") }
+            }
+            Text(at.removePrefix(a.root).ifEmpty { "Internal storage" } + "  ·  " + Format.size(a.dirSizes[at] ?: 0),
+                style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp),
+                maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+        }
+        val subs = a.children[at].orEmpty().map { it to (a.dirSizes[it] ?: 0L) }.filter { it.second > 0 }.sortedByDescending { it.second }
+        val parentSize = (a.dirSizes[at] ?: 1L).coerceAtLeast(1)
+        if (at != a.root) item(key = "up:$at") {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { at = java.io.File(at).parent ?: a.root }.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Rounded.ArrowUpward, null); Spacer(Modifier.width(12.dp)); Text("..") }
+        }
+        items(subs.take(40), key = { "d:" + it.first }) { (path, bytes) ->
+            Surface(shape = RoundedCornerShape(16.dp), color = cs.surfaceContainerLow, onClick = { if (a.children[path].orEmpty().isNotEmpty()) at = path else onShowFolder(path) }) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Folder, null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(java.io.File(path).name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(Format.size(bytes), style = MaterialTheme.typography.labelLarge)
+                    }
+                    LinearProgressIndicator(progress = { (bytes.toFloat() / parentSize).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp), gapSize = 0.dp, drawStopIndicator = {}, trackColor = cs.surfaceContainerHighest)
+                }
+            }
+        }
+        item { TextButton(onClick = onRescan, enabled = !ui.scanning) { Icon(Icons.Rounded.Refresh, null); Spacer(Modifier.width(6.dp)); Text("Scan again") } }
+    }
+}
+
+@Composable
+private fun ActionTile(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String, modifier: Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(shape = RoundedCornerShape(22.dp), color = cs.secondaryContainer, onClick = onClick, modifier = modifier) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = cs.onSecondaryContainer)
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = cs.onSecondaryContainer)
+                Text(sub, style = MaterialTheme.typography.labelSmall, color = cs.onSecondaryContainer.copy(alpha = 0.8f))
             }
         }
     }
