@@ -46,7 +46,7 @@ fun TaskProgress(t: TaskState) {
         )
         val counts = if (t.kind == OpKind.DELETE || t.totalBytes == 0L) "${t.doneItems} / ${t.totalItems} items"
         else "${Format.size(t.doneBytes)} / ${Format.size(t.totalBytes)}  ·  ${t.doneItems} / ${t.totalItems} items"
-        Text(counts, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(counts + if (t.speedText.isNotEmpty()) "  ·  ${t.speedText}" else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

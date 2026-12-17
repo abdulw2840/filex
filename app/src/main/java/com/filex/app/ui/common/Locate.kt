@@ -2,6 +2,7 @@ package com.filex.app.ui.common
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -28,5 +29,19 @@ fun LocateButton(path: String?, tint: androidx.compose.ui.graphics.Color = andro
     IconButton(onClick = { locate(path) }) {
         if (tint == androidx.compose.ui.graphics.Color.Unspecified) Icon(Icons.Rounded.FolderOpen, "Show in folder")
         else Icon(Icons.Rounded.FolderOpen, "Show in folder", tint = tint)
+    }
+}
+
+/** Opens a file in the matching tool: pictures/videos/audio → Media tools, PDFs → PDF tools. */
+val LocalOpenInTool = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+/** Top-bar button "Edit in Media tools" for viewers and players. */
+@Composable
+fun MediaToolButton(path: String?, tint: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified) {
+    val open = LocalOpenInTool.current ?: return
+    if (path.isNullOrEmpty()) return
+    IconButton(onClick = { open(path) }) {
+        if (tint == androidx.compose.ui.graphics.Color.Unspecified) Icon(androidx.compose.material.icons.Icons.Rounded.AutoFixHigh, "Edit in Media tools")
+        else Icon(androidx.compose.material.icons.Icons.Rounded.AutoFixHigh, "Edit in Media tools", tint = tint)
     }
 }

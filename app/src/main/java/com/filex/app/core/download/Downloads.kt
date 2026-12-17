@@ -1,0 +1,349 @@
+package com.filex.app.core.download
+
+import android.content.Context
+import android.media.MediaScannerConnection
+import android.webkit.MimeTypeMap
+import android.webkit.URLUtil
+import com.filex.app.core.ops.OpKind
+import com.filex.app.core.ops.OperationManager
+import com.filex.app.core.ops.TaskContext
+import com.filex.app.core.teledrive.DriveTasks
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+enum class DlState { QUEUED, RUNNING, PAUSED, DONE, FAILED, CANCELLED }
+
+/** A byte range of the file fetched by one connection; [end] inclusive. */
+data class Segment(val start: Long, val end: Long, val done: Long) {
+    val finished get() = end >= 0 && start + done > end
+}
+
+data class Download(
+    val id: Long,
+    val url: String,
+    val name: String,
+    val dir: String,
+    val total: Long = -1,
+    val done: Long = 0,
+    val state: DlState = DlState.QUEUED,
+    val error: String? = null,
+    val created: Long = System.currentTimeMillis(),
+    val finished: Long = 0,
+    val connections: Int = 8,
+    val resumable: Boolean = false,
+    val segments: List<Segment> = emptyList(),
+    val mime: String? = null,
+    /** Final file once done. */
+    val path: String? = null,
+    /** filex task running it right now (for speed / time left). */
+    val taskId: Long? = null,
+) {
+    val part: File get() = File(dir, ".$name.$id.filex-download")
+    val active get() = state == DlState.RUNNING || state == DlState.QUEUED
+}
+
+/** What a server says about a link before downloading. */
+data class Probe(val url: String, val name: String, val size: Long, val resumable: Boolean, val mime: String?)
+
+/**
+ * filex downloader: multi-connection, resumable HTTP(S) downloads. Each running download is a
+ * filex task (progress, speed and time left in Tasks and the notification, with Pause / Cancel).
+ * The list survives restarts; unfinished downloads come back paused and continue where they were.
+ */
+class Downloads(context: Context, private val ops: OperationManager, private val scope: CoroutineScope) {
+    private val app = context.applicationContext
+    private val store = File(app.filesDir, "downloads.json")
+    private val _items = MutableStateFlow(load())
+    val items: StateFlow<List<Download>> = _items.asStateFlow()
+    private val pausing = ConcurrentHashMap.newKeySet<Long>()
+    var maxParallel = 3
+
+    // ------------------------------------------------------------------ public
+
+    /** Asks the server for the file name, size and whether it can resume. */
+    suspend fun probe(url: String): Probe = withContext(Dispatchers.IO) {
+        val c = open(url, "bytes=0-0")
+        try {
+            val code = c.responseCode
+            if (code !in 200..299) throw IOException("Server answered $code")
+            val range = c.getHeaderField("Content-Range")
+            val size = range?.substringAfter('/')?.toLongOrNull() ?: c.contentLengthLong.takeIf { code == 200 } ?: -1
+            val mime = c.contentType?.substringBefore(';')?.trim()
+            val name = fileName(c.url.toString(), c.getHeaderField("Content-Disposition"), mime)
+            Probe(c.url.toString(), name, size, code == 206 && range != null, mime)
+        } finally { c.disconnect() }
+    }
+
+    fun add(url: String, name: String, dir: String, connections: Int, probe: Probe?): Long {
+        val id = System.currentTimeMillis()
+        val d = Download(
+            id, probe?.url ?: url, DriveTasks.freeName(File(dir), name.ifBlank { "download" }).name, dir,
+            total = probe?.size ?: -1, connections = connections.coerceIn(1, 16), resumable = probe?.resumable == true, mime = probe?.mime,
+        )
+        _items.update { listOf(d) + it }
+        save()
+        schedule()
+        return id
+    }
+
+    fun pause(id: Long) {
+        val d = find(id) ?: return
+        if (d.state == DlState.QUEUED) { set(id) { it.copy(state = DlState.PAUSED) }; return }
+        d.taskId?.let { pausing += id; ops.pause(it) }
+    }
+
+    fun resume(id: Long) { set(id) { it.copy(state = DlState.QUEUED, error = null) }; schedule() }
+
+    fun cancel(id: Long) {
+        val d = find(id) ?: return
+        if (d.taskId != null) ops.cancel(d.taskId)
+        else { d.part.delete(); set(id) { it.copy(state = DlState.CANCELLED, done = 0, segments = emptyList()) } }
+    }
+
+    /** Removes from the list; [deleteFile] also deletes the downloaded file (or the partial one). */
+    fun remove(id: Long, deleteFile: Boolean) {
+        val d = find(id) ?: return
+        if (d.taskId != null) ops.cancel(d.taskId)
+        d.part.delete()
+        if (deleteFile) d.path?.let { File(it).delete() }
+        _items.update { l -> l.filterNot { it.id == id } }
+        save()
+    }
+
+    fun clearFinished() { _items.update { l -> l.filterNot { it.state == DlState.DONE || it.state == DlState.CANCELLED } }; save() }
+
+    fun redownload(id: Long) {
+        val d = find(id) ?: return
+        add(d.url, d.name, d.dir, d.connections, Probe(d.url, d.name, d.total, d.resumable, d.mime))
+    }
+
+    // ------------------------------------------------------------------ queue
+
+    @Synchronized
+    private fun schedule() {
+        val running = _items.value.count { it.state == DlState.RUNNING }
+        _items.value.filter { it.state == DlState.QUEUED }.reversed().take((maxParallel - running).coerceAtLeast(0)).forEach { start(it) }
+    }
+
+    private fun start(d: Download) {
+        set(d.id) { it.copy(state = DlState.RUNNING) }
+        val taskId = ops.custom(OpKind.DOWNLOAD, d.name, d.dir) {
+            pausable { pausing += d.id }
+            try {
+                run(d.id, this)
+            } catch (e: CancellationException) {
+                val paused = pausing.remove(d.id)
+                set(d.id) { cur ->
+                    if (paused) cur.copy(state = DlState.PAUSED, taskId = null)
+                    else { cur.part.delete(); cur.copy(state = DlState.CANCELLED, taskId = null, done = 0, segments = emptyList()) }
+                }
+                scope.launch { schedule() }
+                throw e
+            } catch (e: Exception) {
+                set(d.id) { it.copy(state = DlState.FAILED, error = e.message ?: e.javaClass.simpleName, taskId = null) }
+                scope.launch { schedule() }
+                throw e
+            }
+            scope.launch { schedule() }
+        }
+        set(d.id) { it.copy(taskId = taskId) }
+    }
+
+    // ------------------------------------------------------------------ engine
+
+    private suspend fun run(id: Long, task: TaskContext) {
+        var d = find(id) ?: return
+        // No size yet (added offline, or old entry): ask now.
+        if (d.total < 0 && d.done == 0L) runCatching { probe(d.url) }.getOrNull()?.let { p ->
+            set(id) { it.copy(total = p.size, resumable = p.resumable, mime = p.mime ?: it.mime) }
+            d = find(id)!!
+        }
+        val multi = d.resumable && d.total > 0 && d.connections > 1 && d.total > 2L * 1024 * 1024
+        val segments = when {
+            d.segments.isNotEmpty() && d.resumable -> d.segments
+            multi -> split(d.total, d.connections)
+            else -> listOf(Segment(0, if (d.total > 0) d.total - 1 else -1, if (d.resumable) d.done else 0))
+        }
+        File(d.dir).mkdirs()
+        if (!d.resumable && d.done > 0) d.part.delete()
+        RandomAccessFile(d.part, "rw").use { raf -> if (d.total > 0 && raf.length() < d.total && multi) raf.setLength(d.total) }
+        task.setTotals(1, d.total.coerceAtLeast(0))
+        val progress = Array(segments.size) { AtomicLong(segments[it].done) }
+        var reported = progress.sumOf { it.get() }
+        task.progressBytes(reported)
+        coroutineScope {
+            // Saves progress (for resume) and feeds the task's progress / speed.
+            val ticker = launch {
+                while (isActive) {
+                    delay(700)
+                    val now = progress.sumOf { it.get() }
+                    if (now > reported) { task.progressBytes(now - reported); reported = now }
+                    set(id, persist = true) { it.copy(done = now, segments = segments.mapIndexed { i, s -> s.copy(done = progress[i].get()) }) }
+                }
+            }
+            try {
+                segments.mapIndexed { i, s -> async(Dispatchers.IO) { fetch(find(id)!!, s, progress[i]) } }.awaitAll()
+            } finally {
+                ticker.cancel()
+                val now = progress.sumOf { it.get() }
+                if (now > reported) task.progressBytes(now - reported)
+                set(id, persist = true) { it.copy(done = now, segments = segments.mapIndexed { i, s -> s.copy(done = progress[i].get()) }) }
+            }
+        }
+        // Done: give it its real name.
+        d = find(id)!!
+        if (d.total > 0 && d.part.length() != d.total) RandomAccessFile(d.part, "rw").use { it.setLength(d.total) }
+        val target = DriveTasks.freeName(File(d.dir), d.name)
+        if (!d.part.renameTo(target)) throw IOException("Couldn't save ${d.name}")
+        MediaScannerConnection.scanFile(app, arrayOf(target.path), null, null)
+        task.touched(d.dir)
+        task.step(target.name)
+        set(id, persist = true) { it.copy(state = DlState.DONE, path = target.path, finished = System.currentTimeMillis(), taskId = null, done = it.total.coerceAtLeast(it.done)) }
+    }
+
+    /** Downloads one segment, retrying with back-off on network errors. */
+    private suspend fun fetch(d: Download, s: Segment, got: AtomicLong) {
+        var attempt = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val from = s.start + got.get()
+            if (s.end >= 0 && from > s.end) return
+            try {
+                val c = open(d.url, if (d.resumable && (from > 0 || s.end >= 0)) "bytes=$from-${if (s.end >= 0) s.end else ""}" else null)
+                try {
+                    val code = c.responseCode
+                    if (code == 416) return // already complete
+                    if (code !in 200..299) throw IOException("Server answered $code")
+                    // Asked for a range but got the whole file: only acceptable for a fresh single stream.
+                    if (code == 200 && from > 0) throw IOException("The server no longer supports resuming; restart the download")
+                    RandomAccessFile(d.part, "rw").use { raf ->
+                        raf.seek(from)
+                        c.inputStream.use { input ->
+                            val buf = ByteArray(64 * 1024)
+                            var pos = from
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val limit = if (s.end >= 0) minOf(buf.size.toLong(), s.end - pos + 1).toInt() else buf.size
+                                if (limit <= 0) break
+                                val n = input.read(buf, 0, limit)
+                                if (n < 0) break
+                                raf.write(buf, 0, n)
+                                pos += n
+                                got.addAndGet(n.toLong())
+                            }
+                        }
+                    }
+                } finally { c.disconnect() }
+                if (s.end < 0 || s.start + got.get() > s.end) return
+                throw IOException("Connection closed early")
+            } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
+                if (++attempt > 6) throw IOException("Network error: ${e.message}")
+                delay(1000L shl attempt.coerceAtMost(5)) // 2 s … 32 s
+            }
+        }
+    }
+
+    private fun split(total: Long, n: Int): List<Segment> {
+        val size = total / n
+        return (0 until n).map { i -> Segment(i * size, if (i == n - 1) total - 1 else (i + 1) * size - 1, 0) }
+    }
+
+    /** Opens a connection, following redirects across http/https (HttpURLConnection won't). */
+    private fun open(url: String, range: String?): HttpURLConnection {
+        var u = URL(url)
+        repeat(10) {
+            val c = u.openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = false
+            c.connectTimeout = 20_000
+            c.readTimeout = 30_000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36 filex")
+            c.setRequestProperty("Accept", "*/*")
+            c.setRequestProperty("Accept-Encoding", "identity")
+            range?.let { c.setRequestProperty("Range", it) }
+            val code = c.responseCode
+            if (code in 300..399) {
+                val loc = c.getHeaderField("Location") ?: throw IOException("Redirect without a target")
+                c.disconnect()
+                u = URL(u, loc)
+            } else return c
+        }
+        throw IOException("Too many redirects")
+    }
+
+    private fun fileName(url: String, disposition: String?, mime: String?): String {
+        val fromHeader = disposition?.let { d ->
+            Regex("filename\\*=(?:UTF-8'')?([^;]+)", RegexOption.IGNORE_CASE).find(d)?.groupValues?.get(1)?.let { java.net.URLDecoder.decode(it.trim('"', ' '), "UTF-8") }
+                ?: Regex("filename=\"?([^\";]+)\"?", RegexOption.IGNORE_CASE).find(d)?.groupValues?.get(1)?.trim()
+        }
+        var name = (fromHeader ?: URLUtil.guessFileName(url, disposition, mime)).replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "download" }
+        if (!name.contains('.') && mime != null) MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.let { name += ".$it" }
+        return name.take(200)
+    }
+
+    // ------------------------------------------------------------------ state
+
+    private fun find(id: Long) = _items.value.firstOrNull { it.id == id }
+
+    private fun set(id: Long, persist: Boolean = true, f: (Download) -> Download) {
+        _items.update { l -> l.map { if (it.id == id) f(it) else it } }
+        if (persist) save()
+    }
+
+    @Synchronized
+    private fun save() {
+        val arr = JSONArray()
+        _items.value.forEach { d ->
+            arr.put(
+                JSONObject().put("id", d.id).put("url", d.url).put("name", d.name).put("dir", d.dir).put("total", d.total).put("done", d.done)
+                    .put("state", d.state.name).put("error", d.error).put("created", d.created).put("finished", d.finished).put("conn", d.connections)
+                    .put("res", d.resumable).put("mime", d.mime).put("path", d.path)
+                    .put("seg", JSONArray(d.segments.map { JSONArray(listOf(it.start, it.end, it.done)) })),
+            )
+        }
+        runCatching {
+            val tmp = File(store.parentFile, "downloads.json.tmp")
+            tmp.writeText(arr.toString())
+            tmp.renameTo(store)
+        }
+    }
+
+    private fun load(): List<Download> = runCatching {
+        val arr = JSONArray(store.readText())
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val segs = o.optJSONArray("seg")?.let { a -> List(a.length()) { j -> a.getJSONArray(j).let { Segment(it.getLong(0), it.getLong(1), it.getLong(2)) } } }.orEmpty()
+            val st = runCatching { DlState.valueOf(o.getString("state")) }.getOrDefault(DlState.PAUSED)
+            Download(
+                o.getLong("id"), o.getString("url"), o.getString("name"), o.getString("dir"), o.optLong("total", -1), o.optLong("done"),
+                // Unfinished work from a previous run comes back paused.
+                if (st == DlState.RUNNING || st == DlState.QUEUED) DlState.PAUSED else st,
+                o.optString("error").takeIf { it.isNotBlank() && it != "null" }, o.optLong("created"), o.optLong("finished"), o.optInt("conn", 8),
+                o.optBoolean("res"), segs, o.optString("mime").takeIf { it.isNotBlank() && it != "null" }, o.optString("path").takeIf { it.isNotBlank() && it != "null" },
+            )
+        }
+    }.getOrDefault(emptyList())
+}

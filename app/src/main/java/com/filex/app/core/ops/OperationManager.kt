@@ -60,6 +60,13 @@ class OperationManager(
 
     private val ids = AtomicLong()
     private val jobs = ConcurrentHashMap<Long, Job>()
+    private val pauseHandlers = ConcurrentHashMap<Long, () -> Unit>()
+
+    /** Pauses a pausable task (it stops now and can be resumed by its owner). */
+    fun pause(id: Long) {
+        pauseHandlers.remove(id)?.invoke()
+        jobs[id]?.cancel()
+    }
     private val conflicts = ConcurrentHashMap<Long, CompletableDeferred<Pair<ConflictChoice, Boolean>>>()
 
     fun copy(sources: List<String>, destDir: String) =
@@ -137,6 +144,7 @@ class OperationManager(
             } catch (e: Throwable) {
                 run.finish(TaskStatus.Failed(e.message ?: e.javaClass.simpleName))
             } finally {
+                pauseHandlers.remove(id)
                 jobs.remove(id)
                 conflicts.remove(id)
             }
@@ -156,8 +164,15 @@ class OperationManager(
         fun publish(force: Boolean = false) {
             val now = System.currentTimeMillis()
             if (!force && now - lastPublish < 120) return
+            // Speed: bytes since the last sample, smoothed so the number doesn't jump around.
+            if (speedAt == 0L) { speedAt = now; speedBytes = state.doneBytes }
+            else if (now - speedAt >= 1000) {
+                val inst = (state.doneBytes - speedBytes) * 1000 / (now - speedAt)
+                speed = if (speed == 0L) inst else (speed * 7 + inst * 3) / 10
+                speedAt = now; speedBytes = state.doneBytes
+            }
             lastPublish = now
-            val snapshot = state.copy(errors = errors.toList(), touchedDirs = touched.toSet())
+            val snapshot = state.copy(errors = errors.toList(), touchedDirs = touched.toSet(), speed = speed.coerceAtLeast(0), pausable = pauseHandler != null)
             _tasks.update { list -> list.map { if (it.id == id) snapshot else it } }
         }
 
@@ -183,6 +198,11 @@ class OperationManager(
         }
         override fun warn(message: String) = error(message)
         override fun touched(dir: String) { touched += dir }
+        private var speed = 0L
+        private var speedAt = 0L
+        private var speedBytes = 0L
+        @Volatile var pauseHandler: (() -> Unit)? = null
+        override fun pausable(onPause: () -> Unit) { pauseHandler = onPause; pauseHandlers[id] = onPause; publish(force = true) }
 
         private fun touch(path: String) {
             PathUtils.parent(path)?.let { touched += it }

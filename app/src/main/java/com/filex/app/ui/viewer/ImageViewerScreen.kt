@@ -67,6 +67,7 @@ fun ImageViewerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
                 var info by remember { mutableStateOf(false) }
                 IconButton(onClick = { info = true }) { Icon(Icons.Rounded.Info, "Details", tint = Color.White) }
                 if (info) com.filex.app.ui.common.MediaInfoDialog(current) { info = false }
+                com.filex.app.ui.common.MediaToolButton(current, tint = Color.White)
                 com.filex.app.ui.common.LocateButton(current, tint = Color.White)
                 IconButton(onClick = { Intents.share(context, listOf(current)) }) { Icon(Icons.Rounded.Share, "Share", tint = Color.White) }
                 IconButton(onClick = { Intents.open(context, current, forceChooser = true) }) {

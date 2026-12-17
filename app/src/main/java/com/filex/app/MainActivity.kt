@@ -47,6 +47,31 @@ class MainActivity : ComponentActivity() {
 
     private fun checkPlayerIntent(intent: android.content.Intent?) {
         val action = intent?.action
+        // filex downloader: a link from a browser (external download manager) or shared as text.
+        if (intent?.component?.className?.endsWith(".DownloadWithFilex") == true && !intent.getBooleanExtra("filex.handled", false)) {
+            intent.putExtra("filex.handled", true)
+            val link = if (action == android.content.Intent.ACTION_SEND)
+                intent.getStringExtra(android.content.Intent.EXTRA_TEXT)?.let { Regex("https?://\\S+").find(it)?.value }
+            else intent.dataString
+            vm.openScreen(com.filex.app.ui.Screen.Downloader(link))
+            return
+        }
+        // Shared into one of filex's share targets (Media tools / PDF tools / Locate in folder).
+        if ((action == android.content.Intent.ACTION_SEND || action == android.content.Intent.ACTION_SEND_MULTIPLE) &&
+            intent.getBooleanExtra("filex.handled", false).not()
+        ) {
+            val target = intent.component?.className?.substringAfterLast('.')
+            val uris = if (action == android.content.Intent.ACTION_SEND)
+                listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(intent, android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java))
+            else androidx.core.content.IntentCompat.getParcelableArrayListExtra(intent, android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java).orEmpty()
+            val mode = when (target) {
+                "ShareToMediaTools" -> com.filex.app.ui.browser.SharedMode.MEDIA
+                "ShareToPdfTools" -> com.filex.app.ui.browser.SharedMode.PDF
+                "ShareLocate" -> com.filex.app.ui.browser.SharedMode.LOCATE
+                else -> null
+            }
+            if (mode != null && uris.isNotEmpty()) { intent.putExtra("filex.handled", true); vm.openShared(uris, mode) }
+        }
         if ((action == android.content.Intent.ACTION_VIEW || action == android.content.Intent.ACTION_EDIT) &&
             intent.data != null && intent.getBooleanExtra("filex.handled", false).not()
         ) {
@@ -117,10 +142,15 @@ class MainActivity : ComponentActivity() {
                         else -> vm.openPath(p)
                     }
                 }
+                val openInTool: (String) -> Unit = { p ->
+                    val kind = com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(p, java.io.File(p).name, false, 0, 0))
+                    if (kind == com.filex.app.core.fs.FileKind.PDF) stack.add(Screen.PdfTools(listOf(p), java.io.File(p).parent ?: com.filex.app.core.fs.StorageRoots.internal))
+                    else stack.add(Screen.MediaTools(listOf(p)))
+                }
                 com.filex.app.ui.common.CrashReportDialog()
                 if (!granted) {
                     PermissionScreen { granted = StoragePermission.granted(this); if (granted) vm.start() }
-                } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate) { when (val top = stack.lastOrNull()) {
+                } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool) { when (val top = stack.lastOrNull()) {
                     null -> BrowserScreen(vm) { stack.add(Screen.Settings) }
                     Screen.Settings -> SettingsScreen(vm, pop)
                     is Screen.Editor -> key(top) { EditorScreen(fs, top.path, top.dir) { pop(); vm.refreshAll() } }
@@ -135,6 +165,9 @@ class MainActivity : ComponentActivity() {
                     is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     Screen.Cleaner -> CleanerScreen(onClose = { pop(); vm.refreshAll() }, onLocate = locate, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) })
+                    is Screen.Downloader -> key(top) {
+                        com.filex.app.ui.download.DownloaderScreen(top.url, onClose = { pop(); vm.refreshAll() }, onOpen = { vm.openPath(it) }, onLocate = locate)
+                    }
                     Screen.RecycleBin -> com.filex.app.ui.trash.RecycleBinScreen(onClose = { pop(); vm.refreshAll() }) { dir -> stack.clear(); vm.navigateActive(dir) }
                     is Screen.MediaTools -> key(top) { com.filex.app.ui.media.MediaToolsScreen(
                         top.paths, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) },

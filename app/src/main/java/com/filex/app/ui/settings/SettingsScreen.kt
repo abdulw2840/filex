@@ -174,7 +174,7 @@ private fun RecycleBinSettings() {
     Toggle("Use the recycle bin", "Deleted files can be restored until the bin is emptied", on) { on = it; bin.enabled = it }
     if (on) Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
         Text("Keep deleted files for", style = MaterialTheme.typography.bodyLarge)
-        val opts = listOf(7 to "7 days", 30 to "30 days", 90 to "90 days", 0 to "Until emptied")
+        val opts = listOf(1 to "1 day", 3 to "3 days", 7 to "7 days", 30 to "30 days")
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
             opts.forEachIndexed { i, (d, label) ->
                 SegmentedButton(

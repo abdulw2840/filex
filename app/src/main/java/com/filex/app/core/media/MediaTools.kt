@@ -232,15 +232,83 @@ object VideoTools {
         }
     }
 
+    /**
+     * Makes a video from a sound file: [image] shown for the whole length (null = plain black).
+     * The picture is scaled to at most 1280 px wide so the video stays small.
+     */
+    suspend fun audioToVideo(context: Context, audio: File, image: File?, dest: File, durationMs: Long, onProgress: (Float) -> Unit) {
+        val pic = image ?: File(context.cacheDir, "black_1280x720.png").also { f ->
+            if (!f.exists()) {
+                val b = android.graphics.Bitmap.createBitmap(1280, 720, android.graphics.Bitmap.Config.ARGB_8888)
+                b.eraseColor(android.graphics.Color.BLACK)
+                FileOutputStream(f).use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
+        val still = EditedMediaItem.Builder(
+            MediaItem.Builder().setUri(Uri.fromFile(pic)).setImageDurationMs(durationMs.coerceAtLeast(1000)).build(),
+        ).setFrameRate(10).setEffects(Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(1280, 720, Presentation.LAYOUT_SCALE_TO_FIT)))).build()
+        val sound = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(audio))).setRemoveVideo(true).build()
+        val comp = Composition.Builder(
+            androidx.media3.transformer.EditedMediaItemSequence.withVideoFrom(listOf(still)),
+            androidx.media3.transformer.EditedMediaItemSequence.withAudioFrom(listOf(sound)),
+        ).build()
+        runComposition(context, comp, dest, onProgress)
+    }
+
+    private suspend fun runComposition(context: Context, comp: Composition, dest: File, onProgress: (Float) -> Unit) = withContext(Dispatchers.Main) {
+        val tmp = File(dest.parentFile, ".${dest.name}.filex-part.${dest.extension}")
+        try {
+            suspendCancellableCoroutine<Unit> { cont ->
+                val decoders = androidx.media3.transformer.DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build()
+                val transformer = Transformer.Builder(context)
+                    .setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    .setAssetLoaderFactory(
+                        androidx.media3.transformer.DefaultAssetLoaderFactory(
+                            context, decoders, androidx.media3.common.util.Clock.DEFAULT,
+                            androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context),
+                            androidx.media3.datasource.DataSourceBitmapLoader(context),
+                        ),
+                    )
+                    .addListener(object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, exportResult: ExportResult) { if (cont.isActive) cont.resume(Unit) }
+                        override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                            if (cont.isActive) cont.resumeWithException(java.io.IOException("Couldn't make the video: " + exportException.errorCodeName.lowercase().replace('_', ' ')))
+                        }
+                    }).build()
+                cont.invokeOnCancellation { transformer.cancel() }
+                transformer.start(comp, tmp.path)
+                val holder = ProgressHolder()
+                launch {
+                    while (isActive && cont.isActive) {
+                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) onProgress(holder.progress / 100f)
+                        delay(300)
+                    }
+                }
+            }
+            withContext(Dispatchers.IO) { if (!tmp.renameTo(dest)) throw java.io.IOException("Couldn't save ${dest.name}") }
+            onProgress(1f)
+        } catch (e: Throwable) {
+            tmp.delete(); throw e
+        }
+    }
+
     /** Decodes the audio track and encodes it as MP3 (LAME). [onProgress] gets 0..1. Blocking. */
-    fun audioToMp3(src: File, dest: File, kbps: Int = 192, onProgress: (Float) -> Unit, cancelled: () -> Boolean) {
+    fun audioToMp3(
+        src: File, dest: File, kbps: Int = 192, onProgress: (Float) -> Unit, cancelled: () -> Boolean,
+        /** Optional trim, in milliseconds (endMs 0 = to the end). */
+        startMs: Long = 0, endMs: Long = 0,
+    ) {
         val ex = MediaExtractor()
         ex.setDataSource(src.path)
         val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
             ?: run { ex.release(); throw java.io.IOException("${src.name} has no sound") }
         ex.selectTrack(track)
         val fmt = ex.getTrackFormat(track)
-        val durationUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
+        val fullUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
+        val startUs = startMs * 1000
+        val endUs = if (endMs > 0) endMs * 1000 else Long.MAX_VALUE
+        if (startUs > 0) ex.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+        val durationUs = (minOf(endUs, if (fullUs > 0) fullUs else endUs) - startUs).coerceAtLeast(1)
         val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
         codec.configure(fmt, null, null, 0)
         codec.start()
@@ -262,7 +330,7 @@ object VideoTools {
                         if (i >= 0) {
                             val buf = codec.getInputBuffer(i)!!
                             val n = ex.readSampleData(buf, 0)
-                            if (n < 0) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true }
+                            if (n < 0 || ex.sampleTime > endUs) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true }
                             else { codec.queueInputBuffer(i, 0, n, ex.sampleTime, 0); ex.advance() }
                         }
                     }
@@ -273,7 +341,7 @@ object VideoTools {
                             rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE); channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         }
                         o >= 0 -> {
-                            if (info.size > 0) {
+                            if (info.size > 0 && info.presentationTimeUs >= startUs) {
                                 val e = enc ?: Mp3Encoder(rate, kbps, channels.coerceIn(1, 2)).also { enc = it }
                                 val buf = codec.getOutputBuffer(o)!!.order(java.nio.ByteOrder.nativeOrder())
                                 buf.position(info.offset); buf.limit(info.offset + info.size)
@@ -285,7 +353,7 @@ object VideoTools {
                                 if (mp3.size < count * 2 + 7200) mp3 = ByteArray(count * 2 + 7200)
                                 val w = e.encode(pcm, count, mp3)
                                 if (w > 0) out.write(mp3, 0, w)
-                                if (durationUs > 0) onProgress((info.presentationTimeUs.toFloat() / durationUs).coerceIn(0f, 1f))
+                                onProgress(((info.presentationTimeUs - startUs).toFloat() / durationUs).coerceIn(0f, 1f))
                             }
                             codec.releaseOutputBuffer(o, false)
                             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true

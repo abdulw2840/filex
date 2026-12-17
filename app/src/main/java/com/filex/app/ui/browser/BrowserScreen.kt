@@ -131,6 +131,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onCleaner = { scope.launch { drawer.close() }; vm.openCleaner() },
                 onMediaTools = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.MediaTools()) },
                 onRecycleBin = { scope.launch { drawer.close() }; vm.openRecycleBin() },
+                onDownloader = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Downloader()) },
                 onTeleDrive = { scope.launch { drawer.close() }; vm.openTeleDrive() },
                 onRecorder = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Recorder) },
                 onVault = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Vault()) },
