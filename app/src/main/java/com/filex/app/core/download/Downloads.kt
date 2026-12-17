@@ -60,6 +60,8 @@ data class Download(
     val path: String? = null,
     /** filex task running it right now (for speed / time left). */
     val taskId: Long? = null,
+    /** Cookie / User-Agent / Referer from the browser page, for links that need them. */
+    val headers: Map<String, String> = emptyMap(),
 ) {
     val part: File get() = File(dir, ".$name.$id.filex-download")
     val active get() = state == DlState.RUNNING || state == DlState.QUEUED
@@ -84,8 +86,8 @@ class Downloads(context: Context, private val ops: OperationManager, private val
     // ------------------------------------------------------------------ public
 
     /** Asks the server for the file name, size and whether it can resume. */
-    suspend fun probe(url: String): Probe = withContext(Dispatchers.IO) {
-        val c = open(url, "bytes=0-0")
+    suspend fun probe(url: String, headers: Map<String, String> = emptyMap()): Probe = withContext(Dispatchers.IO) {
+        val c = open(url, "bytes=0-0", headers)
         try {
             val code = c.responseCode
             if (code !in 200..299) throw IOException("Server answered $code")
@@ -97,11 +99,12 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         } finally { c.disconnect() }
     }
 
-    fun add(url: String, name: String, dir: String, connections: Int, probe: Probe?): Long {
+    fun add(url: String, name: String, dir: String, connections: Int, probe: Probe?, headers: Map<String, String> = emptyMap()): Long {
         val id = System.currentTimeMillis()
         val d = Download(
             id, probe?.url ?: url, DriveTasks.freeName(File(dir), name.ifBlank { "download" }).name, dir,
             total = probe?.size ?: -1, connections = connections.coerceIn(1, 16), resumable = probe?.resumable == true, mime = probe?.mime,
+            headers = headers,
         )
         _items.update { listOf(d) + it }
         save()
@@ -137,7 +140,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
 
     fun redownload(id: Long) {
         val d = find(id) ?: return
-        add(d.url, d.name, d.dir, d.connections, Probe(d.url, d.name, d.total, d.resumable, d.mime))
+        add(d.url, d.name, d.dir, d.connections, Probe(d.url, d.name, d.total, d.resumable, d.mime), d.headers)
     }
 
     // ------------------------------------------------------------------ queue
@@ -177,7 +180,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
     private suspend fun run(id: Long, task: TaskContext) {
         var d = find(id) ?: return
         // No size yet (added offline, or old entry): ask now.
-        if (d.total < 0 && d.done == 0L) runCatching { probe(d.url) }.getOrNull()?.let { p ->
+        if (d.total < 0 && d.done == 0L) runCatching { probe(d.url, d.headers) }.getOrNull()?.let { p ->
             set(id) { it.copy(total = p.size, resumable = p.resumable, mime = p.mime ?: it.mime) }
             d = find(id)!!
         }
@@ -232,7 +235,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             val from = s.start + got.get()
             if (s.end >= 0 && from > s.end) return
             try {
-                val c = open(d.url, if (d.resumable && (from > 0 || s.end >= 0)) "bytes=$from-${if (s.end >= 0) s.end else ""}" else null)
+                val c = open(d.url, if (d.resumable && (from > 0 || s.end >= 0)) "bytes=$from-${if (s.end >= 0) s.end else ""}" else null, d.headers)
                 try {
                     val code = c.responseCode
                     if (code == 416) return // already complete
@@ -273,7 +276,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
     }
 
     /** Opens a connection, following redirects across http/https (HttpURLConnection won't). */
-    private fun open(url: String, range: String?): HttpURLConnection {
+    private fun open(url: String, range: String?, headers: Map<String, String> = emptyMap()): HttpURLConnection {
         var u = URL(url)
         repeat(10) {
             val c = u.openConnection() as HttpURLConnection
@@ -284,6 +287,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             c.setRequestProperty("Accept", "*/*")
             c.setRequestProperty("Accept-Encoding", "identity")
             range?.let { c.setRequestProperty("Range", it) }
+            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
             val code = c.responseCode
             if (code in 300..399) {
                 val loc = c.getHeaderField("Location") ?: throw IOException("Redirect without a target")
@@ -320,7 +324,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             arr.put(
                 JSONObject().put("id", d.id).put("url", d.url).put("name", d.name).put("dir", d.dir).put("total", d.total).put("done", d.done)
                     .put("state", d.state.name).put("error", d.error).put("created", d.created).put("finished", d.finished).put("conn", d.connections)
-                    .put("res", d.resumable).put("mime", d.mime).put("path", d.path)
+                    .put("res", d.resumable).put("mime", d.mime).put("path", d.path).put("headers", JSONObject(d.headers))
                     .put("seg", JSONArray(d.segments.map { JSONArray(listOf(it.start, it.end, it.done)) })),
             )
         }
@@ -343,6 +347,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                 if (st == DlState.RUNNING || st == DlState.QUEUED) DlState.PAUSED else st,
                 o.optString("error").takeIf { it.isNotBlank() && it != "null" }, o.optLong("created"), o.optLong("finished"), o.optInt("conn", 8),
                 o.optBoolean("res"), segs, o.optString("mime").takeIf { it.isNotBlank() && it != "null" }, o.optString("path").takeIf { it.isNotBlank() && it != "null" },
+                headers = o.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith { h.getString(it) } }.orEmpty(),
             )
         }
     }.getOrDefault(emptyList())

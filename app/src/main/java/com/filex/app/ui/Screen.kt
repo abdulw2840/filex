@@ -20,6 +20,7 @@ sealed interface Screen {
     data object Recorder : Screen
     data object RecycleBin : Screen
     data class Downloader(val url: String? = null) : Screen
+    data object Browser : Screen
     /** Image & video tools, optionally started with files selected in the browser. */
     data class MediaTools(val paths: List<String> = emptyList()) : Screen
     /** [importPaths]: files to move in once unlocked ("Move to vault" from the browser). */

@@ -203,7 +203,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             onMediaTools = { val p = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.MediaTools(p)) },
                             mediaCapable = active.selectedItems.isNotEmpty() && active.selectedItems.all {
                                 val k = com.filex.app.core.fs.FileTypes.kindOf(it)
-                                k == com.filex.app.core.fs.FileKind.IMAGE || k == com.filex.app.core.fs.FileKind.VIDEO
+                                k == com.filex.app.core.fs.FileKind.IMAGE || k == com.filex.app.core.fs.FileKind.VIDEO || k == com.filex.app.core.fs.FileKind.AUDIO
                             },
                             onShare = { Intents.share(context, active.selectedItems.filter { !it.isDirectory }.map { it.path }) },
                             onProperties = { dialog = BrowserDialog.Properties(active.selectedItems) },
@@ -315,8 +315,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             onClipboard = { vm.clipSelection(d.move); dialog = null },
         )
         is BrowserDialog.Properties -> PropertiesDialog((context.applicationContext as FilexApp).graph.fs, d.items) { dialog = null }
-        is BrowserDialog.Compress -> CompressDialog(d.items, { dialog = null }) { name, pw, level, sevenZ ->
-            vm.compress(d.items.map { it.path }, name, pw, level, sevenZ = sevenZ); dialog = null
+        is BrowserDialog.Compress -> CompressDialog(d.items, if (dual) vm.otherPane.path else null, vm.recycleBinEnabled == true, { dialog = null }) { opts ->
+            vm.compressWith(d.items.map { it.path }, opts); dialog = null
         }
         BrowserDialog.Sort -> SortDialog(settings.sort, { dialog = null }) { vm.setSort(it); dialog = null }
     }
