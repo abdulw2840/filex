@@ -106,6 +106,16 @@ class Vault(private val context: Context) {
 
     fun exists(): Boolean = keyFile.isFile
 
+    /** Default for new vaults (chosen during first-run setup). */
+    var hardenedDefault: Boolean
+        get() = prefs.getBoolean("hardenedDefault", false)
+        set(v) { prefs.edit().putBoolean("hardenedDefault", v).apply() }
+
+    /** The Standard / Hardened question was answered for the current vault. */
+    var securityChosen: Boolean
+        get() = prefs.getBoolean("securityChosen", false) || boundToDevice
+        set(v) { prefs.edit().putBoolean("securityChosen", v).apply() }
+
     /** The "set a recovery question?" offer was shown once already. */
     var recoveryOffered: Boolean
         get() = prefs.getBoolean("recoveryOffered", false)
