@@ -122,6 +122,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     fun openItem(pane: Int, item: com.filex.app.core.fs.FileItem) = vm.open(pane, item)
 
     val themeSwitch = com.filex.app.ui.theme.LocalThemeSwitch.current
+    val termuxLauncher = com.filex.app.ui.terminal.rememberTermuxLauncher()
+    val termuxHere: (String) -> Unit = { p -> termuxLauncher(p.takeUnless { it.contains("!/") } ?: com.filex.app.core.fs.StorageRoots.internal, null) }
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
@@ -178,6 +180,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         onBookmark = { vm.toggleBookmark(active.path) },
                         onSettings = onOpenSettings,
                         onTerminalHere = { vm.openScreen(com.filex.app.ui.Screen.Terminal(active.path.takeUnless { it.contains("!/") })) },
+                        onTermuxHere = { termuxHere(active.path) },
                     )
                 }
             },
@@ -337,6 +340,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
 
     // ---- Script tapped: edit or run it (like a desktop's "Run / Edit" prompt).
     val script by vm.scriptPrompt.collectAsState()
+    val termux = com.filex.app.ui.terminal.rememberTermuxLauncher()
     script?.let { path ->
         var asRoot by remember(path) { mutableStateOf(false) }
         val rootOk = remember { com.filex.app.core.apps.RootShell.available() }
@@ -359,7 +363,12 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { vm.runScript(path, asRoot) }) { Text("Run") } },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { vm.dismissScript(); termux(com.filex.app.core.fs.PathUtils.parent(path) ?: "/", path) }) { Text("In Termux") }
+                    TextButton(onClick = { vm.runScript(path, asRoot) }) { Text("Run") }
+                }
+            },
             dismissButton = { TextButton(onClick = { vm.dismissScript(); vm.openEditor(path) }) { Text("Edit") } },
         )
     }
@@ -426,6 +435,7 @@ private fun MainTopBar(
     onBookmark: () -> Unit,
     onSettings: () -> Unit,
     onTerminalHere: () -> Unit,
+    onTermuxHere: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     TopAppBar(
@@ -468,6 +478,7 @@ private fun MainTopBar(
                     DropdownMenuItem(text = { Text(if (bookmarked) "Remove bookmark" else "Bookmark this folder") }, onClick = { menu = false; onBookmark() })
                     DropdownMenuItem(text = { Text("Tasks") }, onClick = { menu = false; onTasks() })
                     DropdownMenuItem(text = { Text("Open terminal here") }, onClick = { menu = false; onTerminalHere() })
+                    DropdownMenuItem(text = { Text("Open in Termux here") }, onClick = { menu = false; onTermuxHere() })
                     DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
                 }
             }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
@@ -71,6 +72,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
             Toggle("Confirm before deleting", null, s.confirmDelete, vm::setConfirmDelete)
             Toggle("Reopen last folders", "Off: filex always starts in internal storage", s.rememberFolders, vm::setRememberFolders)
             RecycleBinSettings()
+            VaultSettings()
             Header("Advanced")
             Toggle(
                 "Root access",
@@ -184,5 +186,44 @@ private fun RecycleBinSettings() {
                 ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
             }
         }
+    }
+}
+
+@Composable
+private fun VaultSettings() {
+    val vault = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph.vault
+    if (!vault.exists()) return
+    var bound by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(vault.boundToDevice) }
+    var ask by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
+    var error by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    Header("Vault")
+    Toggle(
+        "Lock vault to this phone",
+        "A copied vault folder can't be opened on any other device, even with your PIN. " +
+            "If you uninstall filex or reset the phone, the vault can't be opened anymore.",
+        bound,
+    ) { ask = it }
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp)) }
+    ask?.let { on ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { ask = null },
+            icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Lock, null) },
+            title = { Text(if (on) "Lock the vault to this phone?" else "Remove the phone lock?") },
+            text = {
+                Text(
+                    if (on) "The vault's keys get a second lock that lives in this phone's security chip and can't be copied. " +
+                        "Copied vault files become useless elsewhere.\n\nImportant: uninstalling filex, clearing its data or resetting the phone " +
+                        "destroys that lock, and then nobody can open the vault, not even with the right PIN. Take your files out first if you plan to do that."
+                    else "The vault will open with just your PIN again, also after reinstalling filex. Copied vault files could then be attacked by guessing the PIN.",
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    ask = null
+                    runCatching { vault.setBoundToDevice(on) }.onSuccess { bound = on; error = null }.onFailure { error = it.message }
+                }) { Text(if (on) "Lock to this phone" else "Remove lock") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { ask = null }) { Text("Cancel") } },
+        )
     }
 }

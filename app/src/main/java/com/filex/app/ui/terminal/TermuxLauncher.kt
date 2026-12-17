@@ -1,0 +1,112 @@
+package com.filex.app.ui.terminal
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import androidx.core.content.ContextCompat
+import com.filex.app.util.Intents
+import java.io.File
+
+/** Talks to the official Termux app through its RUN_COMMAND service. */
+object Termux {
+    const val PKG = "com.termux"
+    const val PERMISSION = "com.termux.permission.RUN_COMMAND"
+    private const val BIN = "/data/data/com.termux/files/usr/bin"
+
+    fun installed(ctx: Context) = runCatching { ctx.packageManager.getPackageInfo(PKG, 0); true }.getOrDefault(false)
+    fun allowed(ctx: Context) = ContextCompat.checkSelfPermission(ctx, PERMISSION) == PackageManager.PERMISSION_GRANTED
+
+    /** Opens a Termux session in [dir], running [script] with bash if given. */
+    fun run(ctx: Context, dir: String, script: String?) {
+        val i = Intent("com.termux.RUN_COMMAND").setClassName(PKG, "com.termux.app.RunCommandService")
+            .putExtra("com.termux.RUN_COMMAND_PATH", "$BIN/bash")
+            .putExtra("com.termux.RUN_COMMAND_WORKDIR", dir)
+            .putExtra("com.termux.RUN_COMMAND_BACKGROUND", false)
+            .putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
+        if (script != null) i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf(script))
+        ContextCompat.startForegroundService(ctx, i)
+        // Bring Termux to the front so the session is visible.
+        ctx.packageManager.getLaunchIntentForPackage(PKG)?.let { runCatching { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+    }
+}
+
+/**
+ * Returns "open in Termux" for a folder (and optional script). Handles every step: Termux missing
+ * (offers to install), filex not yet allowed (asks), and the one-time setting inside Termux.
+ */
+@Composable
+fun rememberTermuxLauncher(): (dir: String, script: String?) -> Unit {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("termux", Context.MODE_PRIVATE) }
+    var missing by remember { mutableStateOf(false) }
+    var setup by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Pair<String, String?>?>(null) }
+
+    fun launch(dir: String, script: String?) {
+        runCatching { Termux.run(ctx, dir, script) }.onFailure { Intents.toast(ctx, "Termux didn't accept it: ${it.message}") }
+        if (!prefs.getBoolean("setupShown", false)) { prefs.edit().putBoolean("setupShown", true).apply(); setup = true }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        val p = pending; pending = null
+        if (ok && p != null) launch(p.first, p.second) else if (!ok) Intents.toast(ctx, "filex needs Termux's permission to run commands")
+    }
+
+    if (missing) AlertDialog(
+        onDismissRequest = { missing = false },
+        title = { Text("Termux isn't installed") },
+        text = { Text("Install Termux to run scripts there. Get it from F-Droid or GitHub (the Play Store version is outdated).") },
+        confirmButton = {
+            TextButton(onClick = {
+                missing = false
+                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/com.termux/")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }) { Text("Get Termux") }
+        },
+        dismissButton = { TextButton(onClick = { missing = false }) { Text("Cancel") } },
+    )
+    if (setup) {
+        val cmd = "mkdir -p ~/.termux && echo 'allow-external-apps=true' >> ~/.termux/termux.properties && termux-reload-settings"
+        AlertDialog(
+            onDismissRequest = { setup = false },
+            title = { Text("One-time setup in Termux") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("If nothing happened in Termux, it doesn't accept commands from other apps yet. Run this once in Termux:")
+                    Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.medium) {
+                        SelectionContainer { Text(cmd, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp)) }
+                    }
+                    Text("For scripts in your storage, also run termux-setup-storage once.", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { Intents.copyText(ctx, "termux", cmd); Intents.toast(ctx, "Copied"); setup = false }) { Text("Copy command") } },
+            dismissButton = { TextButton(onClick = { setup = false }) { Text("Close") } },
+        )
+    }
+    return { dir, script ->
+        when {
+            !Termux.installed(ctx) -> missing = true
+            !Termux.allowed(ctx) -> { pending = dir to script; permission.launch(Termux.PERMISSION) }
+            else -> launch(File(dir).takeIf { it.isDirectory }?.path ?: dir, script)
+        }
+    }
+}
