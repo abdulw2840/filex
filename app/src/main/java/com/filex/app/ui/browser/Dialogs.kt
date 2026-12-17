@@ -74,6 +74,7 @@ sealed interface BrowserDialog {
     data object New : BrowserDialog
     data class ExtractTo(val item: FileItem) : BrowserDialog
     data class Checksum(val item: FileItem) : BrowserDialog
+    data class Tools(val items: List<FileItem>) : BrowserDialog
     data class BatchRename(val items: List<FileItem>) : BrowserDialog
 }
 
@@ -369,13 +370,14 @@ fun CompressDialog(
                 )
                 if (levelMatters) {
                     Section("Compression")
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         val opts = listOf(
                             com.filex.app.core.archive.ZipLevel.FAST to "Fast", com.filex.app.core.archive.ZipLevel.BALANCED to "Balanced",
                             com.filex.app.core.archive.ZipLevel.SMALLEST to "Smallest", com.filex.app.core.archive.ZipLevel.STORE to "None",
                         )
-                        opts.forEachIndexed { i, (l, label) ->
-                            SegmentedButton(level == l, { level = l }, SegmentedButtonDefaults.itemShape(i, opts.size), icon = {}) { Text(label, maxLines = 1) }
+                        items(opts.size) { i ->
+                            val (l, label) = opts[i]
+                            androidx.compose.material3.FilterChip(level == l, { level = l }, label = { Text(label, maxLines = 1, softWrap = false) })
                         }
                     }
                     Text(level.hint, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)

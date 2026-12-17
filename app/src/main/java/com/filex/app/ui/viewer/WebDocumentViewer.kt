@@ -103,6 +103,9 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
                         domStorageEnabled = true
                         allowFileAccess = false
                         allowContentAccess = false
+                        // The page sizes text itself; Android's font-size setting would only enlarge
+                        // the text (not the layout) and push it out of place.
+                        textZoom = 100
                         setSupportZoom(false)
                         builtInZoomControls = false
                         mediaPlaybackRequiresUserGesture = true

@@ -19,6 +19,7 @@ enum class OpKind(val verb: String, val ing: String) {
     RESTORE("Restore", "Restoring"),
     MEDIA("Convert", "Converting"),
     RENAME("Rename", "Renaming"),
+    TOOL("Process", "Processing"),
     VAULT_IN("Move to vault", "Moving to vault"),
     VAULT_OUT("Take out of vault", "Decrypting"),
 }

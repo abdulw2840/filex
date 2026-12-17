@@ -112,18 +112,24 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         return id
     }
 
+    /** Open connections per download, so Pause / Cancel can cut them at once (a blocked read won't notice a cancel). */
+    private val conns = ConcurrentHashMap<Long, MutableSet<HttpURLConnection>>()
+    private fun hangUp(id: Long) { conns.remove(id)?.forEach { c -> runCatching { c.disconnect() } } }
+
     fun pause(id: Long) {
         val d = find(id) ?: return
         if (d.state == DlState.QUEUED) { set(id) { it.copy(state = DlState.PAUSED) }; return }
-        d.taskId?.let { pausing += id; ops.pause(it) }
+        d.taskId?.let { pausing += id; set(id, persist = false) { it.copy(state = DlState.PAUSED) }; ops.pause(it); scope.launch(Dispatchers.IO) { hangUp(id) } }
     }
 
     fun resume(id: Long) { set(id) { it.copy(state = DlState.QUEUED, error = null) }; schedule() }
 
     fun cancel(id: Long) {
         val d = find(id) ?: return
+        // Shown as cancelled right away; the task winds down (and deletes the partial file) off the main thread.
+        set(id) { it.copy(state = DlState.CANCELLED, done = 0, segments = emptyList()) }
         if (d.taskId != null) ops.cancel(d.taskId)
-        else { d.part.delete(); set(id) { it.copy(state = DlState.CANCELLED, done = 0, segments = emptyList()) } }
+        scope.launch(Dispatchers.IO) { hangUp(id); if (d.taskId == null) d.part.delete() }
     }
 
     /** Removes from the list; [deleteFile] also deletes the downloaded file (or the partial one). */
@@ -236,6 +242,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             if (s.end >= 0 && from > s.end) return
             try {
                 val c = open(d.url, if (d.resumable && (from > 0 || s.end >= 0)) "bytes=$from-${if (s.end >= 0) s.end else ""}" else null, d.headers)
+                conns.getOrPut(d.id) { ConcurrentHashMap.newKeySet() } += c
                 try {
                     val code = c.responseCode
                     if (code == 416) return // already complete
@@ -259,7 +266,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                             }
                         }
                     }
-                } finally { c.disconnect() }
+                } finally { c.disconnect(); conns[d.id]?.remove(c) }
                 if (s.end < 0 || s.start + got.get() > s.end) return
                 throw IOException("Connection closed early")
             } catch (e: IOException) {

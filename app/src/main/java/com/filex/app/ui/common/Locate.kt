@@ -2,6 +2,7 @@ package com.filex.app.ui.common
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,5 +44,36 @@ fun MediaToolButton(path: String?, tint: androidx.compose.ui.graphics.Color = an
     IconButton(onClick = { open(path) }) {
         if (tint == androidx.compose.ui.graphics.Color.Unspecified) Icon(androidx.compose.material.icons.Icons.Rounded.AutoFixHigh, "Edit in Media tools")
         else Icon(androidx.compose.material.icons.Icons.Rounded.AutoFixHigh, "Edit in Media tools", tint = tint)
+    }
+}
+
+/** One entry of a top-bar overflow menu. */
+data class MoreItem(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val onClick: () -> Unit)
+
+/**
+ * The "More" (⋮) button for viewer top bars, so the file name keeps its room. Adds
+ * "Show in folder" first when the file can be located.
+ */
+@Composable
+fun MoreMenu(path: String?, items: List<MoreItem>) {
+    val locate = LocalLocate.current
+    val locatable = rememberLocatable(path)
+    var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    val all = buildList {
+        if (locate != null && locatable && path != null) add(MoreItem("Show in folder", Icons.Rounded.FolderOpen) { locate(path) })
+        addAll(items)
+    }
+    if (all.isEmpty()) return
+    androidx.compose.foundation.layout.Box {
+        IconButton(onClick = { open = true }) { Icon(androidx.compose.material.icons.Icons.Rounded.MoreVert, "More") }
+        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+            all.forEach { m ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { androidx.compose.material3.Text(m.label) },
+                    leadingIcon = { Icon(m.icon, null) },
+                    onClick = { open = false; m.onClick() },
+                )
+            }
+        }
     }
 }

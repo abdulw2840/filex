@@ -552,6 +552,8 @@ class OperationManager(
                 (zipStoreCompressed && com.filex.app.core.archive.ZipLevel.isPrecompressed(item.name))
             compressionMethod = if (store) CompressionMethod.STORE else CompressionMethod.DEFLATE
             if (!store) compressionLevel = deflate!!
+            // Stored (uncompressed) entries must declare their size up front, or zip4j refuses them.
+            if (store) entrySize = if (item.isDirectory) 0 else item.size
             lastModifiedFileTime = item.lastModified.coerceAtLeast(315_532_800_000L) // zip can't store < 1980
             if (encrypt) {
                 isEncryptFiles = true

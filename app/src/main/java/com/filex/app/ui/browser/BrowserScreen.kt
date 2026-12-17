@@ -236,6 +236,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             onTeleDrive = { vm.openTeleDrive(active.selectedItems.map { it.path }) },
                             onLocalSend = { val p = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.LocalSend(p)) },
                             onChecksum = { active.selectedItems.singleOrNull()?.let { dialog = BrowserDialog.Checksum(it) } },
+                            onTools = { dialog = BrowserDialog.Tools(active.selectedItems) },
                             onVault = { val p = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.Vault(p)) },
                             onClipCopy = { vm.clipSelection(false) },
                             onClipCut = { vm.clipSelection(true) },
@@ -302,6 +303,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     when (val d = dialog) {
         null -> Unit
         is BrowserDialog.Checksum -> ChecksumDialog(d.item.path) { dialog = null }
+        is BrowserDialog.Tools -> ToolsDialog(d.items, vm) { dialog = null }
         is BrowserDialog.BatchRename -> BatchRenameDialog(d.items.map { it.path }, { dialog = null }) { dialog = null; vm.batchRename(it) }
         BrowserDialog.New -> NewItemDialog({ dialog = null }, onFolder = { vm.createFolder(it); dialog = null }, onFile = { vm.createFile(it); dialog = null })
         is BrowserDialog.ExtractTo -> ExtractDialog(
@@ -556,6 +558,7 @@ private fun SelectionBottomBar(
     onTeleDrive: () -> Unit,
     onVault: () -> Unit,
     onChecksum: () -> Unit,
+    onTools: () -> Unit,
     onLocalSend: () -> Unit,
     onMediaTools: () -> Unit,
     mediaCapable: Boolean,
@@ -585,6 +588,7 @@ private fun SelectionBottomBar(
                         DropdownMenuItem(text = { Text("Extract…") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_PICK) })
                     }
                     DropdownMenuItem(text = { Text("Compress") }, onClick = { more = false; onCompress() })
+                    DropdownMenuItem(text = { Text("Tools…") }, onClick = { more = false; onTools() })
                     DropdownMenuItem(text = { Text("Upload to TeleDrive") }, onClick = { more = false; onTeleDrive() })
                     DropdownMenuItem(text = { Text("Move to vault") }, onClick = { more = false; onVault() })
                     if (pdfCapable) DropdownMenuItem(text = { Text("PDF tools…") }, onClick = { more = false; onPdfTools() })

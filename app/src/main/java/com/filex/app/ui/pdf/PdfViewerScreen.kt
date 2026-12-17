@@ -178,10 +178,11 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
                 },
                 actions = {
                     IconButton(onClick = { finding = !finding; if (!finding) query = "" }) { Icon(Icons.Rounded.Search, "Find in document") }
-                    com.filex.app.ui.common.LocateButton(path)
-                    IconButton(onClick = onTools) { Icon(Icons.Rounded.Build, "PDF tools") }
-                    IconButton(onClick = { Intents.share(context, listOf(path)) }) { Icon(Icons.Rounded.Share, "Share") }
-                    IconButton(onClick = { Intents.open(context, path, forceChooser = true) }) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open with") }
+                    com.filex.app.ui.common.MoreMenu(path, listOf(
+                        com.filex.app.ui.common.MoreItem("PDF tools", Icons.Rounded.Build, onTools),
+                        com.filex.app.ui.common.MoreItem("Share", Icons.Rounded.Share) { Intents.share(context, listOf(path)) },
+                        com.filex.app.ui.common.MoreItem("Open with", Icons.AutoMirrored.Rounded.OpenInNew) { Intents.open(context, path, forceChooser = true) },
+                    ))
                 },
             )
         },

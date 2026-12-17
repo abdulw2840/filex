@@ -14,8 +14,8 @@ object Format {
         return if (v >= 100) "%.0f %s".format(v, units[i]) else "%.1f %s".format(v, units[i])
     }
 
-    private val dateFmt = ThreadLocal.withInitial { SimpleDateFormat("yy-MM-dd HH:mm", Locale.getDefault()) }
-    private val fullFmt = ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
+    private val dateFmt = ThreadLocal.withInitial { SimpleDateFormat("yy-MM-dd h:mm a", Locale.getDefault()) }
+    private val fullFmt = ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd h:mm:ss a", Locale.getDefault()) }
 
     fun date(ms: Long): String = if (ms <= 0) "" else dateFmt.get()!!.format(Date(ms))
     fun fullDate(ms: Long): String = if (ms <= 0) "—" else fullFmt.get()!!.format(Date(ms))

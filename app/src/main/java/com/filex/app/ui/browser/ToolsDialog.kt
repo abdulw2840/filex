@@ -1,0 +1,171 @@
+package com.filex.app.ui.browser
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CallMerge
+import androidx.compose.material.icons.rounded.CallSplit
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.rounded.ListAlt
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.filex.app.core.fs.FileItem
+import com.filex.app.util.Format
+
+private enum class Tool { SPLIT, MERGE, ENCRYPT, DECRYPT, SWAP, LINK, SHORTCUT, LIST }
+
+/** MT-style "Tools" for the selection; each entry is available only when it makes sense for what's selected. */
+@Composable
+fun ToolsDialog(items: List<FileItem>, vm: BrowserViewModel, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var step by remember { mutableStateOf<Tool?>(null) }
+    val files = items.filter { !it.isDirectory }
+    val allFiles = items.isNotEmpty() && files.size == items.size
+    when (step) {
+        null -> AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Tools") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    @Composable fun entry(t: Tool, icon: ImageVector, label: String, hint: String, enabled: Boolean, run: () -> Unit = { step = t }) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, onClick = run)
+                                .alpha(if (enabled) 1f else 0.38f).padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(label, style = MaterialTheme.typography.bodyLarge)
+                                Text(hint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    entry(Tool.SPLIT, Icons.Rounded.CallSplit, "Split file", "Cut one file into numbered parts", files.size == 1 && items.size == 1)
+                    entry(Tool.MERGE, Icons.Rounded.CallMerge, "Merge files", "Join parts back in name order", allFiles && files.size >= 2) {
+                        onDismiss(); vm.mergeFiles(files.map { it.path })
+                    }
+                    entry(Tool.ENCRYPT, Icons.Rounded.Lock, "Encrypt file", "Make a password-locked .enc copy", allFiles)
+                    entry(Tool.DECRYPT, Icons.Rounded.LockOpen, "Decrypt file", "Unlock a .enc file made by filex", allFiles && files.all { it.name.endsWith(".enc") })
+                    entry(Tool.SWAP, Icons.Rounded.SwapHoriz, "Swap file names", "Exchange the names of two items", items.size == 2) {
+                        onDismiss(); vm.swapNames(items[0].path, items[1].path)
+                    }
+                    entry(Tool.LINK, Icons.Rounded.Link, "Create soft link", "A link that points to this item", items.size == 1)
+                    entry(Tool.SHORTCUT, Icons.Rounded.AddToHomeScreen, "Create shortcut", "Open it from the home screen", items.size == 1) {
+                        onDismiss(); vm.createShortcut(context, items[0].path)
+                    }
+                    entry(Tool.LIST, Icons.Rounded.ListAlt, "Export file list", "Names, sizes and dates as a text file", items.isNotEmpty()) {
+                        onDismiss(); vm.exportFileList(items.map { it.path })
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        )
+        Tool.SPLIT -> SplitDialog(files.first(), onDismiss) { bytes -> onDismiss(); vm.splitFile(files.first().path, bytes) }
+        Tool.ENCRYPT, Tool.DECRYPT -> PasswordToolDialog(step == Tool.DECRYPT, files.size, onDismiss) { pw ->
+            onDismiss(); vm.encryptFiles(files.map { it.path }, pw, step == Tool.DECRYPT)
+        }
+        Tool.LINK -> NameDialog("Create soft link", items.first().name + " link", "Create", onDismiss) { name ->
+            onDismiss(); vm.createSymlink(items.first().path, name)
+        }
+        else -> Unit
+    }
+}
+
+@Composable
+private fun SplitDialog(item: FileItem, onDismiss: () -> Unit, onSplit: (Long) -> Unit) {
+    val mb = 1024L * 1024
+    val presets = listOf("10 MB" to 10 * mb, "25 MB" to 25 * mb, "100 MB" to 100 * mb, "700 MB" to 700 * mb, "1 GB" to 1024 * mb, "4 GB" to 4095 * mb)
+    var custom by remember { mutableStateOf("") }
+    var pick by remember { mutableStateOf<Long?>(null) }
+    val bytes = custom.toLongOrNull()?.takeIf { it > 0 }?.times(mb) ?: pick
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Split file") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${item.name} · ${Format.size(item.size)}", maxLines = 2, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)
+                Text("Part size", style = MaterialTheme.typography.labelLarge)
+                presets.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { (label, b) ->
+                            FilterChip(pick == b && custom.isEmpty(), { pick = b; custom = "" }, label = { Text(label, maxLines = 1, softWrap = false) })
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    custom, { custom = it.filter(Char::isDigit).take(7) }, singleLine = true, label = { Text("Or size in MB") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+                )
+                if (bytes != null) {
+                    val n = (item.size + bytes - 1) / bytes
+                    Text("$n parts: ${item.name}.001 …  The original stays.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { bytes?.let(onSplit) }, enabled = bytes != null && bytes < item.size) { Text("Split") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun PasswordToolDialog(decrypt: Boolean, count: Int, onDismiss: () -> Unit, onGo: (String) -> Unit) {
+    var pw by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    val ok = pw.length >= 4 && (decrypt || pw == again)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (decrypt) "Decrypt file" else "Encrypt file") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (decrypt) "Enter the password used to encrypt ${if (count == 1) "this file" else "these $count files"}."
+                    else "Makes a locked .enc copy of ${if (count == 1) "this file" else "each of the $count files"}. The original stays. Without the password the copy can't be opened.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedTextField(pw, { pw = it }, singleLine = true, label = { Text("Password") },
+                    visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                if (!decrypt) OutlinedTextField(again, { again = it }, singleLine = true, label = { Text("Repeat password") },
+                    isError = again.isNotEmpty() && again != pw, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { TextButton(onClick = { onGo(pw) }, enabled = ok) { Text(if (decrypt) "Decrypt" else "Encrypt") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}

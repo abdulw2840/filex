@@ -143,7 +143,11 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         _running.value = true
         scope.launch { serve() }
         scope.launch { listenMulticast() }
-        scope.launch { announce(); kotlinx.coroutines.delay(1500); announce() }
+        scope.launch {
+            // Announce now, again shortly, then every 20 s so devices that join later find us.
+            announce(); kotlinx.coroutines.delay(1500); announce()
+            while (currentCoroutineContext().isActive) { kotlinx.coroutines.delay(20_000); announce() }
+        }
     }
 
     @Synchronized
@@ -155,13 +159,25 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         scope.cancel()
     }
 
-    fun localIp(): String? = runCatching {
-        NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp && !it.isLoopback }
-            .sortedBy { if (it.name.startsWith("wlan")) 0 else if (it.name.startsWith("ap") || it.name.startsWith("swlan")) 1 else 2 }
-            .flatMap { it.inetAddresses.toList() }
-            .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
-    }.getOrNull()
+    /**
+     * Local networks LocalSend can use: Wi-Fi, this phone's hotspot (ap0 / swlan0 / wlan1…), USB or
+     * Ethernet tethering. Mobile data (rmnet, ccmni…) and VPNs are skipped: discovery sent there
+     * never reaches the hotspot, which is why devices on our own hotspot weren't found.
+     */
+    private fun lanInterfaces(): List<NetworkInterface> = runCatching {
+        NetworkInterface.getNetworkInterfaces().toList().filter { n ->
+            n.isUp && !n.isLoopback && !n.isVirtual &&
+                listOf("rmnet", "ccmni", "dummy", "tun", "ppp", "ipsec", "clat", "v4-", "p2p").none { n.name.startsWith(it) } &&
+                n.inetAddresses.toList().any { it is Inet4Address && it.isSiteLocalAddress }
+        }.sortedBy { n -> when { n.name.startsWith("wlan0") -> 0; n.name.startsWith("wlan") || n.name.startsWith("ap") || n.name.startsWith("swlan") -> 1; else -> 2 } }
+    }.getOrDefault(emptyList())
+
+    fun localIp(): String? = lanInterfaces().flatMap { it.inetAddresses.toList() }
+        .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
+
+    /** All our local IPv4 addresses (one per network), for scanning each subnet. */
+    private fun localIps(): List<String> = lanInterfaces().flatMap { it.inetAddresses.toList() }
+        .filter { it is Inet4Address && it.isSiteLocalAddress }.mapNotNull { it.hostAddress }
 
     // ------------------------------------------------------------------ device info
 
@@ -169,7 +185,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         .put("alias", settings.alias).put("version", "2.1").put("deviceModel", Build.MODEL ?: "Android")
         .put("deviceType", "mobile").put("fingerprint", fingerprint).put("port", PORT)
         .put("protocol", if (https) "https" else "http").put("download", false)
-        .apply { if (announce != null) put("announce", announce) }
+        .apply { if (announce != null) { put("announce", announce); put("announcement", announce) } } // v2.1 + older apps
 
     private fun peerFrom(o: JSONObject, ip: String) = Peer(
         ip, o.optInt("port", PORT), o.optString("protocol", "https") == "https", o.optString("alias", ip),
@@ -187,7 +203,11 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         try {
             val s = MulticastSocket(null).apply { reuseAddress = true; bind(InetSocketAddress(PORT)) }
             multicast = s
-            runCatching { s.joinGroup(InetAddress.getByName(GROUP)) }
+            // Join the group on every local network, not just the default one.
+            val group = InetSocketAddress(InetAddress.getByName(GROUP), PORT)
+            val nets = lanInterfaces()
+            nets.forEach { n -> runCatching { s.joinGroup(group, n) } }
+            if (nets.isEmpty()) runCatching { s.joinGroup(InetAddress.getByName(GROUP)) }
             val buf = ByteArray(8192)
             while (currentCoroutineContext().isActive) {
                 val p = DatagramPacket(buf, buf.size)
@@ -208,10 +228,19 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         }
     }
 
+    /** Sends on every local network (hotspot included), so every LocalSend nearby hears it. */
     private fun sendMulticast(o: JSONObject) {
-        runCatching {
-            val data = o.toString().toByteArray()
-            MulticastSocket().use { it.send(DatagramPacket(data, data.size, InetAddress.getByName(GROUP), PORT)) }
+        val data = o.toString().toByteArray()
+        val nets = lanInterfaces()
+        if (nets.isEmpty()) runCatching { MulticastSocket().use { it.send(DatagramPacket(data, data.size, InetAddress.getByName(GROUP), PORT)) } }
+        nets.forEach { n ->
+            runCatching {
+                MulticastSocket().use { s ->
+                    s.networkInterface = n
+                    s.timeToLive = 1
+                    s.send(DatagramPacket(data, data.size, InetAddress.getByName(GROUP), PORT))
+                }
+            }
         }
     }
 
@@ -221,10 +250,10 @@ class LocalSend(context: Context, private val ops: OperationManager) {
     /** Also asks every address of the local /24 network directly (works where multicast is blocked). */
     fun scan() {
         announce()
-        val ip = localIp() ?: return
-        val base = ip.substringBeforeLast('.')
+        val mine = localIps()
+        if (mine.isEmpty()) return
         scope.launch {
-            (1..254).map { n -> "$base.$n" }.filter { it != ip }.chunked(48).forEach { batch ->
+            mine.flatMap { ip -> val base = ip.substringBeforeLast('.'); (1..254).map { n -> "$base.$n" } }.filter { it !in mine }.distinct().chunked(48).forEach { batch ->
                 batch.map { host ->
                     launch {
                         for (https in listOf(true, false)) {
@@ -282,7 +311,9 @@ class LocalSend(context: Context, private val ops: OperationManager) {
                 override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) {}
                 override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {
                     val fp = chain?.firstOrNull()?.encoded?.let(::sha256) ?: return
-                    if (p.fingerprint.length == 64 && !fp.equals(p.fingerprint, true)) throw java.security.cert.CertificateException("Device fingerprint changed")
+                    // Recorded only: official LocalSend doesn't pin certificates either, and some
+                    // versions use a different fingerprint format, so a mismatch must not block.
+                    if (p.fingerprint.length == 64 && !fp.equals(p.fingerprint, true)) android.util.Log.w("LocalSend", "fingerprint differs for ${p.alias}")
                 }
                 override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
             }
