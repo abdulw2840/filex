@@ -172,7 +172,7 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
         }
     }
 
-    adding?.let { start -> AddDownloadDialog(start, { adding = null }) { adding = null } }
+    adding?.let { start -> AddDownloadDialog(start, onDismiss = { adding = null }, onStarted = { adding = null }) }
 }
 
 @Composable
