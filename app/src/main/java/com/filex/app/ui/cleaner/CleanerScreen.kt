@@ -54,6 +54,7 @@ import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -595,7 +596,7 @@ private fun AnalyzerOverview(
                     } else Text("Tap a slice for details", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                     // Legend: two even columns of tappable chips.
                     Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        (slices + Slice(null, "Free", ui.free, track)).chunked(2).forEach { row ->
+                        (slices + Slice(null, "Free", ui.free, cs.surfaceContainerHighest)).chunked(2).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 row.forEach { sl ->
                                     val on = sl.kind != null && sl.kind == selected
