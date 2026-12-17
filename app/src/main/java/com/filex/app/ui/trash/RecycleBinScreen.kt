@@ -49,7 +49,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
     /** Runs a bin task, then reloads and reports. */
     fun run(kind: OpKind, list: List<TrashEntry>, msg: String, body: suspend com.filex.app.core.ops.TaskContext.() -> Unit) {
         selected = emptySet()
-        val id = ops.custom(kind, if (list.size == 1) list[0].name else "${list.size} items", null, body)
+        val id = ops.custom(kind, if (list.size == 1) list[0].name else "${list.size} items", null, body = body)
         scope.launch {
             ops.tasks.first { l -> l.none { it.id == id && it.isActive } }
             reload++
