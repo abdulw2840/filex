@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
@@ -155,6 +156,9 @@ private fun TopRow(title: String, path: String, onClose: () -> Unit, modifier: M
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = tint) }
         Text(title, color = tint, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        var info by remember { mutableStateOf(false) }
+        IconButton(onClick = { info = true }) { Icon(Icons.Rounded.Info, "Details", tint = tint) }
+        if (info && path.isNotEmpty()) com.filex.app.ui.common.MediaInfoDialog(path) { info = false }
         com.filex.app.ui.common.LocateButton(path, tint = tint)
     }
 }

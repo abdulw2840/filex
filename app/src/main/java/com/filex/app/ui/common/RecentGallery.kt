@@ -1,0 +1,78 @@
+package com.filex.app.ui.common
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.filex.app.core.fs.FileItem
+import com.filex.app.core.fs.FileKind
+import com.filex.app.core.fs.FileTypes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private fun kind(p: String) = FileTypes.kindOf(FileItem(p, File(p).name, File(p).isDirectory, 0, 0))
+
+/** Gallery of files made with a tool (Media tools, PDF tools). Tapping opens a swipeable viewer over the whole list. */
+@Composable
+fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocate: (String) -> Unit, onShowFolder: (String) -> Unit) {
+    val context = LocalContext.current
+    var items by remember { mutableStateOf<List<String>?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reload) { items = withContext(Dispatchers.IO) { com.filex.app.core.media.RecentEdits.list(context, category) } }
+    val list = items ?: return
+    if (list.isEmpty()) {
+        Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(Icons.Rounded.PhotoLibrary, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Text("Nothing edited yet", style = MaterialTheme.typography.titleMedium)
+            Text(if (category == "pdf") "Files you make with PDF tools show up here." else "Images and videos you make here show up in this gallery.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+        columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(110.dp),
+        contentPadding = PaddingValues(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        items(list.size, key = { list[it] }) { i ->
+            val p = list[i]
+            val isVideo = kind(p) == FileKind.VIDEO
+            val isAudio = kind(p) == FileKind.AUDIO
+            var menu by remember { mutableStateOf(false) }
+            Box(
+                Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .combinedClickable(onClick = { if (File(p).isDirectory) onShowFolder(p) else onOpen(list, i) }, onLongClick = { menu = true }),
+                contentAlignment = Alignment.Center,
+            ) {
+                val k = kind(p)
+                if (k != FileKind.IMAGE && k != FileKind.VIDEO) com.filex.app.ui.browser.FileIcon(FileItem(p, File(p).name, File(p).isDirectory, 0, 0), 48.dp, false)
+                else AsyncImage(model = File(p), contentDescription = File(p).name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                if (isVideo) Icon(Icons.Rounded.PlayCircle, null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(30.dp))
+                Text(
+                    File(p).name, style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f)).padding(horizontal = 6.dp, vertical = 3.dp),
+                )
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; if (File(p).isDirectory) onShowFolder(p) else onOpen(list, i) })
+                    DropdownMenuItem(text = { Text("Show in folder") }, onClick = { menu = false; onLocate(p) })
+                    DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; com.filex.app.util.Intents.share(context, listOf(p)) })
+                    DropdownMenuItem(text = { Text("Remove from this list") }, onClick = { menu = false; com.filex.app.core.media.RecentEdits.remove(context, p, category); reload++ })
+                }
+            }
+        }
+    }
+}

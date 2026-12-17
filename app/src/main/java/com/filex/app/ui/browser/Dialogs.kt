@@ -271,6 +271,15 @@ fun PropertiesDialog(fs: FileSystem, items: List<FileItem>, onDismiss: () -> Uni
                     if (s != null && (single == null || single.isDirectory)) {
                         Prop("Contains", "${s.files} files, ${(s.folders - items.count { it.isDirectory }).coerceAtLeast(0)} folders")
                     }
+                    // Pictures, videos and music: resolution, camera, duration, location…
+                    if (single != null && !single.isDirectory && !single.path.contains("!/")) {
+                        val media by androidx.compose.runtime.produceState<List<com.filex.app.core.media.MediaInfo.Section>>(emptyList(), single.path) {
+                            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                com.filex.app.core.media.MediaInfo.details(single.path).drop(1)
+                            }
+                        }
+                        media.forEach { com.filex.app.ui.common.InfoSection(it) }
+                    }
                 }
             }
         },

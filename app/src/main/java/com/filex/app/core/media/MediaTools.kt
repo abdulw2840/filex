@@ -165,6 +165,8 @@ object VideoTools {
     suspend fun export(
         context: Context, src: File, dest: File,
         startMs: Long = 0, endMs: Long = 0, shortSide: Int = 0, bitrate: Int = 0, audioOnly: Boolean = false,
+        /** Caps the frame rate (0 = keep). 60 fps screen recordings compress far better at 30. */
+        maxFps: Float = 0f,
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.Main) {
         val tmp = File(dest.parentFile, ".${dest.name}.filex-part.${dest.extension}")
@@ -174,11 +176,26 @@ object VideoTools {
                     .apply { if (endMs > 0) setEndPositionMs(endMs) }.build(),
             )
         }.build()
-        val effects = if (shortSide > 0) Effects(emptyList(), listOf(Presentation.createForShortSide(shortSide))) else Effects.EMPTY
+        val video = buildList<androidx.media3.common.Effect> {
+            if (maxFps > 0f) add(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(maxFps))
+            if (shortSide > 0) add(Presentation.createForShortSide(shortSide))
+        }
+        val effects = if (video.isEmpty()) Effects.EMPTY else Effects(emptyList(), video)
         val edited = EditedMediaItem.Builder(item).setRemoveVideo(audioOnly).setEffects(effects).build()
         try {
             suspendCancellableCoroutine<Unit> { cont ->
                 val builder = Transformer.Builder(context)
+                // If the phone's hardware decoder refuses the file (common with high-res 60 fps HEVC),
+                // try the next decoder (e.g. software) instead of failing; and don't force its speed.
+                val decoders = androidx.media3.transformer.DefaultDecoderFactory.Builder(context)
+                    .setEnableDecoderFallback(true).setShouldConfigureOperatingRate(false).build()
+                builder.setAssetLoaderFactory(
+                    androidx.media3.transformer.DefaultAssetLoaderFactory(
+                        context, decoders, androidx.media3.common.util.Clock.DEFAULT,
+                        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context),
+                        androidx.media3.datasource.DataSourceBitmapLoader(context),
+                    ),
+                )
                 if (!audioOnly) builder.setVideoMimeType(MimeTypes.VIDEO_H264)
                 builder.setAudioMimeType(MimeTypes.AUDIO_AAC)
                 if (bitrate > 0) builder.setEncoderFactory(
@@ -188,7 +205,14 @@ object VideoTools {
                 val transformer = builder.addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) { if (cont.isActive) cont.resume(Unit) }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                        if (cont.isActive) cont.resumeWithException(java.io.IOException(exportException.message ?: "Couldn't convert ${src.name}"))
+                        val why = when {
+                            exportException.errorCode in 3001..3999 -> "this phone can't decode this video"
+                            exportException.errorCode in 4001..4999 -> "this phone can't encode the result"
+                            exportException.errorCode in 2001..2999 -> "the file couldn't be read"
+                            exportException.errorCode in 7001..7999 -> "couldn't save the result"
+                            else -> exportException.errorCodeName.lowercase().replace('_', ' ')
+                        }
+                        if (cont.isActive) cont.resumeWithException(java.io.IOException("Couldn't convert ${src.name}: $why"))
                     }
                 }).build()
                 cont.invokeOnCancellation { transformer.cancel() }

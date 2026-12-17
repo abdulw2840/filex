@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Share
@@ -63,6 +64,9 @@ fun ImageViewerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
                     Text(PathUtils.name(current), color = Color.White, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleSmall)
                     if (paths.size > 1) Text("${pager.currentPage + 1} / ${paths.size}", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
                 }
+                var info by remember { mutableStateOf(false) }
+                IconButton(onClick = { info = true }) { Icon(Icons.Rounded.Info, "Details", tint = Color.White) }
+                if (info) com.filex.app.ui.common.MediaInfoDialog(current) { info = false }
                 com.filex.app.ui.common.LocateButton(current, tint = Color.White)
                 IconButton(onClick = { Intents.share(context, listOf(current)) }) { Icon(Icons.Rounded.Share, "Share", tint = Color.White) }
                 IconButton(onClick = { Intents.open(context, current, forceChooser = true) }) {

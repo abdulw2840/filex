@@ -56,13 +56,21 @@ private fun kind(p: String) = FileTypes.kindOf(FileItem(p, File(p).name, false, 
 @Composable
 fun MediaToolsScreen(
     paths: List<String>, onClose: () -> Unit, onShowFolder: (String) -> Unit,
-    onOpen: (String) -> Unit = {}, onLocate: (String) -> Unit = {},
+    onOpen: (List<String>, Int) -> Unit = { _, _ -> }, onLocate: (String) -> Unit = {},
 ) {
     val images = remember { paths.filter { kind(it) == FileKind.IMAGE } }
     val videos = remember { paths.filter { kind(it) == FileKind.VIDEO } }
     var tab by rememberSaveable { mutableIntStateOf(if (images.isEmpty() && videos.isNotEmpty()) 1 else 0) }
     val snackbar = remember { SnackbarHostState() }
     BackHandler(onBack = onClose)
+    // Progress dialog for the job just started (Background hides it; it keeps running).
+    val app = LocalContext.current.applicationContext as FilexApp
+    val tasks by app.graph.operations.tasks.collectAsState()
+    var shown by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(Unit) { MediaJobs.started.collect { shown = it } }
+    tasks.firstOrNull { it.id == shown && it.isActive }?.let { t ->
+        com.filex.app.ui.browser.TaskDialog(t, onBackground = { shown = null }, onCancel = { app.graph.operations.cancel(t.id) })
+    }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -81,7 +89,7 @@ fun MediaToolsScreen(
             when (tab) {
                 0 -> ImageTab(images, snackbar, onShowFolder)
                 1 -> VideoTab(videos.firstOrNull(), snackbar, onShowFolder)
-                else -> RecentTab(onOpen, onLocate)
+                else -> com.filex.app.ui.common.RecentGallery("media", onOpen, onLocate, onShowFolder)
             }
         }
     }
@@ -223,6 +231,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                         step(src.name)
                     }
                 }
+                MediaJobs.started.tryEmit(id)
                 scope.launch { report(id, snackbar, dir ?: list.firstOrNull()?.let { File(it).parent }, "Done: ${list.size} image(s) saved", onShowFolder, app) }
             },
         ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(if (stripOnly) "Remove location" else "Convert ${files.size}") }
@@ -336,7 +345,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                         VideoAction.COMPRESS -> {
                             // Bitrate chosen for the size: ~1.6 Mbit/s at 720p, scaled by pixel count.
                             val br = (1_600_000L * p * p / (720L * 720L)).toInt()
-                            VideoTools.export(context, src, dest, shortSide = if (minOf(i.width, i.height) > p) p else 0, bitrate = br, onProgress = prog)
+                            VideoTools.export(context, src, dest, shortSide = if (minOf(i.width, i.height) > p) p else 0, bitrate = br, maxFps = 30f, onProgress = prog)
                         }
                         VideoAction.AUDIO -> if (toMp3) runInterruptible(Dispatchers.IO) {
                             VideoTools.audioToMp3(src, dest, onProgress = prog, cancelled = { Thread.currentThread().isInterrupted })
@@ -346,6 +355,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     touched(folder.path)
                     step(dest.name)
                 }
+                MediaJobs.started.tryEmit(id)
                 scope.launch { report(id, snackbar, folder.path, "Saved ${dest.name}", onShowFolder, app) }
             },
         ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(action.label) }
@@ -369,53 +379,8 @@ private fun ActionBar(content: @Composable () -> Unit) {
     }
 }
 
-/** Gallery of everything made with Media tools. */
-@Composable
-private fun RecentTab(onOpen: (String) -> Unit, onLocate: (String) -> Unit) {
-    val context = LocalContext.current
-    var items by remember { mutableStateOf<List<String>?>(null) }
-    var reload by remember { mutableIntStateOf(0) }
-    LaunchedEffect(reload) { items = withContext(Dispatchers.IO) { com.filex.app.core.media.RecentEdits.list(context) } }
-    val list = items ?: return
-    if (list.isEmpty()) {
-        Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Icon(Icons.Rounded.PhotoLibrary, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(8.dp))
-            Text("Nothing edited yet", style = MaterialTheme.typography.titleMedium)
-            Text("Images and videos you make here show up in this gallery.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        return
-    }
-    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-        columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(110.dp),
-        contentPadding = PaddingValues(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        items(list.size, key = { list[it] }) { i ->
-            val p = list[i]
-            val isVideo = kind(p) == FileKind.VIDEO
-            val isAudio = kind(p) == FileKind.AUDIO
-            var menu by remember { mutableStateOf(false) }
-            Box(
-                Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                    .combinedClickable(onClick = { onOpen(p) }, onLongClick = { menu = true }),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (isAudio) Icon(Icons.Rounded.AudioFile, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
-                else AsyncImage(model = File(p), contentDescription = File(p).name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                if (isVideo) Icon(Icons.Rounded.PlayCircle, null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(30.dp))
-                Text(
-                    File(p).name, style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
-                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f)).padding(horizontal = 6.dp, vertical = 3.dp),
-                )
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; onOpen(p) })
-                    DropdownMenuItem(text = { Text("Show in folder") }, onClick = { menu = false; onLocate(p) })
-                    DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; com.filex.app.util.Intents.share(context, listOf(p)) })
-                    DropdownMenuItem(text = { Text("Remove from this list") }, onClick = { menu = false; com.filex.app.core.media.RecentEdits.remove(context, p); reload++ })
-                }
-            }
-        }
-    }
+
+/** Tells the screen which job to show progress for. */
+private object MediaJobs {
+    val started = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 4)
 }
