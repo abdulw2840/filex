@@ -146,18 +146,86 @@ class Vault(private val context: Context) {
         return JSONObject()
             .put("salt", b64(salt))
             .put("rounds", ROUNDS)
-            .put("files", b64(TinkProtoKeysetFormat.serializeEncryptedKeyset(fileKeys, k, AD_FILES)))
-            .put("index", b64(TinkProtoKeysetFormat.serializeEncryptedKeyset(indexKeys, k, AD_INDEX)))
+            .put("files", b64(bind(TinkProtoKeysetFormat.serializeEncryptedKeyset(fileKeys, k, AD_FILES))))
+            .put("index", b64(bind(TinkProtoKeysetFormat.serializeEncryptedKeyset(indexKeys, k, AD_INDEX))))
     }
 
     private fun unwrap(o: JSONObject, secret: String): Pair<KeysetHandle, KeysetHandle> {
         val k = kek(secret, unb64(o.getString("salt")), o.getInt("rounds"))
         return try {
-            TinkProtoKeysetFormat.parseEncryptedKeyset(unb64(o.getString("files")), k, AD_FILES) to
-                TinkProtoKeysetFormat.parseEncryptedKeyset(unb64(o.getString("index")), k, AD_INDEX)
+            TinkProtoKeysetFormat.parseEncryptedKeyset(unbind(unb64(o.getString("files"))), k, AD_FILES) to
+                TinkProtoKeysetFormat.parseEncryptedKeyset(unbind(unb64(o.getString("index"))), k, AD_INDEX)
         } catch (e: GeneralSecurityException) {
             throw WrongPinException()
         }
+    }
+
+    // ------------------------------------------------------------------ lock to this phone
+
+    /**
+     * Optional extra lock: the (already PIN-encrypted) keys are encrypted again with a key that lives
+     * in the phone's security chip (Android Keystore) and can never be copied out. A copied vault
+     * folder is then useless on any other device, however simple the PIN. Trade-off: uninstalling
+     * filex or resetting the phone deletes that key, and the vault can't be opened anymore.
+     */
+    val boundToDevice: Boolean get() = readKeyFile().optBoolean("bound", false)
+
+    /** Turns the device lock on or off. Works while locked too: no PIN needed, nothing is decrypted. */
+    @Synchronized
+    fun setBoundToDevice(on: Boolean) {
+        val json = readKeyFile()
+        if (json.optBoolean("bound", false) == on) return
+        fun convert(o: JSONObject) {
+            for (f in listOf("files", "index")) {
+                val raw = unb64(o.getString(f))
+                o.put(f, b64(if (on) deviceKeyEncrypt(raw) else deviceKeyDecrypt(raw)))
+            }
+        }
+        convert(json)
+        json.optJSONObject("recovery")?.let(::convert)
+        json.put("bound", on)
+        atomicWrite(keyFile, json.toString().toByteArray())
+        if (!on) runCatching { keystore().deleteEntry(DEVICE_KEY) }
+    }
+
+    /** True when the vault is bound but this phone no longer has the key (reinstall, other phone). */
+    fun deviceKeyMissing(): Boolean = boundToDevice && runCatching { !keystore().containsAlias(DEVICE_KEY) }.getOrDefault(true)
+
+    private fun bind(b: ByteArray) = if (readKeyFileQuiet()?.optBoolean("bound", false) == true) deviceKeyEncrypt(b) else b
+    private fun unbind(b: ByteArray) = if (readKeyFileQuiet()?.optBoolean("bound", false) == true) {
+        if (deviceKeyMissing()) throw IllegalStateException("This vault is locked to the phone it was set up on, and that lock is gone (filex was reinstalled or the phone reset). It can't be opened.")
+        deviceKeyDecrypt(b)
+    } else b
+    private fun readKeyFileQuiet() = runCatching { if (keyFile.isFile) JSONObject(keyFile.readText()) else null }.getOrNull()
+
+    private fun keystore() = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    private fun deviceKey(): javax.crypto.SecretKey {
+        val ks = keystore()
+        (ks.getKey(DEVICE_KEY, null) as? javax.crypto.SecretKey)?.let { return it }
+        fun spec(strongBox: Boolean) = android.security.keystore.KeyGenParameterSpec.Builder(
+            DEVICE_KEY, android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT,
+        ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .apply { if (strongBox && android.os.Build.VERSION.SDK_INT >= 28) setIsStrongBoxBacked(true) }
+            .build()
+        val gen = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        // StrongBox (a separate security chip) when the phone has one, else the TEE.
+        return runCatching { gen.init(spec(true)); gen.generateKey() }.getOrElse { gen.init(spec(false)); gen.generateKey() }
+    }
+
+    private fun deviceKeyEncrypt(b: ByteArray): ByteArray {
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.ENCRYPT_MODE, deviceKey())
+        return byteArrayOf(c.iv.size.toByte()) + c.iv + c.doFinal(b)
+    }
+
+    private fun deviceKeyDecrypt(b: ByteArray): ByteArray {
+        val n = b[0].toInt()
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, deviceKey(), javax.crypto.spec.GCMParameterSpec(128, b.copyOfRange(1, 1 + n)))
+        return c.doFinal(b.copyOfRange(1 + n, b.size))
     }
 
     private fun readKeyFile() = if (keyFile.isFile) JSONObject(keyFile.readText()) else JSONObject()
@@ -167,6 +235,7 @@ class Vault(private val context: Context) {
         val old = readKeyFile()
         val json = wrap(pin, fileKeys, indexKeys).put("v", 1)
         old.optJSONObject("recovery")?.let { json.put("recovery", it) }
+        if (old.optBoolean("bound", false)) json.put("bound", true)
         atomicWrite(keyFile, json.toString().toByteArray())
     }
 
@@ -437,6 +506,7 @@ class Vault(private val context: Context) {
 
     companion object {
         private const val ROUNDS = 210_000
+        private const val DEVICE_KEY = "filex_vault_device_lock"
         private val AD_FILES = "filex-vault-files".toByteArray()
         private val AD_INDEX = "filex-vault-index".toByteArray()
     }

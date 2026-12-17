@@ -50,6 +50,7 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
     var view by remember { mutableStateOf<TerminalView?>(null) }
     val hasRoot = remember { RootShell.available() }
     var newMenu by remember { mutableStateOf(false) }
+    val termux = rememberTermuxLauncher()
 
     // Open what was asked for (a script run, or a shell) once; otherwise reuse the existing tabs.
     LaunchedEffect(Unit) {
@@ -94,6 +95,10 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
                             DropdownMenuItem(text = { Text("New shell") }, leadingIcon = { Icon(Icons.Rounded.Terminal, null) }, onClick = { newMenu = false; current = terms.open(cwd, false) })
                             DropdownMenuItem(text = { Text("New root shell") }, enabled = hasRoot, leadingIcon = { Icon(Icons.Rounded.AdminPanelSettings, null) },
                                 onClick = { newMenu = false; current = terms.open(cwd, true) })
+                            DropdownMenuItem(text = { Text(if (script != null) "Run in Termux instead" else "Open in Termux") }, leadingIcon = { Icon(Icons.Rounded.OpenInNew, null) }, onClick = {
+                                newMenu = false
+                                termux(current?.session?.cwd ?: cwd ?: com.filex.app.core.fs.StorageRoots.internal, script)
+                            })
                             DropdownMenuItem(text = { Text("Paste") }, leadingIcon = { Icon(Icons.Rounded.ContentPaste, null) }, onClick = {
                                 newMenu = false
                                 (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let { current?.session?.emulator?.paste(it) }
