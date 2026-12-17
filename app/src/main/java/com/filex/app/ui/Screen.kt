@@ -18,6 +18,9 @@ sealed interface Screen {
     data class Document(val path: String) : Screen
     data object Cleaner : Screen
     data object Recorder : Screen
+    data object RecycleBin : Screen
+    /** Image & video tools, optionally started with files selected in the browser. */
+    data class MediaTools(val paths: List<String> = emptyList()) : Screen
     /** [importPaths]: files to move in once unlocked ("Move to vault" from the browser). */
     data class Vault(val importPaths: List<String> = emptyList()) : Screen
     data class TeleDrive(val request: com.filex.app.ui.teledrive.DriveRequest) : Screen

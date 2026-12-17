@@ -23,6 +23,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.DonutLarge
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
@@ -80,6 +83,8 @@ fun BrowserDrawer(
     onPdfTools: () -> Unit,
     onQr: () -> Unit,
     onCleaner: () -> Unit,
+    onMediaTools: () -> Unit = {},
+    onRecycleBin: () -> Unit = {},
     onTeleDrive: () -> Unit = {},
     onRecorder: () -> Unit = {},
     onVault: () -> Unit = {},
@@ -153,7 +158,9 @@ fun BrowserDrawer(
             Item(Icons.Rounded.Mic, "Voice recorder", false, onRecorder)
             Item(Icons.Rounded.Apps, "App manager", false, onAppManager)
             Item(Icons.Rounded.EditNote, "Text editor", false, onTextEditor)
-            Item(Icons.Rounded.CleaningServices, "Storage cleaner", false, onCleaner)
+            Item(Icons.Rounded.DonutLarge, "Storage analyzer", false, onCleaner)
+            Item(Icons.Rounded.PhotoLibrary, "Media tools", false, onMediaTools)
+            Item(Icons.Rounded.DeleteOutline, "Recycle bin", false, onRecycleBin)
             Item(Icons.Rounded.PictureAsPdf, "PDF tools", false, onPdfTools)
             Item(Icons.Rounded.QrCode2, "QR generator", false, onQr)
 

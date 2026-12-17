@@ -160,6 +160,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun openAppManager() { _nav.trySend(Screen.AppManager) }
     fun openQr() { _nav.trySend(Screen.Qr) }
     fun openCleaner() { _nav.trySend(Screen.Cleaner) }
+    fun openRecycleBin() { _nav.trySend(Screen.RecycleBin) }
     fun openScreen(s: Screen) { _nav.trySend(s) }
     fun openTeleDrive(uploadPaths: List<String> = emptyList()) {
         activePane.clearSelection()
@@ -612,11 +613,21 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         _clip.value = null
     }
 
-    fun delete(paths: List<String>) {
+    /** Deletes, or moves to the recycle bin when it's on (unless [permanent]). */
+    fun delete(paths: List<String>, permanent: Boolean = false) {
         if (paths.isEmpty() || readOnlyGuard(*paths.toTypedArray())) return
         panes.forEach { it.clearSelection() }
-        show(operations.delete(paths))
+        val bin = graph.recycleBin
+        val (binned, direct) = if (permanent) emptyList<String>() to paths else paths.partition { bin.canBin(it) }
+        if (binned.isNotEmpty()) {
+            val title = if (binned.size == 1) PathUtils.name(binned.first()) else "${binned.size} items"
+            show(operations.custom(com.filex.app.core.ops.OpKind.TRASH, title, "Recycle bin") { bin.moveIn(binned, this) })
+        }
+        if (direct.isNotEmpty()) show(operations.delete(direct))
     }
+
+    val recycleBinEnabled: Boolean? get() = graph.recycleBin.enabled
+    fun setRecycleBin(on: Boolean) { graph.recycleBin.enabled = on }
 
     fun cancelTask(id: Long) = operations.cancel(id)
 

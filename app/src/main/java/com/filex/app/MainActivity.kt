@@ -122,7 +122,9 @@ class MainActivity : ComponentActivity() {
                     Screen.Qr -> QrScreen(pop)
                     is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
-                    Screen.Cleaner -> CleanerScreen { pop(); vm.refreshAll() }
+                    Screen.Cleaner -> CleanerScreen(onClose = { pop(); vm.refreshAll() }, onLocate = locate, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) })
+                    Screen.RecycleBin -> com.filex.app.ui.trash.RecycleBinScreen(onClose = { pop(); vm.refreshAll() }) { dir -> stack.clear(); vm.navigateActive(dir) }
+                    is Screen.MediaTools -> key(top) { com.filex.app.ui.media.MediaToolsScreen(top.paths, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) }) }
                     Screen.Recorder -> com.filex.app.ui.recorder.RecorderScreen(
                         onClose = pop,
                         onPlay = { paths, i -> stack.add(Screen.Music(paths, i)) },
