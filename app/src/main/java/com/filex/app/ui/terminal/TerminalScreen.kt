@@ -48,7 +48,7 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
     var alt by remember { mutableStateOf(false) }
     var fontPx by remember { mutableIntStateOf(with(density) { 13.dp.roundToPx() }.coerceAtLeast(24)) }
     var view by remember { mutableStateOf<TerminalView?>(null) }
-    val hasRoot = remember { RootShell.available() }
+    val hasRoot by produceState(false) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RootShell.available() } }
     var newMenu by remember { mutableStateOf(false) }
     val termux = rememberTermuxLauncher()
 
