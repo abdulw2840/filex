@@ -1,0 +1,345 @@
+package com.filex.app.ui.media
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.filex.app.FilexApp
+import com.filex.app.core.fs.FileItem
+import com.filex.app.core.fs.FileKind
+import com.filex.app.core.fs.FileTypes
+import com.filex.app.core.fs.StorageRoots
+import com.filex.app.core.media.ImageFormat
+import com.filex.app.core.media.ImageJob
+import com.filex.app.core.media.ImageTools
+import com.filex.app.core.media.VideoInfo
+import com.filex.app.core.media.VideoTools
+import com.filex.app.core.ops.OpKind
+import com.filex.app.core.teledrive.DriveTasks
+import com.filex.app.ui.common.FilePickerDialog
+import com.filex.app.ui.common.FolderPickerDialog
+import com.filex.app.util.Format
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private fun kind(p: String) = FileTypes.kindOf(FileItem(p, File(p).name, false, 0, 0))
+
+@Composable
+fun MediaToolsScreen(paths: List<String>, onClose: () -> Unit, onShowFolder: (String) -> Unit) {
+    val images = remember { paths.filter { kind(it) == FileKind.IMAGE } }
+    val videos = remember { paths.filter { kind(it) == FileKind.VIDEO } }
+    var tab by rememberSaveable { mutableIntStateOf(if (images.isEmpty() && videos.isNotEmpty()) 1 else 0) }
+    val snackbar = remember { SnackbarHostState() }
+    BackHandler(onBack = onClose)
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Media tools") },
+                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+            )
+        },
+    ) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            PrimaryTabRow(selectedTabIndex = tab) {
+                Tab(tab == 0, { tab = 0 }, text = { Text("Images") }, icon = { Icon(Icons.Rounded.Image, null) })
+                Tab(tab == 1, { tab = 1 }, text = { Text("Video") }, icon = { Icon(Icons.Rounded.Movie, null) })
+            }
+            if (tab == 0) ImageTab(images, snackbar, onShowFolder) else VideoTab(videos.firstOrNull(), snackbar, onShowFolder)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------- shared bits
+
+@Composable
+private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun <T> Choices(options: List<Pair<T, String>>, value: T, onPick: (T) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, (v, label) ->
+            SegmentedButton(value == v, { onPick(v) }, SegmentedButtonDefaults.itemShape(i, options.size), icon = {}) {
+                Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutputRow(dir: String?, onPick: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(10.dp))
+        Text(dir?.removePrefix(StorageRoots.internal)?.ifEmpty { "Internal storage" } ?: "Same folder as each file",
+            style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
+        TextButton(onClick = onPick) { Text("Change") }
+    }
+}
+
+/** Waits for a task and reports how it went, with a "Show" action. */
+private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String?, ok: String, onShowFolder: (String) -> Unit, ctxApp: FilexApp) {
+    val ops = ctxApp.graph.operations
+    val t = ops.tasks.first { l -> l.none { it.id == id && it.isActive } }.firstOrNull { it.id == id }
+    val msg = when {
+        t == null || (t.errors.isEmpty() && t.status is com.filex.app.core.ops.TaskStatus.Done) -> ok
+        t.status is com.filex.app.core.ops.TaskStatus.Failed -> "Failed: ${(t.status as com.filex.app.core.ops.TaskStatus.Failed).message}"
+        t.status is com.filex.app.core.ops.TaskStatus.Cancelled -> "Cancelled"
+        else -> "Finished with ${t.errors.size} problem(s): ${t.errors.first()}"
+    }
+    val r = snackbar.showSnackbar(msg, actionLabel = if (folder != null) "Show" else null, duration = SnackbarDuration.Long)
+    if (r == SnackbarResult.ActionPerformed && folder != null) onShowFolder(folder)
+}
+
+// ---------------------------------------------------------------------------------------- images
+
+@Composable
+private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowFolder: (String) -> Unit) {
+    val context = LocalContext.current
+    val app = context.applicationContext as FilexApp
+    val scope = rememberCoroutineScope()
+    var files by remember { mutableStateOf(initial) }
+    var stripOnly by remember { mutableStateOf(false) }
+    var job by remember { mutableStateOf(ImageJob()) }
+    var outDir by remember { mutableStateOf<String?>(null) }
+    var suffix by remember { mutableStateOf("_edited") }
+    var picking by remember { mutableStateOf(false) }
+    var pickingDir by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card("${files.size} image${if (files.size == 1) "" else "s"}") {
+            if (files.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(files, key = { it }) { p ->
+                    Box {
+                        AsyncImage(model = File(p), contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest))
+                        Icon(Icons.Rounded.Cancel, "Remove", tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(2.dp).size(20.dp).clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)).clickableNoRipple { files = files - p })
+                    }
+                }
+            }
+            OutlinedButton(onClick = { picking = true }) { Icon(Icons.Rounded.AddPhotoAlternate, null); Spacer(Modifier.width(8.dp)); Text("Add images") }
+        }
+        Card("What to do") {
+            Choices(listOf(false to "Resize & convert", true to "Remove location only"), stripOnly) { stripOnly = it }
+            if (stripOnly) Text("Keeps the picture exactly as it is (no quality loss) and removes where it was taken. Works for JPG, PNG and WebP.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (!stripOnly) {
+            Card("Size") {
+                Choices(listOf(0 to "Original", 2560 to "Large", 1600 to "Medium", 1080 to "Small"), job.maxSide) { job = job.copy(maxSide = it) }
+                Text(if (job.maxSide == 0) "Keeps the size" else "Longest side at most ${job.maxSide} px", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Card("Format") {
+                Choices(ImageFormat.entries.map { it to it.label }, job.format) { job = job.copy(format = it) }
+                if (job.format != ImageFormat.PNG) {
+                    Text("Quality ${job.quality}%", style = MaterialTheme.typography.bodyMedium)
+                    Slider(job.quality.toFloat(), { job = job.copy(quality = it.toInt()) }, valueRange = 40f..100f)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Remove location data", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(job.removeLocation, { job = job.copy(removeLocation = it) })
+                }
+            }
+        }
+        Card("Save to") {
+            OutputRow(outDir) { pickingDir = true }
+            OutlinedTextField(suffix, { suffix = it.take(30) }, label = { Text("Add to file names") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                supportingText = { Text("photo.jpg → photo$suffix.${if (stripOnly || job.format == ImageFormat.SAME) "jpg" else job.format.ext}") })
+        }
+        Button(
+            enabled = files.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            onClick = {
+                val list = files
+                val j = job; val strip = stripOnly; val dir = outDir; val sfx = suffix
+                val id = app.graph.operations.custom(OpKind.MEDIA, "${list.size} image${if (list.size == 1) "" else "s"}", dir) {
+                    setTotals(list.size, list.sumOf { File(it).length() })
+                    for (p in list) {
+                        currentCoroutineContext().ensureActive()
+                        val src = File(p)
+                        status(src.name)
+                        try {
+                            val folder = File(dir ?: src.parent ?: StorageRoots.internal)
+                            if (strip && !ImageTools.canStripInPlace(src.name)) { warn("${src.name}: can't remove location from this type"); step(src.name); continue }
+                            val ext = if (strip) src.extension else (if (j.format == ImageFormat.SAME) ImageTools.formatOf(src.name) else j.format).ext
+                            val dest = DriveTasks.freeName(folder, src.nameWithoutExtension + sfx + "." + ext)
+                            runInterruptible(Dispatchers.IO) { if (strip) ImageTools.removeLocation(src, dest) else ImageTools.convert(src, dest, j) }
+                            touched(folder.path)
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            warn("${src.name}: ${e.message}")
+                        }
+                        progressBytes(src.length())
+                        step(src.name)
+                    }
+                }
+                scope.launch { report(id, snackbar, dir ?: list.firstOrNull()?.let { File(it).parent }, "Done: ${list.size} image(s) saved", onShowFolder, app) }
+            },
+        ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(if (stripOnly) "Remove location" else "Convert ${files.size}") }
+        Spacer(Modifier.height(24.dp))
+    }
+    if (picking) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "bmp", "gif"), multiple = true,
+        title = "Choose images", onDismiss = { picking = false }, memoryKey = "media-images") { picked -> picking = false; files = (files + picked).distinct() }
+    if (pickingDir) FolderPickerDialog(app.graph.fs, outDir ?: StorageRoots.internal, { pickingDir = false }, memoryKey = "media-out") { outDir = it; pickingDir = false }
+}
+
+private fun Modifier.clickableNoRipple(onClick: () -> Unit) = this.clickable(onClick = onClick)
+
+// ---------------------------------------------------------------------------------------- video
+
+private enum class VideoAction(val label: String) { TRIM("Trim"), COMPRESS("Compress"), AUDIO("Extract audio") }
+
+@Composable
+private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder: (String) -> Unit) {
+    val context = LocalContext.current
+    val app = context.applicationContext as FilexApp
+    val scope = rememberCoroutineScope()
+    var file by remember { mutableStateOf(initial) }
+    var info by remember { mutableStateOf<VideoInfo?>(null) }
+    var thumb by remember { mutableStateOf<ImageBitmap?>(null) }
+    var action by remember { mutableStateOf(VideoAction.COMPRESS) }
+    var range by remember { mutableStateOf(0f..1f) }
+    var preset by remember { mutableIntStateOf(720) }
+    var mp3 by remember { mutableStateOf(false) }
+    var outDir by remember { mutableStateOf<String?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var pickingDir by remember { mutableStateOf(false) }
+
+    LaunchedEffect(file) {
+        info = null; thumb = null; range = 0f..1f
+        val f = file?.let(::File) ?: return@LaunchedEffect
+        info = withContext(Dispatchers.IO) { VideoTools.info(f) }
+        thumb = withContext(Dispatchers.IO) {
+            runCatching {
+                val r = android.media.MediaMetadataRetriever(); r.setDataSource(f.path)
+                try { r.getFrameAtTime(1_000_000)?.asImageBitmap() } finally { r.release() }
+            }.getOrNull()
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card("Video") {
+            val f = file
+            if (f == null) Text("Pick a video to work on", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(96.dp, 72.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                    thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(Icons.Rounded.Movie, null)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(File(f).name, maxLines = 2, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)
+                    info?.let { Text("${time(it.durationMs)} · ${it.width}×${it.height} · ${Format.size(File(f).length())}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
+            OutlinedButton(onClick = { picking = true }) { Icon(Icons.Rounded.VideoLibrary, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose video" else "Choose another") }
+        }
+        Card("What to do") {
+            Choices(VideoAction.entries.map { it to it.label }, action) { action = it }
+            val i = info
+            when (action) {
+                VideoAction.TRIM -> if (i != null && i.durationMs > 0) {
+                    RangeSlider(range, { range = it }, valueRange = 0f..1f)
+                    Row {
+                        Text("Start ${time((range.start * i.durationMs).toLong())}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                        Text("End ${time((range.endInclusive * i.durationMs).toLong())}", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Text("New length ${time(((range.endInclusive - range.start) * i.durationMs).toLong())}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                VideoAction.COMPRESS -> {
+                    Choices(listOf(720 to "WhatsApp 720p", 480 to "Small 480p", 1080 to "Full HD"), preset) { preset = it }
+                    Text(
+                        when (preset) { 480 -> "Smallest file, fine on phones"; 1080 -> "Sharp, still much smaller than camera files"; else -> "Good quality, small enough to send" },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                VideoAction.AUDIO -> {
+                    Choices(listOf(false to "M4A", true to "MP3"), mp3) { mp3 = it }
+                    if (i != null && !i.hasAudio) Text("This video has no sound", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        Card("Save to") { OutputRow(outDir) { pickingDir = true } }
+        Button(
+            enabled = file != null && info != null,
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            onClick = {
+                val src = File(file!!)
+                val i = info!!
+                val folder = File(outDir ?: src.parent ?: StorageRoots.internal)
+                val (suffix, ext) = when (action) {
+                    VideoAction.TRIM -> "_trim" to "mp4"
+                    VideoAction.COMPRESS -> "_${preset}p" to "mp4"
+                    VideoAction.AUDIO -> "" to (if (mp3) "mp3" else "m4a")
+                }
+                val dest = DriveTasks.freeName(folder, src.nameWithoutExtension + suffix + "." + ext)
+                val a = action; val r = range; val p = preset; val toMp3 = mp3
+                val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path) {
+                    setTotals(1, 1000)
+                    var last = 0L
+                    val prog = { f: Float -> val now = (f * 1000).toLong(); if (now > last) { progressBytes(now - last); last = now } }
+                    when (a) {
+                        VideoAction.TRIM -> VideoTools.export(context, src, dest, startMs = (r.start * i.durationMs).toLong(), endMs = (r.endInclusive * i.durationMs).toLong(), onProgress = prog)
+                        VideoAction.COMPRESS -> {
+                            // Bitrate chosen for the size: ~1.6 Mbit/s at 720p, scaled by pixel count.
+                            val br = (1_600_000L * p * p / (720L * 720L)).toInt()
+                            VideoTools.export(context, src, dest, shortSide = if (minOf(i.width, i.height) > p) p else 0, bitrate = br, onProgress = prog)
+                        }
+                        VideoAction.AUDIO -> if (toMp3) runInterruptible(Dispatchers.IO) {
+                            VideoTools.audioToMp3(src, dest, onProgress = prog, cancelled = { Thread.currentThread().isInterrupted })
+                        } else VideoTools.export(context, src, dest, audioOnly = true, onProgress = prog)
+                    }
+                    touched(folder.path)
+                    step(dest.name)
+                }
+                scope.launch { report(id, snackbar, folder.path, "Saved ${dest.name}", onShowFolder, app) }
+            },
+        ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(action.label) }
+        Text("Runs in the background — progress shows in Tasks and the notification.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(24.dp))
+    }
+    if (picking) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("mp4", "mkv", "webm", "mov", "3gp", "m4v", "avi", "ts"), multiple = false,
+        title = "Choose a video", onDismiss = { picking = false }, memoryKey = "media-video") { picked -> picking = false; picked.firstOrNull()?.let { file = it } }
+    if (pickingDir) FolderPickerDialog(app.graph.fs, outDir ?: StorageRoots.internal, { pickingDir = false }, memoryKey = "media-out") { outDir = it; pickingDir = false }
+}
+
+private fun time(ms: Long): String {
+    val s = ms / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
