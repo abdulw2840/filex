@@ -114,7 +114,9 @@ fun AppManagerScreen(onClose: () -> Unit) {
     val cs = MaterialTheme.colorScheme
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.reload() }
+    // The list loads once when the screen opens (and on pull-to-refresh); coming back only re-checks
+    // apps sent to Android's uninstall dialog.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
     BackHandler {
         when {
             selecting -> vm.clearSelection()
@@ -124,6 +126,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
     }
 
     fun uninstallNoRoot(app: AppEntry) {
+        vm.pendingUninstall += app.pkg
         runCatching { context.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.pkg}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 

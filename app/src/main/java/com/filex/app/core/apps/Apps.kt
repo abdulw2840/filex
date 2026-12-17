@@ -92,10 +92,18 @@ object AppRepository {
         }
     }
 
+    /** One app with its current state (installed / hidden / removed for this user), or null if it's gone. */
     fun get(context: Context, pkg: String): AppEntry? = runCatching {
         val pm = context.packageManager
         val pi = pm.getPackageInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageManager.MATCH_DISABLED_COMPONENTS)
-        entry(pm, pi, pi.applicationInfo!!, AppState.INSTALLED)
+        val ai = pi.applicationInfo!!
+        val visible = runCatching { pm.getPackageInfo(pkg, 0); true }.getOrDefault(false)
+        val state = when {
+            (ai.flags and ApplicationInfo.FLAG_INSTALLED) == 0 -> AppState.REMOVED
+            !visible -> AppState.HIDDEN
+            else -> AppState.INSTALLED
+        }
+        entry(pm, pi, ai, state)
     }.getOrNull()
 
     @Suppress("DEPRECATION")

@@ -80,7 +80,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val s = graph.settings.settings.first()
             graph.rootEnabled = s.rootEnabled
-            val initial = listOf(s.leftPath, s.rightPath).map { p ->
+            val initial = (if (s.rememberFolders) listOf(s.leftPath, s.rightPath) else listOf(null, null)).map { p ->
                 p?.takeIf { !ArchivePaths.isInside(it) && withContext(Dispatchers.IO) { File(it).isDirectory } } ?: StorageRoots.internal
             }
             panes.forEachIndexed { i, pane -> pane.navigate(initial[i]) }
@@ -381,6 +381,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     else -> external(item.path)
                 }
                 FileKind.TEXT, FileKind.CODE -> when (item.extension) {
+                    "sh", "bash" -> if (fromOutside || ArchivePaths.isInside(item.path)) openEditor(item.path) else _scriptPrompt.value = item.path
                     "md", "markdown", "mdown", "mkd" -> _nav.send(Screen.Markdown(item.path))
                     "csv", "tsv" -> _nav.send(Screen.Table(item.path))
                     else -> openEditor(item.path)
@@ -739,6 +740,28 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     val shownTask: StateFlow<Long?> = _shownTask.asStateFlow()
     private fun show(id: Long) { _shownTask.value = id }
     fun showTask(id: Long) { _shownTask.value = id }
+
+    /** A shell script was tapped: ask Run or Edit. */
+    private val _scriptPrompt = MutableStateFlow<String?>(null)
+    val scriptPrompt: StateFlow<String?> = _scriptPrompt.asStateFlow()
+    fun dismissScript() { _scriptPrompt.value = null }
+    fun runScript(path: String, root: Boolean) {
+        _scriptPrompt.value = null
+        _nav.trySend(Screen.Terminal(PathUtils.parent(path), path, root))
+    }
+
+    fun openTaskFromNotification(id: Long, origin: String?) {
+        _home.trySend(Unit)
+        when (origin) {
+            "downloader" -> _nav.trySend(Screen.Downloader())
+            "teledrive" -> _nav.trySend(Screen.TeleDrive(com.filex.app.ui.teledrive.DriveRequest.Browse))
+            "media" -> _nav.trySend(Screen.MediaTools())
+            "pdf" -> _nav.trySend(Screen.PdfTools(emptyList(), StorageRoots.internal))
+            "vault" -> _nav.trySend(Screen.Vault())
+            "analyzer" -> _nav.trySend(Screen.Cleaner)
+            else -> if (operations.tasks.value.any { it.id == id && it.isActive }) showTask(id) else _messages.tryEmit("That task has finished — see Tasks")
+        }
+    }
     fun backgroundTask() { _shownTask.value = null }
     fun answerConflict(id: Long, choice: ConflictChoice, all: Boolean) = operations.answerConflict(id, choice, all)
 
@@ -755,6 +778,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setDynamicColor(v: Boolean) = saveSetting { it.setDynamicColor(v) }
     fun setThumbnails(v: Boolean) = saveSetting { it.setThumbnails(v) }
     fun setConfirmDelete(v: Boolean) = saveSetting { it.setConfirmDelete(v) }
+    fun setRememberFolders(v: Boolean) = saveSetting { it.setRememberFolders(v) }
 
     /** Turning root on first asks the root manager; the setting only sticks if granted. */
     fun setRootEnabled(v: Boolean) {

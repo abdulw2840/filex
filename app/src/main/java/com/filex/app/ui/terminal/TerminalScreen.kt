@@ -1,0 +1,229 @@
+package com.filex.app.ui.terminal
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Typeface
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.inputmethod.InputMethodManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.filex.app.FilexApp
+import com.filex.app.core.apps.RootShell
+import com.filex.app.core.terminal.Term
+import com.termux.terminal.TerminalSession
+import com.termux.terminal.TerminalSessionClient
+import com.termux.view.TerminalView
+import com.termux.view.TerminalViewClient
+
+/**
+ * filex terminal: tabs of shells (or a script being run), Termux's terminal emulator, and a row of
+ * keys the phone keyboard lacks (Esc, Tab, Ctrl, Alt, arrows…).
+ */
+@Composable
+fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val terms = (context.applicationContext as FilexApp).graph.terminals
+    val density = LocalDensity.current
+    var current by remember { mutableStateOf<Term?>(null) }
+    var ctrl by remember { mutableStateOf(false) }
+    var alt by remember { mutableStateOf(false) }
+    var fontPx by remember { mutableIntStateOf(with(density) { 13.dp.roundToPx() }.coerceAtLeast(24)) }
+    var view by remember { mutableStateOf<TerminalView?>(null) }
+    val hasRoot = remember { RootShell.available() }
+    var newMenu by remember { mutableStateOf(false) }
+
+    // Open what was asked for (a script run, or a shell) once; otherwise reuse the existing tabs.
+    LaunchedEffect(Unit) {
+        current = when {
+            script != null -> terms.open(cwd, root, script)
+            terms.sessions.isEmpty() || cwd != null -> terms.open(cwd, root)
+            else -> terms.sessions.last()
+        }
+    }
+    DisposableEffect(Unit) { onDispose { terms.view = null } }
+    BackHandler(onBack = onClose)
+
+    fun send(s: String) { current?.session?.write(s.toByteArray(), 0, s.toByteArray().size) }
+
+    Scaffold(
+        topBar = {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Row(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back (keeps running)") }
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        terms.sessions.forEach { t ->
+                            val finished = t.exit.value != null
+                            InputChip(
+                                selected = t == current,
+                                onClick = { current = t },
+                                label = { Text(t.title.value.take(22) + if (finished) " (done)" else "", maxLines = 1) },
+                                leadingIcon = { Icon(if (t.root) Icons.Rounded.AdminPanelSettings else Icons.Rounded.Terminal, null, Modifier.size(16.dp)) },
+                                trailingIcon = {
+                                    Icon(Icons.Rounded.Close, "Close tab", Modifier.size(16.dp).clickableNoIndication {
+                                        val i = terms.sessions.indexOf(t)
+                                        terms.close(t)
+                                        if (current == t) current = terms.sessions.getOrNull(i) ?: terms.sessions.lastOrNull()
+                                        if (terms.sessions.isEmpty()) onClose()
+                                    })
+                                },
+                            )
+                        }
+                    }
+                    Box {
+                        IconButton(onClick = { newMenu = true }) { Icon(Icons.Rounded.Add, "New tab") }
+                        DropdownMenu(newMenu, { newMenu = false }) {
+                            DropdownMenuItem(text = { Text("New shell") }, leadingIcon = { Icon(Icons.Rounded.Terminal, null) }, onClick = { newMenu = false; current = terms.open(cwd, false) })
+                            DropdownMenuItem(text = { Text("New root shell") }, enabled = hasRoot, leadingIcon = { Icon(Icons.Rounded.AdminPanelSettings, null) },
+                                onClick = { newMenu = false; current = terms.open(cwd, true) })
+                            DropdownMenuItem(text = { Text("Paste") }, leadingIcon = { Icon(Icons.Rounded.ContentPaste, null) }, onClick = {
+                                newMenu = false
+                                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let { current?.session?.emulator?.paste(it) }
+                            })
+                            DropdownMenuItem(text = { Text("Bigger text") }, leadingIcon = { Icon(Icons.Rounded.ZoomIn, null) }, onClick = { newMenu = false; fontPx = (fontPx + 4).coerceAtMost(80); view?.setTextSize(fontPx) })
+                            DropdownMenuItem(text = { Text("Smaller text") }, leadingIcon = { Icon(Icons.Rounded.ZoomOut, null) }, onClick = { newMenu = false; fontPx = (fontPx - 4).coerceAtLeast(14); view?.setTextSize(fontPx) })
+                        }
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.navigationBarsPadding().imePadding()) {
+                    current?.exit?.value?.let { code ->
+                        Text(
+                            "Finished · exit code $code",
+                            color = if (code == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Key("ESC") { send("\u001b") }
+                        Key("TAB") { send("\t") }
+                        Key("CTRL", on = ctrl) { ctrl = !ctrl }
+                        Key("ALT", on = alt) { alt = !alt }
+                        Key("←") { send("\u001b[D") }
+                        Key("↑") { send("\u001b[A") }
+                        Key("↓") { send("\u001b[B") }
+                        Key("→") { send("\u001b[C") }
+                        Key("HOME") { send("\u001b[H") }
+                        Key("END") { send("\u001b[F") }
+                        Key("PGUP") { send("\u001b[5~") }
+                        Key("PGDN") { send("\u001b[6~") }
+                        listOf("-", "/", "|", "~", "*", "&", ">").forEach { k -> Key(k) { send(k) } }
+                    }
+                }
+            }
+        },
+    ) { pad ->
+        val t = current
+        Box(Modifier.padding(pad).fillMaxSize().background(Color.Black)) {
+            if (t != null) AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    TerminalView(ctx, null).apply {
+                        layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                        setTextSize(fontPx)
+                        setTypeface(Typeface.MONOSPACE)
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                        val tv = this
+                        setTerminalViewClient(object : TerminalViewClient {
+                            override fun onScale(scale: Float): Float {
+                                if (scale < 0.9f || scale > 1.1f) {
+                                    fontPx = (fontPx * scale).toInt().coerceIn(14, 80); tv.setTextSize(fontPx); return 1f
+                                }
+                                return scale
+                            }
+                            override fun onSingleTapUp(e: MotionEvent?) {
+                                tv.requestFocus()
+                                (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(tv, 0)
+                            }
+                            override fun shouldBackButtonBeMappedToEscape() = false
+                            override fun shouldEnforceCharBasedInput() = true
+                            override fun shouldUseCtrlSpaceWorkaround() = false
+                            override fun isTerminalViewSelected() = true
+                            override fun copyModeChanged(copyMode: Boolean) {}
+                            override fun onKeyDown(keyCode: Int, e: KeyEvent?, session: TerminalSession?) = false
+                            override fun onKeyUp(keyCode: Int, e: KeyEvent?) = false
+                            override fun onLongPress(event: MotionEvent?) = false
+                            override fun readControlKey(): Boolean = ctrl.also { if (it) ctrl = false }
+                            override fun readAltKey(): Boolean = alt.also { if (it) alt = false }
+                            override fun readShiftKey() = false
+                            override fun readFnKey() = false
+                            override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession?) = false
+                            override fun onEmulatorSet() {}
+                            override fun logError(tag: String?, message: String?) {}
+                            override fun logWarn(tag: String?, message: String?) {}
+                            override fun logInfo(tag: String?, message: String?) {}
+                            override fun logDebug(tag: String?, message: String?) {}
+                            override fun logVerbose(tag: String?, message: String?) {}
+                            override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) {}
+                            override fun logStackTrace(tag: String?, e: Exception?) {}
+                        })
+                        terms.view = object : TerminalSessionClient {
+                            override fun onTextChanged(changedSession: TerminalSession) { if (changedSession == current?.session) tv.onScreenUpdated() }
+                            override fun onTitleChanged(changedSession: TerminalSession) {}
+                            override fun onSessionFinished(finishedSession: TerminalSession) { tv.onScreenUpdated() }
+                            override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
+                                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("terminal", text ?: ""))
+                            }
+                            override fun onPasteTextFromClipboard(session: TerminalSession?) {
+                                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.let { session?.emulator?.paste(it) }
+                            }
+                            override fun onBell(session: TerminalSession) {}
+                            override fun onColorsChanged(session: TerminalSession) { tv.invalidate() }
+                            override fun onTerminalCursorStateChange(state: Boolean) {}
+                            override fun getTerminalCursorStyle(): Int? = null
+                            override fun logError(tag: String?, message: String?) {}
+                            override fun logWarn(tag: String?, message: String?) {}
+                            override fun logInfo(tag: String?, message: String?) {}
+                            override fun logDebug(tag: String?, message: String?) {}
+                            override fun logVerbose(tag: String?, message: String?) {}
+                            override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) {}
+                            override fun logStackTrace(tag: String?, e: Exception?) {}
+                        }
+                        attachSession(t.session)
+                        requestFocus()
+                        view = this
+                    }
+                },
+                update = { v -> if (v.currentSession != t.session) { v.attachSession(t.session); v.onScreenUpdated() } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun Key(label: String, on: Boolean = false, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick, shape = MaterialTheme.shapes.small,
+        color = if (on) cs.primary else cs.surfaceContainerHighest, contentColor = if (on) cs.onPrimary else cs.onSurface,
+        modifier = Modifier.heightIn(min = 38.dp).widthIn(min = 44.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text(label, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+private fun Modifier.clickableNoIndication(onClick: () -> Unit) = this.clickable(onClick = onClick)

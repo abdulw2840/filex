@@ -117,14 +117,16 @@ class OperationManager(
     fun clearFinished() = _tasks.update { list -> list.filter { it.isActive } }
 
     /** Any long-running job (install, export, convert…) with the standard progress/cancel UI. */
-    fun custom(kind: OpKind, title: String, destination: String?, body: suspend TaskContext.() -> Unit): Long =
-        start(kind, emptyList(), destination, titleOverride = title) { body(this) }
+    /** [origin]: the screen that owns the task ("downloader", "teledrive"…), opened when its notification is tapped. */
+    fun custom(kind: OpKind, title: String, destination: String?, origin: String? = null, body: suspend TaskContext.() -> Unit): Long =
+        start(kind, emptyList(), destination, titleOverride = title, origin = origin) { body(this) }
 
     private fun start(
         kind: OpKind,
         sources: List<String>,
         dest: String?,
         titleOverride: String? = null,
+        origin: String? = null,
         body: suspend Run.() -> Unit,
     ): Long {
         val id = ids.incrementAndGet()
@@ -132,7 +134,7 @@ class OperationManager(
             1 -> PathUtils.name(sources.first()).removeSuffix("!")
             else -> "${sources.size} items"
         }
-        _tasks.update { it + TaskState(id, kind, title, dest) }
+        _tasks.update { it + TaskState(id, kind, title, dest, origin = origin) }
         onTaskStarted()
         val job = scope.launch(Dispatchers.IO) {
             val run = Run(id)

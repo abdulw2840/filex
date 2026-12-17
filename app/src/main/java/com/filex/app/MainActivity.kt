@@ -35,6 +35,8 @@ import com.filex.app.ui.permission.PermissionScreen
 import com.filex.app.ui.permission.StoragePermission
 import com.filex.app.ui.settings.SettingsScreen
 import com.filex.app.ui.theme.FilexTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.luminance
 
 class MainActivity : ComponentActivity() {
     private val vm: BrowserViewModel by viewModels()
@@ -46,6 +48,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun checkPlayerIntent(intent: android.content.Intent?) {
+        // A task notification was tapped: open the screen that owns it, or its progress dialog.
+        if (intent != null && intent.hasExtra(com.filex.app.core.ops.OperationService.EXTRA_OPEN_TASK)) {
+            val id = intent.getLongExtra(com.filex.app.core.ops.OperationService.EXTRA_OPEN_TASK, -1)
+            val origin = intent.getStringExtra(com.filex.app.core.ops.OperationService.EXTRA_ORIGIN)
+            intent.removeExtra(com.filex.app.core.ops.OperationService.EXTRA_OPEN_TASK)
+            vm.openTaskFromNotification(id, origin)
+            return
+        }
         val action = intent?.action
         // filex downloader: a link from a browser (external download manager) or shared as text.
         if (intent?.component?.className?.endsWith(".DownloadWithFilex") == true && !intent.getBooleanExtra("filex.handled", false)) {
@@ -107,6 +117,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by vm.settings.collectAsState()
             FilexTheme(settings.themeMode, settings.dynamicColor) {
+              val nowDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+              com.filex.app.ui.theme.ThemeRevealHost(
+                  this, MaterialTheme.colorScheme.primary,
+                  switch = { vm.setTheme(if (nowDark) com.filex.app.data.ThemeMode.LIGHT else com.filex.app.data.ThemeMode.DARK) },
+              ) {
                 var granted by remember { mutableStateOf(StoragePermission.granted(this)) }
                 // Screens stacked over the browser (settings, editor, viewers). Browser = empty stack.
                 val stack = remember { mutableStateListOf<Screen>() }
@@ -171,6 +186,7 @@ class MainActivity : ComponentActivity() {
                             onBrowser = { stack.add(Screen.Browser) },
                         )
                     }
+                    is Screen.Terminal -> key(top) { com.filex.app.ui.terminal.TerminalScreen(top.cwd, top.script, top.root, onClose = { pop(); vm.refreshAll() }) }
                     Screen.Browser -> com.filex.app.ui.download.WebBrowserScreen(onClose = pop) {
                         // Downloads: back to the downloader if we came from it, else open it.
                         if (stack.getOrNull(stack.lastIndex - 1) is Screen.Downloader) pop() else stack.add(Screen.Downloader())
@@ -202,6 +218,7 @@ class MainActivity : ComponentActivity() {
                         key(top) { InstallerDialog(top.path, pop) }
                     }
                 } }
+              }
             }
         }
     }

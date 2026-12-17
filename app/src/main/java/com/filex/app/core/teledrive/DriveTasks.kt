@@ -23,7 +23,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
     /** Uploads local files and folders (folders keep their structure) into [folder]. */
     fun uploadPaths(paths: List<String>, folder: String): Long {
         val title = if (paths.size == 1) PathUtils.name(paths.first()) else "${paths.size} items"
-        return ops.custom(OpKind.UPLOAD, "$title to TeleDrive", label(folder)) {
+        return ops.custom(OpKind.UPLOAD, "$title to TeleDrive", label(folder), origin = "teledrive") {
             drive.ensureStarted()
             data class Job(val file: File, val folder: String)
             val jobs = ArrayList<Job>()
@@ -62,7 +62,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
         }
         val prepared = java.util.concurrent.atomic.AtomicBoolean(false)
         val ready = { if (prepared.compareAndSet(false, true)) onPrepared() }
-        return ops.custom(OpKind.UPLOAD, "$title to TeleDrive", label(folder)) {
+        return ops.custom(OpKind.UPLOAD, "$title to TeleDrive", label(folder), origin = "teledrive") {
             drive.ensureStarted()
             val dir = File(app.cacheDir, "teledrive-share/${System.nanoTime()}").apply { mkdirs() }
             try {
@@ -139,7 +139,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
     fun download(files: List<DriveFile>, folders: List<String>, dest: String, onDone: ((List<String>) -> Unit)? = null): Long {
         val count = files.size + folders.size
         val title = files.singleOrNull()?.name ?: folders.singleOrNull()?.let { DrivePaths.name(it) } ?: "$count items"
-        return ops.custom(OpKind.DOWNLOAD, title, dest) {
+        return ops.custom(OpKind.DOWNLOAD, title, dest, origin = "teledrive") {
             val idx = drive.index.value
             val jobs = ArrayList<Pair<DriveFile, File>>()
             files.forEach { jobs += it to File(dest) }
@@ -187,7 +187,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
         val dir = File(app.cacheDir, "teledrive-open/${f.messageId}")
         val out = File(dir, DrivePaths.cleanName(f.name))
         if (out.isFile && out.length() == f.size) { onReady(out.path); return null }
-        return ops.custom(OpKind.DOWNLOAD, f.name, null) {
+        return ops.custom(OpKind.DOWNLOAD, f.name, null, origin = "teledrive") {
             setTotals(1, f.size)
             dir.mkdirs()
             val m = Meter(this)
@@ -201,7 +201,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
 
     fun delete(files: List<DriveFile>, folders: List<String>): Long {
         val title = files.singleOrNull()?.name ?: folders.singleOrNull()?.let { DrivePaths.name(it) } ?: "${files.size + folders.size} items"
-        return ops.custom(OpKind.DELETE, "$title from TeleDrive", null) {
+        return ops.custom(OpKind.DELETE, "$title from TeleDrive", null, origin = "teledrive") {
             val idx = drive.index.value
             val total = files.size + folders.sumOf { f -> idx?.filesUnder(f)?.size ?: 0 }
             setTotals(total, 0)
@@ -212,7 +212,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
 
     /** Moves files and folders into [target] (rewrites captions; nothing is re-uploaded). */
     fun move(files: List<DriveFile>, folders: List<String>, target: String): Long =
-        ops.custom(OpKind.MOVE, (files.singleOrNull()?.name ?: folders.singleOrNull()?.let { DrivePaths.name(it) } ?: "${files.size + folders.size} items"), label(target)) {
+        ops.custom(OpKind.MOVE, (files.singleOrNull()?.name ?: folders.singleOrNull()?.let { DrivePaths.name(it) } ?: "${files.size + folders.size} items"), label(target), origin = "teledrive") {
             val idx = drive.index.value
             setTotals(files.size + folders.sumOf { idx?.filesUnder(it)?.size ?: 0 }, 0)
             for (f in files) {
@@ -228,7 +228,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
 
     fun renameFolder(folder: String, newName: String): Long {
         val dest = DrivePaths.join(DrivePaths.parent(folder) ?: "/", DrivePaths.cleanName(newName))
-        return ops.custom(OpKind.MOVE, DrivePaths.name(folder), label(dest)) {
+        return ops.custom(OpKind.MOVE, DrivePaths.name(folder), label(dest), origin = "teledrive") {
             setTotals(drive.index.value?.filesUnder(folder)?.size ?: 0, 0)
             drive.relocateFolder(folder, dest) { step(it) }
         }

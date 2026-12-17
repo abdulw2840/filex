@@ -17,7 +17,7 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
     /** Encrypts files (folders: everything inside) into the vault and removes the originals. */
     fun moveIn(paths: List<String>): Long {
         val title = if (paths.size == 1) File(paths.first()).name else "${paths.size} items"
-        return ops.custom(OpKind.VAULT_IN, title, "Vault") {
+        return ops.custom(OpKind.VAULT_IN, title, "Vault", origin = "vault") {
             status("Counting…")
             val files = paths.flatMap { p -> File(p).walkTopDown().filter { it.isFile }.toList() }
             setTotals(files.size, files.sumOf { it.length() })
@@ -50,7 +50,7 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
      */
     fun takeOut(items: List<VaultItem>, toDir: String?, keep: Boolean): Long {
         val title = items.singleOrNull()?.name ?: "${items.size} items"
-        return ops.custom(OpKind.VAULT_OUT, title, toDir ?: "original folders") {
+        return ops.custom(OpKind.VAULT_OUT, title, toDir ?: "original folders", origin = "vault") {
             setTotals(items.size, items.sumOf { it.size })
             val written = ArrayList<String>()
             vault.working {
@@ -80,7 +80,7 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
     fun open(item: VaultItem, onReady: (String) -> Unit): Long? {
         val out = File(vault.viewDir(), "${item.id}/${item.name}")
         if (out.isFile && out.length() == item.size) { onReady(out.path); return null }
-        return ops.custom(OpKind.VAULT_OUT, item.name, null) {
+        return ops.custom(OpKind.VAULT_OUT, item.name, null, origin = "vault") {
             setTotals(1, item.size)
             vault.working { runInterruptible { vault.extract(item, out) { progressBytes(it) } } }
             step(item.name)

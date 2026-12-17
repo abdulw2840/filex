@@ -4,6 +4,10 @@ import android.os.StatFs
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +31,7 @@ import androidx.compose.material.icons.rounded.DonutLarge
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
@@ -86,13 +91,14 @@ fun BrowserDrawer(
     onMediaTools: () -> Unit = {},
     onRecycleBin: () -> Unit = {},
     onDownloader: () -> Unit = {},
+    onTerminal: () -> Unit = {},
     onTeleDrive: () -> Unit = {},
     onRecorder: () -> Unit = {},
     onVault: () -> Unit = {},
     /** Vault hidden from the list: opened by long-pressing the "filex" title instead. */
     vaultHidden: Boolean = false,
     dark: Boolean = false,
-    onToggleTheme: () -> Unit = {},
+    onToggleTheme: (androidx.compose.ui.geometry.Offset) -> Unit = {},
     onRemoveFolder: (String) -> Unit = {},
 ) {
     var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
@@ -113,8 +119,29 @@ fun BrowserDrawer(
                 )
                 // The real current look (follows "System" too): moon lit up = dark mode on.
                 val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-                androidx.compose.material3.FilledTonalIconToggleButton(checked = isDark, onCheckedChange = { onToggleTheme() }) {
-                    androidx.compose.material3.Icon(Icons.Rounded.DarkMode, if (isDark) "Dark mode on — switch to light" else "Dark mode off — switch to dark")
+                var center by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                // Sun in dark mode (tap for light), moon in light mode (tap for dark); it spins as it changes.
+                androidx.compose.material3.FilledTonalIconButton(
+                    onClick = { onToggleTheme(center) },
+                    modifier = Modifier.onGloballyPositioned { c ->
+                        val p = c.positionInWindow(); center = androidx.compose.ui.geometry.Offset(p.x + c.size.width / 2f, p.y + c.size.height / 2f)
+                    },
+                ) {
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = isDark,
+                        transitionSpec = {
+                            (androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.3f))
+                                .togetherWith(androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = 0.3f))
+                        },
+                        label = "themeIcon",
+                    ) { dark ->
+                        val spin by androidx.compose.animation.core.animateFloatAsState(if (dark) 360f else 0f, androidx.compose.animation.core.tween(600), label = "spin")
+                        androidx.compose.material3.Icon(
+                            if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            if (dark) "Switch to light mode" else "Switch to dark mode",
+                            modifier = Modifier.graphicsLayer { rotationZ = spin },
+                        )
+                    }
                 }
                 androidx.compose.material3.IconButton(onClick = onSettings, modifier = Modifier.padding(end = 4.dp)) {
                     androidx.compose.material3.Icon(Icons.Rounded.Settings, "Settings")
@@ -161,6 +188,7 @@ fun BrowserDrawer(
             val all = listOfNotNull(
                 if (!vaultHidden) Tool("vault", Icons.Rounded.Lock, "Vault", onVault) else null,
                 Tool("downloader", Icons.Rounded.Download, "filex downloader", onDownloader),
+                Tool("terminal", Icons.Rounded.Terminal, "Terminal", onTerminal),
                 Tool("recorder", Icons.Rounded.Mic, "Voice recorder", onRecorder),
                 Tool("apps", Icons.Rounded.Apps, "App manager", onAppManager),
                 Tool("editor", Icons.Rounded.EditNote, "Text editor", onTextEditor),

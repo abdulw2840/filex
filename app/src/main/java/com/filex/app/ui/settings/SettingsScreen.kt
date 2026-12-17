@@ -69,6 +69,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
             Toggle("Show hidden files", "Files and folders starting with a dot", s.showHidden, vm::setShowHidden)
             Toggle("Thumbnails", "Previews for images and videos", s.thumbnails, vm::setThumbnails)
             Toggle("Confirm before deleting", null, s.confirmDelete, vm::setConfirmDelete)
+            Toggle("Reopen last folders", "Off: filex always starts in internal storage", s.rememberFolders, vm::setRememberFolders)
             RecycleBinSettings()
             Header("Advanced")
             Toggle(

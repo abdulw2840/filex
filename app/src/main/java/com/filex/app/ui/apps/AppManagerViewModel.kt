@@ -139,7 +139,27 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
                 else "$name: ${results.size} apps — ${results.groupingBy { it.second }.eachCount().entries.joinToString { "${it.value}× ${it.key}" }}",
             )
             clearSelection()
-            reload()
+            refreshOnly(apps.map { it.pkg })
+        }
+    }
+
+    /**
+     * Updates just the apps that changed (uninstalled ones drop out) instead of reloading the whole
+     * list with sizes, which is what made actions feel slow. Full reload: on open or pull-to-refresh.
+     */
+    /** Apps sent to Android's own uninstall dialog: re-checked when we come back. */
+    val pendingUninstall = mutableSetOf<String>()
+
+    fun onResume() {
+        if (pendingUninstall.isEmpty()) return
+        val p = pendingUninstall.toList(); pendingUninstall.clear()
+        refreshOnly(p)
+    }
+
+    private fun refreshOnly(pkgs: List<String>) {
+        viewModelScope.launch {
+            val fresh = withContext(Dispatchers.IO) { pkgs.associateWith { runCatching { AppRepository.get(getApplication(), it) }.getOrNull() } }
+            all.value = all.value.mapNotNull { e -> if (e.pkg in fresh) fresh[e.pkg]?.let { n -> n.copy(apkSize = if (n.apkSize > 0) n.apkSize else e.apkSize) } else e }
         }
     }
 
