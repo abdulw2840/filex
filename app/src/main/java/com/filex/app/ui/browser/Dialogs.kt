@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SegmentedButton
@@ -295,78 +296,96 @@ private fun Prop(label: String, value: String) {
     }
 }
 
+/** Everything the Compress dialog can set. */
+data class CompressOptions(
+    val name: String,
+    val format: com.filex.app.core.archive.ArchiveFormat,
+    val level: com.filex.app.core.archive.ZipLevel,
+    val password: String?,
+    /** Split into parts of this many bytes (0 = one file). */
+    val splitBytes: Long,
+    val eachSeparately: Boolean,
+    val deleteAfter: Boolean,
+    val toOtherPane: Boolean,
+)
+
 @Composable
 fun CompressDialog(
     items: List<FileItem>,
+    otherPane: String?,
+    binOn: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, password: String?, level: com.filex.app.core.archive.ZipLevel, sevenZ: Boolean) -> Unit,
+    onConfirm: (CompressOptions) -> Unit,
 ) {
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("zip", android.content.Context.MODE_PRIVATE)
-    val default = (items.singleOrNull()?.let { if (it.isDirectory) it.name else it.name.substringBeforeLast('.').ifEmpty { it.name } }
-        ?: PathUtils.name(PathUtils.parent(items.first().path) ?: "archive").ifEmpty { "archive" }) + ".zip"
-    var name by remember { mutableStateOf(default) }
-    var sevenZ by remember { mutableStateOf(prefs.getBoolean("7z", false)) }
+    val cs = MaterialTheme.colorScheme
+    val baseDefault = items.singleOrNull()?.let { if (it.isDirectory) it.name else it.name.substringBeforeLast('.').ifEmpty { it.name } }
+        ?: PathUtils.name(PathUtils.parent(items.first().path) ?: "archive").ifEmpty { "archive" }
+    var base by remember { mutableStateOf(baseDefault) }
+    var format by remember { mutableStateOf(runCatching { com.filex.app.core.archive.ArchiveFormat.valueOf(prefs.getString("format", "ZIP")!!) }.getOrDefault(com.filex.app.core.archive.ArchiveFormat.ZIP)) }
     var level by remember { mutableStateOf(com.filex.app.core.archive.ZipLevel.fromSaved(prefs.getString("level", null))) }
     var usePassword by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
-    val error = PathUtils.validateName(name)
-    val valid = error == null && (!usePassword || password.isNotEmpty())
-    val cs = MaterialTheme.colorScheme
+    var split by remember { mutableStateOf(false) }
+    var splitMb by remember { mutableStateOf("2000") }
+    var each by remember { mutableStateOf(false) }
+    var deleteAfter by remember { mutableStateOf(false) }
+    var toOther by remember { mutableStateOf(false) }
+    val fileName = "$base.${format.ext}"
+    val error = PathUtils.validateName(fileName)
+    val splitBytes = if (split) (splitMb.toLongOrNull() ?: 0L) * 1024 * 1024 else 0L
+    val valid = (each && items.size > 1 || error == null) && (!usePassword || !format.password || password.isNotEmpty()) && (!split || splitBytes >= 1024 * 1024)
+    val levelMatters = format != com.filex.app.core.archive.ArchiveFormat.TAR && format != com.filex.app.core.archive.ArchiveFormat.TAR_LZ4
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (sevenZ) "Compress to 7z" else "Compress to ZIP") },
+        icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Inventory2, null) },
+        title = { Text("Compress ${if (items.size == 1) "\"${items[0].name}\"" else "${items.size} items"}") },
         text = {
-            Column(
-                Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                OutlinedTextField(
-                    value = name, onValueChange = { name = it }, singleLine = true, label = { Text("File name") },
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!(each && items.size > 1)) OutlinedTextField(
+                    value = base, onValueChange = { base = it }, singleLine = true, label = { Text("Archive name") },
+                    suffix = { Text(".${format.ext}", color = cs.primary) },
                     isError = error != null, supportingText = error?.let { { Text(it) } },
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
                 )
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf(false to "ZIP", true to "7z").forEachIndexed { i, (v, label) ->
-                        SegmentedButton(
-                            selected = sevenZ == v,
-                            onClick = {
-                                sevenZ = v
-                                val base = name.substringBeforeLast('.', name)
-                                name = base + if (v) ".7z" else ".zip"
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(i, 2), icon = {},
-                        ) { Text(label) }
+                Section("Format")
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(com.filex.app.core.archive.ArchiveFormat.entries.size) { i ->
+                        val f = com.filex.app.core.archive.ArchiveFormat.entries[i]
+                        androidx.compose.material3.FilterChip(format == f, { format = f }, label = { Text(f.label) })
                     }
                 }
                 Text(
-                    if (sevenZ) "7z: smaller files, opens in most archive apps." else "ZIP: opens everywhere, can have a password.",
+                    when (format) {
+                        com.filex.app.core.archive.ArchiveFormat.ZIP -> "Opens everywhere. The only one that can have a password."
+                        com.filex.app.core.archive.ArchiveFormat.SEVEN_Z -> "Usually the smallest. Opens in 7-Zip, WinRAR, ZArchiver and filex."
+                        com.filex.app.core.archive.ArchiveFormat.TAR -> "Bundles files without compressing (fast, keeps Linux permissions)."
+                        com.filex.app.core.archive.ArchiveFormat.TAR_LZ4 -> "Very fast, light compression."
+                        else -> "Common on Linux and for backups."
+                    },
                     style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                 )
-                Text("Compression", style = MaterialTheme.typography.labelLarge, color = cs.primary, modifier = Modifier.padding(top = 4.dp))
-                com.filex.app.core.archive.ZipLevel.entries.forEach { l ->
-                    val selected = level == l
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                            .background(if (selected) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                            .clickable { level = l }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        androidx.compose.material3.RadioButton(selected = selected, onClick = { level = l })
-                        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                            Text(l.label, style = MaterialTheme.typography.bodyLarge)
-                            Text(l.hint, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                if (levelMatters) {
+                    Section("Compression")
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        val opts = listOf(
+                            com.filex.app.core.archive.ZipLevel.FAST to "Fast", com.filex.app.core.archive.ZipLevel.BALANCED to "Balanced",
+                            com.filex.app.core.archive.ZipLevel.SMALLEST to "Smallest", com.filex.app.core.archive.ZipLevel.STORE to "None",
+                        )
+                        opts.forEachIndexed { i, (l, label) ->
+                            SegmentedButton(level == l, { level = l }, SegmentedButtonDefaults.itemShape(i, opts.size), icon = {}) { Text(label, maxLines = 1) }
                         }
                     }
+                    Text(level.hint, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
-                if (!sevenZ) CheckRow("Protect with a password", usePassword) { usePassword = it }
-                if (usePassword && !sevenZ) {
-                    OutlinedTextField(
+                if (format.password) {
+                    SwitchRow("Protect with a password", "AES-256; needed to open it", usePassword) { usePassword = it }
+                    if (usePassword) OutlinedTextField(
                         value = password, onValueChange = { password = it }, singleLine = true, label = { Text("Password") },
                         visualTransformation = if (showPassword) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), shape = MaterialTheme.shapes.large,
                         trailingIcon = {
                             androidx.compose.material3.IconButton(onClick = { showPassword = !showPassword }) {
                                 androidx.compose.material3.Icon(
@@ -375,21 +394,54 @@ fun CompressDialog(
                                 )
                             }
                         },
-                        supportingText = { Text("Strong AES-256 encryption. You'll need this password to open the ZIP.") },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                SwitchRow("Split into parts", "For FAT32 drives, email or Telegram's 2 GB limit", split) { split = it }
+                if (split) {
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val presets = listOf("100" to "100 MB", "500" to "500 MB", "1000" to "1 GB", "2000" to "2 GB", "4000" to "4 GB")
+                        items(presets.size) { i ->
+                            val (v, l) = presets[i]
+                            androidx.compose.material3.FilterChip(splitMb == v, { splitMb = v }, label = { Text(l) })
+                        }
+                    }
+                    OutlinedTextField(
+                        splitMb, { splitMb = it.filter(Char::isDigit).take(7) }, singleLine = true, label = { Text("Part size") },
+                        suffix = { Text("MB") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (items.size > 1) SwitchRow("Separate archive for each item", "${items.size} archives instead of one", each) { each = it }
+                SwitchRow("Delete originals afterwards", if (binOn) "They go to the recycle bin, only if compressing worked" else "Deleted for good, only if compressing worked", deleteAfter) { deleteAfter = it }
+                if (otherPane != null) SwitchRow("Save in the other pane", PathUtils.name(otherPane).ifEmpty { otherPane }, toOther) { toOther = it }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                prefs.edit().putString("level", level.name).putBoolean("7z", sevenZ).apply()
-                // Photos, videos, music and archives are already compressed: always stored as-is (faster, same size).
-                onConfirm(name.trim(), password.takeIf { usePassword && !sevenZ }, level, sevenZ)
-            }, enabled = valid) { Text("Compress") }
+            TextButton(enabled = valid, onClick = {
+                prefs.edit().putString("level", level.name).putString("format", format.name).apply()
+                onConfirm(CompressOptions(fileName, format, level, password.takeIf { usePassword && format.password && it.isNotEmpty() }, splitBytes, each && items.size > 1, deleteAfter, toOther))
+            }) { Text("Compress") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+@Composable
+private fun Section(t: String) = Text(t, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { onChange(!checked) }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        androidx.compose.material3.Switch(checked, onCheckedChange = onChange)
+    }
 }
 
 @Composable

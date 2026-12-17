@@ -166,7 +166,14 @@ class MainActivity : ComponentActivity() {
                     is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     Screen.Cleaner -> CleanerScreen(onClose = { pop(); vm.refreshAll() }, onLocate = locate, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) })
                     is Screen.Downloader -> key(top) {
-                        com.filex.app.ui.download.DownloaderScreen(top.url, onClose = { pop(); vm.refreshAll() }, onOpen = { vm.openPath(it) }, onLocate = locate)
+                        com.filex.app.ui.download.DownloaderScreen(
+                            top.url, onClose = { pop(); vm.refreshAll() }, onOpen = { vm.openPath(it) }, onLocate = locate,
+                            onBrowser = { stack.add(Screen.Browser) },
+                        )
+                    }
+                    Screen.Browser -> com.filex.app.ui.download.WebBrowserScreen(onClose = pop) {
+                        // Downloads: back to the downloader if we came from it, else open it.
+                        if (stack.getOrNull(stack.lastIndex - 1) is Screen.Downloader) pop() else stack.add(Screen.Downloader())
                     }
                     Screen.RecycleBin -> com.filex.app.ui.trash.RecycleBinScreen(onClose = { pop(); vm.refreshAll() }) { dir -> stack.clear(); vm.navigateActive(dir) }
                     is Screen.MediaTools -> key(top) { com.filex.app.ui.media.MediaToolsScreen(

@@ -33,7 +33,7 @@ import kotlinx.coroutines.delay
 import java.io.File
 
 @Composable
-fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) -> Unit, onLocate: (String) -> Unit) {
+fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) -> Unit, onLocate: (String) -> Unit, onBrowser: () -> Unit = {}) {
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     val dl = graph.downloads
@@ -61,7 +61,10 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
                     }
                 },
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-                actions = { if (done.isNotEmpty()) TextButton(onClick = { dl.clearFinished() }) { Text("Clear finished") } },
+                actions = {
+                    IconButton(onClick = onBrowser) { Icon(Icons.Rounded.Language, "Browser") }
+                    if (done.isNotEmpty()) TextButton(onClick = { dl.clearFinished() }) { Text("Clear finished") }
+                },
             )
         },
         floatingActionButton = {
@@ -181,12 +184,15 @@ private fun clipboardUrl(context: Context): String? = runCatching {
 
 /** New download: paste a link; filex checks it (name, size, resumable) before you start. */
 @Composable
-private fun AddDownloadDialog(initial: String, onDismiss: () -> Unit, onStarted: () -> Unit) {
+internal fun AddDownloadDialog(
+    initial: String, onDismiss: () -> Unit, onStarted: () -> Unit,
+    headers: Map<String, String> = emptyMap(), suggestedName: String? = null,
+) {
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     val prefs = remember { context.getSharedPreferences("downloader", Context.MODE_PRIVATE) }
     var url by remember { mutableStateOf(initial) }
-    var name by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(suggestedName.orEmpty()) }
     var probe by remember { mutableStateOf<Probe?>(null) }
     var checking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -201,9 +207,9 @@ private fun AddDownloadDialog(initial: String, onDismiss: () -> Unit, onStarted:
         delay(500)
         checking = true
         try {
-            val p = graph.downloads.probe(url.trim())
+            val p = graph.downloads.probe(url.trim(), headers)
             probe = p
-            name = p.name
+            if (suggestedName.isNullOrBlank() || name.isBlank()) name = p.name
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             error = "Couldn't check the link: ${e.message}"
@@ -248,7 +254,7 @@ private fun AddDownloadDialog(initial: String, onDismiss: () -> Unit, onStarted:
         confirmButton = {
             TextButton(enabled = valid && name.isNotBlank() && !checking, onClick = {
                 prefs.edit().putString("dir", dir).putInt("conns", conns).apply()
-                graph.downloads.add(url.trim(), name.trim(), dir, conns, probe)
+                graph.downloads.add(url.trim(), name.trim(), dir, conns, probe, headers)
                 onStarted()
             }) { Text("Download") }
         },

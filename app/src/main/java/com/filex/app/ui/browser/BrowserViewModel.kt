@@ -567,6 +567,49 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         show(operations.compress(paths, PathUtils.join(dir, name), password, level, storeCompressed))
     }
 
+    /** Runs the Compress dialog's choices: any format, split, one per item, delete afterwards. */
+    fun compressWith(paths: List<String>, o: CompressOptions) {
+        val dir = if (o.toOtherPane) otherPane.path else activePane.path
+        if (readOnlyGuard(dir)) return
+        activePane.clearSelection()
+        val groups: List<Pair<List<String>, String>> =
+            if (o.eachSeparately) paths.map { p ->
+                val n = File(p).let { if (it.isDirectory) it.name else it.nameWithoutExtension }
+                listOf(p) to "$n.${o.format.ext}"
+            } else listOf(paths to o.name)
+        for ((sources, name) in groups) {
+            val dest = File(dir, name)
+            val id = when {
+                o.format == com.filex.app.core.archive.ArchiveFormat.ZIP && o.splitBytes == 0L ->
+                    operations.compress(sources, dest.path, o.password, o.level, true)
+                else -> operations.custom(com.filex.app.core.ops.OpKind.COMPRESS, name, dir) {
+                    if (dest.exists()) throw FsException("\"$name\" already exists")
+                    val files = sources.map(::File)
+                    when (o.format) {
+                        com.filex.app.core.archive.ArchiveFormat.ZIP ->
+                            com.filex.app.core.archive.ArchiveWriter.splitZip(files, dest, o.password, o.level, o.splitBytes, this)
+                        com.filex.app.core.archive.ArchiveFormat.SEVEN_Z -> com.filex.app.core.archive.SevenZipWriter.write(files, dest, o.level, this)
+                        else -> com.filex.app.core.archive.ArchiveWriter.tar(files, dest, o.format, o.level, this)
+                    }
+                    if (o.splitBytes > 0 && o.format != com.filex.app.core.archive.ArchiveFormat.ZIP && dest.length() > o.splitBytes) {
+                        com.filex.app.core.archive.ArchiveWriter.splitFile(dest, o.splitBytes, this)
+                    }
+                    touched(dir)
+                }
+            }
+            show(id)
+            if (o.deleteAfter) viewModelScope.launch {
+                val t = operations.tasks.first { l -> l.none { it.id == id && it.isActive } }.firstOrNull { it.id == id }
+                if (t == null || (t.status is TaskStatus.Done && t.errors.isEmpty())) {
+                    withContext(Dispatchers.IO) {
+                        sources.forEach { p -> if (graph.recycleBin.canBin(p)) graph.recycleBin.moveOne(p) else File(p).let { f -> if (f.isDirectory) f.deleteRecursively() else f.delete() } }
+                    }
+                    panes.forEach { it.refresh() }
+                } else _messages.tryEmit("Kept the originals: compressing didn't finish cleanly")
+            }
+        }
+    }
+
     fun navigateActive(path: String) = activePane.navigate(path)
 
     fun syncOtherToActive() = otherPane.navigate(activePane.path)
