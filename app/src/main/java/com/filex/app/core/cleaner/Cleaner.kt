@@ -47,6 +47,8 @@ data class Analysis(
     /** Sub-folders of every folder walked. */
     val children: Map<String, List<String>>,
     val largest: List<Pair<String, Long>>,
+    /** Biggest files of each type, for the tapped slice of the chart. */
+    val largestByKind: Map<com.filex.app.core.fs.FileKind, List<Pair<String, Long>>>,
     val files: Int,
     val root: String,
 )
@@ -58,6 +60,7 @@ class Cleaner(private val context: Context) {
     private val childDirs = HashMap<String, MutableList<String>>()
     private val largest = java.util.PriorityQueue<Pair<String, Long>>(compareBy { it.second })
     private var files = 0
+    private val largestKind = HashMap<com.filex.app.core.fs.FileKind, java.util.PriorityQueue<Pair<String, Long>>>()
 
     /** Filled by [scan]. */
     var analysis: Analysis? = null
@@ -93,7 +96,8 @@ class Cleaner(private val context: Context) {
         dirSizes[home.path] = (dirSizes[home.path] ?: 0) + (dirSizes[File(home, "Android").path] ?: 0)
         childDirs.getOrPut(home.path) { ArrayList() }.let { if (File(home, "Android").path !in it) it += File(home, "Android").path }
         analysis = Analysis(byKind.toMap(), countByKind.toMap(), dirSizes.toMap(), childDirs.mapValues { it.value.toList() },
-            largest.toList().sortedByDescending { it.second }, files, home.path)
+            largest.toList().sortedByDescending { it.second },
+            largestKind.mapValues { (_, q) -> q.toList().sortedByDescending { it.second } }, files, home.path)
         onProgress("Duplicates")
         out.getValue(CleanCategory.DUPLICATES) += duplicates(bySize)
         return out.mapValues { (_, v) -> v.sortedByDescending { it.size } }
@@ -184,6 +188,7 @@ class Cleaner(private val context: Context) {
                 countByKind.merge(kind, 1, Int::plus)
                 largest += c.path to len
                 if (largest.size > 40) largest.poll()
+                largestKind.getOrPut(kind) { java.util.PriorityQueue(compareBy { it.second }) }.let { q -> q += c.path to len; if (q.size > 20) q.poll() }
                 when {
                     n in junkNames || n.substringAfterLast('.', "") in junkExt ->
                         out.getValue(CleanCategory.JUNK) += CleanItem(c.path, len, CleanCategory.JUNK, c.path.removePrefix(home.path + "/"), modified = c.lastModified())

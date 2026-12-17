@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -53,7 +54,10 @@ import java.io.File
 private fun kind(p: String) = FileTypes.kindOf(FileItem(p, File(p).name, false, 0, 0))
 
 @Composable
-fun MediaToolsScreen(paths: List<String>, onClose: () -> Unit, onShowFolder: (String) -> Unit) {
+fun MediaToolsScreen(
+    paths: List<String>, onClose: () -> Unit, onShowFolder: (String) -> Unit,
+    onOpen: (String) -> Unit = {}, onLocate: (String) -> Unit = {},
+) {
     val images = remember { paths.filter { kind(it) == FileKind.IMAGE } }
     val videos = remember { paths.filter { kind(it) == FileKind.VIDEO } }
     var tab by rememberSaveable { mutableIntStateOf(if (images.isEmpty() && videos.isNotEmpty()) 1 else 0) }
@@ -72,8 +76,13 @@ fun MediaToolsScreen(paths: List<String>, onClose: () -> Unit, onShowFolder: (St
             PrimaryTabRow(selectedTabIndex = tab) {
                 Tab(tab == 0, { tab = 0 }, text = { Text("Images") }, icon = { Icon(Icons.Rounded.Image, null) })
                 Tab(tab == 1, { tab = 1 }, text = { Text("Video") }, icon = { Icon(Icons.Rounded.Movie, null) })
+                Tab(tab == 2, { tab = 2 }, text = { Text("Recent") }, icon = { Icon(Icons.Rounded.PhotoLibrary, null) })
             }
-            if (tab == 0) ImageTab(images, snackbar, onShowFolder) else VideoTab(videos.firstOrNull(), snackbar, onShowFolder)
+            when (tab) {
+                0 -> ImageTab(images, snackbar, onShowFolder)
+                1 -> VideoTab(videos.firstOrNull(), snackbar, onShowFolder)
+                else -> RecentTab(onOpen, onLocate)
+            }
         }
     }
 }
@@ -82,9 +91,9 @@ fun MediaToolsScreen(paths: List<String>, onClose: () -> Unit, onShowFolder: (St
 
 @Composable
 private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             content()
         }
     }
@@ -141,7 +150,8 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
     var picking by remember { mutableStateOf(false) }
     var pickingDir by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card("${files.size} image${if (files.size == 1) "" else "s"}") {
             if (files.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(files, key = { it }) { p ->
@@ -183,9 +193,11 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
             OutlinedTextField(suffix, { suffix = it.take(30) }, label = { Text("Add to file names") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 supportingText = { Text("photo.jpg → photo$suffix.${if (stripOnly || job.format == ImageFormat.SAME) "jpg" else job.format.ext}") })
         }
+    }
+    ActionBar {
         Button(
             enabled = files.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth().height(56.dp),
+            modifier = Modifier.fillMaxWidth().height(52.dp),
             onClick = {
                 val list = files
                 val j = job; val strip = stripOnly; val dir = outDir; val sfx = suffix
@@ -201,6 +213,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                             val ext = if (strip) src.extension else (if (j.format == ImageFormat.SAME) ImageTools.formatOf(src.name) else j.format).ext
                             val dest = DriveTasks.freeName(folder, src.nameWithoutExtension + sfx + "." + ext)
                             runInterruptible(Dispatchers.IO) { if (strip) ImageTools.removeLocation(src, dest) else ImageTools.convert(src, dest, j) }
+                            com.filex.app.core.media.RecentEdits.add(app, dest.path)
                             touched(folder.path)
                         } catch (e: Exception) {
                             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -213,7 +226,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                 scope.launch { report(id, snackbar, dir ?: list.firstOrNull()?.let { File(it).parent }, "Done: ${list.size} image(s) saved", onShowFolder, app) }
             },
         ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(if (stripOnly) "Remove location" else "Convert ${files.size}") }
-        Spacer(Modifier.height(24.dp))
+    }
     }
     if (picking) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "bmp", "gif"), multiple = true,
         title = "Choose images", onDismiss = { picking = false }, memoryKey = "media-images") { picked -> picking = false; files = (files + picked).distinct() }
@@ -254,7 +267,8 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card("Video") {
             val f = file
             if (f == null) Text("Pick a video to work on", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -296,9 +310,12 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
             }
         }
         Card("Save to") { OutputRow(outDir) { pickingDir = true } }
+        Text("Runs in the background: progress shows in Tasks and the notification.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    ActionBar {
         Button(
             enabled = file != null && info != null,
-            modifier = Modifier.fillMaxWidth().height(56.dp),
+            modifier = Modifier.fillMaxWidth().height(52.dp),
             onClick = {
                 val src = File(file!!)
                 val i = info!!
@@ -325,14 +342,14 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                             VideoTools.audioToMp3(src, dest, onProgress = prog, cancelled = { Thread.currentThread().isInterrupted })
                         } else VideoTools.export(context, src, dest, audioOnly = true, onProgress = prog)
                     }
+                    com.filex.app.core.media.RecentEdits.add(app, dest.path)
                     touched(folder.path)
                     step(dest.name)
                 }
                 scope.launch { report(id, snackbar, folder.path, "Saved ${dest.name}", onShowFolder, app) }
             },
         ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(action.label) }
-        Text("Runs in the background — progress shows in Tasks and the notification.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(24.dp))
+    }
     }
     if (picking) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("mp4", "mkv", "webm", "mov", "3gp", "m4v", "avi", "ts"), multiple = false,
         title = "Choose a video", onDismiss = { picking = false }, memoryKey = "media-video") { picked -> picking = false; picked.firstOrNull()?.let { file = it } }
@@ -342,4 +359,63 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
 private fun time(ms: Long): String {
     val s = ms / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+/** The action button stays at the bottom, the same place on every tab. */
+@Composable
+private fun ActionBar(content: @Composable () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) { content() }
+    }
+}
+
+/** Gallery of everything made with Media tools. */
+@Composable
+private fun RecentTab(onOpen: (String) -> Unit, onLocate: (String) -> Unit) {
+    val context = LocalContext.current
+    var items by remember { mutableStateOf<List<String>?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reload) { items = withContext(Dispatchers.IO) { com.filex.app.core.media.RecentEdits.list(context) } }
+    val list = items ?: return
+    if (list.isEmpty()) {
+        Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(Icons.Rounded.PhotoLibrary, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Text("Nothing edited yet", style = MaterialTheme.typography.titleMedium)
+            Text("Images and videos you make here show up in this gallery.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+        columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(110.dp),
+        contentPadding = PaddingValues(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        items(list.size, key = { list[it] }) { i ->
+            val p = list[i]
+            val isVideo = kind(p) == FileKind.VIDEO
+            val isAudio = kind(p) == FileKind.AUDIO
+            var menu by remember { mutableStateOf(false) }
+            Box(
+                Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .combinedClickable(onClick = { onOpen(p) }, onLongClick = { menu = true }),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isAudio) Icon(Icons.Rounded.AudioFile, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+                else AsyncImage(model = File(p), contentDescription = File(p).name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                if (isVideo) Icon(Icons.Rounded.PlayCircle, null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(30.dp))
+                Text(
+                    File(p).name, style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f)).padding(horizontal = 6.dp, vertical = 3.dp),
+                )
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; onOpen(p) })
+                    DropdownMenuItem(text = { Text("Show in folder") }, onClick = { menu = false; onLocate(p) })
+                    DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; com.filex.app.util.Intents.share(context, listOf(p)) })
+                    DropdownMenuItem(text = { Text("Remove from this list") }, onClick = { menu = false; com.filex.app.core.media.RecentEdits.remove(context, p); reload++ })
+                }
+            }
+        }
+    }
 }
