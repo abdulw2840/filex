@@ -2,6 +2,7 @@ package com.filex.app.ui.localsend
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.automirrored.rounded.Send
 import kotlinx.coroutines.launch
@@ -310,7 +311,7 @@ private fun SettingsDialog(s: com.filex.app.core.localsend.Settings, onDismiss: 
 @Composable
 private fun Radar(on: Boolean, color: androidx.compose.ui.graphics.Color) {
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "radar")
-    val wave by t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2200)), label = "wave")
+    val wave by t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable<Float>(androidx.compose.animation.core.tween<Float>(2200)), label = "wave")
     Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
         if (on) androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
             for (k in 0..1) {
