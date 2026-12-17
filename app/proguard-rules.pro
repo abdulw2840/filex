@@ -62,3 +62,7 @@
 -dontwarn javax.sound.**
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
+
+# Termux terminal: JNI (libtermux) calls back into these.
+-keep class com.termux.terminal.** { *; }
+-keep class com.termux.view.** { *; }

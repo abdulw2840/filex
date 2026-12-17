@@ -43,9 +43,7 @@ class OperationService : LifecycleService() {
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
-            .setContentIntent(
-                PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
-            )
+            .setContentIntent(openTask(t.id, t.origin))
             .build()
         runCatching { getSystemService(NotificationManager::class.java)?.notify(RESULT_BASE + (t.id % 500).toInt(), n) }
     }
@@ -106,7 +104,7 @@ class OperationService : LifecycleService() {
                     if (t.currentName.isNotBlank() && t.currentName != t.title) append(" · ").append(t.currentName)
                     if (active.size > 1) append("  (+${active.size - 1} more)")
                 }
-                getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, build(title, text, t.progress, t.id, t.pausable))
+                getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, build(title, text, t.progress, t.id, t.pausable, t.origin))
             }
         }
     }
@@ -123,7 +121,15 @@ class OperationService : LifecycleService() {
         return super.onStartCommand(intent, flags, startId)
     }
 
-    private fun build(title: String, text: String, progress: Float?, taskId: Long?, pausable: Boolean = false) =
+    /** Tapping a task notification opens the screen that owns it (or the task's progress dialog). */
+    private fun openTask(taskId: Long?, origin: String?) = PendingIntent.getActivity(
+        this, (taskId ?: 0L).toInt() + 200_000,
+        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .apply { if (taskId != null) putExtra(EXTRA_OPEN_TASK, taskId).putExtra(EXTRA_ORIGIN, origin) },
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun build(title: String, text: String, progress: Float?, taskId: Long?, pausable: Boolean = false, origin: String? = null) =
         NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle(title)
@@ -150,12 +156,7 @@ class OperationService : LifecycleService() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setProgress(100, ((progress ?: 0f) * 100).toInt(), progress == null)
-            .setContentIntent(
-                PendingIntent.getActivity(
-                    this, 0, Intent(this, MainActivity::class.java),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                ),
-            )
+            .setContentIntent(openTask(taskId, origin))
             .build()
 
     companion object {
@@ -165,6 +166,8 @@ class OperationService : LifecycleService() {
         private const val RESULT_BASE = 3000
         private const val ACTION_CANCEL = "com.filex.app.CANCEL_TASK"
         private const val ACTION_PAUSE = "com.filex.app.PAUSE_TASK"
+        const val EXTRA_OPEN_TASK = "filex.openTask"
+        const val EXTRA_ORIGIN = "filex.origin"
         private const val EXTRA_TASK = "task"
 
         /** Removes the progress notification now and again shortly after (in case a late update lands). */

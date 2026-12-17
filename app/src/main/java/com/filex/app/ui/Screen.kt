@@ -21,6 +21,8 @@ sealed interface Screen {
     data object RecycleBin : Screen
     data class Downloader(val url: String? = null) : Screen
     data object Browser : Screen
+    /** Terminal; [script] runs that file (as root when [root]). */
+    data class Terminal(val cwd: String? = null, val script: String? = null, val root: Boolean = false) : Screen
     /** Image & video tools, optionally started with files selected in the browser. */
     data class MediaTools(val paths: List<String> = emptyList()) : Screen
     /** [importPaths]: files to move in once unlocked ("Move to vault" from the browser). */

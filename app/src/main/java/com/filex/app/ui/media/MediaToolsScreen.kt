@@ -214,7 +214,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
             onClick = {
                 val list = files
                 val j = job; val strip = stripOnly; val dir = outDir; val sfx = suffix
-                val id = app.graph.operations.custom(OpKind.MEDIA, "${list.size} image${if (list.size == 1) "" else "s"}", dir) {
+                val id = app.graph.operations.custom(OpKind.MEDIA, "${list.size} image${if (list.size == 1) "" else "s"}", dir, origin = "media") {
                     setTotals(list.size, list.sumOf { File(it).length() })
                     for (p in list) {
                         currentCoroutineContext().ensureActive()
@@ -341,7 +341,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 }
                 val dest = DriveTasks.freeName(folder, src.nameWithoutExtension + suffix + "." + ext)
                 val a = action; val r = range; val p = preset; val toMp3 = mp3
-                val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path) {
+                val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path, origin = "media") {
                     setTotals(1, 1000)
                     var last = 0L
                     val prog = { f: Float -> val now = (f * 1000).toLong(); if (now > last) { progressBytes(now - last); last = now } }
@@ -480,7 +480,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 val dest = DriveTasks.freeName(folder, src.nameWithoutExtension + suffix + "." + ext)
                 val startMs = if (a == AudioAction.TRIM) (r.start * i.durationMs).toLong() else 0L
                 val endMs = if (a == AudioAction.TRIM) (r.endInclusive * i.durationMs).toLong() else 0L
-                val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path) {
+                val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path, origin = "media") {
                     setTotals(1, 1000)
                     var last = 0L
                     val prog = { f: Float -> val now = (f * 1000).toLong(); if (now > last) { progressBytes(now - last); last = now } }

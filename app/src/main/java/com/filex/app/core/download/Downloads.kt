@@ -153,7 +153,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
 
     private fun start(d: Download) {
         set(d.id) { it.copy(state = DlState.RUNNING) }
-        val taskId = ops.custom(OpKind.DOWNLOAD, d.name, d.dir) {
+        val taskId = ops.custom(OpKind.DOWNLOAD, d.name, d.dir, origin = "downloader") {
             pausable { pausing += d.id }
             try {
                 run(d.id, this)

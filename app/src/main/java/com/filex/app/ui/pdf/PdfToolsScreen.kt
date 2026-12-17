@@ -224,7 +224,7 @@ fun PdfToolsScreen(
             val job = (w.factory ?: throw IllegalArgumentException("Not ready")).invoke(w.outFile(), dir, base)
             results = emptyList()
             askSave = false
-            runId = graph.operations.custom(OpKind.PDF, "${w.tool.title}: ${w.primary?.name ?: base}", dir.path) {
+            runId = graph.operations.custom(OpKind.PDF, "${w.tool.title}: ${w.primary?.name ?: base}", dir.path, origin = "pdf") {
                 results = PdfTools.run(job, this)
                 results.forEach { com.filex.app.core.media.RecentEdits.add(context, it.path, "pdf") }
                 touched(dir.path)

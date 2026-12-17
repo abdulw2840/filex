@@ -166,7 +166,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
         val items = selectedItems().ifEmpty { return }
         val f = File(StorageRoots.internal)
         val usedBefore = f.totalSpace - f.usableSpace
-        val id = graph.operations.custom(OpKind.CLEAN, "${items.size} items", null) { Cleaner.clean(items, this, graph.recycleBin) }
+        val id = graph.operations.custom(OpKind.CLEAN, "${items.size} items", null, origin = "analyzer") { Cleaner.clean(items, this, graph.recycleBin) }
         _ui.value = _ui.value.copy(results = null, selected = emptySet(), cleaning = true, done = null)
         viewModelScope.launch {
             graph.operations.tasks.first { list -> list.none { it.id == id && it.isActive } }

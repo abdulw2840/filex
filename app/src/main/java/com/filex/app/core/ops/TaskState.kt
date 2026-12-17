@@ -61,6 +61,8 @@ data class TaskState(
     val speed: Long = 0,
     /** Can be paused and resumed later (downloads). */
     val pausable: Boolean = false,
+    /** Screen that owns the task; its notification opens it. null = the file browser's progress dialog. */
+    val origin: String? = null,
 ) {
     /** Seconds left, or null when unknown. */
     val etaSeconds: Long?

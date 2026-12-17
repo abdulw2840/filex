@@ -16,6 +16,9 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
@@ -118,6 +121,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
 
     fun openItem(pane: Int, item: com.filex.app.core.fs.FileItem) = vm.open(pane, item)
 
+    val themeSwitch = com.filex.app.ui.theme.LocalThemeSwitch.current
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
@@ -132,6 +136,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onMediaTools = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.MediaTools()) },
                 onRecycleBin = { scope.launch { drawer.close() }; vm.openRecycleBin() },
                 onDownloader = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Downloader()) },
+                onTerminal = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Terminal()) },
                 onTeleDrive = { scope.launch { drawer.close() }; vm.openTeleDrive() },
                 onRecorder = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Recorder) },
                 onVault = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Vault()) },
@@ -140,12 +145,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                     com.filex.app.data.ThemeMode.DARK -> true
                     com.filex.app.data.ThemeMode.LIGHT -> false
                 },
-                onToggleTheme = {
-                    val nowDark = settings.themeMode == com.filex.app.data.ThemeMode.DARK ||
-                        (settings.themeMode == com.filex.app.data.ThemeMode.SYSTEM &&
-                            (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES)
-                    vm.setTheme(if (nowDark) com.filex.app.data.ThemeMode.LIGHT else com.filex.app.data.ThemeMode.DARK)
-                },
+                onToggleTheme = themeSwitch,
                 vaultHidden = remember(drawer.isOpen) { (context.applicationContext as FilexApp).graph.vault.hiddenFromMenu },
                 onRemoveFolder = { vm.toggleBookmark(it) })
         },
@@ -177,6 +177,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         onToggleHidden = { vm.setShowHidden(!settings.showHidden) },
                         onBookmark = { vm.toggleBookmark(active.path) },
                         onSettings = onOpenSettings,
+                        onTerminalHere = { vm.openScreen(com.filex.app.ui.Screen.Terminal(active.path.takeUnless { it.contains("!/") })) },
                     )
                 }
             },
@@ -334,6 +335,35 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         )
     }
 
+    // ---- Script tapped: edit or run it (like a desktop's "Run / Edit" prompt).
+    val script by vm.scriptPrompt.collectAsState()
+    script?.let { path ->
+        var asRoot by remember(path) { mutableStateOf(false) }
+        val rootOk = remember { com.filex.app.core.apps.RootShell.available() }
+        AlertDialog(
+            onDismissRequest = vm::dismissScript,
+            icon = { Icon(Icons.Rounded.Terminal, null) },
+            title = { Text(com.filex.app.core.fs.PathUtils.name(path)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Run this script in the terminal, or open it in the editor.")
+                    Row(
+                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(enabled = rootOk) { asRoot = !asRoot },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.Checkbox(asRoot, { asRoot = it }, enabled = rootOk)
+                        Column {
+                            Text("Run as root")
+                            if (!rootOk) Text("Root isn't available", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.runScript(path, asRoot) }) { Text("Run") } },
+            dismissButton = { TextButton(onClick = { vm.dismissScript(); vm.openEditor(path) }) { Text("Edit") } },
+        )
+    }
+
     // ---- First start: recycle bin on or off?
     var askBin by remember { mutableStateOf(vm.recycleBinEnabled == null) }
     if (askBin) AlertDialog(
@@ -395,6 +425,7 @@ private fun MainTopBar(
     onToggleHidden: () -> Unit,
     onBookmark: () -> Unit,
     onSettings: () -> Unit,
+    onTerminalHere: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     TopAppBar(
@@ -436,6 +467,7 @@ private fun MainTopBar(
                     DropdownMenuItem(text = { Text(if (showHidden) "Hide hidden files" else "Show hidden files") }, onClick = { menu = false; onToggleHidden() })
                     DropdownMenuItem(text = { Text(if (bookmarked) "Remove bookmark" else "Bookmark this folder") }, onClick = { menu = false; onBookmark() })
                     DropdownMenuItem(text = { Text("Tasks") }, onClick = { menu = false; onTasks() })
+                    DropdownMenuItem(text = { Text("Open terminal here") }, onClick = { menu = false; onTerminalHere() })
                     DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
                 }
             }
