@@ -275,6 +275,40 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** Back to the file browser (closes viewers/tools on top). */
     val home = _home.receiveAsFlow()
 
+    /** Files shared into Media tools / PDF tools / Locate in folder from another app. */
+    fun openShared(uris: List<android.net.Uri>, mode: SharedMode) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            kotlinx.coroutines.withTimeoutOrNull(15_000) { restored.await() }
+            val paths = withContext(Dispatchers.IO) {
+                uris.mapNotNull { u -> realPath(ctx, u) ?: if (mode == SharedMode.LOCATE) null else copyIncoming(ctx, u) }
+            }
+            if (paths.isEmpty()) {
+                Intents.toast(ctx, if (mode == SharedMode.LOCATE) "That app didn't share where the file is stored" else "Couldn't read the shared file")
+                return@launch
+            }
+            _home.trySend(Unit)
+            when (mode) {
+                SharedMode.LOCATE -> locate(paths.first())
+                SharedMode.MEDIA -> _nav.send(Screen.MediaTools(paths))
+                SharedMode.PDF -> {
+                    val real = paths.firstOrNull { !it.startsWith(ctx.cacheDir.path) }
+                    _nav.send(Screen.PdfTools(paths, real?.let { File(it).parent } ?: File(StorageRoots.internal, "Download").path))
+                }
+            }
+        }
+    }
+
+    /** Copies a shared file into the app cache (when its real location is hidden). */
+    private fun copyIncoming(ctx: Application, uri: android.net.Uri): String? = runCatching {
+        val name = ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }?.replace('/', '_') ?: "shared_${System.currentTimeMillis()}"
+        val dir = File(ctx.cacheDir, "incoming/" + System.nanoTime()).apply { mkdirs() }
+        val out = File(dir, name)
+        ctx.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().use { o -> i.copyTo(o, 256 * 1024) } }
+        out.path
+    }.getOrNull()
+
     fun openIncoming(uri: android.net.Uri, mode: IncomingMode = IncomingMode.OPEN) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
@@ -707,3 +741,6 @@ fun archiveBaseName(name: String): String {
 
 /** How a file from another app should open (which "Open with" entry was chosen). */
 enum class IncomingMode { OPEN, LOCATE, EDIT }
+
+/** Which share target a file was sent to. */
+enum class SharedMode { MEDIA, PDF, LOCATE }

@@ -159,6 +159,7 @@ private fun TopRow(title: String, path: String, onClose: () -> Unit, modifier: M
         var info by remember { mutableStateOf(false) }
         IconButton(onClick = { info = true }) { Icon(Icons.Rounded.Info, "Details", tint = tint) }
         if (info && path.isNotEmpty()) com.filex.app.ui.common.MediaInfoDialog(path) { info = false }
+        com.filex.app.ui.common.MediaToolButton(path, tint = tint)
         com.filex.app.ui.common.LocateButton(path, tint = tint)
     }
 }

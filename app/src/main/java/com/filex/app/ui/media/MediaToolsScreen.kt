@@ -60,7 +60,10 @@ fun MediaToolsScreen(
 ) {
     val images = remember { paths.filter { kind(it) == FileKind.IMAGE } }
     val videos = remember { paths.filter { kind(it) == FileKind.VIDEO } }
-    var tab by rememberSaveable { mutableIntStateOf(if (images.isEmpty() && videos.isNotEmpty()) 1 else 0) }
+    val audios = remember { paths.filter { kind(it) == FileKind.AUDIO } }
+    var tab by rememberSaveable {
+        mutableIntStateOf(when { images.isNotEmpty() -> 0; videos.isNotEmpty() -> 1; audios.isNotEmpty() -> 2; else -> 0 })
+    }
     val snackbar = remember { SnackbarHostState() }
     BackHandler(onBack = onClose)
     // Progress dialog for the job just started (Background hides it; it keeps running).
@@ -84,11 +87,13 @@ fun MediaToolsScreen(
             PrimaryTabRow(selectedTabIndex = tab) {
                 Tab(tab == 0, { tab = 0 }, text = { Text("Images") }, icon = { Icon(Icons.Rounded.Image, null) })
                 Tab(tab == 1, { tab = 1 }, text = { Text("Video") }, icon = { Icon(Icons.Rounded.Movie, null) })
-                Tab(tab == 2, { tab = 2 }, text = { Text("Recent") }, icon = { Icon(Icons.Rounded.PhotoLibrary, null) })
+                Tab(tab == 2, { tab = 2 }, text = { Text("Audio") }, icon = { Icon(Icons.Rounded.MusicNote, null) })
+                Tab(tab == 3, { tab = 3 }, text = { Text("Recent") }, icon = { Icon(Icons.Rounded.PhotoLibrary, null) })
             }
             when (tab) {
                 0 -> ImageTab(images, snackbar, onShowFolder)
                 1 -> VideoTab(videos.firstOrNull(), snackbar, onShowFolder)
+                2 -> AudioTab(audios.firstOrNull(), snackbar, onShowFolder)
                 else -> com.filex.app.ui.common.RecentGallery("media", onOpen, onLocate, onShowFolder)
             }
         }
@@ -153,7 +158,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
     var files by remember { mutableStateOf(initial) }
     var stripOnly by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf(ImageJob()) }
-    var outDir by remember { mutableStateOf<String?>(null) }
+    var outDir by remember { mutableStateOf(defaultOut(context, initial)) }
     var suffix by remember { mutableStateOf("_edited") }
     var picking by remember { mutableStateOf(false) }
     var pickingDir by remember { mutableStateOf(false) }
@@ -260,7 +265,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     var range by remember { mutableStateOf(0f..1f) }
     var preset by remember { mutableIntStateOf(720) }
     var mp3 by remember { mutableStateOf(false) }
-    var outDir by remember { mutableStateOf<String?>(null) }
+    var outDir by remember { mutableStateOf(defaultOut(context, listOfNotNull(initial))) }
     var picking by remember { mutableStateOf(false) }
     var pickingDir by remember { mutableStateOf(false) }
 
@@ -383,4 +388,122 @@ private fun ActionBar(content: @Composable () -> Unit) {
 /** Tells the screen which job to show progress for. */
 private object MediaJobs {
     val started = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 4)
+}
+
+/** Files shared from other apps are temporary copies: save results to Download instead of next to them. */
+internal fun defaultOut(context: android.content.Context, paths: List<String>): String? =
+    if (paths.any { it.startsWith(context.cacheDir.path) }) File(StorageRoots.internal, "Download").path else null
+
+// ---------------------------------------------------------------------------------------- audio
+
+private enum class AudioAction(val label: String) { TRIM("Trim"), CONVERT("Convert"), VIDEO("To video") }
+
+@Composable
+private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder: (String) -> Unit) {
+    val context = LocalContext.current
+    val app = context.applicationContext as FilexApp
+    val scope = rememberCoroutineScope()
+    var file by remember { mutableStateOf(initial) }
+    var info by remember { mutableStateOf<VideoInfo?>(null) }
+    var action by remember { mutableStateOf(AudioAction.CONVERT) }
+    var range by remember { mutableStateOf(0f..1f) }
+    var mp3 by remember { mutableStateOf(true) }
+    var kbps by remember { mutableIntStateOf(192) }
+    var picture by remember { mutableStateOf<String?>(null) }
+    var outDir by remember { mutableStateOf(defaultOut(context, listOfNotNull(initial))) }
+    var picking by remember { mutableStateOf(false) }
+    var pickingPic by remember { mutableStateOf(false) }
+    var pickingDir by remember { mutableStateOf(false) }
+    LaunchedEffect(file) { info = null; range = 0f..1f; file?.let { info = withContext(Dispatchers.IO) { VideoTools.info(File(it)) } } }
+
+    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card("Audio") {
+            val f = file
+            if (f == null) Text("Pick a sound file to work on", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(File(f).name, maxLines = 2, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)
+                    info?.let { Text("${time(it.durationMs)} · ${Format.size(File(f).length())}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
+            OutlinedButton(onClick = { picking = true }) { Icon(Icons.Rounded.LibraryMusic, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose audio" else "Choose another") }
+        }
+        Card("What to do") {
+            Choices(AudioAction.entries.map { it to it.label }, action) { action = it }
+            val i = info
+            when (action) {
+                AudioAction.TRIM -> if (i != null && i.durationMs > 0) {
+                    RangeSlider(range, { range = it }, valueRange = 0f..1f)
+                    Row {
+                        Text("Start ${time((range.start * i.durationMs).toLong())}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                        Text("End ${time((range.endInclusive * i.durationMs).toLong())}", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                AudioAction.VIDEO -> {
+                    Choices(listOf(false to "Black background", true to "With a picture"), picture != null) { if (it) pickingPic = true else picture = null }
+                    picture?.let { p ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AsyncImage(model = File(p), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)))
+                            Spacer(Modifier.width(10.dp))
+                            Text(File(p).name, maxLines = 2, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { pickingPic = true }) { Text("Change") }
+                        }
+                    }
+                    Text("Makes an MP4 you can post where only videos are allowed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                AudioAction.CONVERT -> Unit
+            }
+            if (action != AudioAction.VIDEO) {
+                Text("Format", style = MaterialTheme.typography.labelMedium)
+                Choices(listOf(true to "MP3", false to "M4A"), mp3) { mp3 = it }
+                if (mp3) Choices(listOf(128 to "128 kbps", 192 to "192 kbps", 320 to "320 kbps"), kbps) { kbps = it }
+            }
+        }
+        Card("Save to") { OutputRow(outDir) { pickingDir = true } }
+    }
+    ActionBar {
+        Button(
+            enabled = file != null && info != null,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            onClick = {
+                val src = File(file!!)
+                val i = info!!
+                val folder = File(outDir ?: src.parent ?: StorageRoots.internal)
+                val a = action; val r = range; val toMp3 = mp3; val rate = kbps; val pic = picture?.let(::File)
+                val ext = if (a == AudioAction.VIDEO) "mp4" else if (toMp3) "mp3" else "m4a"
+                val suffix = when (a) { AudioAction.TRIM -> "_trim"; AudioAction.VIDEO -> "_video"; else -> if (src.extension.equals(ext, true)) "_converted" else "" }
+                val dest = DriveTasks.freeName(folder, src.nameWithoutExtension + suffix + "." + ext)
+                val startMs = if (a == AudioAction.TRIM) (r.start * i.durationMs).toLong() else 0L
+                val endMs = if (a == AudioAction.TRIM) (r.endInclusive * i.durationMs).toLong() else 0L
+                val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path) {
+                    setTotals(1, 1000)
+                    var last = 0L
+                    val prog = { f: Float -> val now = (f * 1000).toLong(); if (now > last) { progressBytes(now - last); last = now } }
+                    when {
+                        a == AudioAction.VIDEO -> VideoTools.audioToVideo(context, src, pic, dest, i.durationMs, prog)
+                        toMp3 -> runInterruptible(Dispatchers.IO) {
+                            VideoTools.audioToMp3(src, dest, rate, prog, { Thread.currentThread().isInterrupted }, startMs, endMs)
+                        }
+                        else -> VideoTools.export(context, src, dest, startMs = startMs, endMs = endMs, audioOnly = true, onProgress = prog)
+                    }
+                    com.filex.app.core.media.RecentEdits.add(app, dest.path)
+                    touched(folder.path)
+                    step(dest.name)
+                }
+                MediaJobs.started.tryEmit(id)
+                scope.launch { report(id, snackbar, folder.path, "Saved ${dest.name}", onShowFolder, app) }
+            },
+        ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(action.label) }
+    }
+    }
+    if (picking) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("mp3", "m4a", "aac", "wav", "ogg", "opus", "flac", "amr", "wma", "mp4", "mkv", "webm"), multiple = false,
+        title = "Choose a sound file", onDismiss = { picking = false }, memoryKey = "media-audio") { p -> picking = false; p.firstOrNull()?.let { file = it } }
+    if (pickingPic) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("jpg", "jpeg", "png", "webp", "heic"), multiple = false,
+        title = "Choose a picture", onDismiss = { pickingPic = false }, memoryKey = "media-images") { p -> pickingPic = false; p.firstOrNull()?.let { picture = it } }
+    if (pickingDir) FolderPickerDialog(app.graph.fs, outDir ?: StorageRoots.internal, { pickingDir = false }, memoryKey = "media-out") { outDir = it; pickingDir = false }
 }

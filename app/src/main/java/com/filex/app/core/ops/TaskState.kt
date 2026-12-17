@@ -57,7 +57,21 @@ data class TaskState(
     val errors: List<String> = emptyList(),
     /** Folders whose listing changed; the UI refreshes panes showing these. */
     val touchedDirs: Set<String> = emptySet(),
+    /** Bytes per second, smoothed (0 = unknown). */
+    val speed: Long = 0,
+    /** Can be paused and resumed later (downloads). */
+    val pausable: Boolean = false,
 ) {
+    /** Seconds left, or null when unknown. */
+    val etaSeconds: Long?
+        get() = if (speed > 0 && totalBytes > doneBytes && kind != OpKind.DELETE) (totalBytes - doneBytes) / speed else null
+
+    /** "2.3 MB/s · 1:20 left", or "" when there's nothing to say. */
+    val speedText: String
+        get() = if (speed <= 0) "" else buildString {
+            append(com.filex.app.util.Format.size(speed)).append("/s")
+            etaSeconds?.let { s -> append(" · ").append(if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)).append(" left") }
+        }
     val isActive: Boolean
         get() = status is TaskStatus.Preparing || status is TaskStatus.Running || status is TaskStatus.Conflict
 
@@ -83,4 +97,6 @@ interface TaskContext {
     fun warn(message: String)
     /** A folder whose contents changed, so panes showing it refresh. */
     fun touched(dir: String)
+    /** Marks this task pausable: [onPause] runs when the user taps Pause (then the task is stopped). */
+    fun pausable(onPause: () -> Unit) {}
 }

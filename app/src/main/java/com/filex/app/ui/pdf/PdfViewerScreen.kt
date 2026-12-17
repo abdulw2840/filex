@@ -44,6 +44,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -135,6 +140,31 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
     if (locked) PdfPasswordDialog(PathUtils.name(path), pwError, checking, onDismiss = onClose, onSubmit = ::unlock)
     val list = rememberLazyListState()
     val page by remember { derivedStateOf { list.firstVisibleItemIndex + 1 } }
+    // ---- Find in document
+    var finding by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var hits by remember { mutableStateOf<List<com.filex.app.core.pdf.PdfHit>>(emptyList()) }
+    var current by remember { mutableIntStateOf(0) }
+    var searching by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(query, doc) {
+        hits = emptyList(); current = 0
+        if (query.trim().length < 2 || doc == null) { searching = null; return@LaunchedEffect }
+        kotlinx.coroutines.delay(400)
+        val src = plainCopy ?: File(path)
+        searching = "Searching…"
+        hits = runCatching {
+            kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                com.filex.app.core.pdf.PdfSearch.search(src, query, { p, n -> searching = "Searching page ${p + 1} of $n…" }, { Thread.currentThread().isInterrupted })
+            }
+        }.getOrDefault(emptyList())
+        searching = null
+        hits.firstOrNull()?.let { list.animateScrollToItem(it.page) }
+    }
+    fun go(delta: Int) {
+        if (hits.isEmpty()) return
+        current = (current + delta + hits.size) % hits.size
+        scope.launch { list.animateScrollToItem(hits[current].page) }
+    }
 
     Scaffold(
         topBar = {
@@ -147,6 +177,7 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
                     }
                 },
                 actions = {
+                    IconButton(onClick = { finding = !finding; if (!finding) query = "" }) { Icon(Icons.Rounded.Search, "Find in document") }
                     com.filex.app.ui.common.LocateButton(path)
                     IconButton(onClick = onTools) { Icon(Icons.Rounded.Build, "PDF tools") }
                     IconButton(onClick = { Intents.share(context, listOf(path)) }) { Icon(Icons.Rounded.Share, "Share") }
@@ -155,7 +186,19 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
             )
         },
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+        Column(Modifier.padding(padding).fillMaxSize()) {
+        if (finding) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.OutlinedTextField(
+                query, { query = it }, singleLine = true, placeholder = { Text("Find in document") },
+                shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.weight(1f),
+                supportingText = {
+                    Text(searching ?: if (query.trim().length < 2) "Type at least 2 letters" else if (hits.isEmpty()) "No matches" else "${current + 1} of ${hits.size} · page ${hits[current].page + 1}")
+                },
+            )
+            IconButton(onClick = { go(-1) }, enabled = hits.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous match") }
+            IconButton(onClick = { go(1) }, enabled = hits.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowDown, "Next match") }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
             val d = doc
             when {
                 error != null -> Text(error!!, Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.error)
@@ -173,11 +216,22 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
                             val bmp by produceState<ImageBitmap?>(null, d, i) { value = runCatching { d.render(i, widthPx) }.getOrNull() }
                             Box(Modifier.fillMaxWidth().aspectRatio(d.ratios[i]).background(Color.White)) {
                                 bmp?.let { Image(it, "Page ${i + 1}", Modifier.fillMaxSize()) }
+                                val onPage = hits.withIndex().filter { it.value.page == i }
+                                if (onPage.isNotEmpty()) androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                                    onPage.forEach { (idx, h) ->
+                                        drawRect(
+                                            if (idx == current) Color(0x99FF9800) else Color(0x66FFEB3B),
+                                            androidx.compose.ui.geometry.Offset(h.left * size.width, h.top * size.height),
+                                            androidx.compose.ui.geometry.Size((h.right - h.left) * size.width, (h.bottom - h.top) * size.height),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
         }
     }
 }

@@ -102,15 +102,20 @@ class OperationService : LifecycleService() {
                         append(com.filex.app.util.Format.size(t.doneBytes)).append(" of ").append(com.filex.app.util.Format.size(t.totalBytes))
                     } else if (t.totalItems > 0) append("${t.doneItems} of ${t.totalItems}")
                     t.progress?.let { append(" · ").append((it * 100).toInt()).append('%') }
+                    if (t.speedText.isNotEmpty()) append(" · ").append(t.speedText)
                     if (t.currentName.isNotBlank() && t.currentName != t.title) append(" · ").append(t.currentName)
                     if (active.size > 1) append("  (+${active.size - 1} more)")
                 }
-                getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, build(title, text, t.progress, t.id))
+                getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, build(title, text, t.progress, t.id, t.pausable))
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_PAUSE) {
+            val id = intent.getLongExtra(EXTRA_TASK, -1)
+            if (id >= 0) (application as FilexApp).graph.operations.pause(id)
+        }
         if (intent?.action == ACTION_CANCEL) {
             val id = intent.getLongExtra(EXTRA_TASK, -1)
             if (id >= 0) (application as FilexApp).graph.operations.cancel(id)
@@ -118,12 +123,20 @@ class OperationService : LifecycleService() {
         return super.onStartCommand(intent, flags, startId)
     }
 
-    private fun build(title: String, text: String, progress: Float?, taskId: Long?) =
+    private fun build(title: String, text: String, progress: Float?, taskId: Long?, pausable: Boolean = false) =
         NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle(title)
             .setContentText(text)
             .apply {
+                if (taskId != null && pausable) addAction(
+                    0, "Pause",
+                    PendingIntent.getService(
+                        this@OperationService, taskId.toInt() + 100_000,
+                        Intent(this@OperationService, OperationService::class.java).setAction(ACTION_PAUSE).putExtra(EXTRA_TASK, taskId),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    ),
+                )
                 if (taskId != null) addAction(
                     0, "Cancel",
                     PendingIntent.getService(
@@ -151,6 +164,7 @@ class OperationService : LifecycleService() {
         private const val RESULTS = "results"
         private const val RESULT_BASE = 3000
         private const val ACTION_CANCEL = "com.filex.app.CANCEL_TASK"
+        private const val ACTION_PAUSE = "com.filex.app.PAUSE_TASK"
         private const val EXTRA_TASK = "task"
 
         /** Removes the progress notification now and again shortly after (in case a late update lands). */

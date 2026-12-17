@@ -85,6 +85,7 @@ fun BrowserDrawer(
     onCleaner: () -> Unit,
     onMediaTools: () -> Unit = {},
     onRecycleBin: () -> Unit = {},
+    onDownloader: () -> Unit = {},
     onTeleDrive: () -> Unit = {},
     onRecorder: () -> Unit = {},
     onVault: () -> Unit = {},
@@ -154,15 +155,55 @@ fun BrowserDrawer(
             }
 
             Section("Tools")
-            if (!vaultHidden) Item(Icons.Rounded.Lock, "Vault", false, onVault)
-            Item(Icons.Rounded.Mic, "Voice recorder", false, onRecorder)
-            Item(Icons.Rounded.Apps, "App manager", false, onAppManager)
-            Item(Icons.Rounded.EditNote, "Text editor", false, onTextEditor)
-            Item(Icons.Rounded.DonutLarge, "Storage analyzer", false, onCleaner)
-            Item(Icons.Rounded.PhotoLibrary, "Media tools", false, onMediaTools)
-            Item(Icons.Rounded.DeleteOutline, "Recycle bin", false, onRecycleBin)
-            Item(Icons.Rounded.PictureAsPdf, "PDF tools", false, onPdfTools)
-            Item(Icons.Rounded.QrCode2, "QR generator", false, onQr)
+            // Hold and drag a tool to reorder; the order is remembered.
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val prefs = remember { ctx.getSharedPreferences("drawer", android.content.Context.MODE_PRIVATE) }
+            val all = listOfNotNull(
+                if (!vaultHidden) Tool("vault", Icons.Rounded.Lock, "Vault", onVault) else null,
+                Tool("downloader", Icons.Rounded.Download, "filex downloader", onDownloader),
+                Tool("recorder", Icons.Rounded.Mic, "Voice recorder", onRecorder),
+                Tool("apps", Icons.Rounded.Apps, "App manager", onAppManager),
+                Tool("editor", Icons.Rounded.EditNote, "Text editor", onTextEditor),
+                Tool("analyzer", Icons.Rounded.DonutLarge, "Storage analyzer", onCleaner),
+                Tool("media", Icons.Rounded.PhotoLibrary, "Media tools", onMediaTools),
+                Tool("bin", Icons.Rounded.DeleteOutline, "Recycle bin", onRecycleBin),
+                Tool("pdf", Icons.Rounded.PictureAsPdf, "PDF tools", onPdfTools),
+                Tool("qr", Icons.Rounded.QrCode2, "QR generator", onQr),
+            )
+            var order by remember { mutableStateOf(prefs.getString("tools", "").orEmpty().split(',').filter { it.isNotBlank() }) }
+            val tools = remember(order, all.map { it.id }) {
+                all.sortedBy { t -> order.indexOf(t.id).let { if (it < 0) Int.MAX_VALUE else it } }
+            }
+            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+            sh.calvin.reorderable.ReorderableColumn(
+                list = tools,
+                onSettle = { from, to ->
+                    val m = tools.map { it.id }.toMutableList()
+                    m.add(to, m.removeAt(from))
+                    order = m
+                    prefs.edit().putString("tools", m.joinToString(",")).apply()
+                },
+                onMove = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentFrequentTick) },
+            ) { _, t, dragging ->
+                androidx.compose.runtime.key(t.id) {
+                    ReorderableItem {
+                        val cs = MaterialTheme.colorScheme
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                                .background(if (dragging) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                                .longPressDraggableHandle(onDragStarted = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) })
+                                .combinedClickable(onClick = t.onClick)
+                                .padding(start = 16.dp, end = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(t.icon, null, tint = cs.onSurfaceVariant)
+                            Spacer(Modifier.width(12.dp))
+                            Text(t.label, style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
 
             Spacer(Modifier.height(16.dp))
         }
@@ -276,3 +317,5 @@ private fun Item(icon: ImageVector, label: String, selected: Boolean, onClick: (
         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
     )
 }
+
+private class Tool(val id: String, val icon: ImageVector, val label: String, val onClick: () -> Unit)

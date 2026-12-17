@@ -40,7 +40,8 @@ class RecycleBin(context: Context) {
 
     /** Days items stay before being deleted for good; 0 = forever. */
     var retentionDays: Int
-        get() = prefs.getInt("days", 30)
+        // Only 1 / 3 / 7 / 30 are offered; anything older (90, "forever") becomes 30.
+        get() = prefs.getInt("days", 30).let { if (it in setOf(1, 3, 7, 30)) it else 30 }
         set(v) = prefs.edit().putInt("days", v).apply()
 
     private fun volumes(): List<String> = StorageRoots.list(app).map { it.path }
