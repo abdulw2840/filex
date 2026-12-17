@@ -1,5 +1,7 @@
 package com.filex.app.ui.settings
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -71,6 +73,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
             Toggle("Thumbnails", "Previews for images and videos", s.thumbnails, vm::setThumbnails)
             Toggle("Confirm before deleting", null, s.confirmDelete, vm::setConfirmDelete)
             Toggle("Reopen last folders", "Off: filex always starts in internal storage", s.rememberFolders, vm::setRememberFolders)
+            WallpaperSettings(s.wallpaper, s.wallpaperAlpha, vm)
             RecycleBinSettings()
             VaultSettings()
             Header("Advanced")
@@ -225,5 +228,38 @@ private fun VaultSettings() {
             },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { ask = null }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Own picture behind the file lists, with how strongly it shows. No picture = the normal plain background. */
+@Composable
+private fun WallpaperSettings(path: String, alpha: Float, vm: com.filex.app.ui.browser.BrowserViewModel) {
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri -> if (uri != null) vm.setWallpaper(uri) }
+    val cs = androidx.compose.material3.MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (path.isNotEmpty()) coil3.compose.AsyncImage(
+                java.io.File(path), null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.size(48.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
+            )
+            Column(Modifier.weight(1f).padding(start = if (path.isNotEmpty()) 12.dp else 0.dp)) {
+                Text("Background picture", style = androidx.compose.material3.MaterialTheme.typography.bodyLarge)
+                Text(if (path.isEmpty()) "Off: plain background" else "Shown behind the file lists",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+        }
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.FilledTonalButton(onClick = {
+                pick.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }) { Text(if (path.isEmpty()) "Choose picture" else "Change") }
+            if (path.isNotEmpty()) androidx.compose.material3.OutlinedButton(onClick = { vm.setWallpaper(null) }) { Text("Remove") }
+        }
+        if (path.isNotEmpty()) {
+            var v by androidx.compose.runtime.remember(alpha) { androidx.compose.runtime.mutableFloatStateOf(alpha) }
+            Text("Visibility ${(v * 100).toInt()}%", style = androidx.compose.material3.MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
+            androidx.compose.material3.Slider(v, { v = it }, valueRange = 0.05f..1f, onValueChangeFinished = { vm.setWallpaperAlpha(v) })
+        }
     }
 }

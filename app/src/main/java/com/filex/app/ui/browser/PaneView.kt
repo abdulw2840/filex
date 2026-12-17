@@ -71,7 +71,10 @@ fun PaneView(
     val activate by rememberUpdatedState(onActivate)
     Column(
         modifier
-            .background(if (highlight || !dual) cs.surface else cs.surfaceContainerLow)
+            .background(
+                if (WallpaperState.on) (if (highlight) cs.surface.copy(alpha = 0.25f) else androidx.compose.ui.graphics.Color.Transparent)
+                else if (highlight || !dual) cs.surface else cs.surfaceContainerLow
+            )
             // Observe (not consume) the first touch anywhere in the pane to make it active.
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -253,3 +256,6 @@ private fun PathBar(path: String, isActive: Boolean, onNavigate: (String) -> Uni
         }
     }
 }
+
+/** True when a wallpaper is set: panes stay see-through so it shows. */
+object WallpaperState { var on by androidx.compose.runtime.mutableStateOf(false) }
