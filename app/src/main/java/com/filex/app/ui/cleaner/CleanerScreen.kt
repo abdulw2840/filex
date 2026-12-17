@@ -1,5 +1,11 @@
 package com.filex.app.ui.cleaner
 
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.ui.graphics.compositeOver
 import android.app.Application
@@ -507,14 +513,10 @@ private val KIND_LABELS = linkedMapOf(
 )
 
 @Composable
-private fun kindColor(i: Int): androidx.compose.ui.graphics.Color {
-    val cs = MaterialTheme.colorScheme
-    return listOf(
-        cs.primary, cs.tertiary, cs.secondary, androidx.compose.ui.graphics.Color(0xFFE6A23C), cs.error,
-        androidx.compose.ui.graphics.Color(0xFF4CAF50), androidx.compose.ui.graphics.Color(0xFF8D6E63),
-        androidx.compose.ui.graphics.Color(0xFF26A69A), cs.outline,
-    )[i % 9]
-}
+private fun kindColor(i: Int): androidx.compose.ui.graphics.Color =
+    androidx.compose.ui.graphics.Color(
+        longArrayOf(0xFF42A5F5, 0xFFAB47BC, 0xFFEF5350, 0xFFFFA726, 0xFFF06292, 0xFF66BB6A, 0xFF8D6E63, 0xFF26A69A, 0xFF78909C)[i % 9]
+    )
 
 /**
  * Storage analyzer overview: an interactive ring. Each slice is a file type (tap it, or its chip,
@@ -528,6 +530,7 @@ private fun AnalyzerOverview(
     val cs = MaterialTheme.colorScheme
     val a = ui.analysis
     var selected by remember { mutableStateOf<com.filex.app.core.fs.FileKind?>(null) }
+    var pointed by remember { mutableStateOf<String?>(null) }
     var at by remember(a?.root) { mutableStateOf(a?.root.orEmpty()) }
     val total = ui.total.coerceAtLeast(1)
     val used = (ui.total - ui.free).coerceAtLeast(0)
@@ -541,7 +544,7 @@ private fun AnalyzerOverview(
     val slices = buildList {
         kinds.forEach { (k, b) -> add(Slice(k, KIND_LABELS[k] ?: k.name, b, kindColor(KIND_LABELS.keys.indexOf(k)))) }
         if (a == null) add(Slice(null, "Used", used, cs.primary))
-        else if (system > 0) add(Slice(null, "System & apps", system, cs.outline))
+        else if (system > 0) add(Slice(null, "System & apps", system, androidx.compose.ui.graphics.Color(0xFFBDBDBD)))
     }
     val sweepAnim = remember { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(a) { sweepAnim.snapTo(0f); sweepAnim.animateTo(1f, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
@@ -558,75 +561,165 @@ private fun AnalyzerOverview(
                         style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2,
                     )
                     // Cylinder stacks from the bottom: system first, then the biggest types; the empty top is free space.
+                    // Slide a finger along it: the layer under the finger pops out and a line points to its legend row.
                     val stack = slices.sortedWith(compareBy<Slice> { it.kind != null }.thenByDescending { it.bytes })
-                    Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+                    val pops = stack.map { sl ->
+                        androidx.compose.runtime.key(sl.label) {
+                            androidx.compose.animation.core.animateFloatAsState(
+                                if (pointed == sl.label) 1f else 0f,
+                                androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 500f), label = "pop",
+                            )
+                        }
+                    }
+                    val minSeg = with(androidx.compose.ui.platform.LocalDensity.current) { 5.dp.toPx() }
+                    // (top, bottom) of each layer inside a cylinder of height [h] and width [w].
+                    fun layers(h: Float, w: Float): List<Pair<Float, Float>> {
+                        val eh = w * 0.3f
+                        val y1 = h - eh / 2; val bodyH = y1 - eh / 2
+                        var yb = y1
+                        return stack.map { sl ->
+                            val raw = sl.bytes.toFloat() / total * bodyH * sweepAnim.value
+                            val hgt = if (sl.bytes > 0) raw.coerceAtLeast(minSeg * sweepAnim.value) else 0f
+                            val r = (yb - hgt) to yb; yb -= hgt; r
+                        }
+                    }
+                    fun point(y: Float, h: Float, w: Float, keep: Boolean) {
+                        val ls = layers(h, w)
+                        var i = ls.indexOfFirst { (t, b) -> y in t..b }
+                        if (i < 0 && ls.isNotEmpty()) {
+                            if (y > ls.first().second) i = 0 else if (keep && y < ls.last().first) i = ls.lastIndex
+                        }
+                        val sl = stack.getOrNull(i)
+                        if (sl?.label != pointed) {
+                            pointed = sl?.label; selected = sl?.kind
+                            if (sl != null) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                    var boxPos by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                    var cylRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+                    val rowDots = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Offset>() }
+                    val cylW = 112.dp; val cylPad = 12.dp
+                    Box(
+                        Modifier.fillMaxWidth().padding(top = 14.dp)
+                            .onGloballyPositioned { boxPos = it.positionInRoot() }
+                            .drawWithContent {
+                                drawContent()
+                                // Connector: from the popped layer's edge to its legend dot.
+                                val i = stack.indexOfFirst { it.label == pointed }
+                                val dot = pointed?.let { rowDots[it] }
+                                if (i >= 0 && dot != null && cylRect != androidx.compose.ui.geometry.Rect.Zero) {
+                                    val pop = pops[i].value.coerceIn(0f, 1.3f)
+                                    val cw = cylW.toPx(); val pad = cylPad.toPx()
+                                    val (t, b) = layers(cylRect.height, cw)[i]
+                                    val start = androidx.compose.ui.geometry.Offset(
+                                        cylRect.left - boxPos.x + pad + cw + (0.07f * cw + 0.6f * pad) * pop + 2.dp.toPx(),
+                                        cylRect.top - boxPos.y + (t + b) / 2 - 4.dp.toPx() * pop,
+                                    )
+                                    val end = dot - boxPos
+                                    val c = stack[i].color
+                                    val elbow = androidx.compose.ui.geometry.Offset(start.x + (end.x - start.x) * 0.45f, end.y)
+                                    val path = androidx.compose.ui.graphics.Path().apply {
+                                        moveTo(start.x, start.y)
+                                        lineTo(start.x + (end.x - start.x) * 0.25f, start.y)
+                                        lineTo(elbow.x, elbow.y); lineTo(end.x, end.y)
+                                    }
+                                    drawPath(path, c.copy(alpha = pop.coerceIn(0f, 1f)), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
+                                    drawCircle(c, 3.dp.toPx() * pop.coerceIn(0f, 1f), start)
+                                }
+                            },
+                    ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         val track = cs.surfaceContainerHighest
                         val rim = cs.outlineVariant
                         androidx.compose.foundation.Canvas(
-                            Modifier.width(118.dp).height(240.dp).pointerInput(stack) {
-                                detectTapGestures { pos ->
-                                    val eh = size.width * 0.3f
-                                    val y1 = size.height - eh / 2; val bodyH = y1 - eh / 2
-                                    var yb = y1
-                                    val hit = stack.firstOrNull { sl -> val yt = yb - sl.bytes.toFloat() / total * bodyH; val inSeg = pos.y in yt..yb; yb = yt; inSeg }
-                                    selected = if (hit?.kind == null || hit.kind == selected) null else hit.kind
+                            Modifier.width(cylW + cylPad * 2).height(250.dp)
+                                .onGloballyPositioned { cylRect = it.boundsInRoot() }
+                                .pointerInput(stack) {
+                                    val cw = cylW.toPx()
+                                    detectTapGestures { pos ->
+                                        val before = pointed
+                                        point(pos.y, size.height.toFloat(), cw, keep = false)
+                                        if (before != null && before == pointed) { pointed = null; selected = null }
+                                    }
                                 }
-                            },
+                                .pointerInput(stack) {
+                                    val cw = cylW.toPx()
+                                    detectVerticalDragGestures(
+                                        onDragStart = { point(it.y, size.height.toFloat(), cw, keep = true) },
+                                    ) { change, _ -> change.consume(); point(change.position.y, size.height.toFloat(), cw, keep = true) }
+                                },
                         ) {
-                            val w = size.width; val eh = w * 0.3f
+                            val pad = cylPad.toPx()
+                            val w = cylW.toPx(); val eh = w * 0.3f
                             val y0 = eh / 2; val y1 = size.height - eh / 2; val bodyH = y1 - y0
-                            fun oval(c: androidx.compose.ui.graphics.Color, y: Float) =
-                                drawOval(c, androidx.compose.ui.geometry.Offset(0f, y - eh / 2), androidx.compose.ui.geometry.Size(w, eh))
+                            fun oval(c: androidx.compose.ui.graphics.Color, y: Float, x: Float = pad, ww: Float = w) =
+                                drawOval(c, androidx.compose.ui.geometry.Offset(x, y - ww * 0.15f), androidx.compose.ui.geometry.Size(ww, ww * 0.3f))
+                            val shade = { x: Float, ww: Float ->
+                                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                    0f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.22f),
+                                    0.35f to androidx.compose.ui.graphics.Color.White.copy(alpha = 0.12f),
+                                    0.6f to androidx.compose.ui.graphics.Color.Transparent,
+                                    1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.30f),
+                                    startX = x, endX = x + ww,
+                                )
+                            }
                             // Empty glass.
                             oval(track, y1)
-                            drawRect(track, androidx.compose.ui.geometry.Offset(0f, y0), androidx.compose.ui.geometry.Size(w, bodyH))
-                            var yb = y1
-                            var topColor: androidx.compose.ui.graphics.Color? = null
-                            stack.forEach { sl ->
-                                val hgt = sl.bytes.toFloat() / total * bodyH * sweepAnim.value
-                                if (hgt <= 0f) return@forEach
-                                val focus = selected == null || selected == sl.kind
-                                val c = sl.color.copy(alpha = if (focus) 1f else 0.35f).compositeOver(track)
-                                oval(c, yb)
-                                drawRect(c, androidx.compose.ui.geometry.Offset(0f, yb - hgt), androidx.compose.ui.geometry.Size(w, hgt))
-                                yb -= hgt; topColor = c
+                            drawRect(track, androidx.compose.ui.geometry.Offset(pad, y0), androidx.compose.ui.geometry.Size(w, bodyH))
+                            val ls = layers(size.height, w)
+                            val dim = pointed != null
+                            fun layer(i: Int, grow: Float) {
+                                val (t, b) = ls[i]
+                                if (b - t <= 0f) return
+                                val sl = stack[i]
+                                val focus = !dim || pointed == sl.label
+                                val c = sl.color.copy(alpha = if (focus) 1f else 0.4f).compositeOver(track)
+                                val ww = w * (1f + 0.14f * grow); val x = pad - (ww - w) / 2 + pad * 0.6f * grow
+                                val lift = 4.dp.toPx() * grow
+                                oval(c, b - lift, x, ww)
+                                drawRect(c, androidx.compose.ui.geometry.Offset(x, t - lift), androidx.compose.ui.geometry.Size(ww, b - t))
+                                drawRect(shade(x, ww), androidx.compose.ui.geometry.Offset(x, t - lift), androidx.compose.ui.geometry.Size(ww, b - t))
+                                drawOval(shade(x, ww), androidx.compose.ui.geometry.Offset(x, b - lift - ww * 0.15f), androidx.compose.ui.geometry.Size(ww, ww * 0.3f))
+                                if (grow > 0.01f || i == ls.lastIndex) oval(androidx.compose.ui.graphics.lerp(c, androidx.compose.ui.graphics.Color.White, 0.25f), t - lift, x, ww)
                             }
-                            // Side shading gives the round look.
-                            val shade = androidx.compose.ui.graphics.Brush.horizontalGradient(
-                                0f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.22f),
-                                0.35f to androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f),
-                                0.6f to androidx.compose.ui.graphics.Color.Transparent,
-                                1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.30f),
-                            )
-                            drawRect(shade, androidx.compose.ui.geometry.Offset(0f, y0), androidx.compose.ui.geometry.Size(w, bodyH))
-                            drawOval(shade, androidx.compose.ui.geometry.Offset(0f, y1 - eh / 2), androidx.compose.ui.geometry.Size(w, eh))
-                            // Surface of the filled part, then the open top of the glass.
-                            topColor?.let { oval(androidx.compose.ui.graphics.lerp(it, androidx.compose.ui.graphics.Color.White, 0.25f), yb) }
+                            // Unselected layers first, the popped one on top.
+                            ls.indices.forEach { i -> if (pops[i].value <= 0.01f) layer(i, 0f) }
+                            ls.indices.forEach { i -> if (pops[i].value > 0.01f) layer(i, pops[i].value) }
+                            // Open top of the glass.
                             oval(androidx.compose.ui.graphics.lerp(track, androidx.compose.ui.graphics.Color.Black, 0.08f), y0)
-                            drawOval(rim, androidx.compose.ui.geometry.Offset(0f, y0 - eh / 2), androidx.compose.ui.geometry.Size(w, eh),
+                            drawOval(rim, androidx.compose.ui.geometry.Offset(pad, y0 - eh / 2), androidx.compose.ui.geometry.Size(w, eh),
                                 style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
                         }
-                        Spacer(Modifier.width(14.dp))
+                        Spacer(Modifier.width(6.dp))
                         // Legend, top to bottom in the same order as the cylinder.
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             (stack.reversed() + Slice(null, "Free", ui.free, cs.surfaceContainerHighest)).forEach { sl ->
-                                val on = sl.kind != null && sl.kind == selected
+                                val on = sl.label == pointed
+                                val inCylinder = sl.label != "Free"
                                 Row(
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                         .background(if (on) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                                        .clickable(enabled = sl.kind != null) { selected = if (on) null else sl.kind }
+                                        .clickable(enabled = inCylinder) {
+                                            if (on) { pointed = null; selected = null } else { pointed = sl.label; selected = sl.kind }
+                                        }
                                         .padding(horizontal = 8.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(sl.color))
+                                    Box(
+                                        Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(sl.color)
+                                            .onGloballyPositioned { c -> val r = c.boundsInRoot(); rowDots[sl.label] = androidx.compose.ui.geometry.Offset(r.left, r.center.y) },
+                                    )
                                     Spacer(Modifier.width(8.dp))
                                     Text(sl.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Text(Format.size(sl.bytes), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, maxLines = 1)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(Format.size(sl.bytes), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, maxLines = 1, softWrap = false)
                                     if (sl.kind != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
                                     else Spacer(Modifier.width(18.dp))
                                 }
                             }
                         }
+                    }
                     }
                     if (ui.scanning) {
                         LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(top = 10.dp))
@@ -639,13 +732,6 @@ private fun AnalyzerOverview(
                         Text(cleanable?.let { "Free up ${Format.size(it)}" } ?: "Free up space", maxLines = 1)
                     }
                 }
-            }
-        }
-        // Quick actions: what can be freed.
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionTile(Icons.Rounded.CleaningServices, "Clean up", cleanable?.let { "${Format.size(it)} to free" } ?: "Scanning…", Modifier.weight(1f), onCleanUp)
-                ActionTile(Icons.Rounded.ContentCopy, "Duplicates", if (ui.results == null) "Scanning…" else if (dupes.isEmpty()) "None found" else "${Format.size(dupeBytes)} extra", Modifier.weight(1f), onDuplicates)
             }
         }
         if (a == null) return@LazyColumn
