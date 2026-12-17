@@ -3,6 +3,9 @@ package com.filex.app
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -61,6 +64,11 @@ class MainActivity : ComponentActivity() {
             vm.openTaskFromNotification(id, origin)
             return
         }
+        intent?.getStringExtra(com.filex.app.ui.browser.EXTRA_SHORTCUT)?.let { p ->
+            intent.removeExtra(com.filex.app.ui.browser.EXTRA_SHORTCUT)
+            vm.openShortcut(p)
+            return
+        }
         val action = intent?.action
         // filex downloader: a link from a browser (external download manager) or shared as text.
         if (intent?.component?.className?.endsWith(".DownloadWithFilex") == true && !intent.getBooleanExtra("filex.handled", false)) {
@@ -110,6 +118,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** While a copy, compression, extraction… is running and filex is open, the screen stays on. */
+    private fun keepScreenOnWhileBusy() {
+        val ops = (application as FilexApp).graph.operations
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                ops.tasks.collect { list ->
+                    if (list.any { it.isActive }) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         // Leaving filex locks the vault (and wipes anything decrypted for viewing).
@@ -120,6 +141,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) checkPlayerIntent(intent)
+        keepScreenOnWhileBusy()
         setContent {
             val settings by vm.settings.collectAsState()
             FilexTheme(settings.themeMode, settings.dynamicColor) {

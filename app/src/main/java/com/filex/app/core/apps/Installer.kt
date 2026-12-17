@@ -124,7 +124,9 @@ object Installer {
             val sid = Regex("\\[(\\d+)]").find(create.out.joinToString(" "))?.groupValues?.get(1)
                 ?: error("pm install-create failed: ${create.message}")
             files.forEachIndexed { i, f ->
-                val w = RootShell.run("pm install-write -S ${f.length()} $sid ${i}_split.apk ${RootShell.q(f.path)}")
+                // The system can't open files in shared storage (FUSE, SELinux), so stream the APK in
+                // through stdin ("-") instead of giving pm the path.
+                val w = RootShell.run("cat ${RootShell.q(f.path)} | pm install-write -S ${f.length()} $sid ${i}_split.apk -")
                 if (!w.ok) { RootShell.run("pm install-abandon $sid"); error("pm install-write failed: ${w.message}") }
             }
             val commit = RootShell.run("pm install-commit $sid")

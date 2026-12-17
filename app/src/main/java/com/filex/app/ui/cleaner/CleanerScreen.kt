@@ -1,5 +1,7 @@
 package com.filex.app.ui.cleaner
 
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.ui.graphics.compositeOver
 import android.app.Application
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -550,79 +552,91 @@ private fun AnalyzerOverview(
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerLow) {
-                Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(260.dp), contentAlignment = Alignment.Center) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        "${Format.size(used)}/${Format.size(ui.total)} occupied  |  ${Format.size(ui.free)} available",
+                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                    )
+                    // Cylinder stacks from the bottom: system first, then the biggest types; the empty top is free space.
+                    val stack = slices.sortedWith(compareBy<Slice> { it.kind != null }.thenByDescending { it.bytes })
+                    Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         val track = cs.surfaceContainerHighest
+                        val rim = cs.outlineVariant
                         androidx.compose.foundation.Canvas(
-                            Modifier.fillMaxSize().pointerInput(slices) {
+                            Modifier.width(118.dp).height(240.dp).pointerInput(stack) {
                                 detectTapGestures { pos ->
-                                    val c = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
-                                    val d = pos - c
-                                    val r = kotlin.math.sqrt(d.x * d.x + d.y * d.y)
-                                    if (r < size.width * 0.28f || r > size.width / 2f) { selected = null; return@detectTapGestures }
-                                    var ang = Math.toDegrees(kotlin.math.atan2(d.y, d.x).toDouble()).toFloat() + 90f
-                                    if (ang < 0) ang += 360f
-                                    var start = 0f
-                                    val hit = slices.firstOrNull { s -> val sw = s.bytes * 360f / total; val inSlice = ang >= start && ang < start + sw; start += sw; inSlice }
-                                    selected = if (hit?.kind == selected) null else hit?.kind
+                                    val eh = size.width * 0.3f
+                                    val y1 = size.height - eh / 2; val bodyH = y1 - eh / 2
+                                    var yb = y1
+                                    val hit = stack.firstOrNull { sl -> val yt = yb - sl.bytes.toFloat() / total * bodyH; val inSeg = pos.y in yt..yb; yb = yt; inSeg }
+                                    selected = if (hit?.kind == null || hit.kind == selected) null else hit.kind
                                 }
                             },
                         ) {
-                            val stroke = 34.dp.toPx()
-                            val inset = stroke / 2 + 6.dp.toPx()
-                            val arc = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2)
-                            val tl = androidx.compose.ui.geometry.Offset(inset, inset)
-                            drawArc(track, 0f, 360f, false, tl, arc, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-                            var start = -90f
-                            slices.forEach { sl ->
-                                val sw = sl.bytes * 360f / total * sweepAnim.value
+                            val w = size.width; val eh = w * 0.3f
+                            val y0 = eh / 2; val y1 = size.height - eh / 2; val bodyH = y1 - y0
+                            fun oval(c: androidx.compose.ui.graphics.Color, y: Float) =
+                                drawOval(c, androidx.compose.ui.geometry.Offset(0f, y - eh / 2), androidx.compose.ui.geometry.Size(w, eh))
+                            // Empty glass.
+                            oval(track, y1)
+                            drawRect(track, androidx.compose.ui.geometry.Offset(0f, y0), androidx.compose.ui.geometry.Size(w, bodyH))
+                            var yb = y1
+                            var topColor: androidx.compose.ui.graphics.Color? = null
+                            stack.forEach { sl ->
+                                val hgt = sl.bytes.toFloat() / total * bodyH * sweepAnim.value
+                                if (hgt <= 0f) return@forEach
                                 val focus = selected == null || selected == sl.kind
-                                val w = if (selected != null && selected == sl.kind) stroke + 10.dp.toPx() else stroke
-                                drawArc(sl.color.copy(alpha = if (focus) 1f else 0.3f), start, (sw - 0.8f).coerceAtLeast(0.1f), false, tl, arc,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(w))
-                                start += sw
+                                val c = sl.color.copy(alpha = if (focus) 1f else 0.35f).compositeOver(track)
+                                oval(c, yb)
+                                drawRect(c, androidx.compose.ui.geometry.Offset(0f, yb - hgt), androidx.compose.ui.geometry.Size(w, hgt))
+                                yb -= hgt; topColor = c
                             }
+                            // Side shading gives the round look.
+                            val shade = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                0f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.22f),
+                                0.35f to androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f),
+                                0.6f to androidx.compose.ui.graphics.Color.Transparent,
+                                1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.30f),
+                            )
+                            drawRect(shade, androidx.compose.ui.geometry.Offset(0f, y0), androidx.compose.ui.geometry.Size(w, bodyH))
+                            drawOval(shade, androidx.compose.ui.geometry.Offset(0f, y1 - eh / 2), androidx.compose.ui.geometry.Size(w, eh))
+                            // Surface of the filled part, then the open top of the glass.
+                            topColor?.let { oval(androidx.compose.ui.graphics.lerp(it, androidx.compose.ui.graphics.Color.White, 0.25f), yb) }
+                            oval(androidx.compose.ui.graphics.lerp(track, androidx.compose.ui.graphics.Color.Black, 0.08f), y0)
+                            drawOval(rim, androidx.compose.ui.geometry.Offset(0f, y0 - eh / 2), androidx.compose.ui.geometry.Size(w, eh),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
                         }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            val sel = slices.firstOrNull { it.kind == selected && selected != null }
-                            if (sel != null) {
-                                Text(sel.label, style = MaterialTheme.typography.titleSmall, color = cs.onSurfaceVariant)
-                                Text(Format.size(sel.bytes), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                                Text("${sel.bytes * 100 / total}% of storage" + (a?.countByKind?.get(sel.kind)?.let { " · $it files" } ?: ""),
-                                    style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                            } else {
-                                Text(Format.size(ui.free), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = cs.primary)
-                                Text("free of ${Format.size(ui.total)}", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                                Text("${used * 100 / total}% used", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        Spacer(Modifier.width(14.dp))
+                        // Legend, top to bottom in the same order as the cylinder.
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            (stack.reversed() + Slice(null, "Free", ui.free, cs.surfaceContainerHighest)).forEach { sl ->
+                                val on = sl.kind != null && sl.kind == selected
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .background(if (on) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                                        .clickable(enabled = sl.kind != null) { selected = if (on) null else sl.kind }
+                                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(sl.color))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(sl.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text(Format.size(sl.bytes), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, maxLines = 1)
+                                    if (sl.kind != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                                    else Spacer(Modifier.width(18.dp))
+                                }
                             }
                         }
                     }
                     if (ui.scanning) {
-                        LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                        LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(top = 10.dp))
                         Text("Analyzing… ${ui.progress}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.padding(top = 4.dp))
-                    } else Text("Tap a slice for details", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                    // Legend: two even columns of tappable chips.
-                    Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        (slices + Slice(null, "Free", ui.free, cs.surfaceContainerHighest)).chunked(2).forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                row.forEach { sl ->
-                                    val on = sl.kind != null && sl.kind == selected
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp), color = if (on) cs.secondaryContainer else cs.surfaceContainer,
-                                        onClick = { if (sl.kind != null) selected = if (on) null else sl.kind }, modifier = Modifier.weight(1f),
-                                    ) {
-                                        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(sl.color))
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(sl.label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                            Text(Format.size(sl.bytes), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                                if (row.size == 1) Spacer(Modifier.weight(1f))
-                            }
-                        }
+                    }
+                    androidx.compose.material3.Button(onClick = onCleanUp, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                        Icon(Icons.Rounded.CleaningServices, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(cleanable?.let { "Free up ${Format.size(it)}" } ?: "Free up space", maxLines = 1)
                     }
                 }
             }

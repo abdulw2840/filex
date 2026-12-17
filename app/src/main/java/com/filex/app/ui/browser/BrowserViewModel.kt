@@ -39,6 +39,8 @@ import java.io.File
 
 data class Clip(val paths: List<String>, val cut: Boolean)
 
+const val EXTRA_SHORTCUT = "filex.shortcut"
+
 class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = (app as FilexApp).graph
     private val fs = graph.fs
@@ -716,6 +718,89 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             panes.forEach { it.refresh() }
             if (errors.isNotEmpty()) _messages.tryEmit("Renamed ${done.size}, ${errors.size} failed: ${errors.first()}")
             if (done.isNotEmpty()) _renamed.tryEmit(done)
+        }
+    }
+
+    // ---- Tools menu (split, merge, encrypt, …). Results go next to the selected items; originals stay as they are.
+
+    private fun toolTask(title: String, dir: String, body: suspend com.filex.app.core.ops.TaskContext.() -> Unit) {
+        if (readOnlyGuard(dir)) return
+        panes.forEach { it.clearSelection() }
+        show(operations.custom(com.filex.app.core.ops.OpKind.TOOL, title, dir) { body(); touched(dir) })
+    }
+
+    fun splitFile(path: String, partBytes: Long) {
+        val f = File(path)
+        toolTask("Split ${f.name}", f.parent ?: return) { com.filex.app.core.tools.FileTools.split(f, partBytes, f.parentFile!!, this) }
+    }
+
+    fun mergeFiles(paths: List<String>) {
+        val dir = File(paths.first()).parentFile ?: return
+        toolTask("Merge ${paths.size} parts", dir.path) { com.filex.app.core.tools.FileTools.merge(paths.map(::File), dir, this) }
+    }
+
+    fun encryptFiles(paths: List<String>, password: String, decrypt: Boolean) {
+        val dir = File(paths.first()).parentFile ?: return
+        val title = (if (decrypt) "Decrypt " else "Encrypt ") + if (paths.size == 1) File(paths.first()).name else "${paths.size} files"
+        toolTask(title, dir.path) {
+            paths.forEach { p ->
+                val f = File(p)
+                runCatching {
+                    if (decrypt) com.filex.app.core.tools.FileTools.decrypt(f, password, f.parentFile!!, this)
+                    else com.filex.app.core.tools.FileTools.encrypt(f, password, f.parentFile!!, this)
+                }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e; if (paths.size == 1) throw e else warn("${f.name}: ${e.message}") }
+            }
+        }
+    }
+
+    fun swapNames(a: String, b: String) = viewModelScope.launch {
+        panes.forEach { it.clearSelection() }
+        val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.swapNames(File(a), File(b)) } }
+        panes.forEach { it.refresh() }
+        _messages.tryEmit(r.exceptionOrNull()?.message ?: "Names swapped")
+    }
+
+    fun createSymlink(target: String, name: String) = viewModelScope.launch {
+        val dir = activePane.path
+        panes.forEach { it.clearSelection() }
+        val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.symlink(File(target), File(dir), name, graph.rootEnabled) } }
+        panes.forEach { it.refresh() }
+        _messages.tryEmit(r.exceptionOrNull()?.message ?: "Link created")
+    }
+
+    fun exportFileList(paths: List<String>) = viewModelScope.launch {
+        val dir = File(paths.first()).parentFile ?: return@launch
+        panes.forEach { it.clearSelection() }
+        val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.exportList(paths.map(::File), dir) } }
+        panes.forEach { it.refresh() }
+        r.onSuccess { locate(it.path) }.onFailure { _messages.tryEmit(it.message ?: "Couldn't write the list") }
+    }
+
+    fun createShortcut(context: android.content.Context, path: String) {
+        val f = File(path)
+        val intent = android.content.Intent(context, com.filex.app.MainActivity::class.java)
+            .setAction(android.content.Intent.ACTION_MAIN)
+            .putExtra(EXTRA_SHORTCUT, path)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val info = androidx.core.content.pm.ShortcutInfoCompat.Builder(context, "path:" + path.hashCode())
+            .setShortLabel(f.name.ifEmpty { "filex" })
+            .setLongLabel(path)
+            .setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(context, com.filex.app.R.mipmap.ic_launcher))
+            .setIntent(intent)
+            .build()
+        panes.forEach { it.clearSelection() }
+        val ok = androidx.core.content.pm.ShortcutManagerCompat.isRequestPinShortcutSupported(context) &&
+            androidx.core.content.pm.ShortcutManagerCompat.requestPinShortcut(context, info, null)
+        if (!ok) _messages.tryEmit("Your home screen doesn't accept shortcuts")
+    }
+
+    /** A home-screen shortcut was tapped: folders open in the active pane, files open in their viewer. */
+    fun openShortcut(path: String) {
+        val f = File(path)
+        when {
+            !f.exists() -> _messages.tryEmit("\"${f.name}\" no longer exists")
+            f.isDirectory -> navigateActive(path)
+            else -> openPath(path)
         }
     }
 

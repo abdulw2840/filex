@@ -81,10 +81,11 @@ private fun ViewerFrame(path: String, onClose: () -> Unit, onEdit: () -> Unit, a
                     }
                 },
                 actions = {
-                    com.filex.app.ui.common.LocateButton(path)
                     actions()
-                    IconButton(onClick = onEdit) { Icon(Icons.Rounded.Edit, "Edit") }
-                    IconButton(onClick = { Intents.share(context, listOf(path)) }) { Icon(Icons.Rounded.Share, "Share") }
+                    com.filex.app.ui.common.MoreMenu(path, listOf(
+                        com.filex.app.ui.common.MoreItem("Edit", Icons.Rounded.Edit, onEdit),
+                        com.filex.app.ui.common.MoreItem("Share", Icons.Rounded.Share) { Intents.share(context, listOf(path)) },
+                    ))
                 },
             )
         },

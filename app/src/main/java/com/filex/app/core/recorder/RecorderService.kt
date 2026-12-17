@@ -113,7 +113,7 @@ class RecorderService : Service() {
             stopSelf(); return
         }
         val dir = recordingsDir().apply { mkdirs() }
-        val name = "Recording ${SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.US).format(Date())}.${f.ext}"
+        val name = "filex.rec ${SimpleDateFormat("yyyy-MM-dd h.mm.ss a", Locale.US).format(Date())}.${f.ext}"
         target = File(dir, name)
         part = File(dir, ".$name.part").also { it.delete() }
         format = f

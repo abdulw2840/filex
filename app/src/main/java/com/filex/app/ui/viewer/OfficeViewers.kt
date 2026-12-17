@@ -134,6 +134,10 @@ private fun docWebView(context: Context, root: File, background: Int, onLocalLin
             builtInZoomControls = true
             displayZoomControls = false
             setSupportZoom(true)
+            textZoom = 100
+            // Pinch to zoom in and out.
+            useWideViewPort = true
+            loadWithOverviewMode = true
         }
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -173,9 +177,10 @@ private fun DocTopBar(path: String, subtitle: String?, onClose: () -> Unit, web:
             actions = {
                 if (web != null) IconButton(onClick = { finding = !finding; if (!finding) { web.clearMatches(); query = ""; matches = null } }) { Icon(Icons.Rounded.Search, "Find") }
                 extra()
-                com.filex.app.ui.common.LocateButton(path)
-                IconButton(onClick = { Intents.open(context, path, forceChooser = true) }) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open with") }
-                IconButton(onClick = { Intents.share(context, listOf(path)) }) { Icon(Icons.Rounded.Share, "Share") }
+                com.filex.app.ui.common.MoreMenu(path, listOf(
+                    com.filex.app.ui.common.MoreItem("Open with", Icons.AutoMirrored.Rounded.OpenInNew) { Intents.open(context, path, forceChooser = true) },
+                    com.filex.app.ui.common.MoreItem("Share", Icons.Rounded.Share) { Intents.share(context, listOf(path)) },
+                ))
             },
         )
         if (finding && web != null) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -358,7 +363,7 @@ private fun themedCopy(chapter: File, theme: ReaderTheme): File {
         "img,svg,video{max-width:100% !important;height:auto !important}a{color:${hex(theme.link)} !important}" +
         "pre{white-space:pre-wrap}table{max-width:100%;display:block;overflow-x:auto}" +
         (if (theme != ReaderTheme.LIGHT) "body *{color:inherit !important;background-color:transparent !important;border-color:${hex(theme.fg)}40 !important}" else "") +
-        "</style><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>"
+        "</style><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes\"/>"
     val i = Regex("</head\\s*>", RegexOption.IGNORE_CASE).find(src)?.range?.first
     val out = if (i != null) src.substring(0, i) + css + src.substring(i)
     else Regex("<body[^>]*>", RegexOption.IGNORE_CASE).find(src)?.range?.last?.let { b -> src.substring(0, b + 1) + css + src.substring(b + 1) } ?: (css + src)
