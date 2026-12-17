@@ -626,6 +626,29 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (direct.isNotEmpty()) show(operations.delete(direct))
     }
 
+    /** Finished batch renames, offered for Undo: (newPath, oldPath). */
+    private val _renamed = MutableSharedFlow<List<Pair<String, String>>>(extraBufferCapacity = 2)
+    val renamed = _renamed.asSharedFlow()
+
+    fun batchRename(items: List<com.filex.app.core.rename.RenamePreview>) {
+        panes.forEach { it.clearSelection() }
+        viewModelScope.launch {
+            val (done, errors) = withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(items) }
+            panes.forEach { it.refresh() }
+            if (errors.isNotEmpty()) _messages.tryEmit("Renamed ${done.size}, ${errors.size} failed: ${errors.first()}")
+            if (done.isNotEmpty()) _renamed.tryEmit(done)
+        }
+    }
+
+    fun undoRename(done: List<Pair<String, String>>) {
+        viewModelScope.launch {
+            val back = done.map { (now, before) -> com.filex.app.core.rename.RenamePreview(now, java.io.File(before).name, null) }
+            withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(back) }
+            panes.forEach { it.refresh() }
+            _messages.tryEmit("Names restored")
+        }
+    }
+
     val recycleBinEnabled: Boolean? get() = graph.recycleBin.enabled
     fun setRecycleBin(on: Boolean) { graph.recycleBin.enabled = on }
 

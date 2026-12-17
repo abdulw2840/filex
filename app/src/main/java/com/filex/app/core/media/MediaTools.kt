@@ -1,0 +1,281 @@
+package com.filex.app.core.media
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import androidx.exifinterface.media.ExifInterface
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.effect.Presentation
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
+import com.filex.app.core.recorder.Mp3Encoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+enum class ImageFormat(val ext: String, val label: String) { SAME("", "Same"), JPG("jpg", "JPG"), PNG("png", "PNG"), WEBP("webp", "WebP") }
+
+/** One image job, applied to every selected picture. */
+data class ImageJob(
+    /** Longest side in pixels; 0 = keep the size. */
+    val maxSide: Int = 0,
+    val format: ImageFormat = ImageFormat.SAME,
+    val quality: Int = 85,
+    val removeLocation: Boolean = true,
+)
+
+object ImageTools {
+    private val GPS_TAGS = listOf(
+        ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE, ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF, ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP,
+        ExifInterface.TAG_GPS_PROCESSING_METHOD, ExifInterface.TAG_GPS_AREA_INFORMATION, ExifInterface.TAG_GPS_SPEED, ExifInterface.TAG_GPS_SPEED_REF,
+        ExifInterface.TAG_GPS_IMG_DIRECTION, ExifInterface.TAG_GPS_IMG_DIRECTION_REF, ExifInterface.TAG_GPS_DEST_LATITUDE, ExifInterface.TAG_GPS_DEST_LONGITUDE,
+    )
+    private val KEEP_TAGS = listOf(
+        ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED, ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+        ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_F_NUMBER, ExifInterface.TAG_EXPOSURE_TIME,
+        ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, ExifInterface.TAG_FOCAL_LENGTH, ExifInterface.TAG_FLASH, ExifInterface.TAG_WHITE_BALANCE,
+    )
+
+    /** Resizes / converts [src] into [dest]. Re-encoding drops all metadata; dates and camera info are copied back for JPG. */
+    fun convert(src: File, dest: File, job: ImageJob) {
+        val bmp = decode(src, job.maxSide)
+        val fmt = when (if (job.format == ImageFormat.SAME) formatOf(src.name) else job.format) {
+            ImageFormat.PNG -> Bitmap.CompressFormat.PNG
+            ImageFormat.WEBP -> if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
+            else -> Bitmap.CompressFormat.JPEG
+        }
+        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        try {
+            FileOutputStream(tmp).use { if (!bmp.compress(fmt, job.quality.coerceIn(10, 100), it)) throw java.io.IOException("Couldn't encode ${src.name}") }
+            bmp.recycle()
+            if (fmt == Bitmap.CompressFormat.JPEG) runCatching {
+                val from = ExifInterface(src.path)
+                val to = ExifInterface(tmp.path)
+                KEEP_TAGS.forEach { t -> from.getAttribute(t)?.let { to.setAttribute(t, it) } }
+                if (!job.removeLocation) GPS_TAGS.forEach { t -> from.getAttribute(t)?.let { to.setAttribute(t, it) } }
+                to.saveAttributes()
+            }
+            if (!tmp.renameTo(dest)) throw java.io.IOException("Couldn't save ${dest.name}")
+            dest.setLastModified(src.lastModified())
+        } catch (e: Throwable) {
+            tmp.delete(); throw e
+        }
+    }
+
+    /** Copies [src] to [dest] with the location data removed, without re-encoding (no quality loss). */
+    fun removeLocation(src: File, dest: File) {
+        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        try {
+            src.copyTo(tmp, overwrite = true)
+            val exif = ExifInterface(tmp.path)
+            GPS_TAGS.forEach { exif.setAttribute(it, null) }
+            exif.saveAttributes()
+            if (!tmp.renameTo(dest)) { dest.delete(); if (!tmp.renameTo(dest)) throw java.io.IOException("Couldn't save ${dest.name}") }
+            dest.setLastModified(src.lastModified())
+        } catch (e: Throwable) {
+            tmp.delete(); throw e
+        }
+    }
+
+    fun canStripInPlace(name: String) = name.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "webp")
+
+    fun formatOf(name: String) = when (name.substringAfterLast('.').lowercase()) {
+        "png" -> ImageFormat.PNG
+        "webp" -> ImageFormat.WEBP
+        else -> ImageFormat.JPG // HEIC/HEIF, BMP, GIF… become JPG
+    }
+
+    private fun decode(src: File, maxSide: Int): Bitmap {
+        if (Build.VERSION.SDK_INT >= 28) {
+            // Applies the EXIF rotation and reads HEIC too.
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(src)) { d, info, _ ->
+                d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width; val h = info.size.height
+                if (maxSide > 0 && maxOf(w, h) > maxSide) {
+                    val s = maxSide.toFloat() / maxOf(w, h)
+                    d.setTargetSize((w * s).toInt().coerceAtLeast(1), (h * s).toInt().coerceAtLeast(1))
+                }
+            }
+        }
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(src.path, o)
+        var sample = 1
+        if (maxSide > 0) while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= maxSide) sample *= 2
+        var bmp = BitmapFactory.decodeFile(src.path, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: throw java.io.IOException("Can't read ${src.name}")
+        if (maxSide > 0 && maxOf(bmp.width, bmp.height) > maxSide) {
+            val s = maxSide.toFloat() / maxOf(bmp.width, bmp.height)
+            bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * s).toInt(), (bmp.height * s).toInt(), true)
+        }
+        val rot = runCatching { ExifInterface(src.path).rotationDegrees }.getOrDefault(0)
+        return if (rot == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot.toFloat()) }, true)
+    }
+}
+
+/** Basic facts about a video, for the tools screen. */
+data class VideoInfo(val durationMs: Long, val width: Int, val height: Int, val bitrate: Int, val hasAudio: Boolean)
+
+object VideoTools {
+    fun info(f: File): VideoInfo? = runCatching {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(f.path)
+            val rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            var w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            var h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            if (rot == 90 || rot == 270) { val t = w; w = h; h = t }
+            VideoInfo(
+                r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0,
+                w, h, r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull() ?: 0,
+                r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes",
+            )
+        } finally { r.release() }
+    }.getOrNull()
+
+    /**
+     * Runs one media3 Transformer export. [startMs]/[endMs] trim (endMs 0 = to the end),
+     * [shortSide] scales down (0 = keep), [bitrate] in bit/s (0 = encoder default),
+     * [audioOnly] drops the picture (→ .m4a). [onProgress] gets 0..1. Cancelling stops it.
+     */
+    suspend fun export(
+        context: Context, src: File, dest: File,
+        startMs: Long = 0, endMs: Long = 0, shortSide: Int = 0, bitrate: Int = 0, audioOnly: Boolean = false,
+        onProgress: (Float) -> Unit,
+    ) = withContext(Dispatchers.Main) {
+        val tmp = File(dest.parentFile, ".${dest.name}.filex-part.${dest.extension}")
+        val item = MediaItem.Builder().setUri(Uri.fromFile(src)).apply {
+            if (startMs > 0 || endMs > 0) setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs)
+                    .apply { if (endMs > 0) setEndPositionMs(endMs) }.build(),
+            )
+        }.build()
+        val effects = if (shortSide > 0) Effects(emptyList(), listOf(Presentation.createForShortSide(shortSide))) else Effects.EMPTY
+        val edited = EditedMediaItem.Builder(item).setRemoveVideo(audioOnly).setEffects(effects).build()
+        try {
+            suspendCancellableCoroutine<Unit> { cont ->
+                val builder = Transformer.Builder(context)
+                if (!audioOnly) builder.setVideoMimeType(MimeTypes.VIDEO_H264)
+                builder.setAudioMimeType(MimeTypes.AUDIO_AAC)
+                if (bitrate > 0) builder.setEncoderFactory(
+                    DefaultEncoderFactory.Builder(context)
+                        .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build()).build(),
+                )
+                val transformer = builder.addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) { if (cont.isActive) cont.resume(Unit) }
+                    override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                        if (cont.isActive) cont.resumeWithException(java.io.IOException(exportException.message ?: "Couldn't convert ${src.name}"))
+                    }
+                }).build()
+                cont.invokeOnCancellation { transformer.cancel() }
+                transformer.start(edited, tmp.path)
+                val holder = ProgressHolder()
+                launch {
+                    while (isActive && cont.isActive) {
+                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) onProgress(holder.progress / 100f)
+                        delay(300)
+                    }
+                }
+            }
+            withContext(Dispatchers.IO) { if (!tmp.renameTo(dest)) throw java.io.IOException("Couldn't save ${dest.name}") }
+            onProgress(1f)
+        } catch (e: Throwable) {
+            tmp.delete(); throw e
+        }
+    }
+
+    /** Decodes the audio track and encodes it as MP3 (LAME). [onProgress] gets 0..1. Blocking. */
+    fun audioToMp3(src: File, dest: File, kbps: Int = 192, onProgress: (Float) -> Unit, cancelled: () -> Boolean) {
+        val ex = MediaExtractor()
+        ex.setDataSource(src.path)
+        val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+            ?: run { ex.release(); throw java.io.IOException("${src.name} has no sound") }
+        ex.selectTrack(track)
+        val fmt = ex.getTrackFormat(track)
+        val durationUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
+        val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+        codec.configure(fmt, null, null, 0)
+        codec.start()
+        var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+        var channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        var enc: Mp3Encoder? = null
+        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        val info = MediaCodec.BufferInfo()
+        try {
+            BufferedOutputStream(FileOutputStream(tmp), 128 * 1024).use { out ->
+                var inputDone = false
+                var outputDone = false
+                var mp3 = ByteArray(0)
+                var pcm = ShortArray(0)
+                while (!outputDone) {
+                    if (cancelled()) throw InterruptedException()
+                    if (!inputDone) {
+                        val i = codec.dequeueInputBuffer(10_000)
+                        if (i >= 0) {
+                            val buf = codec.getInputBuffer(i)!!
+                            val n = ex.readSampleData(buf, 0)
+                            if (n < 0) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true }
+                            else { codec.queueInputBuffer(i, 0, n, ex.sampleTime, 0); ex.advance() }
+                        }
+                    }
+                    val o = codec.dequeueOutputBuffer(info, 10_000)
+                    when {
+                        o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            val f = codec.outputFormat
+                            rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE); channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        }
+                        o >= 0 -> {
+                            if (info.size > 0) {
+                                val e = enc ?: Mp3Encoder(rate, kbps, channels.coerceIn(1, 2)).also { enc = it }
+                                val buf = codec.getOutputBuffer(o)!!.order(java.nio.ByteOrder.nativeOrder())
+                                buf.position(info.offset); buf.limit(info.offset + info.size)
+                                val shorts = info.size / 2
+                                if (pcm.size < shorts) pcm = ShortArray(shorts)
+                                buf.asShortBuffer().get(pcm, 0, shorts)
+                                // More than 2 channels: keep the first two.
+                                val count = if (channels > 2) { val fr = shorts / channels; for (k in 0 until fr) { pcm[2 * k] = pcm[k * channels]; pcm[2 * k + 1] = pcm[k * channels + 1] }; fr * 2 } else shorts
+                                if (mp3.size < count * 2 + 7200) mp3 = ByteArray(count * 2 + 7200)
+                                val w = e.encode(pcm, count, mp3)
+                                if (w > 0) out.write(mp3, 0, w)
+                                if (durationUs > 0) onProgress((info.presentationTimeUs.toFloat() / durationUs).coerceIn(0f, 1f))
+                            }
+                            codec.releaseOutputBuffer(o, false)
+                            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                        }
+                    }
+                }
+                enc?.let { e -> val tail = ByteArray(7200); val w = e.flush(tail); if (w > 0) out.write(tail, 0, w) }
+            }
+            if (!tmp.renameTo(dest)) throw java.io.IOException("Couldn't save ${dest.name}")
+        } catch (e: Throwable) {
+            tmp.delete(); throw e
+        } finally {
+            runCatching { enc?.close() }
+            runCatching { codec.stop() }; codec.release(); ex.release()
+        }
+    }
+}

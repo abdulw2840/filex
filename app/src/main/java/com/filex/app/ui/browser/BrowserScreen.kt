@@ -17,6 +17,8 @@ import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Menu
@@ -97,6 +99,12 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     var searching by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(Unit) {
+        vm.renamed.collect { done ->
+            val r = snackbar.showSnackbar("Renamed ${done.size} item${if (done.size == 1) "" else "s"}", actionLabel = "Undo", duration = SnackbarDuration.Long)
+            if (r == SnackbarResult.ActionPerformed) vm.undoRename(done)
+        }
+    }
 
     // ---- Back: selection → search → parent folder (until a storage root) → exit
     val atRoot = active.path == "/" || roots.any { it.path == active.path } || active.path == StorageRoots.internal
@@ -187,7 +195,15 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                 val items = active.selectedItems
                                 if (settings.confirmDelete) dialog = BrowserDialog.Delete(items) else vm.delete(items.map { it.path })
                             },
-                            onRename = { active.selectedItems.singleOrNull()?.let { dialog = BrowserDialog.Rename(it) } },
+                            onRename = {
+                                val sel = active.selectedItems
+                                dialog = if (sel.size == 1) BrowserDialog.Rename(sel[0]) else BrowserDialog.BatchRename(sel)
+                            },
+                            onMediaTools = { val p = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.MediaTools(p)) },
+                            mediaCapable = active.selectedItems.isNotEmpty() && active.selectedItems.all {
+                                val k = com.filex.app.core.fs.FileTypes.kindOf(it)
+                                k == com.filex.app.core.fs.FileKind.IMAGE || k == com.filex.app.core.fs.FileKind.VIDEO
+                            },
                             onShare = { Intents.share(context, active.selectedItems.filter { !it.isDirectory }.map { it.path }) },
                             onProperties = { dialog = BrowserDialog.Properties(active.selectedItems) },
                             onCopyPath = { Intents.copyText(context, "path", active.selectedItems.joinToString("\n") { it.path }) },
@@ -279,6 +295,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     when (val d = dialog) {
         null -> Unit
         is BrowserDialog.Checksum -> ChecksumDialog(d.item.path) { dialog = null }
+        is BrowserDialog.BatchRename -> BatchRenameDialog(d.items.map { it.path }, { dialog = null }) { dialog = null; vm.batchRename(it) }
         BrowserDialog.New -> NewItemDialog({ dialog = null }, onFolder = { vm.createFolder(it); dialog = null }, onFile = { vm.createFile(it); dialog = null })
         is BrowserDialog.ExtractTo -> ExtractDialog(
             d.item, here = vm.activePane.path, other = if (dual) vm.otherPane.path else null, onDismiss = { dialog = null },
@@ -490,6 +507,8 @@ private fun SelectionBottomBar(
     onTeleDrive: () -> Unit,
     onVault: () -> Unit,
     onChecksum: () -> Unit,
+    onMediaTools: () -> Unit,
+    mediaCapable: Boolean,
 ) {
     var more by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -497,7 +516,7 @@ private fun SelectionBottomBar(
             BarButton(Icons.Rounded.ContentCopy, "Copy", onClick = onCopy)
             BarButton(Icons.Rounded.ContentCut, "Move", onClick = onMove)
             BarButton(Icons.Rounded.Delete, "Delete", onClick = onDelete)
-            BarButton(Icons.Rounded.DriveFileRenameOutline, "Rename", enabled = count == 1, onClick = onRename)
+            BarButton(Icons.Rounded.DriveFileRenameOutline, if (count == 1) "Rename" else "Batch rename", onClick = onRename)
             Box {
                 BarButton(Icons.Rounded.MoreVert, "More") { more = true }
                 DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
@@ -518,6 +537,8 @@ private fun SelectionBottomBar(
                     DropdownMenuItem(text = { Text("Upload to TeleDrive") }, onClick = { more = false; onTeleDrive() })
                     DropdownMenuItem(text = { Text("Move to vault") }, onClick = { more = false; onVault() })
                     if (pdfCapable) DropdownMenuItem(text = { Text("PDF tools…") }, onClick = { more = false; onPdfTools() })
+                    if (mediaCapable) DropdownMenuItem(text = { Text("Media tools…") }, onClick = { more = false; onMediaTools() })
+                    if (count > 1) DropdownMenuItem(text = { Text("Batch rename") }, onClick = { more = false; onRename() })
                     if (dual) {
                         DropdownMenuItem(text = { Text("Copy to clipboard") }, onClick = { more = false; onClipCopy() })
                         DropdownMenuItem(text = { Text("Cut to clipboard") }, onClick = { more = false; onClipCut() })

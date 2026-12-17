@@ -73,6 +73,7 @@ sealed interface BrowserDialog {
     data object New : BrowserDialog
     data class ExtractTo(val item: FileItem) : BrowserDialog
     data class Checksum(val item: FileItem) : BrowserDialog
+    data class BatchRename(val items: List<FileItem>) : BrowserDialog
 }
 
 /** One centred dialog for "New": pick Folder or File, type the name. */
