@@ -1,0 +1,586 @@
+package com.filex.app.core.localsend
+
+import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.webkit.MimeTypeMap
+import com.filex.app.core.fs.StorageRoots
+import com.filex.app.core.ops.OpKind
+import com.filex.app.core.ops.OperationManager
+import com.filex.app.core.ops.TaskContext
+import com.filex.app.core.teledrive.DriveTasks
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.math.BigInteger
+import java.net.DatagramPacket
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URL
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.util.Date
+import java.util.UUID
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.KeyManager
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509ExtendedKeyManager
+import javax.net.ssl.X509TrustManager
+import javax.security.auth.x500.X500Principal
+
+/** Another LocalSend device on the network. */
+data class Peer(
+    val ip: String, val port: Int, val https: Boolean, val alias: String, val model: String?, val type: String?, val fingerprint: String,
+    val seen: Long = System.currentTimeMillis(),
+)
+
+/** A file offered to us. */
+data class OfferFile(val id: String, val name: String, val size: Long, val mime: String?, val preview: String?)
+
+/** Someone wants to send us files: the screen asks the user, the server waits for the answer. */
+class Offer(val sender: Peer, val files: List<OfferFile>) {
+    val answer = CompletableDeferred<Boolean>()
+    /** Only text messages: shown, nothing to download. */
+    val isText get() = files.all { it.mime?.startsWith("text/") == true && it.preview != null }
+}
+
+data class Settings(
+    val alias: String,
+    val dir: String,
+    /** "ask", "favorites", "all" */
+    val autoAccept: String = "ask",
+    val pin: String = "",
+    val favorites: Set<String> = emptySet(),
+)
+
+data class HistoryItem(val name: String, val path: String?, val size: Long, val peer: String, val incoming: Boolean, val time: Long)
+
+/**
+ * LocalSend (protocol v2) — works with the official LocalSend app on phones and computers.
+ *
+ *  • Discovery: UDP multicast 224.0.0.167:53317 announcements, plus an HTTP scan of the subnet.
+ *  • Receiving: an HTTPS server on 53317 with a self-signed certificate kept in Android Keystore;
+ *    its SHA-256 is our fingerprint, so others can recognise this phone.
+ *  • Sending: prepare-upload → (they accept) → one upload per file. Transfers are filex tasks.
+ */
+class LocalSend(context: Context, private val ops: OperationManager) {
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences("localsend", Context.MODE_PRIVATE)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _peers = MutableStateFlow<List<Peer>>(emptyList())
+    val peers: StateFlow<List<Peer>> = _peers.asStateFlow()
+    private val _offer = MutableStateFlow<Offer?>(null)
+    val offer: StateFlow<Offer?> = _offer.asStateFlow()
+    private val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+    private val _history = MutableStateFlow<List<HistoryItem>>(emptyList())
+    val history: StateFlow<List<HistoryItem>> = _history.asStateFlow()
+    private val _status = MutableStateFlow<String?>(null)
+    val status: StateFlow<String?> = _status.asStateFlow()
+
+    private var server: ServerSocket? = null
+    private var multicast: MulticastSocket? = null
+    private var lock: WifiManager.MulticastLock? = null
+    private var tls: Pair<SSLContext, String>? = null
+    val fingerprint: String get() = tls?.second ?: prefs.getString("fp", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("fp", it).apply() }
+    private val https get() = tls != null
+
+    var settings: Settings
+        get() = Settings(
+            prefs.getString("alias", null) ?: defaultAlias(),
+            prefs.getString("dir", null) ?: File(StorageRoots.internal, "Download").path,
+            prefs.getString("auto", "ask")!!, prefs.getString("pin", "")!!,
+            prefs.getStringSet("fav", emptySet())!!.toSet(),
+        )
+        set(s) { prefs.edit().putString("alias", s.alias).putString("dir", s.dir).putString("auto", s.autoAccept).putString("pin", s.pin).putStringSet("fav", s.favorites).apply() }
+
+    private fun defaultAlias() = "filex · " + (Build.MODEL ?: "Android")
+
+    // ------------------------------------------------------------------ lifecycle
+
+    @Synchronized
+    fun start() {
+        if (_running.value) return
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        tls = tls ?: runCatching { tlsContext() }.getOrNull()
+        val wifi = app.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        lock = wifi.createMulticastLock("filex-localsend").apply { setReferenceCounted(false); acquire() }
+        _running.value = true
+        scope.launch { serve() }
+        scope.launch { listenMulticast() }
+        scope.launch { announce(); kotlinx.coroutines.delay(1500); announce() }
+    }
+
+    @Synchronized
+    fun stop() {
+        _running.value = false
+        runCatching { server?.close() }; server = null
+        runCatching { multicast?.close() }; multicast = null
+        runCatching { lock?.release() }; lock = null
+        scope.cancel()
+    }
+
+    fun localIp(): String? = runCatching {
+        NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .sortedBy { if (it.name.startsWith("wlan")) 0 else if (it.name.startsWith("ap") || it.name.startsWith("swlan")) 1 else 2 }
+            .flatMap { it.inetAddresses.toList() }
+            .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
+    }.getOrNull()
+
+    // ------------------------------------------------------------------ device info
+
+    private fun info(announce: Boolean? = null) = JSONObject()
+        .put("alias", settings.alias).put("version", "2.1").put("deviceModel", Build.MODEL ?: "Android")
+        .put("deviceType", "mobile").put("fingerprint", fingerprint).put("port", PORT)
+        .put("protocol", if (https) "https" else "http").put("download", false)
+        .apply { if (announce != null) put("announce", announce) }
+
+    private fun peerFrom(o: JSONObject, ip: String) = Peer(
+        ip, o.optInt("port", PORT), o.optString("protocol", "https") == "https", o.optString("alias", ip),
+        o.optString("deviceModel").ifBlank { null }, o.optString("deviceType").ifBlank { null }, o.optString("fingerprint"),
+    )
+
+    private fun upsert(p: Peer) {
+        if (p.fingerprint == fingerprint) return
+        _peers.update { l -> (l.filterNot { it.fingerprint == p.fingerprint || it.ip == p.ip } + p).sortedBy { it.alias.lowercase() } }
+    }
+
+    // ------------------------------------------------------------------ discovery
+
+    private suspend fun listenMulticast() {
+        try {
+            val s = MulticastSocket(null).apply { reuseAddress = true; bind(InetSocketAddress(PORT)) }
+            multicast = s
+            runCatching { s.joinGroup(InetAddress.getByName(GROUP)) }
+            val buf = ByteArray(8192)
+            while (currentCoroutineContext().isActive) {
+                val p = DatagramPacket(buf, buf.size)
+                s.receive(p)
+                val ip = p.address.hostAddress ?: continue
+                val o = runCatching { JSONObject(String(p.data, 0, p.length)) }.getOrNull() ?: continue
+                val peer = peerFrom(o, ip)
+                if (peer.fingerprint == fingerprint) continue
+                upsert(peer)
+                // Answer announcements so they see us too: HTTP register, else a UDP reply.
+                if (o.optBoolean("announce", false) || o.optBoolean("announcement", false)) scope.launch {
+                    val ok = runCatching { register(peer) }.isSuccess
+                    if (!ok) sendMulticast(info(false))
+                }
+            }
+        } catch (e: Exception) {
+            if (_running.value) _status.value = "Discovery stopped: ${e.message}"
+        }
+    }
+
+    private fun sendMulticast(o: JSONObject) {
+        runCatching {
+            val data = o.toString().toByteArray()
+            MulticastSocket().use { it.send(DatagramPacket(data, data.size, InetAddress.getByName(GROUP), PORT)) }
+        }
+    }
+
+    /** Says "I'm here" on the network. */
+    fun announce() { scope.launch { sendMulticast(info(true)) } }
+
+    /** Also asks every address of the local /24 network directly (works where multicast is blocked). */
+    fun scan() {
+        announce()
+        val ip = localIp() ?: return
+        val base = ip.substringBeforeLast('.')
+        scope.launch {
+            (1..254).map { n -> "$base.$n" }.filter { it != ip }.chunked(48).forEach { batch ->
+                batch.map { host ->
+                    launch {
+                        for (https in listOf(true, false)) {
+                            val ok = runCatching {
+                                val c = connection(Peer(host, PORT, https, host, null, null, ""), "/api/localsend/v2/register", 700)
+                                c.requestMethod = "POST"; c.doOutput = true
+                                c.setRequestProperty("Content-Type", "application/json")
+                                c.outputStream.use { it.write(info().toString().toByteArray()) }
+                                if (c.responseCode == 200) upsert(peerFrom(JSONObject(c.inputStream.bufferedReader().readText()), host).copy(https = https))
+                                c.disconnect()
+                            }.isSuccess
+                            if (ok) break
+                        }
+                    }
+                }.forEach { it.join() }
+            }
+        }
+    }
+
+    private fun register(p: Peer) {
+        val c = connection(p, "/api/localsend/v2/register", 3000)
+        c.requestMethod = "POST"; c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json")
+        c.outputStream.use { it.write(info().toString().toByteArray()) }
+        val code = c.responseCode
+        if (code == 200) runCatching { upsert(peerFrom(JSONObject(c.inputStream.bufferedReader().readText()), p.ip)) }
+        c.disconnect()
+        if (code != 200) throw java.io.IOException("register $code")
+    }
+
+    // ------------------------------------------------------------------ HTTP(S) client
+
+    private fun connection(p: Peer, path: String, timeout: Int): HttpURLConnection {
+        val c = URL("${if (p.https) "https" else "http"}://${p.ip}:${p.port}$path").openConnection() as HttpURLConnection
+        c.connectTimeout = timeout; c.readTimeout = maxOf(timeout, 5000)
+        if (c is HttpsURLConnection) {
+            // LocalSend devices use self-signed certificates; we check the fingerprint instead.
+            val trust = object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) {}
+                override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {
+                    val fp = chain?.firstOrNull()?.encoded?.let(::sha256) ?: return
+                    if (p.fingerprint.length == 64 && !fp.equals(p.fingerprint, true)) throw java.security.cert.CertificateException("Device fingerprint changed")
+                }
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            }
+            val sc = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(trust), SecureRandom()) }
+            c.sslSocketFactory = sc.socketFactory
+            c.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
+        }
+        return c
+    }
+
+    class PinRequired : Exception("PIN required")
+
+    /**
+     * Sends files to [p] as a task. [pin] if the receiver set one. [onPin] is called (on the task's
+     * thread) when a PIN is needed or was wrong; it returns the PIN to try, or null to stop.
+     */
+    fun send(p: Peer, files: List<File>, pin: String? = null, onDone: (String?) -> Unit = {}): Long {
+        val list = files.flatMap { f ->
+            if (f.isDirectory) f.walkTopDown().filter { it.isFile }.map { it to "${f.name}/${it.relativeTo(f).path}" }.toList() else listOf(f to f.name)
+        }
+        val title = if (list.size == 1) list[0].first.name else "${list.size} files"
+        return ops.custom(OpKind.SEND, "$title to ${p.alias}", p.alias, origin = "localsend") {
+            setTotals(list.size, list.sumOf { it.first.length() })
+            status("Waiting for ${p.alias} to accept…")
+            val ids = list.map { UUID.randomUUID().toString() }
+            val filesJson = JSONObject()
+            list.forEachIndexed { i, (f, name) ->
+                filesJson.put(ids[i], JSONObject().put("id", ids[i]).put("fileName", name).put("size", f.length())
+                    .put("fileType", MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "application/octet-stream"))
+            }
+            val body = JSONObject().put("info", info()).put("files", filesJson).toString().toByteArray()
+            val c = connection(p, "/api/localsend/v2/prepare-upload" + (pin?.let { "?pin=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: ""), 5000)
+            c.readTimeout = 120_000 // they have up to two minutes to tap Accept
+            c.requestMethod = "POST"; c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(body) }
+            val code = c.responseCode
+            val resp = runCatching { c.inputStream.bufferedReader().readText() }.getOrNull()
+            c.disconnect()
+            when (code) {
+                200 -> Unit
+                204 -> { onDone(null); return@custom }
+                401 -> { onDone("PIN"); throw PinRequired() }
+                403 -> throw java.io.IOException("${p.alias} declined")
+                409 -> throw java.io.IOException("${p.alias} is busy with another transfer")
+                429 -> throw java.io.IOException("Too many requests, try again shortly")
+                else -> throw java.io.IOException("${p.alias} answered $code")
+            }
+            val json = JSONObject(resp ?: "{}")
+            val session = json.getString("sessionId")
+            val tokens = json.getJSONObject("files")
+            try {
+                list.forEachIndexed { i, (f, name) ->
+                    currentCoroutineContext().ensureActive()
+                    val token = tokens.optString(ids[i]).ifEmpty { null } ?: run { step(name); return@forEachIndexed } // they skipped it
+                    status(name)
+                    val u = connection(p, "/api/localsend/v2/upload?sessionId=$session&fileId=${ids[i]}&token=$token", 5000)
+                    u.readTimeout = 60_000
+                    u.requestMethod = "POST"; u.doOutput = true
+                    u.setFixedLengthStreamingMode(f.length())
+                    u.setRequestProperty("Content-Type", "application/octet-stream")
+                    u.outputStream.use { out ->
+                        f.inputStream().use { input ->
+                            val buf = ByteArray(256 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buf); if (n < 0) break
+                                out.write(buf, 0, n); progressBytes(n.toLong())
+                            }
+                        }
+                    }
+                    val uc = u.responseCode
+                    u.disconnect()
+                    if (uc !in 200..299) warn("$name: ${p.alias} answered $uc")
+                    else addHistory(HistoryItem(name, f.path, f.length(), p.alias, false, System.currentTimeMillis()))
+                    step(name)
+                }
+                onDone(null)
+            } catch (e: CancellationException) {
+                runCatching { connection(p, "/api/localsend/v2/cancel?sessionId=$session", 2000).apply { requestMethod = "POST"; responseCode; disconnect() } }
+                throw e
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ server
+
+    private class Receive(val id: String, val sender: Peer, val files: Map<String, OfferFile>, val tokens: Map<String, String>) {
+        val done = HashSet<String>()
+        var task: TaskContext? = null
+        var job: Job? = null
+        val finished = CompletableDeferred<Unit>()
+        @Volatile var cancelled = false
+    }
+
+    @Volatile private var active: Receive? = null
+
+    private suspend fun serve() {
+        try {
+            val s = tls?.first?.serverSocketFactory?.createServerSocket() ?: ServerSocket()
+            s.reuseAddress = true
+            s.bind(InetSocketAddress(PORT))
+            server = s
+            while (currentCoroutineContext().isActive) {
+                val sock = s.accept()
+                scope.launch { runCatching { handle(sock) }; runCatching { sock.close() } }
+            }
+        } catch (e: Exception) {
+            if (_running.value) _status.value = "Can't receive: ${e.message} (is another LocalSend app open?)"
+        }
+    }
+
+    private class Request(val method: String, val path: String, val query: Map<String, String>, val headers: Map<String, String>, val input: InputStream)
+
+    private fun readRequest(input: InputStream): Request? {
+        val line = readLine(input) ?: return null
+        val parts = line.split(' ')
+        if (parts.size < 2) return null
+        val headers = HashMap<String, String>()
+        while (true) {
+            val h = readLine(input) ?: break
+            if (h.isEmpty()) break
+            val i = h.indexOf(':'); if (i > 0) headers[h.substring(0, i).trim().lowercase()] = h.substring(i + 1).trim()
+        }
+        val target = parts[1]
+        val query = target.substringAfter('?', "").split('&').filter { it.contains('=') }
+            .associate { java.net.URLDecoder.decode(it.substringBefore('='), "UTF-8") to java.net.URLDecoder.decode(it.substringAfter('='), "UTF-8") }
+        return Request(parts[0], target.substringBefore('?'), query, headers, input)
+    }
+
+    private fun readLine(input: InputStream): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val b = input.read()
+            if (b < 0) return if (sb.isEmpty()) null else sb.toString()
+            if (b == '\n'.code) return sb.toString().trimEnd('\r')
+            sb.append(b.toChar())
+            if (sb.length > 8192) return null
+        }
+    }
+
+    private fun body(r: Request, max: Int = 4 * 1024 * 1024): String {
+        val len = r.headers["content-length"]?.toIntOrNull() ?: 0
+        if (len > max) throw java.io.IOException("Too big")
+        val b = ByteArray(len); var off = 0
+        while (off < len) { val n = r.input.read(b, off, len - off); if (n < 0) break; off += n }
+        return String(b, 0, off)
+    }
+
+    private fun respond(out: OutputStream, code: Int, json: JSONObject? = null) {
+        val text = json?.toString()?.toByteArray() ?: ByteArray(0)
+        val reason = when (code) { 200 -> "OK"; 204 -> "No Content"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 403 -> "Forbidden"; 409 -> "Conflict"; else -> "Error" }
+        out.write("HTTP/1.1 $code $reason\r\nContent-Type: application/json\r\nContent-Length: ${text.size}\r\nConnection: close\r\n\r\n".toByteArray())
+        out.write(text); out.flush()
+    }
+
+    private suspend fun handle(sock: Socket) {
+        sock.soTimeout = 60_000
+        if (sock is SSLSocket) sock.startHandshake()
+        val input = BufferedInputStream(sock.getInputStream(), 64 * 1024)
+        val out = sock.getOutputStream()
+        val r = readRequest(input) ?: return
+        val ip = sock.inetAddress.hostAddress ?: ""
+        val path = r.path.replace("/v1/", "/v2/")
+        when {
+            path == "/api/localsend/v2/info" -> respond(out, 200, info())
+            path == "/api/localsend/v2/register" && r.method == "POST" -> {
+                runCatching { upsert(peerFrom(JSONObject(body(r)), ip)) }
+                respond(out, 200, info())
+            }
+            path == "/api/localsend/v2/prepare-upload" && r.method == "POST" -> prepare(r, ip, out)
+            path == "/api/localsend/v2/upload" && r.method == "POST" -> upload(r, out)
+            path == "/api/localsend/v2/cancel" && r.method == "POST" -> {
+                active?.let { a ->
+                    if (r.query["sessionId"] == null || r.query["sessionId"] == a.id) { a.cancelled = true; a.finished.complete(Unit); active = null }
+                }
+                respond(out, 200)
+            }
+            else -> respond(out, 400)
+        }
+    }
+
+    private suspend fun prepare(r: Request, ip: String, out: OutputStream) {
+        val s = settings
+        if (s.pin.isNotEmpty() && r.query["pin"] != s.pin) { body(r); respond(out, 401); return }
+        if (active != null) { body(r); respond(out, 409); return }
+        val json = JSONObject(body(r))
+        val sender = peerFrom(json.getJSONObject("info"), ip)
+        upsert(sender)
+        val fj = json.getJSONObject("files")
+        val files = fj.keys().asSequence().map { k ->
+            val o = fj.getJSONObject(k)
+            OfferFile(o.optString("id", k), o.optString("fileName", k), o.optLong("size"), o.optString("fileType").ifBlank { null }, o.optString("preview").ifBlank { null })
+        }.toList()
+        val offer = Offer(sender, files)
+        val auto = s.autoAccept == "all" || (s.autoAccept == "favorites" && sender.fingerprint in s.favorites)
+        val accepted = if (auto && !offer.isText) true else {
+            _offer.value = offer
+            val a = withTimeoutOrNull(110_000) { offer.answer.await() } ?: false
+            if (_offer.value === offer) _offer.value = null
+            a
+        }
+        if (!accepted) { respond(out, 403); return }
+        if (offer.isText) { respond(out, 204); return } // the message was shown; nothing to download
+        val session = Receive(UUID.randomUUID().toString(), sender, files.associateBy { it.id }, files.associate { it.id to UUID.randomUUID().toString() })
+        active = session
+        // The whole incoming transfer is one filex task (progress, notification, cancel).
+        session.job = scope.launch {
+            val id = ops.custom(OpKind.RECEIVE, "${files.size} file${if (files.size == 1) "" else "s"} from ${sender.alias}", s.dir, origin = "localsend") {
+                setTotals(files.size, files.sumOf { it.size })
+                session.task = this
+                try { session.finished.await() } catch (e: CancellationException) { session.cancelled = true; throw e }
+                touched(s.dir)
+            }
+            // Session over (or cancelled): free the slot.
+            ops.tasks.collect { l -> if (l.none { it.id == id && it.isActive }) { if (active === session) active = null; this.coroutineContext.cancel() } }
+        }
+        respond(out, 200, JSONObject().put("sessionId", session.id).put("files", JSONObject(session.tokens)))
+    }
+
+    private fun upload(r: Request, out: OutputStream) {
+        val a = active
+        val fileId = r.query["fileId"]
+        if (a == null || r.query["sessionId"] != a.id || fileId == null || a.tokens[fileId] != r.query["token"]) { respond(out, 403); return }
+        val f = a.files[fileId] ?: run { respond(out, 403); return }
+        val dir = File(settings.dir).apply { mkdirs() }
+        // Folders come as "Folder/sub/file.ext": keep the structure, never step outside the folder.
+        val rel = f.name.replace('\\', '/').split('/').filter { it.isNotBlank() && it != ".." && it != "." }
+        val parent = rel.dropLast(1).fold(dir) { d, s -> File(d, s) }.apply { mkdirs() }
+        val target = DriveTasks.freeName(parent, rel.lastOrNull() ?: "file")
+        val part = File(parent, ".${target.name}.filex-part")
+        val len = r.headers["content-length"]?.toLongOrNull() ?: f.size
+        var ok = false
+        try {
+            FileOutputStream(part).use { o ->
+                val buf = ByteArray(256 * 1024)
+                var left = len
+                while (left > 0) {
+                    if (a.cancelled) throw java.io.IOException("Cancelled")
+                    val n = r.input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                    if (n < 0) break
+                    o.write(buf, 0, n); left -= n
+                    a.task?.progressBytes(n.toLong())
+                }
+                if (left > 0) throw java.io.IOException("Connection lost")
+            }
+            if (!part.renameTo(target)) throw java.io.IOException("Couldn't save ${target.name}")
+            ok = true
+            android.media.MediaScannerConnection.scanFile(app, arrayOf(target.path), null, null)
+            addHistory(HistoryItem(target.name, target.path, len, a.sender.alias, true, System.currentTimeMillis()))
+            a.task?.step(target.name)
+            respond(out, 200)
+        } catch (e: Exception) {
+            part.delete()
+            a.task?.warn("${f.name}: ${e.message}")
+            runCatching { respond(out, 500) }
+        } finally {
+            synchronized(a) {
+                a.done += fileId
+                if (a.done.size >= a.files.size) a.finished.complete(Unit)
+            }
+            if (!ok && a.cancelled) a.finished.complete(Unit)
+        }
+    }
+
+    // ------------------------------------------------------------------ history
+
+    private fun addHistory(h: HistoryItem) { _history.update { (listOf(h) + it).take(200) } }
+    fun clearHistory() { _history.value = emptyList() }
+
+    fun answer(offer: Offer, accept: Boolean) { offer.answer.complete(accept); if (_offer.value === offer) _offer.value = null }
+
+    // ------------------------------------------------------------------ certificate
+
+    /** Self-signed RSA certificate in Android Keystore (the private key never leaves it). */
+    private fun tlsContext(): Pair<SSLContext, String> {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (!ks.containsAlias(ALIAS)) {
+            val g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore")
+            g.initialize(
+                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_DECRYPT)
+                    .setKeySize(2048)
+                    .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
+                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, KeyProperties.SIGNATURE_PADDING_RSA_PSS)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setRandomizedEncryptionRequired(false)
+                    .setCertificateSubject(X500Principal("CN=LocalSend User"))
+                    .setCertificateSerialNumber(BigInteger.valueOf(System.currentTimeMillis()))
+                    .setCertificateNotBefore(Date(System.currentTimeMillis() - 86_400_000L))
+                    .setCertificateNotAfter(Date(System.currentTimeMillis() + 3650L * 86_400_000L))
+                    .build(),
+            )
+            g.generateKeyPair()
+        }
+        val cert = ks.getCertificate(ALIAS) as X509Certificate
+        val key = ks.getKey(ALIAS, null) as PrivateKey
+        val km = object : X509ExtendedKeyManager() {
+            override fun getClientAliases(keyType: String?, issuers: Array<out java.security.Principal>?) = arrayOf(ALIAS)
+            override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out java.security.Principal>?, socket: Socket?) = ALIAS
+            override fun getServerAliases(keyType: String?, issuers: Array<out java.security.Principal>?) = arrayOf(ALIAS)
+            override fun chooseServerAlias(keyType: String?, issuers: Array<out java.security.Principal>?, socket: Socket?) = ALIAS
+            override fun chooseEngineServerAlias(keyType: String?, issuers: Array<out java.security.Principal>?, engine: javax.net.ssl.SSLEngine?) = ALIAS
+            override fun getCertificateChain(alias: String?) = arrayOf(cert)
+            override fun getPrivateKey(alias: String?) = key
+        }
+        val sc = SSLContext.getInstance("TLS")
+        sc.init(arrayOf<KeyManager>(km), null, SecureRandom())
+        return sc to sha256(cert.encoded)
+    }
+
+    companion object {
+        const val PORT = 53317
+        const val GROUP = "224.0.0.167"
+        private const val ALIAS = "filex_localsend_tls"
+        fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+    }
+}

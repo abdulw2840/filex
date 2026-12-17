@@ -7,6 +7,8 @@
     <!-- Lets filex ask Termux to run a script / open a session (Termux grants it). -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
@@ -178,6 +180,18 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity-alias>
+        <activity-alias
+            android:name=".ShareLocalSend"
+            android:targetActivity=".MainActivity"
+            android:exported="true"
+            android:label="LocalSend">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- filex downloader: offered by browsers that hand downloads to an external manager
              (Firefox / IronFox "External download manager"), and as a share target for links. -->
@@ -204,6 +218,11 @@
 
         <service
             android:name=".core.ops.OperationService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".core.localsend.LocalSendService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

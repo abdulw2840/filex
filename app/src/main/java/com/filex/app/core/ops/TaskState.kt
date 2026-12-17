@@ -13,6 +13,8 @@ enum class OpKind(val verb: String, val ing: String) {
     CLEAN("Clean", "Cleaning"),
     UPLOAD("Upload", "Uploading"),
     DOWNLOAD("Download", "Downloading"),
+    SEND("Send", "Sending"),
+    RECEIVE("Receive", "Receiving"),
     TRASH("Move to recycle bin", "Moving to recycle bin"),
     RESTORE("Restore", "Restoring"),
     MEDIA("Convert", "Converting"),

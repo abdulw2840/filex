@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.SendToMobile
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
@@ -92,6 +93,7 @@ fun BrowserDrawer(
     onRecycleBin: () -> Unit = {},
     onDownloader: () -> Unit = {},
     onTerminal: () -> Unit = {},
+    onLocalSend: () -> Unit = {},
     onTeleDrive: () -> Unit = {},
     onRecorder: () -> Unit = {},
     onVault: () -> Unit = {},
@@ -189,6 +191,7 @@ fun BrowserDrawer(
                 if (!vaultHidden) Tool("vault", Icons.Rounded.Lock, "Vault", onVault) else null,
                 Tool("downloader", Icons.Rounded.Download, "filex downloader", onDownloader),
                 Tool("terminal", Icons.Rounded.Terminal, "Terminal", onTerminal),
+                Tool("localsend", Icons.Rounded.SendToMobile, "LocalSend", onLocalSend),
                 Tool("recorder", Icons.Rounded.Mic, "Voice recorder", onRecorder),
                 Tool("apps", Icons.Rounded.Apps, "App manager", onAppManager),
                 Tool("editor", Icons.Rounded.EditNote, "Text editor", onTextEditor),

@@ -48,6 +48,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun checkPlayerIntent(intent: android.content.Intent?) {
+        if (intent?.getBooleanExtra(com.filex.app.core.localsend.LocalSendService.EXTRA_OPEN, false) == true) {
+            intent.removeExtra(com.filex.app.core.localsend.LocalSendService.EXTRA_OPEN)
+            vm.openScreen(com.filex.app.ui.Screen.LocalSend())
+            return
+        }
         // A task notification was tapped: open the screen that owns it, or its progress dialog.
         if (intent != null && intent.hasExtra(com.filex.app.core.ops.OperationService.EXTRA_OPEN_TASK)) {
             val id = intent.getLongExtra(com.filex.app.core.ops.OperationService.EXTRA_OPEN_TASK, -1)
@@ -78,6 +83,7 @@ class MainActivity : ComponentActivity() {
                 "ShareToMediaTools" -> com.filex.app.ui.browser.SharedMode.MEDIA
                 "ShareToPdfTools" -> com.filex.app.ui.browser.SharedMode.PDF
                 "ShareLocate" -> com.filex.app.ui.browser.SharedMode.LOCATE
+                "ShareLocalSend" -> com.filex.app.ui.browser.SharedMode.LOCALSEND
                 else -> null
             }
             if (mode != null && uris.isNotEmpty()) { intent.putExtra("filex.handled", true); vm.openShared(uris, mode) }
@@ -187,6 +193,9 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     is Screen.Terminal -> key(top) { com.filex.app.ui.terminal.TerminalScreen(top.cwd, top.script, top.root, onClose = { pop(); vm.refreshAll() }) }
+                    is Screen.LocalSend -> key(top) {
+                        com.filex.app.ui.localsend.LocalSendScreen(top.paths, onClose = { pop(); vm.refreshAll() }, onOpen = { vm.openPath(it) }, onLocate = locate)
+                    }
                     Screen.Browser -> com.filex.app.ui.download.WebBrowserScreen(onClose = pop) {
                         // Downloads: back to the downloader if we came from it, else open it.
                         if (stack.getOrNull(stack.lastIndex - 1) is Screen.Downloader) pop() else stack.add(Screen.Downloader())

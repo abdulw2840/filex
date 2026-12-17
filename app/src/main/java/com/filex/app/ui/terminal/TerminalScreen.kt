@@ -97,7 +97,7 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
                                 onClick = { newMenu = false; current = terms.open(cwd, true) })
                             DropdownMenuItem(text = { Text(if (script != null) "Run in Termux instead" else "Open in Termux") }, leadingIcon = { Icon(Icons.Rounded.OpenInNew, null) }, onClick = {
                                 newMenu = false
-                                termux(current?.session?.cwd ?: cwd ?: com.filex.app.core.fs.StorageRoots.internal, script)
+                                termux(current?.session?.cwd ?: cwd ?: com.filex.app.core.fs.StorageRoots.internal, script, root)
                             })
                             DropdownMenuItem(text = { Text("Paste") }, leadingIcon = { Icon(Icons.Rounded.ContentPaste, null) }, onClick = {
                                 newMenu = false
