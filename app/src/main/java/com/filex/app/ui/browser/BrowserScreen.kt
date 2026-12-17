@@ -345,7 +345,10 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     val termux = com.filex.app.ui.terminal.rememberTermuxLauncher()
     script?.let { path ->
         var asRoot by remember(path) { mutableStateOf(false) }
-        val rootOk = remember { com.filex.app.core.apps.RootShell.available() }
+        // Checking for root can block (su prompt): never on the main thread.
+        val rootOk by androidx.compose.runtime.produceState(false) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.core.apps.RootShell.available() }
+        }
         AlertDialog(
             onDismissRequest = vm::dismissScript,
             icon = { Icon(Icons.Rounded.Terminal, null) },

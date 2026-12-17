@@ -342,9 +342,10 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 val dest = DriveTasks.freeName(folder, src.nameWithoutExtension + suffix + "." + ext)
                 val a = action; val r = range; val p = preset; val toMp3 = mp3
                 val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path, origin = "media") {
-                    setTotals(1, 1000)
+                    val len = src.length().coerceAtLeast(1)
+                    setTotals(1, len)
                     var last = 0L
-                    val prog = { f: Float -> val now = (f * 1000).toLong(); if (now > last) { progressBytes(now - last); last = now } }
+                    val prog = { f: Float -> val now = (f * len).toLong(); if (now > last) { progressBytes(now - last); last = now } }
                     when (a) {
                         VideoAction.TRIM -> VideoTools.export(context, src, dest, startMs = (r.start * i.durationMs).toLong(), endMs = (r.endInclusive * i.durationMs).toLong(), onProgress = prog)
                         VideoAction.COMPRESS -> {
@@ -481,9 +482,10 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 val startMs = if (a == AudioAction.TRIM) (r.start * i.durationMs).toLong() else 0L
                 val endMs = if (a == AudioAction.TRIM) (r.endInclusive * i.durationMs).toLong() else 0L
                 val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path, origin = "media") {
-                    setTotals(1, 1000)
+                    val len = src.length().coerceAtLeast(1)
+                    setTotals(1, len)
                     var last = 0L
-                    val prog = { f: Float -> val now = (f * 1000).toLong(); if (now > last) { progressBytes(now - last); last = now } }
+                    val prog = { f: Float -> val now = (f * len).toLong(); if (now > last) { progressBytes(now - last); last = now } }
                     when {
                         a == AudioAction.VIDEO -> VideoTools.audioToVideo(context, src, pic, dest, i.durationMs, prog)
                         toMp3 -> runInterruptible(Dispatchers.IO) {

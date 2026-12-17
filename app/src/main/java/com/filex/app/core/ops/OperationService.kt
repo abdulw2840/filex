@@ -33,7 +33,8 @@ class OperationService : LifecycleService() {
             is TaskStatus.Failed -> "${t.kind.verb} failed: ${t.title}" to s.message
             is TaskStatus.Cancelled -> return
             // Plain successes of ordinary file work don't need a notification; uploads/downloads do.
-            else -> if (t.errors.isEmpty() && t.kind != OpKind.UPLOAD && t.kind != OpKind.DOWNLOAD) return
+            // Opening a file (no destination: downloaded only to view it) doesn't need a "done" notice either.
+            else -> if (t.errors.isEmpty() && (t.destination == null || (t.kind != OpKind.UPLOAD && t.kind != OpKind.DOWNLOAD && t.kind != OpKind.SEND && t.kind != OpKind.RECEIVE))) return
             else if (t.errors.isEmpty()) "${t.kind.verb} done: ${t.title}" to (t.destination?.let { "to $it" } ?: "Finished")
             else "${t.kind.verb} finished with ${t.errors.size} problem${if (t.errors.size == 1) "" else "s"}" to t.errors.first()
         }
