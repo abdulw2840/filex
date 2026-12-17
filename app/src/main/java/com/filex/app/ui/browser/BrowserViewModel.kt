@@ -290,6 +290,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             _home.trySend(Unit)
             when (mode) {
                 SharedMode.LOCATE -> locate(paths.first())
+                SharedMode.LOCALSEND -> _nav.send(Screen.LocalSend(paths))
                 SharedMode.MEDIA -> _nav.send(Screen.MediaTools(paths))
                 SharedMode.PDF -> {
                     val real = paths.firstOrNull { !it.startsWith(ctx.cacheDir.path) }
@@ -759,6 +760,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             "pdf" -> _nav.trySend(Screen.PdfTools(emptyList(), StorageRoots.internal))
             "vault" -> _nav.trySend(Screen.Vault())
             "analyzer" -> _nav.trySend(Screen.Cleaner)
+            "localsend" -> _nav.trySend(Screen.LocalSend())
             else -> if (operations.tasks.value.any { it.id == id && it.isActive }) showTask(id) else _messages.tryEmit("That task has finished — see Tasks")
         }
     }
@@ -810,4 +812,4 @@ fun archiveBaseName(name: String): String {
 enum class IncomingMode { OPEN, LOCATE, EDIT }
 
 /** Which share target a file was sent to. */
-enum class SharedMode { MEDIA, PDF, LOCATE }
+enum class SharedMode { MEDIA, PDF, LOCATE, LOCALSEND }

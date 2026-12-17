@@ -123,7 +123,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
 
     val themeSwitch = com.filex.app.ui.theme.LocalThemeSwitch.current
     val termuxLauncher = com.filex.app.ui.terminal.rememberTermuxLauncher()
-    val termuxHere: (String) -> Unit = { p -> termuxLauncher(p.takeUnless { it.contains("!/") } ?: com.filex.app.core.fs.StorageRoots.internal, null) }
+    val termuxHere: (String) -> Unit = { p -> termuxLauncher(p.takeUnless { it.contains("!/") } ?: com.filex.app.core.fs.StorageRoots.internal, null, false) }
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
@@ -139,6 +139,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onRecycleBin = { scope.launch { drawer.close() }; vm.openRecycleBin() },
                 onDownloader = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Downloader()) },
                 onTerminal = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Terminal()) },
+                onLocalSend = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.LocalSend()) },
                 onTeleDrive = { scope.launch { drawer.close() }; vm.openTeleDrive() },
                 onRecorder = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Recorder) },
                 onVault = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Vault()) },
@@ -233,6 +234,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             },
                             onPdfTools = { val paths = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openPdfTools(paths) },
                             onTeleDrive = { vm.openTeleDrive(active.selectedItems.map { it.path }) },
+                            onLocalSend = { val p = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.LocalSend(p)) },
                             onChecksum = { active.selectedItems.singleOrNull()?.let { dialog = BrowserDialog.Checksum(it) } },
                             onVault = { val p = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.Vault(p)) },
                             onClipCopy = { vm.clipSelection(false) },
@@ -365,7 +367,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             },
             confirmButton = {
                 Row {
-                    TextButton(onClick = { vm.dismissScript(); termux(com.filex.app.core.fs.PathUtils.parent(path) ?: "/", path) }) { Text("In Termux") }
+                    TextButton(onClick = { vm.dismissScript(); termux(com.filex.app.core.fs.PathUtils.parent(path) ?: "/", path, asRoot) }) { Text("In Termux") }
                     TextButton(onClick = { vm.runScript(path, asRoot) }) { Text("Run") }
                 }
             },
@@ -551,6 +553,7 @@ private fun SelectionBottomBar(
     onTeleDrive: () -> Unit,
     onVault: () -> Unit,
     onChecksum: () -> Unit,
+    onLocalSend: () -> Unit,
     onMediaTools: () -> Unit,
     mediaCapable: Boolean,
 ) {
@@ -565,6 +568,7 @@ private fun SelectionBottomBar(
                 BarButton(Icons.Rounded.MoreVert, "More") { more = true }
                 DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                     DropdownMenuItem(text = { Text("Share") }, onClick = { more = false; onShare() })
+                    DropdownMenuItem(text = { Text("Send with LocalSend") }, onClick = { more = false; onLocalSend() })
                     DropdownMenuItem(text = { Text("Properties") }, onClick = { more = false; onProperties() })
                     DropdownMenuItem(text = { Text("Copy path") }, onClick = { more = false; onCopyPath() })
                     if (count == 1 && !isSingleDir) {

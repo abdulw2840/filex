@@ -21,6 +21,7 @@ sealed interface Screen {
     data object RecycleBin : Screen
     data class Downloader(val url: String? = null) : Screen
     data object Browser : Screen
+    data class LocalSend(val paths: List<String> = emptyList()) : Screen
     /** Terminal; [script] runs that file (as root when [root]). */
     data class Terminal(val cwd: String? = null, val script: String? = null, val root: Boolean = false) : Screen
     /** Image & video tools, optionally started with files selected in the browser. */
