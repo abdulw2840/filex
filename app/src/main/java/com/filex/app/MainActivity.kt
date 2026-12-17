@@ -142,13 +142,7 @@ class MainActivity : ComponentActivity() {
                     granted = StoragePermission.granted(this@MainActivity)
                     if (granted) vm.start()
                 }
-                val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-                LaunchedEffect(granted) {
-                    if (granted && Build.VERSION.SDK_INT >= 33 &&
-                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                    ) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-                val fs = (application as FilexApp).graph.fs
+                                val fs = (application as FilexApp).graph.fs
                 // "Show in folder" from any viewer: back to the browser, file highlighted.
                 val locate: (String) -> Unit = { p -> stack.clear(); vm.locate(p) }
                 // Open one item of a list (Recent galleries): swipe through the pictures / videos of that list.
@@ -169,8 +163,13 @@ class MainActivity : ComponentActivity() {
                     else stack.add(Screen.MediaTools(listOf(p)))
                 }
                 com.filex.app.ui.common.CrashReportDialog()
-                if (!granted) {
-                    PermissionScreen { granted = StoragePermission.granted(this); if (granted) vm.start() }
+                var onboarded by remember { mutableStateOf(com.filex.app.ui.permission.Onboarding.done(this)) }
+                if (!granted || !onboarded) {
+                    com.filex.app.ui.permission.OnboardingScreen {
+                        onboarded = true
+                        granted = StoragePermission.granted(this)
+                        if (granted) vm.start()
+                    }
                 } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool) { when (val top = stack.lastOrNull()) {
                     null -> BrowserScreen(vm) { stack.add(Screen.Settings) }
                     Screen.Settings -> SettingsScreen(vm, pop)

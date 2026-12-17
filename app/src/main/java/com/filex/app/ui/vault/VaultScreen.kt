@@ -352,9 +352,16 @@ private fun VaultBrowser(importPaths: List<String>, onClose: () -> Unit, onOpenL
     var imported by rememberSaveable { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
 
+    var askSecurity by remember { mutableStateOf(!vault.securityChosen) }
+    if (askSecurity) SecurityChoiceDialog(vault.hardenedDefault) { hardened ->
+        runCatching { if (hardened) vault.setBoundToDevice(true) }
+        vault.securityChosen = true
+        askSecurity = false
+        if (vault.recoveryQuestion() == null && !vault.recoveryOffered) { vault.recoveryOffered = true; dialog = VaultDialog.Recovery }
+    }
     LaunchedEffect(Unit) {
         // Offer the recovery question once, right after the vault is created.
-        if (vault.recoveryQuestion() == null && !vault.recoveryOffered) { vault.recoveryOffered = true; dialog = VaultDialog.Recovery }
+        if (vault.securityChosen && vault.recoveryQuestion() == null && !vault.recoveryOffered) { vault.recoveryOffered = true; dialog = VaultDialog.Recovery }
         if (importPaths.isNotEmpty() && !imported) {
             imported = true
             tasks.moveIn(importPaths)
@@ -604,5 +611,41 @@ private fun ChangePinDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
             }) { Text("Change") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Asked once per vault: Standard (PIN only) or Hardened (also locked to this phone's security chip). */
+@Composable
+private fun SecurityChoiceDialog(default: Boolean, onPick: (Boolean) -> Unit) {
+    var hardened by remember { mutableStateOf(default) }
+    val cs = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = {},
+        icon = { Icon(Icons.Rounded.Shield, null) },
+        title = { Text("Vault security") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(
+                    Triple(false, "Standard", "Encrypted with your PIN. Can be opened again after reinstalling filex."),
+                    Triple(true, "Hardened", "Also locked to this phone's security chip. Copied vault files are useless on any other device."),
+                ).forEach { (v, title, sub) ->
+                    val on = hardened == v
+                    Surface(shape = RoundedCornerShape(18.dp), color = if (on) cs.secondaryContainer else cs.surfaceContainerHighest, onClick = { hardened = v }) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(on, { hardened = v })
+                            Column(Modifier.weight(1f)) {
+                                Text(title, style = MaterialTheme.typography.titleSmall)
+                                Text(sub, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                if (hardened) Text(
+                    "Risky: uninstalling filex, clearing its data or resetting the phone makes a Hardened vault impossible to open, even with the right PIN.",
+                    style = MaterialTheme.typography.bodySmall, color = cs.error,
+                )
+            }
+        },
+        confirmButton = { Button(onClick = { onPick(hardened) }) { Text("Continue") } },
     )
 }
