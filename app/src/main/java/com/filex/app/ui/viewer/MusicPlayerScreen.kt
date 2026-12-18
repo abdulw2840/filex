@@ -236,7 +236,7 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
         ) {
             // Decoded off the main thread and scaled to ~1000 px: embedded covers can be 3000 px (36 MB), which
             // stuttered every song change.
-            val art by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, meta.artworkData, meta.artworkUri) {
+            val artState = androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, meta.artworkData, meta.artworkUri) {
                 value = meta.artworkData?.let { d ->
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                         runCatching {
@@ -249,6 +249,7 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
                     }
                 }
             }
+            val art = artState.value
             Box(
                 Modifier.weight(1f, fill = false).widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1f)
                     .clip(RoundedCornerShape(32.dp)).background(cs.tertiaryContainer),
