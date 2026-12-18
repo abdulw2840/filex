@@ -355,7 +355,7 @@ fun CompressDialog(
                 )
                 if (levelMatters) {
                     Section("Compression")
-                    com.filex.app.ui.common.OptionGrid(com.filex.app.core.archive.ZipLevel.entries.map { it to if (it == com.filex.app.core.archive.ZipLevel.STORE) "None" else it.label }, level, columns = 3) { level = it }
+                    com.filex.app.ui.common.OptionGrid(com.filex.app.core.archive.ZipLevel.entries.map { it to if (it == com.filex.app.core.archive.ZipLevel.STORE) "None" else it.label }, level) { level = it }
                     Text(level.hint, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
                 if (format.password) {
