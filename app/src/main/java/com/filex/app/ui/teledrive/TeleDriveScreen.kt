@@ -399,7 +399,8 @@ private fun DriveBrowser(
                 )
             }
             if (index == null || scanning != null) {
-                com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp))
+                // While pulling to refresh, the pull bubble is already spinning: don't add a second one.
+                if (!refreshing) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp))
                 Text(
                     if (index == null) "Reading your files from Telegram… ${scanning ?: 0}" else "Checking for changes…",
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

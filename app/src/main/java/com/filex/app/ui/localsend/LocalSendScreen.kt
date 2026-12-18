@@ -114,8 +114,8 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                 actions = {
                     when (tab) {
                         0 -> IconButton(onClick = { showHistory = true }) { Icon(Icons.Rounded.History, "Transfer history") }
-                        1 -> if (scanning) LoadingIndicator(Modifier.padding(horizontal = 8.dp).size(36.dp))
-                            else IconButton(onClick = ::scanNow) { Icon(Icons.Rounded.Refresh, "Scan for devices") }
+                        // The pull-down bubble is the one spinner while scanning; this button just starts it.
+                        1 -> IconButton(onClick = ::scanNow, enabled = !scanning) { Icon(Icons.Rounded.Refresh, "Scan for devices") }
                     }
                 },
             )
@@ -245,7 +245,6 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                     if (peers.isEmpty()) item {
                         Surface(shape = MaterialTheme.shapes.extraLarge, color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (scanning) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
                                 Text(if (scanning) "Looking for devices…" else "No nearby LocalSend devices found", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
                                 Text("Open LocalSend on the other device, on the same Wi-Fi or hotspot.", style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
