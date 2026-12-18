@@ -93,7 +93,7 @@ fun OptionButton(
         modifier = modifier.heightIn(min = 48.dp),
     ) {
         Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
         ) {
             AnimatedVisibility((selected && showCheck) || icon != null, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
