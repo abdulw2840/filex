@@ -93,8 +93,11 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
             )
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
+        // One scrolling page: the recorder card scrolls away and the recordings get the whole screen
+        // (they used to scroll inside the small space left under the card).
+        LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             // ---------------------------------------------------------------- recorder card
+            item(key = "recorder") {
             Surface(
                 shape = RoundedCornerShape(32.dp), color = cs.surfaceContainer,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).animateContentSize(),
@@ -147,15 +150,18 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
                 }
             }
 
+            }
             // ---------------------------------------------------------------- recordings
-            Text(
-                "Recordings (${files.size})", style = MaterialTheme.typography.titleSmall, color = cs.primary,
-                modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
-            )
-            if (files.isEmpty()) {
+            item(key = "header") {
+                Text(
+                    "Recordings (${files.size})", style = MaterialTheme.typography.titleSmall, color = cs.primary,
+                    modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp),
+                )
+            }
+            if (files.isEmpty()) item(key = "empty") {
                 Text("Nothing recorded yet", color = cs.onSurfaceVariant, modifier = Modifier.padding(20.dp))
             }
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+            run {
                 items(files, key = { it.path }) { f ->
                     var menu by remember { mutableStateOf(false) }
                     Row(

@@ -1,5 +1,6 @@
 package com.filex.app.ui.apps
 
+import androidx.compose.material.icons.rounded.Fingerprint
 import com.filex.app.ui.common.wallpaper
 import android.content.Intent
 import android.net.Uri
@@ -390,6 +391,8 @@ private fun AppDetailsDialog(
     onFreeze: () -> Unit, onHide: () -> Unit, onUninstall: () -> Unit, onRestore: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    var ssaid by remember { mutableStateOf(false) }
+    if (ssaid) SsaidDialog(app.pkg, app.label) { ssaid = false }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp)) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -439,19 +442,16 @@ private fun AppDetailsDialog(
                     Action(Icons.Rounded.DeleteSweep, "Clear data", root, danger = true, onClick = onClearData),
                     Action(Icons.Rounded.AcUnit, if (app.frozen) "Unfreeze" else "Freeze", root, onClick = onFreeze),
                     Action(Icons.Rounded.VisibilityOff, "Hide", root, onClick = onHide),
+                    Action(Icons.Rounded.Fingerprint, "Android ID", root) { ssaid = true },
                     Action(Icons.Rounded.Delete, "Uninstall", root || !app.system, danger = true, onClick = onUninstall),
                 ) else listOf(
                     Action(if (app.state == AppState.HIDDEN) Icons.Rounded.Visibility else Icons.Rounded.Restore,
                         if (app.state == AppState.HIDDEN) "Unhide" else "Restore", root, onClick = onRestore),
                     Action(Icons.Rounded.Unarchive, "Export APK", true, onClick = onExport),
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    actions.chunked(3).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { a -> ActionTile(a, Modifier.weight(1f)) }
-                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
+                // Even rows of three; a short last row shares the full width.
+                com.filex.app.ui.common.BalancedGrid(columns = 3) {
+                    actions.forEach { a -> ActionTile(a, Modifier) }
                 }
                 if (!root) Text(
                     "Freeze, hide, clear and system-app removal need root or Shizuku.",
