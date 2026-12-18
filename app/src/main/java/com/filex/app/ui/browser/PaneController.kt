@@ -1,5 +1,7 @@
 package com.filex.app.ui.browser
 
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
 import com.filex.app.core.archive.ArchivePasswordException
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.FileSystem
@@ -139,11 +141,15 @@ class PaneController(
             if (target != path) return@launch
             result.fold(
                 onSuccess = { (list, free, total) ->
-                    raw = list
+                    // Folder item counts we already know (refresh) are kept, so rows don't flicker.
+                    val known = raw.associate { it.path to it.childCount }
+                    raw = list.map { if (it.isDirectory && it.childCount < 0) known[it.path]?.takeIf { c -> c >= 0 }?.let { c -> it.copy(childCount = c) } ?: it else it }
                     _state.update { s ->
-                        val sel = if (keepSelection) s.selection.filterTo(HashSet()) { p -> list.any { it.path == p } } else emptySet()
+                        val paths = list.mapTo(HashSet()) { it.path }
+                        val sel = if (keepSelection) s.selection.filterTo(HashSet()) { it in paths } else emptySet()
                         rebuild(s.copy(loading = false, error = null, free = free, total = total, selection = sel, passwordFor = null))
                     }
+                    countChildren(target)
                 },
                 onFailure = { e ->
                     raw = emptyList()
@@ -151,6 +157,27 @@ class PaneController(
                     _state.update { rebuild(it.copy(loading = false, error = e.message ?: "Cannot open folder", selection = emptySet(), passwordFor = pw)) }
                 },
             )
+        }
+    }
+
+    private var countJob: kotlinx.coroutines.Job? = null
+
+    /** Fills in "N items" for folders after the list is already on screen, a batch at a time. */
+    private fun countChildren(target: String) {
+        countJob?.cancel()
+        val dirs = raw.filter { it.isDirectory && it.childCount < 0 }.map { it.path }
+        if (dirs.isEmpty()) return
+        countJob = scope.launch {
+            dirs.chunked(64).forEach { batch ->
+                val counts = withContext(Dispatchers.IO) {
+                    batch.map { p -> async { p to fs.childCount(p) } }.awaitAll().toMap()
+                }
+                if (target != path) return@launch
+                val fill: (FileItem) -> FileItem = { f -> counts[f.path]?.let { c -> f.copy(childCount = c) } ?: f }
+                raw = raw.map(fill)
+                // Counts don't change the order, so the visible list is patched in place (no re-sort).
+                _state.update { st -> st.copy(items = st.items.map(fill)) }
+            }
         }
     }
 

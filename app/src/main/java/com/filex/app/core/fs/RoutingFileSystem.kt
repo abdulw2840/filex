@@ -41,6 +41,7 @@ class RoutingFileSystem(
     override fun openRead(path: String): InputStream = pick(path).openRead(path)
     override fun openWrite(path: String): OutputStream = pick(path).openWrite(path)
     override fun setLastModified(path: String, time: Long) = pick(path).setLastModified(path, time)
+    override fun childCount(path: String) = pick(path).childCount(path)
     override fun freeSpace(path: String) = pick(path).freeSpace(path)
     override fun totalSpace(path: String) = pick(path).totalSpace(path)
 }

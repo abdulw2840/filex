@@ -29,6 +29,9 @@ interface FileSystem {
     fun openWrite(path: String): OutputStream
     fun setLastModified(path: String, time: Long)
 
+    /** Number of entries in a folder (for "N items"), or -1 if unknown. Called after the list is shown. */
+    fun childCount(path: String): Int = -1
+
     fun freeSpace(path: String): Long
     fun totalSpace(path: String): Long
 }
