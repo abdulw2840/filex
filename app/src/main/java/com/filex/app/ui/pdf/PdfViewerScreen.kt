@@ -79,8 +79,23 @@ private class PdfDoc(file: File) : AutoCloseable {
     private val lock = Mutex()
     private val cache = LruCache<Int, ImageBitmap>(8)
     val count = renderer.pageCount
-    /** width/height per page, read once up front so the list can lay out before rendering. */
-    val ratios: List<Float> = (0 until count).map { i -> renderer.openPage(i).use { it.width.toFloat() / it.height.coerceAtLeast(1) } }
+    /**
+     * width/height per page. Only the first page is read up front (big PDFs used to open every page
+     * before showing anything); the rest assume the same shape until measured in the background.
+     */
+    val ratios = androidx.compose.runtime.mutableStateListOf<Float>().apply {
+        val first = if (count > 0) renderer.openPage(0).use { it.width.toFloat() / it.height.coerceAtLeast(1) } else 0.7f
+        repeat(count) { add(first) }
+    }
+
+    /** Measures the remaining pages a few at a time, letting page renders go first. */
+    suspend fun measureAll() {
+        for (i in 1 until count) {
+            val r = lock.withLock { withContext(Dispatchers.IO) { runCatching { renderer.openPage(i).use { it.width.toFloat() / it.height.coerceAtLeast(1) } }.getOrNull() } }
+            if (r != null && r != ratios[i]) ratios[i] = r
+            kotlinx.coroutines.yield()
+        }
+    }
 
     suspend fun render(index: Int, widthPx: Int): ImageBitmap = cache.get(index) ?: lock.withLock {
         withContext(Dispatchers.IO) {
@@ -88,6 +103,7 @@ private class PdfDoc(file: File) : AutoCloseable {
                 val w = widthPx.coerceIn(200, 2400)
                 val h = (w / (page.width.toFloat() / page.height)).toInt().coerceAtLeast(1)
                 val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(AColor.WHITE) }
+                (page.width.toFloat() / page.height.coerceAtLeast(1)).let { r -> if (ratios[index] != r) ratios[index] = r }
                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 bmp.asImageBitmap().also { cache.put(index, it) }
             }
@@ -205,6 +221,7 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
                 error != null -> Text(error!!, Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.error)
                 d == null -> LoadingIndicator(Modifier.align(Alignment.Center))
                 else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                    LaunchedEffect(d) { d.measureAll() }
                     val widthPx = with(LocalDensity.current) { maxWidth.toPx() * 1.5f }.toInt()
                     // Pinch-zoom the whole document; scrolling passes through when not zoomed.
                     LazyColumn(
