@@ -1,5 +1,6 @@
 package com.filex.app.ui.localsend
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.size
@@ -113,7 +114,6 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                 },
                 actions = {
                     when (tab) {
-                        0 -> IconButton(onClick = { showHistory = true }) { Icon(Icons.Rounded.History, "Transfer history") }
                         // The pull-down bubble is the one spinner while scanning; this button just starts it.
                         1 -> IconButton(onClick = ::scanNow, enabled = !scanning) { Icon(Icons.Rounded.Refresh, "Scan for devices") }
                     }
@@ -201,6 +201,19 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                             }
                         }
                     }
+                    // Received files right here: tap to view, hold to show in its folder.
+                    val received = history.filter { it.incoming && it.path != null }
+                    item {
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Received", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            if (history.isNotEmpty()) TextButton(onClick = { showHistory = true }) { Text("All transfers") }
+                        }
+                    }
+                    if (received.isEmpty()) item {
+                        Text("Files you receive will show here. Tap one to open it, hold to see it in its folder.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    }
+                    items(received.take(50), key = { "r" + it.time + it.path }) { h -> ReceivedRow(h, onOpen = { onOpen(h.path!!) }, onLocate = { onLocate(h.path!!) }) }
                     item {
                         Card("Saving to") {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -458,3 +471,36 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
 }
 
 
+
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun ReceivedRow(h: com.filex.app.core.localsend.HistoryItem, onOpen: () -> Unit, onLocate: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val exists = remember(h.path) { h.path?.let { File(it).exists() } == true }
+    val kind = remember(h.path) { com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(h.path!!, h.name, false, h.size, 0)) }
+    Surface(
+        shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).combinedClickable(
+            enabled = exists, onClick = onOpen,
+            onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLocate() },
+        ),
+    ) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                if (exists && (kind == com.filex.app.core.fs.FileKind.IMAGE || kind == com.filex.app.core.fs.FileKind.VIDEO))
+                    coil3.compose.AsyncImage(File(h.path!!), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                else Icon(Icons.Rounded.Description, null, tint = cs.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(h.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Text(
+                    if (exists) "From ${h.peer} · ${Format.size(h.size)} · ${Format.date(h.time)}" else "Moved or deleted",
+                    style = MaterialTheme.typography.labelSmall, color = if (exists) cs.onSurfaceVariant else cs.error, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
