@@ -1,5 +1,7 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -74,12 +76,13 @@ fun FileRow(
             }
         } else pulse.animateTo(0f, androidx.compose.animation.core.tween(600))
     }
-    val base = if (selected) cs.secondaryContainer else Color.Transparent
+    val base by androidx.compose.animation.animateColorAsState(if (selected) cs.secondaryContainer else Color.Transparent, label = "sel")
+    val flash = cs.tertiaryContainer
     Row(
         Modifier
             .fillMaxWidth()
             .then(if (compact) Modifier else Modifier.padding(horizontal = 4.dp, vertical = 1.dp).clip(MaterialTheme.shapes.medium))
-            .background(androidx.compose.ui.graphics.lerp(base, cs.tertiaryContainer, pulse.value))
+            .drawBehind { drawRect(androidx.compose.ui.graphics.lerp(base, flash, pulse.value)) }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 5.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -105,7 +108,8 @@ fun FileRow(
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 val meta = if (compact) MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp) else MaterialTheme.typography.labelSmall
-                Text(Format.date(item.lastModified), style = meta, color = cs.onSurfaceVariant, maxLines = 1)
+                val date = androidx.compose.runtime.remember(item.lastModified) { Format.date(item.lastModified) }
+                Text(date, style = meta, color = cs.onSurfaceVariant, maxLines = 1)
                 val right = when {
                     item.isDirectory && item.childCount >= 0 -> "${item.childCount} items"
                     item.isDirectory -> ""
@@ -134,7 +138,7 @@ private fun iconFor(kind: FileKind): ImageVector = when (kind) {
 @Composable
 fun FileIcon(item: FileItem, size: Dp, thumbnails: Boolean) {
     val cs = MaterialTheme.colorScheme
-    val kind = FileTypes.kindOf(item)
+    val kind = androidx.compose.runtime.remember(item.path, item.isDirectory) { FileTypes.kindOf(item) }
     val (bg, fg) = when (kind) {
         FileKind.FOLDER -> cs.primaryContainer to cs.onPrimaryContainer
         FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO -> cs.tertiaryContainer to cs.onTertiaryContainer
