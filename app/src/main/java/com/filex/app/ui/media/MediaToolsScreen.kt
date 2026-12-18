@@ -63,11 +63,12 @@ fun MediaToolsScreen(
     val images = remember { paths.filter { kind(it) == FileKind.IMAGE } }
     val videos = remember { paths.filter { kind(it) == FileKind.VIDEO } }
     val audios = remember { paths.filter { kind(it) == FileKind.AUDIO } }
-    var tab by rememberSaveable {
-        mutableIntStateOf(when { images.isNotEmpty() -> 0; videos.isNotEmpty() -> 1; audios.isNotEmpty() -> 2; else -> 0 })
-    }
+    // -1 = the tile home. Opening with files goes straight into the matching tool.
+    val startTab = when { images.isNotEmpty() -> 0; videos.isNotEmpty() -> 1; audios.isNotEmpty() -> 2; else -> -1 }
+    var tab by rememberSaveable { mutableIntStateOf(startTab) }
     val snackbar = remember { SnackbarHostState() }
-    BackHandler(onBack = onClose)
+    val goBack = { if (tab >= 0 && startTab < 0) tab = -1 else onClose() }
+    BackHandler(onBack = goBack)
     // Progress dialog for the job just started (Background hides it; it keeps running).
     val app = LocalContext.current.applicationContext as FilexApp
     val tasks by app.graph.operations.tasks.collectAsState()
@@ -81,17 +82,33 @@ fun MediaToolsScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text("Media tools") },
-                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                title = { Text(when (tab) { 0 -> "Images"; 1 -> "Video"; 2 -> "Audio"; 3 -> "Recent"; else -> "Media tools" }) },
+                navigationIcon = { IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
             )
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            PrimaryTabRow(selectedTabIndex = tab) {
-                Tab(tab == 0, { tab = 0 }, text = { Text("Images") }, icon = { Icon(Icons.Rounded.Image, null) })
-                Tab(tab == 1, { tab = 1 }, text = { Text("Video") }, icon = { Icon(Icons.Rounded.Movie, null) })
-                Tab(tab == 2, { tab = 2 }, text = { Text("Audio") }, icon = { Icon(Icons.Rounded.MusicNote, null) })
-                Tab(tab == 3, { tab = 3 }, text = { Text("Recent") }, icon = { Icon(Icons.Rounded.PhotoLibrary, null) })
+            if (tab < 0) {
+                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                    androidx.compose.foundation.lazy.grid.GridCells.Fixed(2), Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item { com.filex.app.ui.common.ToolTile("Images", "Resize, convert, remove location", Icons.Rounded.Image, com.filex.app.ui.common.TileTone.PRIMARY) { tab = 0 } }
+                    item { com.filex.app.ui.common.ToolTile("Video", "Compress, trim, extract sound", Icons.Rounded.Movie, com.filex.app.ui.common.TileTone.TERTIARY) { tab = 1 } }
+                    item { com.filex.app.ui.common.ToolTile("Audio", "Convert, trim, make a video", Icons.Rounded.MusicNote, com.filex.app.ui.common.TileTone.SECONDARY) { tab = 2 } }
+                    item { com.filex.app.ui.common.ToolTile("Recent", "Files you edited here", Icons.Rounded.PhotoLibrary, com.filex.app.ui.common.TileTone.NEUTRAL) { tab = 3 } }
+                }
+                return@Column
+            }
+            // Slim switcher between the tools once inside one.
+            androidx.compose.foundation.lazy.LazyRow(
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(listOf("Images", "Video", "Audio", "Recent").withIndex().toList()) { (i, name) ->
+                    androidx.compose.material3.FilterChip(tab == i, { tab = i }, label = { Text(name) })
+                }
             }
             when (tab) {
                 0 -> ImageTab(images, snackbar, onShowFolder)

@@ -1,5 +1,6 @@
 package com.filex.app.ui.pdf
 
+import androidx.compose.ui.graphics.graphicsLayer
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -135,7 +136,7 @@ fun PdfToolsScreen(
         if (initial.isEmpty()) pick = if (tool.multiInput) Pick.MORE else Pick.PRIMARY
     }
 
-    fun close() { if (ws != null) { ws = null; runId = null } else onClose() }
+    fun close() { if (ws != null) { ws = null; runId = null } else if (homeTab == 1) homeTab = 0 else onClose() }
     BackHandler(onBack = ::close)
 
     Scaffold(
@@ -145,7 +146,7 @@ fun PdfToolsScreen(
                 navigationIcon = { IconButton(onClick = ::close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = {
                     Column {
-                        Text(ws?.tool?.title ?: "PDF tools", maxLines = 1)
+                        Text(ws?.tool?.title ?: if (homeTab == 1) "Recent" else "PDF tools", maxLines = 1)
                         Text(
                             ws?.tool?.subtitle ?: if (preselected.isNotEmpty()) "${preselected.size} file(s) selected" else "Offline, nothing leaves your phone",
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
@@ -188,15 +189,24 @@ fun PdfToolsScreen(
     ) { padding ->
         val w = ws
         if (w == null) Column(Modifier.padding(padding).fillMaxSize()) {
-            PrimaryTabRow(selectedTabIndex = homeTab) {
-                Tab(homeTab == 0, { homeTab = 0 }, text = { Text("Tools") })
-                Tab(homeTab == 1, { homeTab = 1 }, text = { Text("Recent") })
-            }
             if (homeTab == 1) com.filex.app.ui.common.RecentGallery("pdf", onOpen, onLocate, onShowFolder)
             else LazyVerticalGrid(
                 GridCells.Fixed(2), Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                item(span = { GridItemSpan(2) }) {
+                    Surface(onClick = { homeTab = 1 }, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.PhotoLibrary, null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Recent", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text("PDFs you made or edited here", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.graphicsLayer { rotationZ = 180f })
+                        }
+                    }
+                }
                 PdfTool.entries.groupBy { it.category }.forEach { (cat, tools) ->
                     item(span = { GridItemSpan(2) }) { Text(cat, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp, top = 6.dp)) }
                     items(tools) { t -> ToolCard(t) { open(t) } }
@@ -270,22 +280,13 @@ fun PdfToolsScreen(
 
 @Composable
 private fun ToolCard(t: PdfTool, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val (bg, fg) = when (t.category) {
-        "Edit" -> cs.primaryContainer to cs.onPrimaryContainer
-        "Optimize" -> cs.tertiaryContainer to cs.onTertiaryContainer
-        "Secure" -> cs.secondaryContainer to cs.onSecondaryContainer
-        else -> cs.surfaceContainerHighest to cs.onSurface
+    val tone = when (t.category) {
+        "Edit" -> com.filex.app.ui.common.TileTone.PRIMARY
+        "Optimize" -> com.filex.app.ui.common.TileTone.TERTIARY
+        "Secure" -> com.filex.app.ui.common.TileTone.SECONDARY
+        else -> com.filex.app.ui.common.TileTone.NEUTRAL
     }
-    Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth().height(124.dp)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(bg), contentAlignment = Alignment.Center) { Icon(t.icon(), null, tint = fg) }
-            Column {
-                Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(t.subtitle, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
+    com.filex.app.ui.common.ToolTile(t.title, t.subtitle, t.icon(), tone, onClick = onClick)
 }
 
 @Composable
