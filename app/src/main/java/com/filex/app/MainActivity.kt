@@ -47,10 +47,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        checkPlayerIntent(intent)
+        // Later reads of `intent` (and a recreated activity) see the newest one, not the one filex started with.
+        setIntent(intent)
+        routeIncomingIntent(intent)
     }
 
-    private fun checkPlayerIntent(intent: android.content.Intent?) {
+    private fun routeIncomingIntent(intent: android.content.Intent?) {
         if (intent?.getBooleanExtra(com.filex.app.core.localsend.LocalSendService.EXTRA_OPEN, false) == true) {
             intent.removeExtra(com.filex.app.core.localsend.LocalSendService.EXTRA_OPEN)
             vm.openScreen(com.filex.app.ui.Screen.LocalSend())
@@ -143,7 +145,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) checkPlayerIntent(intent)
+        if (savedInstanceState == null) routeIncomingIntent(intent)
         lifecycleScope.launch {
             (application as FilexApp).graph.settings.settings.collect { s ->
                 com.filex.app.ui.common.WallpaperState.path = s.wallpaper
