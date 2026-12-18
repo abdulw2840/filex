@@ -227,6 +227,9 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         }
         // Done: give it its real name.
         d = find(id)!!
+        // Never call it done with bytes missing (the space was reserved up front, so a short download would
+        // otherwise look complete with zeros at the end).
+        if (d.total > 0 && d.done < d.total) throw IOException("Download incomplete (${d.done} of ${d.total} bytes); resume to finish it")
         if (d.total > 0 && d.part.length() != d.total) RandomAccessFile(d.part, "rw").use { it.setLength(d.total) }
         val target = DriveTasks.freeName(File(d.dir), d.name)
         if (!d.part.renameTo(target)) throw IOException("Couldn't save ${d.name}")
@@ -248,7 +251,9 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                 conns.getOrPut(d.id) { ConcurrentHashMap.newKeySet() } += c
                 try {
                     val code = c.responseCode
-                    if (code == 416) return // already complete
+                    // 416 "range not satisfiable" while bytes are still missing means the file changed on the server;
+                    // it used to count as finished, leaving a hole of zeros in the file.
+                    if (code == 416) throw IOException("The file changed on the server; restart the download")
                     if (code !in 200..299) throw IOException("Server answered $code")
                     // Asked for a range but got the whole file: only acceptable for a fresh single stream.
                     if (code == 200 && from > 0) throw IOException("The server no longer supports resuming; restart the download")
