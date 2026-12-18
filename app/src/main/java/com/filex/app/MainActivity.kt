@@ -225,7 +225,9 @@ class MainActivity : ComponentActivity() {
                     Screen.Cleaner -> CleanerScreen(onClose = { pop(); vm.refreshAll() }, onLocate = locate, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) })
                     is Screen.Downloader -> key(top) {
                         com.filex.app.ui.download.DownloaderScreen(
-                            top.url, onClose = { pop(); vm.refreshAll() }, onOpen = { vm.openPath(it) }, onLocate = locate,
+                            // The handed-over link is offered once; it used to pop up again every time the screen came back.
+                            remember(top) { if (top.url != null && Screen.Downloader.offered.add(top.launch)) top.url else null },
+                            onClose = { pop(); vm.refreshAll() }, onOpen = { vm.openPath(it) }, onLocate = locate,
                             onBrowser = { push(Screen.Browser) },
                         )
                     }
