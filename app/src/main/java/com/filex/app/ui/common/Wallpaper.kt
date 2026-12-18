@@ -49,7 +49,7 @@ fun FxPullToRefresh(
     content: @androidx.compose.runtime.Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
 ) {
     val st = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
-    com.filex.app.ui.common.FxPullToRefresh(
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
         isRefreshing = isRefreshing, onRefresh = onRefresh, modifier = modifier, state = st,
         indicator = {
             androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.LoadingIndicator(
