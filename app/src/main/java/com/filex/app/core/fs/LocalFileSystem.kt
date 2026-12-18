@@ -15,8 +15,9 @@ class LocalFileSystem : FileSystem {
         val f = File(dir)
         if (!f.exists()) throw FsException("Folder does not exist")
         if (!f.isDirectory) throw FsException("Not a folder")
-        val children = f.listFiles() ?: throw FsException("Access denied")
-        return children.map { it.toItem(countChildren = true) }
+        val names = f.list() ?: throw FsException("Access denied")
+        // One attribute read per entry (instead of ~6 separate checks); folder sizes come later via childCount.
+        return names.map { quickItem(File(f, it)) }
     }
 
     override fun stat(path: String): FileItem? {
@@ -69,6 +70,27 @@ class LocalFileSystem : FileSystem {
 
     override fun setLastModified(path: String, time: Long) {
         runCatching { File(path).setLastModified(time) }
+    }
+
+    override fun childCount(path: String): Int = runCatching { File(path).list()?.size }.getOrNull() ?: -1
+
+    private fun quickItem(file: File): FileItem {
+        val p = file.toPath()
+        val a = runCatching { Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS) }.getOrNull()
+            ?: return file.toItem(countChildren = false)
+        if (a.isSymbolicLink) {
+            // Links show what they point to (folder or file); a broken link keeps its own date.
+            val t = runCatching { Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes::class.java) }.getOrNull()
+            return FileItem(
+                path = file.absolutePath, name = file.name, isDirectory = t?.isDirectory == true,
+                size = if (t?.isDirectory == true) 0L else t?.size() ?: 0L,
+                lastModified = (t ?: a).lastModifiedTime().toMillis(), isSymlink = true,
+            )
+        }
+        return FileItem(
+            path = file.absolutePath, name = file.name, isDirectory = a.isDirectory,
+            size = if (a.isDirectory) 0L else a.size(), lastModified = a.lastModifiedTime().toMillis(),
+        )
     }
 
     override fun freeSpace(path: String): Long = runCatching { File(path).usableSpace }.getOrDefault(0L)
