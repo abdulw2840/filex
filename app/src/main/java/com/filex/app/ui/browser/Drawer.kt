@@ -249,7 +249,7 @@ fun BrowserDrawer(
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
             icon = { Icon(folderIcon(p), null) },
-            title = { Text("Remove “${PathUtils.name(p)}”?") },
+            title = { Text("Remove “${PathUtils.name(p)}”?", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
             text = { Text("It is only removed from this list — the folder and its files stay untouched.\n\n$p") },
             confirmButton = { TextButton(onClick = { onRemoveFolder(p); confirmRemove = null }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } },

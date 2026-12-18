@@ -281,7 +281,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
         null -> Unit
         is Confirm.ClearData -> AlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text("Clear data of ${names(c.apps)}?") },
+            title = { Text("Clear data of ${names(c.apps)}?", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
             text = { Text("All app data (accounts, settings, databases) is deleted. This can't be undone.") },
             confirmButton = { TextButton(onClick = { vm.clearData(c.apps); confirm = null }) { Text("Clear data", color = cs.error) } },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
@@ -290,7 +290,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
             var keep by remember { mutableStateOf(false) }
             AlertDialog(
                 onDismissRequest = { confirm = null },
-                title = { Text("Uninstall ${names(c.apps)}?") },
+                title = { Text("Uninstall ${names(c.apps)}?", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (c.apps.any { it.system }) Text("System apps are removed for your user only — restore them any time from \"Hidden & removed\".")

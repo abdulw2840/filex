@@ -79,7 +79,7 @@ fun ConflictDialog(
     val mergeable = req.sourceIsDir && req.targetIsDir
     AlertDialog(
         onDismissRequest = {},
-        title = { Text("\"${req.name}\" already exists") },
+        title = { Text("\"${req.name}\" already exists", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("in ${req.targetDir}", style = MaterialTheme.typography.bodySmall)

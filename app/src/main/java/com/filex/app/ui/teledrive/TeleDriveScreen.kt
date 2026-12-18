@@ -648,7 +648,7 @@ private fun DriveFolderPicker(idx: DriveIndex, start: String, confirm: String, o
     val subs = remember(idx, at) { idx.list(at).first }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (at == "/") "TeleDrive" else DrivePaths.name(at)) },
+        title = { Text(if (at == "/") "TeleDrive" else DrivePaths.name(at), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                 if (at != "/") item {

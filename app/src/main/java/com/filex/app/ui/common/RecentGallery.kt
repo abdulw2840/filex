@@ -39,7 +39,7 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
         val toBin = bin.canBin(p)
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete \"${File(p).name}\"?") },
+            title = { Text("Delete \"${File(p).name}\"?", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
             text = { Text(if (toBin) "It goes to the recycle bin; you can restore it from there." else "It's deleted for good from its folder. This can't be undone.") },
             confirmButton = {
                 TextButton(onClick = {

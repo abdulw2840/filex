@@ -162,7 +162,7 @@ fun DeleteDialog(items: List<FileItem>, toBin: Boolean, onDismiss: () -> Unit, o
     var permanent by remember { mutableStateOf(!toBin) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Delete ${if (items.size == 1) "\"${items[0].name}\"" else "${items.size} items"}?") },
+        title = { Text("Delete ${if (items.size == 1) "\"${items[0].name}\"" else "${items.size} items"}?", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -254,7 +254,7 @@ fun PropertiesDialog(fs: FileSystem, items: List<FileItem>, onDismiss: () -> Uni
     val single = items.singleOrNull()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(single?.name ?: "${items.size} items") },
+        title = { Text(single?.name ?: "${items.size} items", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
             SelectionContainer {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -342,7 +342,7 @@ fun CompressDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Inventory2, null) },
-        title = { Text("Compress ${if (items.size == 1) "\"${items[0].name}\"" else "${items.size} items"}") },
+        title = { Text("Compress ${if (items.size == 1) "\"${items[0].name}\"" else "${items.size} items"}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
             Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!(each && items.size > 1)) OutlinedTextField(

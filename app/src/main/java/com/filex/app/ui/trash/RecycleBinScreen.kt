@@ -159,7 +159,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
         AlertDialog(
             onDismissRequest = { confirm = null },
             icon = { Icon(Icons.Rounded.DeleteForever, null) },
-            title = { Text(if (c.size == list.size && c.size > 1) "Empty the recycle bin?" else "Delete ${if (c.size == 1) "\"${c[0].name}\"" else "${c.size} items"} for good?") },
+            title = { Text(if (c.size == list.size && c.size > 1) "Empty the recycle bin?" else "Delete ${if (c.size == 1) "\"${c[0].name}\"" else "${c.size} items"} for good?", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
             text = { Text("${Format.size(c.sumOf { it.size })} will be freed. This can't be undone.") },
             confirmButton = {
                 TextButton(onClick = {
