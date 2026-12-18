@@ -36,8 +36,9 @@ object AppRepository {
         val all = PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageManager.MATCH_DISABLED_COMPONENTS or
             PackageManager.MATCH_DISABLED_UNTIL_USED_COMPONENTS
         val visible = pm.getInstalledPackages(0).mapTo(HashSet()) { it.packageName }
-        val list = pm.getInstalledPackages(all).mapNotNull { pi ->
-            val ai = pi.applicationInfo ?: return@mapNotNull null
+        // Names and APK sizes are read for hundreds of apps: several at once (PackageManager is thread-safe).
+        val list = pm.getInstalledPackages(all).parallelStream().map { pi ->
+            val ai = pi.applicationInfo ?: return@map null
             val installedForUser = (ai.flags and ApplicationInfo.FLAG_INSTALLED) != 0
             val state = when {
                 !installedForUser -> AppState.REMOVED
@@ -45,7 +46,7 @@ object AppRepository {
                 else -> AppState.INSTALLED
             }
             entry(pm, pi, ai, state)
-        }
+        }.collect(java.util.stream.Collectors.toList()).filterNotNull()
         return refineWithRoot(list)
     }
 

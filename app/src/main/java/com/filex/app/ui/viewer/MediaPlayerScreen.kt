@@ -80,6 +80,8 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
         ExoPlayer.Builder(context)
             // Takes audio focus, so background music pauses while a video plays.
             .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder().setUsage(androidx.media3.common.C.USAGE_MEDIA).setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            // Pulling out headphones pauses instead of blasting the video through the speaker.
+            .setHandleAudioBecomingNoisy(true)
             .build().apply {
             setMediaItems(
                 paths.map { p -> MediaItem.Builder().setUri(Uri.fromFile(File(p))).setMediaId(p).build() },
