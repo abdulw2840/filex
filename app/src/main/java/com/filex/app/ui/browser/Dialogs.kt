@@ -371,10 +371,7 @@ fun CompressDialog(
                 if (levelMatters) {
                     Section("Compression")
                     androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val opts = listOf(
-                            com.filex.app.core.archive.ZipLevel.FAST to "Fast", com.filex.app.core.archive.ZipLevel.BALANCED to "Balanced",
-                            com.filex.app.core.archive.ZipLevel.SMALLEST to "Smallest", com.filex.app.core.archive.ZipLevel.STORE to "None",
-                        )
+                        val opts = com.filex.app.core.archive.ZipLevel.entries.map { it to if (it == com.filex.app.core.archive.ZipLevel.STORE) "None" else it.label }
                         items(opts.size) { i ->
                             val (l, label) = opts[i]
                             androidx.compose.material3.FilterChip(level == l, { level = l }, label = { Text(label, maxLines = 1, softWrap = false) })

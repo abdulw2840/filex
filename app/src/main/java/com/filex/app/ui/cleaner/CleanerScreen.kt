@@ -146,7 +146,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun scan() {
         job?.cancel()
-        _ui.value = _ui.value.copy(scanning = true, results = null, selected = emptySet(), progress = "Starting…")
+        _ui.value = _ui.value.copy(scanning = true, results = null, selected = emptySet(), analysis = null, progress = "Starting…")
         job = viewModelScope.launch {
             val cleaner = Cleaner(getApplication())
             val res = withContext(Dispatchers.IO) {
@@ -558,7 +558,9 @@ private fun AnalyzerOverview(
     val dupes = ui.results?.get(CleanCategory.DUPLICATES).orEmpty()
     val dupeBytes = dupes.groupBy { it.group }.values.sumOf { g -> g.first().size * (g.size - 1) }
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    LazyColumn(modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerLow) {
                 Column(Modifier.padding(16.dp)) {
@@ -734,9 +736,7 @@ private fun AnalyzerOverview(
                     }
                     }
                     if (ui.scanning) {
-                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center) {
-                            androidx.compose.material3.ContainedLoadingIndicator(Modifier.size(48.dp))
-                        }
+                        LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp).height(4.dp), gapSize = 0.dp, trackColor = cs.surfaceContainerHighest)
                         Text("Analyzing… ${ui.progress}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.padding(top = 4.dp))
                     }
@@ -800,7 +800,15 @@ private fun AnalyzerOverview(
                 }
             }
         }
-        item { TextButton(onClick = onRescan, enabled = !ui.scanning) { Icon(Icons.Rounded.Refresh, null); Spacer(Modifier.width(6.dp)); Text("Scan again") } }
+        // Re-reads storage from scratch (after deleting or moving files) and jumps back up to show the progress.
+        item {
+            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                OutlinedButton(onClick = { scope.launch { listState.animateScrollToItem(0) }; onRescan() }, enabled = !ui.scanning) {
+                    Icon(Icons.Rounded.Refresh, null); Spacer(Modifier.width(6.dp)); Text("Rescan storage")
+                }
+                Text("Updates these numbers after you delete or move files", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
     }
 }
 

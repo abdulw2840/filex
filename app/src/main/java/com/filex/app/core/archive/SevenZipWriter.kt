@@ -16,12 +16,7 @@ import java.io.File
  */
 object SevenZipWriter {
     /** LZMA2 presets kept ≤ 6: higher ones need hundreds of MB of memory to compress. */
-    private fun preset(level: ZipLevel) = when (level) {
-        ZipLevel.FAST -> 1
-        ZipLevel.BALANCED -> 4
-        ZipLevel.SMALLEST -> 6
-        ZipLevel.STORE -> 0
-    }
+    private fun preset(level: ZipLevel) = level.xz
 
     suspend fun write(sources: List<File>, dest: File, level: ZipLevel, ctx: TaskContext) {
         val jobs = ArrayList<Pair<File, String>>()
