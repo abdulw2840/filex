@@ -115,6 +115,8 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             .putInt("current", current).putLong("lastUsed", System.currentTimeMillis()).apply()
     }
     DisposableEffect(Unit) { onDispose { save(); tabs.forEach { t -> t.web?.let { it.stopLoading(); it.destroy() } } } }
+    // Only the visible tab runs; background tabs are paused (no scripts, animations or video eating battery).
+    LaunchedEffect(tab, tab.web) { tabs.forEach { t -> if (t === tab) t.web?.onResume() else t.web?.onPause() } }
     LaunchedEffect(tab, tab.url, editing) { if (!editing) address = if (tab.home) "" else tab.url }
 
     fun headersFor(url: String, ua: String?, w: WebView?): Map<String, String> = buildMap {

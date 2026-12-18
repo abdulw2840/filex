@@ -206,11 +206,14 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         coroutineScope {
             // Saves progress (for resume) and feeds the task's progress / speed.
             val ticker = launch {
+                var ticks = 0
                 while (isActive) {
                     delay(700)
                     val now = progress.sumOf { it.get() }
                     if (now > reported) { task.progressBytes(now - reported); reported = now }
-                    set(id, persist = true) { it.copy(done = now, segments = segments.mapIndexed { i, s -> s.copy(done = progress[i].get()) }) }
+                    // The screen updates every tick; the resume file is written every ~5 s (it holds every
+                    // download, so rewriting it 1.4×/s per running download was pure disk churn).
+                    set(id, persist = ++ticks % 7 == 0) { it.copy(done = now, segments = segments.mapIndexed { i, s -> s.copy(done = progress[i].get()) }) }
                 }
             }
             try {
@@ -252,18 +255,24 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                     RandomAccessFile(d.part, "rw").use { raf ->
                         raf.seek(from)
                         c.inputStream.use { input ->
-                            val buf = ByteArray(64 * 1024)
+                            // The network hands over small pieces (often 8–16 KB); they're gathered into
+                            // 512 KB before each disk write instead of one write per piece.
+                            val buf = ByteArray(512 * 1024)
                             var pos = from
+                            var filled = 0
+                            fun flush() { if (filled > 0) { raf.write(buf, 0, filled); pos += filled; got.addAndGet(filled.toLong()); filled = 0 } }
                             while (true) {
                                 currentCoroutineContext().ensureActive()
-                                val limit = if (s.end >= 0) minOf(buf.size.toLong(), s.end - pos + 1).toInt() else buf.size
-                                if (limit <= 0) break
-                                val n = input.read(buf, 0, limit)
+                                val room = buf.size - filled
+                                val left = if (s.end >= 0) s.end - (pos + filled) + 1 else Long.MAX_VALUE
+                                if (left <= 0) break
+                                val n = input.read(buf, filled, minOf(room.toLong(), left).toInt())
                                 if (n < 0) break
-                                raf.write(buf, 0, n)
-                                pos += n
-                                got.addAndGet(n.toLong())
+                                filled += n
+                                // Write when full, and at least every ~64 KB while trickling so progress stays live.
+                                if (filled == buf.size || n < 16 * 1024 && filled >= 64 * 1024) flush()
                             }
+                            flush()
                         }
                     }
                 } finally { c.disconnect(); conns[d.id]?.remove(c) }
