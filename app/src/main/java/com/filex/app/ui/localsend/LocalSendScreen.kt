@@ -1,5 +1,10 @@
 package com.filex.app.ui.localsend
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.LoadingIndicator
+import kotlinx.coroutines.flow.first
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -98,7 +103,19 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                 actions = {
                     when (tab) {
                         0 -> IconButton(onClick = { showHistory = true }) { Icon(Icons.Rounded.History, "Transfer history") }
-                        1 -> IconButton(onClick = { ls.scan() }) { Icon(Icons.Rounded.Refresh, "Scan") }
+                        1 -> {
+                            val scanning by ls.scanning.collectAsState()
+                            if (scanning) LoadingIndicator(Modifier.padding(horizontal = 8.dp).size(36.dp))
+                            else IconButton(onClick = {
+                                ls.scan()
+                                scope.launch {
+                                    kotlinx.coroutines.delay(300)
+                                    ls.scanning.first { !it }
+                                    val n = ls.peers.value.size
+                                    snackbar.showSnackbar(if (n == 0) "No devices found. Is LocalSend open on the other device?" else "Found $n ${if (n == 1) "device" else "devices"}")
+                                }
+                            }) { Icon(Icons.Rounded.Refresh, "Scan for devices") }
+                        }
                     }
                 },
             )

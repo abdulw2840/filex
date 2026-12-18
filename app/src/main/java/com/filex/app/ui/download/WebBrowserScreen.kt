@@ -1,5 +1,6 @@
 package com.filex.app.ui.download
 
+import androidx.compose.ui.focus.onFocusChanged
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
@@ -299,26 +300,51 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             Surface(color = cs.surfaceContainer) {
                 Column(Modifier.navigationBarsPadding().imePadding()) {
                     if (tab.progress in 1..99 && !tab.home) LinearProgressIndicator(progress = { tab.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp), gapSize = 0.dp, drawStopIndicator = {})
+                    // While typing (or on a new tab): one tap to open or search what's on the clipboard.
+                    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+                    val clipText = remember(editing, tab.home) { clip.getText()?.text?.trim()?.takeIf { it.isNotEmpty() && it.length < 2000 } }
+                    if ((editing || tab.home) && clipText != null && clipText != address) {
+                        val isLink = Regex("^(https?://|www\\.)\\S+$", RegexOption.IGNORE_CASE).matches(clipText) || (!clipText.contains(' ') && Regex("^[\\w-]+(\\.[\\w-]+)+(/\\S*)?$").matches(clipText))
+                        Row(
+                            Modifier.fillMaxWidth().clickable { go(clipText) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(if (isLink) Icons.Rounded.Link else Icons.Rounded.ContentPaste, null, Modifier.size(20.dp), tint = cs.primary)
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text(if (isLink) "Open link from clipboard" else "Search clipboard text", style = MaterialTheme.typography.labelLarge)
+                                Text(clipText, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                        }
+                        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f))
+                    }
                     Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextField(
-                            value = address,
-                            onValueChange = { address = it; editing = true },
-                            singleLine = true,
-                            placeholder = { Text("Search or enter address", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingIcon = { Icon(if (address.startsWith("https://")) Icons.Rounded.Lock else Icons.Rounded.Search, null, Modifier.size(18.dp)) },
-                            trailingIcon = if (address.isNotEmpty()) ({
-                                IconButton(onClick = { address = ""; editing = true }) { Icon(Icons.Rounded.Cancel, "Clear", Modifier.size(20.dp)) }
-                            }) else null,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                            keyboardActions = KeyboardActions(onGo = { go(address) }),
-                            shape = RoundedCornerShape(24.dp),
-                            colors = TextFieldDefaults.colors(
-                                focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent, unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                                focusedContainerColor = cs.surfaceContainerHighest, unfocusedContainerColor = cs.surfaceContainerHighest,
-                            ),
-                            textStyle = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f).height(48.dp),
-                        )
+                        // Compact pill: a BasicTextField so the text is never clipped by the field's minimum height.
+                        Row(
+                            Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHighest).padding(start = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(if (address.startsWith("https://")) Icons.Rounded.Lock else Icons.Rounded.Search, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                            Spacer(Modifier.width(10.dp))
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = address,
+                                onValueChange = { address = it; editing = true },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(cs.primary),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(onGo = { go(address) }),
+                                modifier = Modifier.weight(1f).onFocusChanged { if (it.isFocused) editing = true },
+                                decorationBox = { inner ->
+                                    Box(contentAlignment = Alignment.CenterStart) {
+                                        if (address.isEmpty()) Text("Search or enter address", style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        inner()
+                                    }
+                                },
+                            )
+                            if (address.isNotEmpty()) IconButton(onClick = { address = ""; editing = true }) { Icon(Icons.Rounded.Cancel, "Clear", Modifier.size(20.dp)) }
+                            else Spacer(Modifier.width(12.dp))
+                        }
                         IconButton(onClick = { showTabs = true }) {
                             Box(Modifier.size(22.dp).border(2.dp, cs.onSurface, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
                                 Text(if (tabs.size > 99) "99+" else "${tabs.size}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)

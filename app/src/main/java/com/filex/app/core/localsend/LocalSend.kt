@@ -102,6 +102,8 @@ class LocalSend(context: Context, private val ops: OperationManager) {
     private val prefs = app.getSharedPreferences("localsend", Context.MODE_PRIVATE)
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val _scanning = MutableStateFlow(false)
+    val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
     private val _peers = MutableStateFlow<List<Peer>>(emptyList())
     val peers: StateFlow<List<Peer>> = _peers.asStateFlow()
     private val _offer = MutableStateFlow<Offer?>(null)
@@ -252,8 +254,10 @@ class LocalSend(context: Context, private val ops: OperationManager) {
     fun scan() {
         announce()
         val mine = localIps()
-        if (mine.isEmpty()) return
+        if (mine.isEmpty() || _scanning.value) return
+        _scanning.value = true
         scope.launch {
+          try {
             mine.flatMap { ip -> val base = ip.substringBeforeLast('.'); (1..254).map { n -> "$base.$n" } }.filter { it !in mine }.distinct().chunked(48).forEach { batch ->
                 batch.map { host ->
                     launch {
@@ -271,6 +275,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
                     }
                 }.forEach { it.join() }
             }
+          } finally { _scanning.value = false }
         }
     }
 

@@ -1,5 +1,6 @@
 package com.filex.app.ui.theme
 
+import androidx.compose.runtime.getValue
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,14 +48,28 @@ private val ExpressiveShapes = Shapes(
 )
 
 @Composable
-fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, content: @Composable () -> Unit) {
+fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = null, content: @Composable () -> Unit) {
     val dark = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
     val ctx = LocalContext.current
+    // Seed color picked from the background picture (vibrant first), then a full Material You scheme from it.
+    val seed by androidx.compose.runtime.produceState<Int?>(null, picture) {
+        value = picture?.let { p ->
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 }
+                    val bmp = android.graphics.BitmapFactory.decodeFile(p, opts) ?: return@runCatching null
+                    val pal = androidx.palette.graphics.Palette.from(bmp).maximumColorCount(24).generate()
+                    (pal.vibrantSwatch ?: pal.dominantSwatch ?: pal.mutedSwatch)?.rgb
+                }.getOrNull()
+            }
+        }
+    }
     val scheme = when {
+        picture != null && seed != null -> com.materialkolor.dynamicColorScheme(seedColor = androidx.compose.ui.graphics.Color(seed!!), isDark = dark)
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
         dark -> Dark
