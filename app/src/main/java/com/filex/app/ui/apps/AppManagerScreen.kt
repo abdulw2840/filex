@@ -118,13 +118,14 @@ fun AppManagerScreen(onClose: () -> Unit) {
     // The list loads once when the screen opens (and on pull-to-refresh); coming back only re-checks
     // apps sent to Android's uninstall dialog.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
-    BackHandler {
+    val goBack: () -> Unit = {
         when {
             selecting -> vm.clearSelection()
             ui.query.isNotEmpty() -> vm.setQuery("")
             else -> onClose()
         }
     }
+    BackHandler(onBack = goBack)
 
     fun uninstallNoRoot(app: AppEntry) {
         vm.pendingUninstall += app.pkg
@@ -139,7 +140,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
             TopAppBar(
                 navigationIcon = {
                     if (selecting) IconButton(onClick = vm::clearSelection) { Icon(Icons.Rounded.Close, "Clear selection") }
-                    else IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                    else IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 },
                 title = {
                     if (selecting) Text("${ui.selection.size} selected")

@@ -160,11 +160,14 @@ class MainActivity : ComponentActivity() {
                 // Screens stacked over the browser (settings, editor, viewers). Browser = empty stack.
                 val stack = remember { mutableStateListOf<Screen>() }
                 val pop: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
-                LaunchedEffect(Unit) { vm.nav.collect { stack.add(it) } }
+                // Opening a screen that's already open brings that one forward instead of stacking a copy,
+                // so Back always returns to the page you came from, never to a duplicate.
+                val push: (Screen) -> Unit = { s -> stack.removeAll { it::class == s::class }; stack.add(s) }
+                LaunchedEffect(Unit) { vm.nav.collect { push(it) } }
                 LaunchedEffect(Unit) { vm.home.collect { stack.clear() } }
                 // Tapping the music notification brings the player back.
                 LaunchedEffect(Unit) {
-                    openPlayer.collect { if (it && stack.lastOrNull() !is Screen.Music) stack.add(Screen.Music(emptyList(), 0)); openPlayer.value = false }
+                    openPlayer.collect { if (it && stack.lastOrNull() !is Screen.Music) push(Screen.Music(emptyList(), 0)); openPlayer.value = false }
                 }
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                     granted = StoragePermission.granted(this@MainActivity)
@@ -179,16 +182,16 @@ class MainActivity : ComponentActivity() {
                     val kind = com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(p, java.io.File(p).name, false, 0, 0))
                     val same = list.filter { com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(it, java.io.File(it).name, false, 0, 0)) == kind }
                     when (kind) {
-                        com.filex.app.core.fs.FileKind.IMAGE -> stack.add(Screen.Images(same, same.indexOf(p)))
-                        com.filex.app.core.fs.FileKind.VIDEO -> stack.add(Screen.Media(same, same.indexOf(p), video = true))
-                        com.filex.app.core.fs.FileKind.AUDIO -> stack.add(Screen.Music(same, same.indexOf(p)))
+                        com.filex.app.core.fs.FileKind.IMAGE -> push(Screen.Images(same, same.indexOf(p)))
+                        com.filex.app.core.fs.FileKind.VIDEO -> push(Screen.Media(same, same.indexOf(p), video = true))
+                        com.filex.app.core.fs.FileKind.AUDIO -> push(Screen.Music(same, same.indexOf(p)))
                         else -> vm.openPath(p)
                     }
                 }
                 val openInTool: (String) -> Unit = { p ->
                     val kind = com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(p, java.io.File(p).name, false, 0, 0))
-                    if (kind == com.filex.app.core.fs.FileKind.PDF) stack.add(Screen.PdfTools(listOf(p), java.io.File(p).parent ?: com.filex.app.core.fs.StorageRoots.internal))
-                    else stack.add(Screen.MediaTools(listOf(p)))
+                    if (kind == com.filex.app.core.fs.FileKind.PDF) push(Screen.PdfTools(listOf(p), java.io.File(p).parent ?: com.filex.app.core.fs.StorageRoots.internal))
+                    else push(Screen.MediaTools(listOf(p)))
                 }
                 com.filex.app.ui.common.CrashReportDialog()
                 var onboarded by remember { mutableStateOf(com.filex.app.ui.permission.Onboarding.done(this)) }
@@ -198,8 +201,10 @@ class MainActivity : ComponentActivity() {
                         granted = StoragePermission.granted(this)
                         if (granted) vm.start()
                     }
-                } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool) { when (val top = stack.lastOrNull()) {
-                    null -> BrowserScreen(vm) { stack.add(Screen.Settings) }
+                } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool) {
+                    androidx.activity.compose.BackHandler(enabled = stack.isNotEmpty()) { pop() }
+                    when (val top = stack.lastOrNull()) {
+                    null -> BrowserScreen(vm) { push(Screen.Settings) }
                     Screen.Settings -> SettingsScreen(vm, pop)
                     is Screen.Editor -> key(top) { EditorScreen(fs, top.path, top.dir) { pop(); vm.refreshAll() } }
                     is Screen.Images -> key(top) { ImageViewerScreen(top.paths, top.index, pop) }
@@ -207,16 +212,16 @@ class MainActivity : ComponentActivity() {
                     is Screen.Music -> key(top) { com.filex.app.ui.viewer.MusicPlayerScreen(top.paths, top.index, pop) }
                     is Screen.Media -> key(top) { MediaPlayerScreen(top.paths, top.index, top.video, pop) }
                     Screen.AppManager -> AppManagerScreen(pop)
-                    is Screen.Pdf -> key(top) { PdfViewerScreen(top.path, pop) { stack.add(Screen.PdfTools(listOf(top.path), top.dir)) } }
+                    is Screen.Pdf -> key(top) { PdfViewerScreen(top.path, pop) { push(Screen.PdfTools(listOf(top.path), top.dir)) } }
                     is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) }, onOpen = openList, onLocate = locate) }
                     Screen.Qr -> QrScreen(pop)
-                    is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
-                    is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { stack.add(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
+                    is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
+                    is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     Screen.Cleaner -> CleanerScreen(onClose = { pop(); vm.refreshAll() }, onLocate = locate, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) })
                     is Screen.Downloader -> key(top) {
                         com.filex.app.ui.download.DownloaderScreen(
                             top.url, onClose = { pop(); vm.refreshAll() }, onOpen = { vm.openPath(it) }, onLocate = locate,
-                            onBrowser = { stack.add(Screen.Browser) },
+                            onBrowser = { push(Screen.Browser) },
                         )
                     }
                     is Screen.Terminal -> key(top) { com.filex.app.ui.terminal.TerminalScreen(top.cwd, top.script, top.root, onClose = { pop(); vm.refreshAll() }) }
@@ -225,7 +230,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Screen.Browser -> com.filex.app.ui.download.WebBrowserScreen(onClose = pop) {
                         // Downloads: back to the downloader if we came from it, else open it.
-                        if (stack.getOrNull(stack.lastIndex - 1) is Screen.Downloader) pop() else stack.add(Screen.Downloader())
+                        if (stack.getOrNull(stack.lastIndex - 1) is Screen.Downloader) pop() else push(Screen.Downloader())
                     }
                     Screen.RecycleBin -> com.filex.app.ui.trash.RecycleBinScreen(onClose = { pop(); vm.refreshAll() }) { dir -> stack.clear(); vm.navigateActive(dir) }
                     is Screen.MediaTools -> key(top) { com.filex.app.ui.media.MediaToolsScreen(
@@ -234,7 +239,7 @@ class MainActivity : ComponentActivity() {
                     ) }
                     Screen.Recorder -> com.filex.app.ui.recorder.RecorderScreen(
                         onClose = pop,
-                        onPlay = { paths, i -> stack.add(Screen.Music(paths, i)) },
+                        onPlay = { paths, i -> push(Screen.Music(paths, i)) },
                         onLocate = locate,
                         onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) },
                     )
@@ -250,7 +255,7 @@ class MainActivity : ComponentActivity() {
                     }
                     is Screen.Installer -> {
                         // Installer is a compact dialog floating over the file browser.
-                        BrowserScreen(vm) { stack.add(Screen.Settings) }
+                        BrowserScreen(vm) { push(Screen.Settings) }
                         key(top) { InstallerDialog(top.path, pop) }
                     }
                 } }
