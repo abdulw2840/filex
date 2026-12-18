@@ -201,30 +201,51 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         if (!d.resumable && d.done > 0) d.part.delete()
         RandomAccessFile(d.part, "rw").use { raf -> if (d.total > 0 && raf.length() < d.total && multi) raf.setLength(d.total) }
         task.setTotals(1, d.total.coerceAtLeast(0))
-        val progress = Array(segments.size) { AtomicLong(segments[it].done) }
-        var reported = progress.sumOf { it.get() }
+        // Live parts. A connection that finishes its part takes over half of the largest part still running
+        // (dynamic segmentation, like IDM / FDM / AB Download Manager), so no connection sits idle while a slow
+        // one drags the whole download out.
+        val parts = java.util.Collections.synchronizedList(segments.map { Part(it.start, it.end, AtomicLong(it.done)) }.toMutableList())
+        fun snapshot() = synchronized(parts) { parts.map { Segment(it.start, it.end, it.got.get()) } }
+        fun progressNow() = synchronized(parts) { parts.sumOf { it.got.get() } }
+        var reported = progressNow()
         task.progressBytes(reported)
-        coroutineScope {
-            // Saves progress (for resume) and feeds the task's progress / speed.
-            val ticker = launch {
-                var ticks = 0
-                while (isActive) {
-                    delay(700)
-                    val now = progress.sumOf { it.get() }
-                    if (now > reported) { task.progressBytes(now - reported); reported = now }
-                    // The screen updates every tick; the resume file is written every ~5 s (it holds every
-                    // download, so rewriting it 1.4×/s per running download was pure disk churn).
-                    set(id, persist = ++ticks % 7 == 0) { it.copy(done = now, segments = segments.mapIndexed { i, s -> s.copy(done = progress[i].get()) }) }
+        // Keeps Wi-Fi at full speed while the screen is off (the CPU is already kept awake by the task service).
+        val wifi = wifiLock()
+        try {
+            coroutineScope {
+                // Saves progress (for resume) and feeds the task's progress / speed.
+                val ticker = launch {
+                    var ticks = 0
+                    while (isActive) {
+                        delay(700)
+                        val now = progressNow()
+                        if (now > reported) { task.progressBytes(now - reported); reported = now }
+                        // The screen updates every tick; the resume file is written every ~5 s.
+                        set(id, persist = ++ticks % 7 == 0) { it.copy(done = now, segments = snapshot()) }
+                    }
+                }
+                try {
+                    suspend fun worker(first: Part?) {
+                        var cur = first
+                        while (cur != null) {
+                            fetch(find(id)!!, cur)
+                            cur = if (multi) steal(parts) else null
+                        }
+                    }
+                    val open = synchronized(parts) { parts.filter { !it.finished } }
+                    // After a resume fewer parts may be left than connections: the spare ones start by taking work over.
+                    val spare = if (multi) (d.connections - open.size).coerceAtLeast(0) else 0
+                    (open.map { p -> async(Dispatchers.IO) { worker(p) } } +
+                        (0 until spare).map { async(Dispatchers.IO) { worker(steal(parts)) } }).awaitAll()
+                } finally {
+                    ticker.cancel()
+                    val now = progressNow()
+                    if (now > reported) task.progressBytes(now - reported)
+                    set(id, persist = true) { it.copy(done = now, segments = snapshot()) }
                 }
             }
-            try {
-                segments.mapIndexed { i, s -> async(Dispatchers.IO) { fetch(find(id)!!, s, progress[i]) } }.awaitAll()
-            } finally {
-                ticker.cancel()
-                val now = progress.sumOf { it.get() }
-                if (now > reported) task.progressBytes(now - reported)
-                set(id, persist = true) { it.copy(done = now, segments = segments.mapIndexed { i, s -> s.copy(done = progress[i].get()) }) }
-            }
+        } finally {
+            runCatching { wifi?.release() }
         }
         // Done: give it its real name.
         d = find(id)!!
@@ -242,10 +263,12 @@ class Downloads(context: Context, private val ops: OperationManager, private val
     }
 
     /** Downloads one segment, retrying with back-off on network errors. */
-    private suspend fun fetch(d: Download, s: Segment, got: AtomicLong) {
+    private suspend fun fetch(d: Download, s: Part) {
+        val got = s.got
         var attempt = 0
         while (true) {
             currentCoroutineContext().ensureActive()
+            val before = got.get()
             val from = s.start + got.get()
             if (s.end >= 0 && from > s.end) return
             try {
@@ -289,10 +312,54 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                 throw IOException("Connection closed early")
             } catch (e: IOException) {
                 currentCoroutineContext().ensureActive()
-                if (++attempt > 6) throw IOException("Network error: ${e.message}")
+                // Only failures in a row count: a patchy connection that keeps making progress isn't given up on.
+                if (got.get() > before) attempt = 0
+                if (++attempt > 8) throw IOException("Network error: ${e.message}")
                 delay(1000L shl attempt.coerceAtMost(5)) // 2 s … 32 s
             }
         }
+    }
+
+    /** A byte range being downloaded right now; [end] can shrink when another connection takes over its second half. */
+    private class Part(val start: Long, @Volatile var end: Long, val got: AtomicLong) {
+        val finished get() = end >= 0 && start + got.get() > end
+    }
+
+    /**
+     * Splits the largest unfinished part in two and returns the second half for a free connection. The split
+     * point is at least 2 MB past where its connection is, beyond anything it has read but not written yet.
+     */
+    private fun steal(parts: MutableList<Part>): Part? = synchronized(parts) {
+        val victim = parts.filter { it.end >= 0 && !it.finished }.maxByOrNull { it.end - (it.start + it.got.get()) } ?: return null
+        val cur = victim.start + victim.got.get()
+        val remaining = victim.end - cur + 1
+        if (remaining < 4L * 1024 * 1024) return null
+        val mid = cur + remaining / 2
+        val p = Part(mid, victim.end, AtomicLong(0))
+        victim.end = mid - 1
+        parts.add(p)
+        p
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wifiLock(): android.net.wifi.WifiManager.WifiLock? = runCatching {
+        (app.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
+            .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "filex:download")
+            .apply { setReferenceCounted(false); acquire() }
+    }.getOrNull()
+
+    /**
+     * Gives a paused or failed download a fresh link (expired links, a new mirror) and keeps what's already
+     * downloaded. Refuses a link to a different file. Returns an error message, or null when it worked.
+     */
+    suspend fun changeLink(id: Long, url: String): String? {
+        val d = find(id) ?: return "Download not found"
+        if (d.active) return "Pause it first"
+        val p = runCatching { probe(url.trim(), emptyMap()) }.getOrElse { return "Couldn't check the link: ${it.message}" }
+        if (p.page) return "That link gives a web page, not the file"
+        if (d.total > 0 && p.size > 0 && p.size != d.total) return "That's a different file (${p.size} bytes, this one has ${d.total})"
+        set(id) { it.copy(url = p.url, headers = emptyMap(), resumable = it.resumable && p.resumable, error = null, total = if (it.total > 0) it.total else p.size) }
+        return null
     }
 
     class NotAFile : IllegalStateException(

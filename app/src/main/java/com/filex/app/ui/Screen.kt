@@ -19,7 +19,13 @@ sealed interface Screen {
     data object Cleaner : Screen
     data object Recorder : Screen
     data object RecycleBin : Screen
-    data class Downloader(val url: String? = null) : Screen
+    /** [launch]: tells apart two hand-overs of the same link, so each is offered exactly once. */
+    data class Downloader(val url: String? = null, val launch: Long = System.nanoTime()) : Screen {
+        companion object {
+            /** Launches whose link was already offered; coming back to the screen mustn't offer it again. */
+            val offered: MutableSet<Long> = java.util.Collections.synchronizedSet(HashSet())
+        }
+    }
     data object Browser : Screen
     data class LocalSend(val paths: List<String> = emptyList()) : Screen
     /** Terminal; [script] runs that file (as root when [root]). */

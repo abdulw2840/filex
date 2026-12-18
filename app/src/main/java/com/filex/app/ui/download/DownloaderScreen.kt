@@ -1,5 +1,6 @@
 package com.filex.app.ui.download
 
+import kotlinx.coroutines.launch
 import com.filex.app.ui.common.wallpaper
 import android.content.ClipboardManager
 import android.content.Context
@@ -42,6 +43,7 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
     val tasks by graph.operations.tasks.collectAsState()
     var adding by remember { mutableStateOf(initialUrl) }
     var menuFor by remember { mutableStateOf<Long?>(null) }
+    var relinking by remember { mutableStateOf<Long?>(null) }
     val cs = MaterialTheme.colorScheme
     BackHandler(onBack = onClose)
 
@@ -133,6 +135,8 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
                             Text(d.error ?: "Failed", style = MaterialTheme.typography.labelSmall, color = cs.error, maxLines = 2)
                         }
                         TextButton(onClick = { dl.resume(d.id) }) { Text("Retry") }
+                        // Expired link or a new mirror: keep what's downloaded, continue from the new link.
+                        TextButton(onClick = { relinking = d.id }) { Text("New link") }
                         IconButton(onClick = { dl.remove(d.id, false) }) { Icon(Icons.Rounded.Close, "Remove") }
                     }
                 }
@@ -175,6 +179,36 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
         }
     }
 
+    relinking?.let { id ->
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        var link by remember { mutableStateOf(clipboardUrl(context).orEmpty()) }
+        var err by remember { mutableStateOf<String?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { relinking = null },
+            title = { Text("New link") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Paste a fresh link to the same file (get it again from the website). What's already downloaded is kept.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(link, { link = it; err = null }, singleLine = true, label = { Text("Link") }, modifier = Modifier.fillMaxWidth())
+                    if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
+                    err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy && link.trim().startsWith("http"), onClick = {
+                    scope.launch {
+                        busy = true
+                        val e = dl.changeLink(id, link)
+                        busy = false
+                        if (e == null) { relinking = null; dl.resume(id) } else err = e
+                    }
+                }) { Text("Continue download") }
+            },
+            dismissButton = { TextButton(onClick = { relinking = null }) { Text("Cancel") } },
+        )
+    }
     adding?.let { start ->
         AddDownloadDialog(start, onDismiss = { adding = null }, onStarted = { adding = null },
             onOpenInBrowser = { u -> BrowserLaunch.url = u; adding = null; onBrowser() })
