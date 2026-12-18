@@ -67,7 +67,6 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
             val dir = File(app.cacheDir, "teledrive-share/${System.nanoTime()}").apply { mkdirs() }
             try {
                 status("Preparing…")
-                val files = ArrayList<File>()
                 val used = HashSet<String>()
                 fun unique(name: String): String {
                     val clean = DrivePaths.cleanName(name).ifEmpty { "file" }
@@ -78,27 +77,33 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
                     while (!used.add(n.lowercase())) n = "$base (${i++})$ext"
                     return n
                 }
-                for (u in uris) {
-                    currentCoroutineContext().ensureActive()
-                    val name = unique(displayName(u) ?: "file_${System.currentTimeMillis()}")
-                    val out = File(dir, name)
-                    try {
-                        app.contentResolver.openInputStream(u)?.use { input -> out.outputStream().use { input.copyTo(it, 256 * 1024) } }
-                            ?: throw IllegalStateException("no data")
-                        files += out
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        warn("Couldn't read $name from the sharing app")
+                val temps = HashSet<File>()
+                setTotals(uris.size + if (uris.isEmpty() && !text.isNullOrBlank()) 1 else 0, uris.sumOf { sizeOf(it).coerceAtLeast(0) })
+                // One file at a time: uploaded straight from where it is when filex can read it, otherwise copied,
+                // uploaded and the copy deleted at once. Copying everything first needed room for all of it.
+                val jobs = sequence {
+                    for (u in uris) {
+                        val direct = directFile(u)
+                        if (direct != null) { yield(direct to DrivePaths.normalize(folder)); continue }
+                        val name = unique(displayName(u) ?: "file_${System.currentTimeMillis()}")
+                        val out = File(dir, name)
+                        val ok = runCatching {
+                            app.contentResolver.openInputStream(u)?.use { input -> out.outputStream().use { input.copyTo(it, 256 * 1024) } }
+                                ?: throw IllegalStateException("no data")
+                        }.isSuccess
+                        if (ok) { temps += out; yield(out to DrivePaths.normalize(folder)) }
+                        else { out.delete(); warn("Couldn't read $name from the sharing app") }
+                    }
+                    if (uris.isEmpty() && !text.isNullOrBlank()) {
+                        val base = subject?.takeIf { it.isNotBlank() }?.take(60)
+                            ?: "Shared ${java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US).format(java.util.Date())}"
+                        val f = File(dir, unique("$base.txt")).apply { writeText(text) }
+                        temps += f
+                        yield(f to DrivePaths.normalize(folder))
                     }
                 }
-                if (uris.isEmpty() && !text.isNullOrBlank()) {
-                    val base = subject?.takeIf { it.isNotBlank() }?.take(60)
-                        ?: "Shared ${java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US).format(java.util.Date())}"
-                    files += File(dir, unique("$base.txt")).apply { writeText(text) }
-                }
                 ready()
-                setTotals(files.size, files.sumOf { it.length() })
-                uploadAll(files.map { it to DrivePaths.normalize(folder) })
+                uploadAll(jobs) { f -> if (f in temps) f.delete() }
             } catch (e: Throwable) {
                 ready()
                 throw e
@@ -108,7 +113,10 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
         }
     }
 
-    private suspend fun TaskContext.uploadAll(jobs: List<Pair<File, String>>) {
+    private suspend fun TaskContext.uploadAll(jobs: Iterable<Pair<File, String>>) = uploadAll(jobs.asSequence())
+
+    /** [after]: called once a file is done (temporary copies are deleted right away, not at the very end). */
+    private suspend fun TaskContext.uploadAll(jobs: Sequence<Pair<File, String>>, after: (File) -> Unit = {}) {
         val m = Meter(this)
         var before = 0L
         for ((file, folder) in jobs) {
@@ -123,6 +131,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
             before += file.length()
             m.to(before)
             step(file.name)
+            after(file)
         }
     }
 
@@ -239,6 +248,18 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
             if (c.moveToFirst()) c.getString(0) else null
         }
     }.getOrNull() ?: u.lastPathSegment?.substringAfterLast('/')
+
+    /** Size the sharing app reports, or -1. */
+    private fun sizeOf(u: Uri): Long = runCatching {
+        app.contentResolver.query(u, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L }
+    }.getOrNull() ?: -1L
+
+    /** The shared item's real file, when the link names one filex can read (never filex's own private files). */
+    private fun directFile(u: Uri): File? = runCatching {
+        val path = if (u.scheme == "file") u.path else
+            app.contentResolver.query(u, arrayOf("_data"), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        path?.let(::File)?.takeIf { it.isFile && it.canRead() && !com.filex.app.util.Intents.isPrivate(app, it.path) }
+    }.getOrNull()
 
     companion object {
         fun freeName(dir: File, name: String): File {
