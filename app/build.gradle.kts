@@ -94,6 +94,8 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
+    implementation("androidx.palette:palette:1.0.0")
+    implementation("com.materialkolor:material-kolor:5.0.1")
     implementation(libs.tdlib)
     implementation(libs.termux.view)
     implementation(libs.termux.emulator)

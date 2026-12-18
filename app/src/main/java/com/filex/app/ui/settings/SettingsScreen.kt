@@ -67,8 +67,12 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Toggle("Dynamic color", "Use colors from your wallpaper", s.dynamicColor, vm::setDynamicColor)
+                Toggle("Dynamic color", "Use colors from your phone's wallpaper", s.dynamicColor, vm::setDynamicColor)
             }
+            if (s.wallpaper.isNotEmpty()) Toggle(
+                "Colors from background picture", "Build the app's colors from the picture you chose below, instead of the phone wallpaper",
+                s.colorsFromPicture, vm::setColorsFromPicture,
+            )
             Header("Browser")
             Toggle("Dual pane", "Two folders side by side. Turn off for one full-width pane.", s.dualPane, vm::setDualPane)
             Toggle("Show hidden files", "Files and folders starting with a dot", s.showHidden, vm::setShowHidden)

@@ -129,7 +129,7 @@ fun TasksSheet(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(tasks, key = { it.id }) { t ->
+            items(tasks.sortedWith(compareByDescending<TaskState> { it.isActive }.thenByDescending { it.id }), key = { it.id }) { t ->
                 Card(
                     onClick = { if (t.isActive) onOpen(t.id) },
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),

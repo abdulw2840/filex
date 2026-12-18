@@ -150,7 +150,7 @@ class MainActivity : ComponentActivity() {
         keepScreenOnWhileBusy()
         setContent {
             val settings by vm.settings.collectAsState()
-            FilexTheme(settings.themeMode, settings.dynamicColor) {
+            FilexTheme(settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }) {
               val nowDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
               com.filex.app.ui.theme.ThemeRevealHost(
                   this, MaterialTheme.colorScheme.primary,

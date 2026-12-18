@@ -240,7 +240,22 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 if (p.contains(k)) candidates += StorageRoots.internal + "/" + p.substringAfter(k)
             }
         }
-        candidates.firstOrNull { val f = java.io.File(it); f.isFile && f.canRead() }
+        // Telegram & co.: content://app.provider/<root-name>/Android/data/…/file — try every tail of the link below storage.
+        val segs = uri.pathSegments.orEmpty()
+        for (i in segs.indices) {
+            val tail = segs.drop(i).joinToString("/")
+            if (tail.startsWith("Android/") || i > 0) candidates += "${StorageRoots.internal}/$tail"
+        }
+        val name = runCatching {
+            ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull()
+        val distinct = candidates.distinct()
+        distinct.firstOrNull { val f = java.io.File(it); f.isFile && f.canRead() }
+            // App-private folders (Android/data) can't be checked without root, but the link names them exactly.
+            ?: distinct.firstOrNull { p ->
+                p.contains("/Android/data/") && (name == null || p.endsWith("/$name")) &&
+                    (!com.filex.app.core.apps.RootShell.available() || com.filex.app.core.apps.RootShell.run("test -f ${com.filex.app.core.apps.RootShell.q(p)}").ok)
+            }
             ?: findByNameAndSize(ctx, uri)
     }.getOrNull()
 
@@ -881,6 +896,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setConfirmDelete(v: Boolean) = saveSetting { it.setConfirmDelete(v) }
     fun setRememberFolders(v: Boolean) = saveSetting { it.setRememberFolders(v) }
     fun setWallpaperAlpha(v: Float) = saveSetting { it.setWallpaperAlpha(v) }
+    fun setColorsFromPicture(v: Boolean) = saveSetting { it.setColorsFromPicture(v) }
 
     /** Copies the picked picture into app storage (new name each time so it reloads) and uses it as the background. */
     fun setWallpaper(uri: android.net.Uri?) = viewModelScope.launch {

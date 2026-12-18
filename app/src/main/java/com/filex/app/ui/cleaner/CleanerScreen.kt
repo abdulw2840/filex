@@ -734,7 +734,9 @@ private fun AnalyzerOverview(
                     }
                     }
                     if (ui.scanning) {
-                        LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(top = 10.dp))
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center) {
+                            androidx.compose.material3.ContainedLoadingIndicator(Modifier.size(48.dp))
+                        }
                         Text("Analyzing… ${ui.progress}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.padding(top = 4.dp))
                     }
