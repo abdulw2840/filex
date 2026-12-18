@@ -156,11 +156,14 @@ fun FileIcon(item: FileItem, size: Dp, thumbnails: Boolean) {
             }
         }
         if (thumbnails && (kind == FileKind.IMAGE || kind == FileKind.VIDEO)) {
+            val ctx = LocalContext.current
+            // Built once per file (and rebuilt when the file changes, so edited pictures refresh).
+            val request = androidx.compose.runtime.remember(item.path, item.lastModified) {
+                ImageRequest.Builder(ctx).data(File(item.path)).size(160)
+                    .memoryCacheKey("thumb:${item.path}:${item.lastModified}").build()
+            }
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(File(item.path))
-                    .size(160)
-                    .build(),
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

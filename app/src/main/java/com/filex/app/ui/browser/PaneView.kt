@@ -147,7 +147,7 @@ private fun FileList(
                 )
             }
         }
-        items(state.items, key = { it.path }) { item ->
+        items(state.items, key = { it.path }, contentType = { if (it.isDirectory) 0 else 1 }) { item ->
             val selected = item.path in state.selection
             FileRow(
                 item = item,
