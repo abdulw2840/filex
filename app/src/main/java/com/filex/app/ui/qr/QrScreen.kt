@@ -121,8 +121,8 @@ private val palettes = listOf(
 private val swatches = listOf(
     Color(0xFF111111), Color(0xFF475569), Color(0xFFFFFFFF), Color(0xFFDC2626), Color(0xFFEA580C), Color(0xFFF59E0B),
     Color(0xFF16A34A), Color(0xFF0D9488), Color(0xFF0284C7), Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFFDB2777),
-    Color(0xFFF1F5F9), Color(0xFFFEF3C7), Color(0xFFDCFCE7), Color(0xFFE0F2FE), Color(0xFF0F172A),
-)
+    Color(0xFFF1F5F9), Color(0xFFFEF3C7), Color(0xFFDCFCE7), Color(0xFFE0F2FE),
+) // 16: two even rows of 8
 
 private fun QrType.icon(): ImageVector = when (this) {
     QrType.TEXT -> Icons.Rounded.TextFields; QrType.URL -> Icons.Rounded.Link; QrType.WIFI -> Icons.Rounded.Wifi
@@ -209,48 +209,46 @@ fun QrScreen(onClose: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             PreviewCard(preview, payload, style)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QrType.entries.forEach { t ->
-                    FilterChip(type == t, { type = t }, label = { Text(t.label) }, leadingIcon = { Icon(t.icon(), null, Modifier.size(18.dp)) })
+            Card("Content") {
+                // Nine kinds as an even 3 × 3 of icons; the picked one shows its name.
+                com.filex.app.ui.common.BalancedGrid(columns = 3) {
+                    QrType.entries.forEach { t -> com.filex.app.ui.common.IconOption(type == t, t.icon(), t.label, { type = t }) }
                 }
+                ContentForm(type, f) { f = it }
             }
-            Card("Content") { ContentForm(type, f) { f = it } }
             Card("Colours") {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Ready-made pairs as two even rows; the one in use is outlined and named below.
+                val current = palettes.firstOrNull { it.fg.toArgb() == style.fg && it.bg.toArgb() == style.bg && style.eye == null }
+                com.filex.app.ui.common.BalancedGrid(columns = (palettes.size + 1) / 2) {
                     palettes.forEach { p ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable {
-                            style = style.copy(fg = p.fg.toArgb(), bg = p.bg.toArgb(), eye = null)
-                        }) {
-                            Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(p.bg).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                                Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(p.fg))
-                            }
-                            Text(p.name, style = MaterialTheme.typography.labelSmall)
+                        val sel = p == current
+                        Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(p.bg)
+                                    .border(if (sel) 3.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                                    .clickable { style = style.copy(fg = p.fg.toArgb(), bg = p.bg.toArgb(), eye = null) },
+                                contentAlignment = Alignment.Center,
+                            ) { Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(p.fg)) }
                         }
                     }
                 }
+                Text(current?.name ?: "Custom colours", Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 SwatchRow("Dots", style.fg) { style = style.copy(fg = it) }
                 SwatchRow("Corner eyes", style.eye ?: style.fg) { style = style.copy(eye = it) }
                 SwatchRow("Background", style.bg) { style = style.copy(bg = it) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Transparent background (PNG/SVG)", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(style.transparentBg, { style = style.copy(transparentBg = it) })
-                }
+                com.filex.app.ui.common.FxSwitchRow("Transparent background", "PNG and SVG", style.transparentBg) { style = style.copy(transparentBg = it) }
             }
             Card("Shape") {
                 Label("Dots")
-                Chips { ModuleShape.entries.forEach { s -> FilterChip(style.module == s, { style = style.copy(module = s) }, label = { Text(s.label) }) } }
+                com.filex.app.ui.common.OptionGrid(ModuleShape.entries.map { it to it.label }, style.module) { style = style.copy(module = it) }
                 Label("Corner eyes")
-                Chips { EyeShape.entries.forEach { s -> FilterChip(style.eyeShape == s, { style = style.copy(eyeShape = s) }, label = { Text(s.label) }) } }
+                com.filex.app.ui.common.OptionGrid(EyeShape.entries.map { it to it.label }, style.eyeShape) { style = style.copy(eyeShape = it) }
                 Label("Scan reliability (stronger = still scans when scratched or covered)")
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    val names = mapOf(
-                        ErrorCorrectionLevel.L to "Basic", ErrorCorrectionLevel.M to "Normal",
-                        ErrorCorrectionLevel.Q to "Strong", ErrorCorrectionLevel.H to "Max",
-                    )
-                    ErrorCorrectionLevel.entries.forEachIndexed { i, l ->
-                        SegmentedButton(style.ecc == l, { style = style.copy(ecc = l) }, SegmentedButtonDefaults.itemShape(i, 4), icon = {}) { Text(names[l] ?: l.name, maxLines = 1) }
-                    }
-                }
+                com.filex.app.ui.common.OptionGrid(
+                    listOf(ErrorCorrectionLevel.L to "Basic", ErrorCorrectionLevel.M to "Normal", ErrorCorrectionLevel.Q to "Strong", ErrorCorrectionLevel.H to "Max"),
+                    style.ecc,
+                ) { style = style.copy(ecc = it) }
                 Label("Border around the code: ${style.quiet}")
                 Slider(style.quiet.toFloat(), { style = style.copy(quiet = it.toInt()) }, valueRange = 0f..6f, steps = 5)
             }
@@ -267,7 +265,7 @@ fun QrScreen(onClose: () -> Unit) {
             }
             Card("Save") {
                 Label("PNG size")
-                Chips { listOf(512 to "Small", 1024 to "Medium", 2048 to "Large").forEach { (s, n) -> FilterChip(sizePx == s, { sizePx = s }, label = { Text("$n · $s px") }) } }
+                com.filex.app.ui.common.OptionGrid(listOf(512 to "Small · 512 px", 1024 to "Medium · 1024 px", 2048 to "Large · 2048 px"), sizePx) { sizePx = it }
                 OutlinedTextField(outName, { outName = it }, singleLine = true, label = { Text("File name") }, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(outDir, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
@@ -337,14 +335,8 @@ private fun ContentForm(type: QrType, f: QrFields, set: (QrFields) -> Unit) {
         QrType.WIFI -> {
             field(f.ssid, "Network name (SSID)") { set(f.copy(ssid = it)) }
             if (f.wifiSecurity != "nopass") field(f.wifiPassword, "Password", KeyboardType.Password, password = true) { set(f.copy(wifiPassword = it)) }
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf("WPA" to "WPA/WPA2/3", "WEP" to "WEP", "nopass" to "Open").forEachIndexed { i, (k, l) ->
-                    SegmentedButton(f.wifiSecurity == k, { set(f.copy(wifiSecurity = k)) }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(l, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Hidden network", Modifier.weight(1f)); Switch(f.wifiHidden, { set(f.copy(wifiHidden = it)) })
-            }
+            com.filex.app.ui.common.OptionGrid(listOf("WPA" to "WPA/WPA2/3", "WEP" to "WEP", "nopass" to "Open"), f.wifiSecurity) { set(f.copy(wifiSecurity = it)) }
+            com.filex.app.ui.common.FxSwitchRow("Hidden network", null, f.wifiHidden) { set(f.copy(wifiHidden = it)) }
         }
         QrType.CONTACT -> {
             field(f.name, "Full name") { set(f.copy(name = it)) }
@@ -383,33 +375,25 @@ private fun ContentForm(type: QrType, f: QrFields, set: (QrFields) -> Unit) {
 }
 
 @Composable
-private fun Card(title: String, content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-            content()
-        }
-    }
-}
+private fun Card(title: String, content: @Composable () -> Unit) = com.filex.app.ui.common.FxCard(title) { content() }
 
 @Composable
-private fun Label(t: String) = Text(t, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-@Composable
-private fun Chips(content: @Composable () -> Unit) =
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+private fun Label(t: String) = com.filex.app.ui.common.FxLabel(t)
 
 @Composable
 private fun SwatchRow(label: String, current: Int, onPick: (Int) -> Unit) {
     Label(label)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // 16 colours as two even rows of 8 (a sideways-scrolling strip hid half of them).
+    com.filex.app.ui.common.BalancedGrid(columns = 8, gap = 4.dp) {
         swatches.forEach { c ->
             val sel = c.toArgb() == current
-            Box(
-                Modifier.size(32.dp).clip(CircleShape).background(c)
-                    .border(if (sel) 3.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                    .clickable { onPick(c.toArgb()) },
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(30.dp).clip(CircleShape).background(c)
+                        .border(if (sel) 3.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                        .clickable { onPick(c.toArgb()) },
+                )
+            }
         }
     }
 }

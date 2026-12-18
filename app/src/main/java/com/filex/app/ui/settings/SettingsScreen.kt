@@ -1,5 +1,8 @@
 package com.filex.app.ui.settings
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Image
 import com.filex.app.ui.common.wallpaper
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
@@ -51,75 +54,50 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())) {
-            Header("Appearance")
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                Text("Theme", style = MaterialTheme.typography.bodyLarge)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                    ThemeMode.entries.forEachIndexed { i, m ->
-                        SegmentedButton(
-                            selected = s.themeMode == m,
-                            onClick = { vm.setTheme(m) },
-                            shape = SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size),
-                            icon = {},
-                        ) { Text(m.name.lowercase().replaceFirstChar { it.uppercase() }) }
-                    }
+        // Every section is one card, the same as on the tool screens.
+        Column(
+            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+        ) {
+            com.filex.app.ui.common.FxCard("Appearance") {
+                com.filex.app.ui.common.FxLabel("Theme")
+                com.filex.app.ui.common.OptionGrid(ThemeMode.entries.map { it to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.themeMode) { vm.setTheme(it) }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Toggle("Dynamic color", "Use colors from your phone's wallpaper", s.dynamicColor, vm::setDynamicColor)
                 }
+                if (s.wallpaper.isNotEmpty()) Toggle(
+                    "Colors from background picture", "Build the app's colors from the picture you chose below, instead of the phone wallpaper",
+                    s.colorsFromPicture, vm::setColorsFromPicture,
+                )
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Toggle("Dynamic color", "Use colors from your phone's wallpaper", s.dynamicColor, vm::setDynamicColor)
+            com.filex.app.ui.common.FxCard("Browser") {
+                Toggle("Dual pane", "Two folders side by side. Turn off for one full-width pane.", s.dualPane, vm::setDualPane)
+                Toggle("Show hidden files", "Files and folders starting with a dot", s.showHidden, vm::setShowHidden)
+                Toggle("Thumbnails", "Previews for images and videos", s.thumbnails, vm::setThumbnails)
+                Toggle("Confirm before deleting", null, s.confirmDelete, vm::setConfirmDelete)
+                Toggle("Reopen last folders", "Off: filex always starts in internal storage", s.rememberFolders, vm::setRememberFolders)
             }
-            if (s.wallpaper.isNotEmpty()) Toggle(
-                "Colors from background picture", "Build the app's colors from the picture you chose below, instead of the phone wallpaper",
-                s.colorsFromPicture, vm::setColorsFromPicture,
-            )
-            Header("Browser")
-            Toggle("Dual pane", "Two folders side by side. Turn off for one full-width pane.", s.dualPane, vm::setDualPane)
-            Toggle("Show hidden files", "Files and folders starting with a dot", s.showHidden, vm::setShowHidden)
-            Toggle("Thumbnails", "Previews for images and videos", s.thumbnails, vm::setThumbnails)
-            Toggle("Confirm before deleting", null, s.confirmDelete, vm::setConfirmDelete)
-            Toggle("Reopen last folders", "Off: filex always starts in internal storage", s.rememberFolders, vm::setRememberFolders)
-            WallpaperSettings(s.wallpaper, s.wallpaperAlpha, vm)
+            com.filex.app.ui.common.FxCard("Background picture") { WallpaperSettings(s.wallpaper, s.wallpaperAlpha, vm) }
             RecycleBinSettings()
             VaultSettings()
-            Header("Advanced")
-            Toggle(
-                "Root access",
-                "Browse and edit system folders like /data and /system (needs Magisk, KernelSU or APatch)",
-                s.rootEnabled, vm::setRootEnabled,
-            )
-            ShizukuStatus()
-            Header("About")
-            Text(
-                "filex ${BuildConfig.VERSION_NAME}",
-                Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            com.filex.app.ui.common.FxCard("Advanced") {
+                Toggle(
+                    "Root access",
+                    "Browse and edit system folders like /data and /system (needs Magisk, KernelSU or APatch)",
+                    s.rootEnabled, vm::setRootEnabled,
+                )
+                ShizukuStatus()
+            }
+            com.filex.app.ui.common.FxCard("About") { Text("filex ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium) }
+            Spacer(Modifier.size(12.dp))
         }
     }
 }
 
-@Composable
-private fun Header(t: String) {
-    Text(
-        t, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp),
-    )
-}
 
 @Composable
-private fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked, onCheckedChange = onChange)
-    }
-}
+private fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) =
+    com.filex.app.ui.common.FxSwitchRow(title, subtitle, checked, onChange = onChange)
 
 /** Shizuku: lets the app manager freeze / hide / uninstall without root. */
 @Composable
@@ -138,8 +116,8 @@ private fun ShizukuStatus() {
     }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { tick++ }
     DisposableShizukuListener { tick++ }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text("Shizuku", style = MaterialTheme.typography.bodyLarge)
             Text(
                 when (status) {
@@ -182,18 +160,11 @@ private fun RecycleBinSettings() {
     val bin = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph.recycleBin
     var on by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(bin.enabled == true) }
     var days by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(bin.retentionDays) }
-    Header("Recycle bin")
-    Toggle("Use the recycle bin", "Deleted files can be restored until the bin is emptied", on) { on = it; bin.enabled = it }
-    if (on) Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Text("Keep deleted files for", style = MaterialTheme.typography.bodyLarge)
-        val opts = listOf(1 to "1 day", 3 to "3 days", 7 to "7 days", 30 to "30 days")
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            opts.forEachIndexed { i, (d, label) ->
-                SegmentedButton(
-                    selected = days == d, onClick = { days = d; bin.retentionDays = d },
-                    shape = SegmentedButtonDefaults.itemShape(i, opts.size), icon = {},
-                ) { Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
-            }
+    com.filex.app.ui.common.FxCard("Recycle bin") {
+        Toggle("Use the recycle bin", "Deleted files can be restored until the bin is emptied", on) { on = it; bin.enabled = it }
+        if (on) {
+            com.filex.app.ui.common.FxLabel("Keep deleted files for")
+            com.filex.app.ui.common.OptionGrid(listOf(1 to "1 day", 3 to "3 days", 7 to "7 days", 30 to "30 days"), days) { days = it; bin.retentionDays = it }
         }
     }
 }
@@ -205,14 +176,15 @@ private fun VaultSettings() {
     var bound by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(vault.boundToDevice) }
     var ask by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
     var error by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
-    Header("Vault")
-    Toggle(
-        "Lock vault to this phone",
-        "A copied vault folder can't be opened on any other device, even with your PIN. " +
-            "If you uninstall filex or reset the phone, the vault can't be opened anymore.",
-        bound,
-    ) { ask = it }
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp)) }
+    com.filex.app.ui.common.FxCard("Vault") {
+        Toggle(
+            "Lock vault to this phone",
+            "A copied vault folder can't be opened on any other device, even with your PIN. " +
+                "If you uninstall filex or reset the phone, the vault can't be opened anymore.",
+            bound,
+        ) { ask = it }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    }
     ask?.let { on ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { ask = null },
@@ -244,23 +216,22 @@ private fun WallpaperSettings(path: String, alpha: Float, vm: com.filex.app.ui.b
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
     ) { uri -> if (uri != null) vm.setWallpaper(uri) }
     val cs = androidx.compose.material3.MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (path.isNotEmpty()) coil3.compose.AsyncImage(
                 java.io.File(path), null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.size(48.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
             )
             Column(Modifier.weight(1f).padding(start = if (path.isNotEmpty()) 12.dp else 0.dp)) {
-                Text("Background picture", style = androidx.compose.material3.MaterialTheme.typography.bodyLarge)
-                Text(if (path.isEmpty()) "Off: plain background" else "Shown behind the file lists",
-                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Text(if (path.isEmpty()) "Off: plain background" else "Shown behind the file lists and tools",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             }
         }
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.FilledTonalButton(onClick = {
+        com.filex.app.ui.common.BalancedGrid(Modifier.padding(top = 10.dp)) {
+            com.filex.app.ui.common.GridAction(if (path.isEmpty()) "Choose picture" else "Change", {
                 pick.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
-            }) { Text(if (path.isEmpty()) "Choose picture" else "Change") }
-            if (path.isNotEmpty()) androidx.compose.material3.OutlinedButton(onClick = { vm.setWallpaper(null) }) { Text("Remove") }
+            }, icon = Icons.Rounded.Image)
+            if (path.isNotEmpty()) com.filex.app.ui.common.GridAction("Remove", { vm.setWallpaper(null) }, icon = Icons.Rounded.Close)
         }
         if (path.isNotEmpty()) {
             var v by androidx.compose.runtime.remember(alpha) { androidx.compose.runtime.mutableFloatStateOf(alpha) }

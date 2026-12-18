@@ -65,17 +65,10 @@ fun BatchRenameDialog(paths: List<String>, onDismiss: () -> Unit, onApply: (List
                                 label = { Text("Digits") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
                             OutlinedTextField(rule.separator, { rule = rule.copy(separator = it.take(3)) }, label = { Text("Between") }, singleLine = true, modifier = Modifier.weight(1f))
                         }
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            SegmentedButton(!rule.numberFirst, { rule = rule.copy(numberFirst = false) }, SegmentedButtonDefaults.itemShape(0, 2), icon = {}) { Text("Number at end") }
-                            SegmentedButton(rule.numberFirst, { rule = rule.copy(numberFirst = true) }, SegmentedButtonDefaults.itemShape(1, 2), icon = {}) { Text("Number first") }
-                        }
+                        com.filex.app.ui.common.OptionGrid(listOf(false to "Number at end", true to "Number first"), rule.numberFirst) { rule = rule.copy(numberFirst = it) }
                     }
                     Text("Letters", style = MaterialTheme.typography.labelLarge, color = cs.primary)
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        NameCase.entries.forEachIndexed { i, c ->
-                            SegmentedButton(rule.case == c, { rule = rule.copy(case = c) }, SegmentedButtonDefaults.itemShape(i, NameCase.entries.size), icon = {}) { Text(c.label, maxLines = 1) }
-                        }
-                    }
+                    com.filex.app.ui.common.OptionGrid(NameCase.entries.map { it to it.label }, rule.case) { rule = rule.copy(case = it) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(changeExt, { changeExt = it }); Text("Change extension to", style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.width(8.dp))

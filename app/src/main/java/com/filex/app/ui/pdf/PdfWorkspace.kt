@@ -137,14 +137,7 @@ fun PageThumb(file: File?, page: Int, widthPx: Int, modifier: Modifier, rotation
 }
 
 @Composable
-fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.animateContentSize().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            content()
-        }
-    }
-}
+fun SectionCard(title: String, content: @Composable () -> Unit) = com.filex.app.ui.common.FxCard(title) { content() }
 
 /** The chosen PDF with page count / size, a Change button and (when needed) a password field. */
 @Composable

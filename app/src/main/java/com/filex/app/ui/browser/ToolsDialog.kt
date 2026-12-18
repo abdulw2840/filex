@@ -122,13 +122,7 @@ private fun SplitDialog(item: FileItem, onDismiss: () -> Unit, onSplit: (Long) -
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("${item.name} · ${Format.size(item.size)}", maxLines = 2, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)
                 Text("Part size", style = MaterialTheme.typography.labelLarge)
-                presets.chunked(3).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.forEach { (label, b) ->
-                            FilterChip(pick == b && custom.isEmpty(), { pick = b; custom = "" }, label = { Text(label, maxLines = 1, softWrap = false) })
-                        }
-                    }
-                }
+                com.filex.app.ui.common.OptionGrid(presets.map { (label, b) -> b as Long? to label }, if (custom.isEmpty()) pick else null, columns = 3, showCheck = false) { pick = it; custom = "" }
                 OutlinedTextField(
                     custom, { custom = it.filter(Char::isDigit).take(7) }, singleLine = true, label = { Text("Or size in MB") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),

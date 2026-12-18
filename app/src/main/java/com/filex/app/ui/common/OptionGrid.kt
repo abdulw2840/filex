@@ -79,7 +79,10 @@ fun BalancedGrid(modifier: Modifier = Modifier, columns: Int = 2, gap: Dp = 8.dp
  * Expressive shape change); otherwise a quiet outlined pill. Text is centred.
  */
 @Composable
-fun OptionButton(selected: Boolean, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null) {
+fun OptionButton(
+    selected: Boolean, label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
+    icon: ImageVector? = null, hint: String? = null, showCheck: Boolean = true,
+) {
     val cs = MaterialTheme.colorScheme
     val bg by animateColorAsState(if (selected) cs.secondaryContainer else cs.surfaceContainerHigh, label = "bg")
     val fg by animateColorAsState(if (selected) cs.onSecondaryContainer else cs.onSurface, label = "fg")
@@ -93,13 +96,17 @@ fun OptionButton(selected: Boolean, label: String, onClick: () -> Unit, modifier
             Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
         ) {
-            AnimatedVisibility(selected || icon != null, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+            AnimatedVisibility((selected && showCheck) || icon != null, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (selected || icon == null) Icons.Rounded.Check else icon, null, Modifier.size(18.dp))
+                    Icon(if ((selected && showCheck) || icon == null) Icons.Rounded.Check else icon, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                 }
             }
-            Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (hint != null) Text(hint, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, maxLines = 2,
+                    color = if (selected) cs.onSecondaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant)
+            }
         }
     }
 }
@@ -122,9 +129,9 @@ fun GridAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
 
 /** A whole single-choice group laid out by [BalancedGrid]. */
 @Composable
-fun <T> OptionGrid(options: List<Pair<T, String>>, value: T, columns: Int = 2, onPick: (T) -> Unit) {
+fun <T> OptionGrid(options: List<Pair<T, String>>, value: T, columns: Int = 2, showCheck: Boolean = true, onPick: (T) -> Unit) {
     BalancedGrid(columns = columns) {
-        options.forEach { (v, label) -> OptionButton(value == v, label, { onPick(v) }) }
+        options.forEach { (v, label) -> OptionButton(value == v, label, { onPick(v) }, showCheck = showCheck) }
     }
 }
 

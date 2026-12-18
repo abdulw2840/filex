@@ -217,15 +217,10 @@ fun AppManagerScreen(onClose: () -> Unit) {
                     }
                 }
             }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                itemsIndexed(AppFilter.entries) { _, f ->
-                    FilterChip(
-                        selected = ui.filter == f, onClick = { vm.setFilter(f) },
-                        label = { Text("${f.label}  ${ui.counts[f] ?: 0}") },
-                    )
+            // Two even rows instead of a strip that scrolled the last filter off screen.
+            com.filex.app.ui.common.BalancedGrid(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                AppFilter.entries.forEach { f ->
+                    com.filex.app.ui.common.OptionButton(ui.filter == f, f.label, { vm.setFilter(f) }, hint = "${ui.counts[f] ?: 0} apps", showCheck = false)
                 }
             }
             if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))

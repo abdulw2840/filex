@@ -203,11 +203,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                     item {
                         Card("Quick save") {
                             Text("When incoming files are accepted without asking.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                                listOf("ask" to "Off", "favorites" to "Favourites", "all" to "On").forEachIndexed { i, (k, l) ->
-                                    SegmentedButton(settings.autoAccept == k, { save(settings.copy(autoAccept = k)) }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(l, maxLines = 1) }
-                                }
-                            }
+                            com.filex.app.ui.common.OptionGrid(listOf("ask" to "Off", "favorites" to "Favourites", "all" to "On"), settings.autoAccept) { save(settings.copy(autoAccept = it)) }
                         }
                     }
                     // Transfers right here (last 200): tap to open, hold to show in its folder. The chip switches the view.
@@ -269,12 +265,13 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                                     }
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SmallAction(Icons.Rounded.Description, "Files", Modifier.weight(1f)) { picking = true }
-                                SmallAction(Icons.Rounded.Folder, "Folder", Modifier.weight(1f)) { pickingFolder = true }
-                                SmallAction(Icons.Rounded.TextFields, "Text", Modifier.weight(1f)) { writingText = true }
+                            // Even rows: Files + Folder on top, Text (and Clear, once something is picked) below.
+                            com.filex.app.ui.common.BalancedGrid {
+                                com.filex.app.ui.common.GridAction("Files", { picking = true }, icon = Icons.Rounded.Description)
+                                com.filex.app.ui.common.GridAction("Folder", { pickingFolder = true }, icon = Icons.Rounded.Folder)
+                                com.filex.app.ui.common.GridAction("Text", { writingText = true }, icon = Icons.Rounded.TextFields)
+                                if (files.isNotEmpty()) com.filex.app.ui.common.GridAction("Clear", { files = emptyList() }, icon = Icons.Rounded.Close)
                             }
-                            if (files.isNotEmpty()) TextButton(onClick = { files = emptyList() }) { Text("Clear selection") }
                         }
                     }
                     item {
@@ -284,8 +281,8 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                         }
                     }
                     if (peers.isEmpty()) item {
-                        Surface(shape = MaterialTheme.shapes.extraLarge, color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.filex.app.ui.common.FxCard {
+                            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(if (scanning) "Looking for devices…" else "No nearby LocalSend devices found", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
                                 Text("Open LocalSend on the other device, on the same Wi-Fi or hotspot.", style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -294,7 +291,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                     }
                     items(peers, key = { "p" + it.fingerprint + it.ip }) { p ->
                         val fav = p.fingerprint in settings.favorites
-                        Surface(shape = MaterialTheme.shapes.extraLarge, color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                        Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(44.dp).clip(CircleShape).background(cs.secondaryContainer), contentAlignment = Alignment.Center) {
                                     Icon(when (p.type) { "desktop" -> Icons.Rounded.Computer; "web" -> Icons.Rounded.Language; "server" -> Icons.Rounded.Dns; else -> Icons.Rounded.PhoneAndroid },
@@ -329,12 +326,8 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                     }
                     item {
                         Card("Network & security") {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("Receive server", fontWeight = FontWeight.Medium)
-                                    Text("Port ${com.filex.app.core.localsend.LocalSend.PORT} · encrypted (HTTPS)", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                                }
-                                Switch(running, { on -> if (on) LocalSendService.start(context) else LocalSendService.stop(context) })
+                            com.filex.app.ui.common.FxSwitchRow("Receive server", "Port ${com.filex.app.core.localsend.LocalSend.PORT} · encrypted (HTTPS)", running) { on ->
+                                if (on) LocalSendService.start(context) else LocalSendService.stop(context)
                             }
                             var pin by remember { mutableStateOf(settings.pin) }
                             OutlinedTextField(pin, { pin = it.take(12) }, singleLine = true, label = { Text("PIN for senders (optional)") }, modifier = Modifier.fillMaxWidth(),
@@ -426,21 +419,8 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
 }
 
 @Composable
-private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            content()
-        }
-    }
-}
+private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) = com.filex.app.ui.common.FxCard(title, content = content)
 
-@Composable
-private fun SmallAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, modifier = modifier, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)) {
-        Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(label, maxLines = 1, softWrap = false)
-    }
-}
 
 private fun Modifier.androidxClickable(onClick: () -> Unit) = this.clickable(onClick = onClick)
 
