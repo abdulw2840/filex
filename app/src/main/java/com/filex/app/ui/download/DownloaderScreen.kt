@@ -106,7 +106,7 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
                         val doneBytes = t?.doneBytes ?: d.done
                         val frac = if (d.total > 0) (doneBytes.toFloat() / d.total).coerceIn(0f, 1f) else null
                         if (frac != null) LinearWavyProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-                        else if (d.state == DlState.RUNNING) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                        else if (d.state == DlState.RUNNING) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
                         Text(
                             buildString {
                                 append(Format.size(doneBytes))
@@ -229,7 +229,7 @@ internal fun AddDownloadDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(url, { url = it }, label = { Text("Link") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     trailingIcon = { if (url.isEmpty()) IconButton(onClick = { clipboardUrl(context)?.let { url = it } }) { Icon(Icons.Rounded.ContentPaste, "Paste") } })
-                if (checking) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                if (checking) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
                 OutlinedTextField(name, { name = it }, label = { Text("File name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 probe?.let { p ->
                     Text(

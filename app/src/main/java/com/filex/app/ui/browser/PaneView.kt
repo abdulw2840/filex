@@ -96,7 +96,7 @@ fun PaneView(
             when {
                 waiting -> if (showSpinner) LoadingIndicator(Modifier.align(Alignment.Center))
                 // Pull down to refresh; the indicator also shows for the Refresh button.
-                else -> androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+                else -> com.filex.app.ui.common.FxPullToRefresh(
                     isRefreshing = state.refreshing,
                     onRefresh = { controller.userRefresh() },
                     modifier = Modifier.fillMaxSize(),

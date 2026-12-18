@@ -36,7 +36,7 @@ fun MediaInfoDialog(path: String, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val list = sections
-                if (list == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                if (list == null) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
                 else list.forEach { s -> InfoSection(s) }
             }
         },

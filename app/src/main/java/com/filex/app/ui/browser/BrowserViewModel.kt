@@ -891,12 +891,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setShowHidden(v: Boolean) = saveSetting { it.setShowHidden(v) }
     fun setSort(v: SortOptions) = saveSetting { it.setSort(v) }
     fun setTheme(v: ThemeMode) = saveSetting { it.setTheme(v) }
-    fun setDynamicColor(v: Boolean) = saveSetting { it.setDynamicColor(v) }
+    fun setDynamicColor(v: Boolean) = saveSetting { it.setDynamicColor(v); if (v) it.setColorsFromPicture(false) }
     fun setThumbnails(v: Boolean) = saveSetting { it.setThumbnails(v) }
     fun setConfirmDelete(v: Boolean) = saveSetting { it.setConfirmDelete(v) }
     fun setRememberFolders(v: Boolean) = saveSetting { it.setRememberFolders(v) }
     fun setWallpaperAlpha(v: Float) = saveSetting { it.setWallpaperAlpha(v) }
-    fun setColorsFromPicture(v: Boolean) = saveSetting { it.setColorsFromPicture(v) }
+    /** Only one color source at a time: the picture or the phone wallpaper. */
+    fun setColorsFromPicture(v: Boolean) = saveSetting { it.setColorsFromPicture(v); if (v) it.setDynamicColor(false) }
 
     /** Copies the picked picture into app storage (new name each time so it reloads) and uses it as the background. */
     fun setWallpaper(uri: android.net.Uri?) = viewModelScope.launch {

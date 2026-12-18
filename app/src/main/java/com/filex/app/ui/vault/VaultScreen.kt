@@ -161,7 +161,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            if (busy) LinearWavyProgressIndicator(Modifier.width(140.dp)) else Spacer(Modifier.height(4.dp))
+            if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.width(140.dp)) else Spacer(Modifier.height(4.dp))
             if (!create && question != null) TextButton(onClick = { recovering = true }) { Text("Forgot PIN?") }
             Spacer(Modifier.weight(0.4f))
             PinPad(
@@ -200,7 +200,7 @@ private fun RecoverDialog(question: String, onDismiss: () -> Unit) {
                     wait > 0 -> Text("Too many wrong tries. Wait ${(wait + 999) / 1000} s.", color = MaterialTheme.colorScheme.error)
                     error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
                 }
-                if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
@@ -278,7 +278,7 @@ private fun RecoverySetupDialog(current: String?, onDismiss: () -> Unit, onDone:
                 OutlinedTextField(answer, { answer = it.take(80) }, label = { Text("Answer") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     supportingText = { Text("Capitals and spaces don't matter") })
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
@@ -594,7 +594,7 @@ private fun ChangePinDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
                 field(new, "New PIN (4–12 digits)") { new = it }
                 field(again, "New PIN again") { again = it }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
             }
         },
         confirmButton = {

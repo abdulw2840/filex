@@ -38,7 +38,7 @@ import com.filex.app.util.Format
 fun TaskProgress(t: TaskState) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val p = t.progress
-        if (p == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+        if (p == null) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
         else LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
         Text(
             t.currentName.ifEmpty { if (t.status is TaskStatus.Preparing) "Counting files…" else " " },
