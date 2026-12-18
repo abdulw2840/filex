@@ -384,7 +384,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         AlertDialog(
             onDismissRequest = vm::dismissScript,
             icon = { Icon(Icons.Rounded.Terminal, null) },
-            title = { Text(com.filex.app.core.fs.PathUtils.name(path)) },
+            title = { Text(com.filex.app.core.fs.PathUtils.name(path), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Run this script in the terminal, or open it in the editor.")

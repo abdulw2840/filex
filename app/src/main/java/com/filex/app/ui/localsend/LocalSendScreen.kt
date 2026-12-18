@@ -400,7 +400,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
         var pin by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { pinFor = null },
-            title = { Text("PIN for ${p.alias}") },
+            title = { Text("PIN for ${p.alias}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
             text = { OutlinedTextField(pin, { pin = it }, singleLine = true, label = { Text("PIN shown on the other device") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) },
             confirmButton = { TextButton(enabled = pin.isNotEmpty(), onClick = { pinFor = null; sendTo(p, pin) }) { Text("Send") } },
             dismissButton = { TextButton(onClick = { pinFor = null }) { Text("Cancel") } },
@@ -435,7 +435,7 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
         AlertDialog(
             onDismissRequest = { onAnswer(false) },
             icon = { Icon(Icons.Rounded.Chat, null) },
-            title = { Text("Message from ${o.sender.alias}") },
+            title = { Text("Message from ${o.sender.alias}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
             text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(text) } },
             confirmButton = { TextButton(onClick = { Intents.copyText(context, "message", text); Intents.toast(context, "Copied"); onAnswer(true) }) { Text("Copy") } },
             dismissButton = { TextButton(onClick = { onAnswer(true) }) { Text("Close") } },
@@ -445,7 +445,7 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
     AlertDialog(
         onDismissRequest = {},
         icon = { Icon(Icons.Rounded.Download, null) },
-        title = { Text("${o.sender.alias} wants to send you ${o.files.size} file${if (o.files.size == 1) "" else "s"}") },
+        title = { Text("${o.sender.alias} wants to send you ${o.files.size} file${if (o.files.size == 1) "" else "s"}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("${Format.size(o.files.sumOf { it.size })} · ${o.sender.model ?: o.sender.ip}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
