@@ -132,7 +132,9 @@ class Cleaner(private val context: Context) {
     private fun leftovers(root: Boolean): List<CleanItem> {
         val installed = context.packageManager.getInstalledPackages(PackageManager.MATCH_UNINSTALLED_PACKAGES).mapTo(HashSet()) { it.packageName }
         val result = ArrayList<CleanItem>()
-        for (sub in listOf("Android/obb", "Android/data", "Android/media")) {
+        // Android/media is left out on purpose: it's where apps keep things meant for you that stay after
+        // uninstalling (WhatsApp's photos and videos, recordings). Calling that "leftover junk" deleted them.
+        for (sub in listOf("Android/obb", "Android/data")) {
             val base = "${home.path}/$sub"
             val names: List<String> = if (root) RootShell.run("ls -1 ${RootShell.q(base)} 2>/dev/null").out
             else File(base).list()?.toList() ?: emptyList()
