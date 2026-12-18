@@ -261,7 +261,7 @@ private fun DriveBrowser(
         scope.launch {
             val limit = drive.maxFileSize
             val big = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                paths.flatMap { p -> File(p).walkTopDown().filter { it.isFile && it.length() > limit }.map { it.name to it.length() }.take(20).toList() }
+                paths.flatMap { p -> com.filex.app.util.FileTrees.walk(File(p)).filter { it.isFile && it.length() > limit }.map { it.name to it.length() }.take(20).toList() }
             }
             if (big.isEmpty()) { tasks.uploadPaths(paths, folder); after() }
             else dialog = DriveDialog.TooLarge(paths, big)

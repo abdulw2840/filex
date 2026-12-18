@@ -34,7 +34,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
                 if (f.isDirectory) {
                     val base = DrivePaths.join(folder, f.name)
                     var any = false
-                    f.walkTopDown().forEach { c ->
+                    com.filex.app.util.FileTrees.walk(f).forEach { c ->
                         val rel = c.parentFile!!.path.removePrefix(f.path)
                         if (c.isFile) { jobs += Job(c, DrivePaths.normalize(base + rel)); any = true }
                         else if (c.isDirectory && c.list()?.isEmpty() == true) emptyDirs += DrivePaths.normalize(base + c.path.removePrefix(f.path))

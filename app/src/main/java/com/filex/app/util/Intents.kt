@@ -13,8 +13,39 @@ import java.io.File
 
 /** Hand-off to other apps. Built-in viewers (Phase 3+) will be tried before these. */
 object Intents {
-    private fun uri(context: Context, path: String): Uri =
-        FileProvider.getUriForFile(context, context.packageName + ".fileprovider", File(path))
+    private fun uri(context: Context, path: String): Uri {
+        if (isPrivate(context, path)) throw SecurityException("filex's own private files can't be handed to other apps")
+        return FileProvider.getUriForFile(context, context.packageName + ".fileprovider", File(path))
+    }
+
+    /**
+     * filex's private data (settings, TeleDrive login, keys). Never opened for or sent to other apps.
+     * Its cache is fine: copies of shared files and vault views live there on purpose.
+     */
+    fun isPrivate(context: Context, path: String): Boolean {
+        val canon = runCatching { File(path).canonicalPath }.getOrDefault(path)
+        val roots = listOfNotNull(
+            runCatching { context.dataDir.canonicalPath }.getOrNull(),
+            "/data/data/${context.packageName}", "/data/user/0/${context.packageName}",
+        )
+        val cache = runCatching { context.cacheDir.canonicalPath }.getOrNull()
+        val inData = roots.any { canon == it || canon.startsWith("$it/") }
+        val inCache = cache != null && (canon == cache || canon.startsWith("$cache/"))
+        return inData && !inCache
+    }
+
+    /**
+     * A link another app handed over that would make filex read its own private files for it: a file://
+     * path into them, or filex's own file provider. (filex can read those, the other app can't.)
+     */
+    fun pointsToPrivate(context: Context, uri: Uri): Boolean {
+        val path = when {
+            uri.scheme == "file" -> uri.path
+            uri.authority == context.packageName + ".fileprovider" -> uri.path?.let { p -> if (p.startsWith("/root/")) p.removePrefix("/root") else null }
+            else -> null
+        } ?: return false
+        return isPrivate(context, path)
+    }
 
     fun open(context: Context, path: String, forceChooser: Boolean = false, mimeOverride: String? = null) {
         val ext = path.substringAfterLast('.', "").lowercase()

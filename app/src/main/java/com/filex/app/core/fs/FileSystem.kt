@@ -25,6 +25,20 @@ interface FileSystem {
     /** Fast same-volume move. Returns false when not possible (caller falls back to copy+delete). */
     fun rename(from: String, to: String): Boolean
 
+    /**
+     * Puts the finished file [from] in place of the existing [to] (same folder). Backends do it in one
+     * step where they can; this fallback moves the old file aside and only deletes it once the new one
+     * is in place (it's put back if that fails). False = nothing changed.
+     */
+    fun replace(from: String, to: String): Boolean {
+        if (!exists(to)) return rename(from, to)
+        val aside = PathUtils.join(PathUtils.parent(to) ?: "/", ".${PathUtils.name(to)}.filex-old")
+        if (!rename(to, aside)) return false
+        if (rename(from, to)) { runCatching { deleteSingle(aside) }; return true }
+        rename(aside, to)
+        return false
+    }
+
     fun openRead(path: String): InputStream
     fun openWrite(path: String): OutputStream
     fun setLastModified(path: String, time: Long)

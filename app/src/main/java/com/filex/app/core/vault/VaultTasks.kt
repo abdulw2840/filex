@@ -19,26 +19,46 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
         val title = if (paths.size == 1) File(paths.first()).name else "${paths.size} items"
         return ops.custom(OpKind.VAULT_IN, title, "Vault", origin = "vault") {
             status("Counting…")
-            val files = paths.flatMap { p -> File(p).walkTopDown().filter { it.isFile }.toList() }
+            // Folder shortcuts (symlinks) aren't followed: they used to pull in, and then delete, files
+            // from wherever the shortcut pointed.
+            val files = paths.flatMap { p -> com.filex.app.util.FileTrees.walk(File(p)).filter { it.isFile } }
             setTotals(files.size, files.sumOf { it.length() })
             vault.working {
-                for (f in files) {
-                    currentCoroutineContext().ensureActive()
-                    status(f.name)
-                    try {
-                        runInterruptible { vault.add(f) { progressBytes(it) } }
+                // Encrypted files are recorded in the index in batches; originals are deleted only after
+                // the index that lists them is safely written.
+                val done = ArrayList<File>()
+                var savedAt = System.currentTimeMillis()
+                fun commit() {
+                    if (done.isEmpty()) return
+                    vault.saveNow()
+                    for (f in done) {
                         if (!f.delete()) warn("${f.name}: locked in the vault, but the original couldn't be removed")
                         touched(f.parent ?: "/")
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        warn("${f.name}: ${e.message}")
                     }
-                    step(f.name)
+                    done.clear()
+                    savedAt = System.currentTimeMillis()
+                }
+                try {
+                    for (f in files) {
+                        currentCoroutineContext().ensureActive()
+                        status(f.name)
+                        try {
+                            runInterruptible { vault.add(f, save = false) { progressBytes(it) } }
+                            done += f
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            warn("${f.name}: ${e.message}")
+                        }
+                        step(f.name)
+                        if (done.size >= 40 || System.currentTimeMillis() - savedAt > 3000) commit()
+                    }
+                } finally {
+                    commit()
                 }
             }
-            // Folders that are now empty go too; then the gallery forgets the removed files.
+            // Folders that are now empty go too (children first); then the gallery forgets the removed files.
             paths.map(::File).filter { it.isDirectory }.forEach { d ->
-                d.walkBottomUp().filter { it.isDirectory && it.list()?.isEmpty() == true }.forEach { it.delete() }
+                com.filex.app.util.FileTrees.walk(d).asReversed().forEach { if (it.isDirectory && it.list()?.isEmpty() == true) it.delete() }
             }
             MediaScannerConnection.scanFile(app, files.map { it.path }.toTypedArray(), null, null)
         }

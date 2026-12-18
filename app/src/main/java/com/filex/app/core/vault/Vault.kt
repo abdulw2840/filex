@@ -97,11 +97,17 @@ class Vault(private val context: Context) {
     private val _unlocked = MutableStateFlow(false)
     val unlocked: StateFlow<Boolean> = _unlocked.asStateFlow()
 
-    private val thumbs = LruCache<String, Bitmap>(120)
+    /** Sized by memory (12 MB), not count: 120 full-colour thumbnails used to hold ~48 MB. */
+    private val thumbs = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
     private val prefs = context.getSharedPreferences("vault", Context.MODE_PRIVATE)
 
     init {
         runCatching { AeadConfig.register(); StreamingAeadConfig.register() }
+        // Decrypted copies made for viewing are wiped when the vault locks, but not if filex was closed
+        // or killed while it was open: they would sit readable in the cache until the next lock.
+        runCatching { viewDir().deleteRecursively() }
     }
 
     fun exists(): Boolean = keyFile.isFile
@@ -398,7 +404,13 @@ class Vault(private val context: Context) {
      * Encrypts [src] into the vault. The original is left alone (the caller deletes it once this
      * returns). [onBytes] reports progress. Blocking.
      */
-    fun add(src: File, onBytes: (Long) -> Unit): VaultItem {
+    fun add(src: File, onBytes: (Long) -> Unit): VaultItem = add(src, save = true, onBytes = onBytes)
+
+    /**
+     * [save] false: the item is only added in memory; call [saveNow] before deleting the originals.
+     * A big import used to rewrite (and re-encrypt) the whole index after every single file.
+     */
+    fun add(src: File, save: Boolean, onBytes: (Long) -> Unit): VaultItem {
         val sa = requireFiles()
         dataDir.mkdirs(); thumbDir.mkdirs()
         val id = UUID.randomUUID().toString()
@@ -430,11 +442,14 @@ class Vault(private val context: Context) {
         val item = VaultItem(id, src.name, src.path, src.length(), cat, System.currentTimeMillis(), src.lastModified(), thumb != null)
         synchronized(this) {
             all = all + item
-            saveIndex()
-            publish()
+            if (save) { saveIndex(); publish() }
         }
         return item
     }
+
+    /** Writes the index now (after [add] with save = false). */
+    @Synchronized
+    fun saveNow() { saveIndex(); publish() }
 
     /** Decrypts an item to [dest] (written to a temp name first). Blocking. */
     fun extract(item: VaultItem, dest: File, onBytes: (Long) -> Unit) {
@@ -470,7 +485,9 @@ class Vault(private val context: Context) {
         thumbs.get(item.id)?.let { return it }
         val a = aead ?: return null
         val bytes = runCatching { a.decrypt(File(thumbDir, item.id).readBytes(), item.id.toByteArray()) }.getOrNull() ?: return null
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also { thumbs.put(item.id, it) }
+        // Thumbnails are small JPEGs without transparency: 16-bit colour is plenty and half the memory.
+        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.also { thumbs.put(item.id, it) }
     }
 
     private fun makeThumb(src: File, cat: VaultCategory): ByteArray? {
@@ -490,6 +507,7 @@ class Vault(private val context: Context) {
         }
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        bmp.recycle()
         return out.toByteArray()
     }
 

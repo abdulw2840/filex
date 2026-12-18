@@ -42,7 +42,7 @@ enum class ArchiveFormat(val ext: String, val label: String, val password: Boole
 object ArchiveWriter {
     private fun entries(sources: List<File>): List<Pair<File, String>> = sources.flatMap { src ->
         val base = src.parentFile?.path ?: ""
-        src.walkTopDown().map { it to it.path.removePrefix(base).trimStart('/') }.toList()
+        com.filex.app.util.FileTrees.walk(src).map { it to it.path.removePrefix(base).trimStart('/') }
     }
 
     /** .tar, .tar.gz, .tar.xz, .tar.bz2, .tar.lz4. Written to a temporary file first. */
@@ -100,7 +100,7 @@ object ArchiveWriter {
      * 7-Zip, WinRAR and filex open. Folder structure and AES password are kept.
      */
     suspend fun splitZip(sources: List<File>, dest: File, password: String?, level: ZipLevel, partBytes: Long, ctx: TaskContext) {
-        val files = sources.flatMap { s -> s.walkTopDown().filter { it.isFile }.toList() }
+        val files = sources.flatMap { s -> com.filex.app.util.FileTrees.walk(s).filter { it.isFile } }
         ctx.setTotals(files.size, files.sumOf { it.length() })
         val common = sources.first().parentFile ?: File("/")
         val params = ZipParameters().apply {

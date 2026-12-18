@@ -56,6 +56,14 @@ class LocalFileSystem : FileSystem {
         return src.renameTo(dst)
     }
 
+    /** rename(2) swaps the new file in atomically: the old one is never missing or half-written. */
+    override fun replace(from: String, to: String): Boolean = try {
+        Files.move(File(from).toPath(), File(to).toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        true
+    } catch (e: Exception) {
+        super.replace(from, to)
+    }
+
     override fun openRead(path: String): InputStream = try {
         FileInputStream(path)
     } catch (e: Exception) {

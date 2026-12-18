@@ -94,6 +94,20 @@ class RootFileSystem : FileSystem {
     override fun rename(from: String, to: String): Boolean =
         sh("( if [ -e ${q(to)} ] || [ -L ${q(to)} ]; then exit 1; fi; mv -- ${q(from)} ${q(to)} )").isSuccess
 
+    /**
+     * Atomic rename over the old file, then its owner, permissions and SELinux label are put back: a
+     * brand-new file gets default ones, which can break system and app files edited as root.
+     */
+    override fun replace(from: String, to: String): Boolean {
+        if (!exists(to)) return rename(from, to)
+        return sh(
+            "( m=\$(stat -c '%a' -- ${q(to)}); o=\$(stat -c '%u:%g' -- ${q(to)}); c=\$(stat -c '%C' -- ${q(to)} 2>/dev/null); " +
+                "mv -f -- ${q(from)} ${q(to)} || exit 1; " +
+                "[ -n \"\$m\" ] && chmod \"\$m\" ${q(to)}; [ -n \"\$o\" ] && chown \"\$o\" ${q(to)}; " +
+                "[ -n \"\$c\" ] && [ \"\$c\" != '?' ] && chcon \"\$c\" ${q(to)} 2>/dev/null; exit 0 )",
+        ).isSuccess
+    }
+
     override fun openRead(path: String): InputStream = try {
         SuFileInputStream.open(SuFile(path))
     } catch (e: Exception) {
