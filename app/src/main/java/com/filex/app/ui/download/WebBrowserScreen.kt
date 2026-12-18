@@ -1,5 +1,8 @@
 package com.filex.app.ui.download
 
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.rounded.Block
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
@@ -46,6 +49,12 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     val prefs = remember { context.getSharedPreferences("browser", 0) }
+    val adBlock = remember { com.filex.app.core.download.AdBlock(context.applicationContext) }
+    var blocked by remember { mutableStateOf(0) }
+    var pageHost: String? by remember { mutableStateOf(null) }
+    var adDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { adBlock.prepare() }
+    if (adDialog) AdBlockDialog(adBlock, pageHost, { adDialog = false }) { web?.reload() }
     val focus = LocalFocusManager.current
     var web by remember { mutableStateOf<WebView?>(null) }
     var address by remember { mutableStateOf("") }
@@ -128,6 +137,11 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                             DropdownMenuItem(text = { Text("Open in another browser") }, leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, null) }, onClick = {
                                 menu = false; web?.url?.let { u -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
                             })
+                            DropdownMenuItem(
+                                text = { Text(if (adBlock.enabled) "Ad blocker: on · $blocked blocked" else "Ad blocker: off") },
+                                leadingIcon = { Icon(Icons.Rounded.Block, null) },
+                                onClick = { menu = false; adDialog = true },
+                            )
                             DropdownMenuItem(text = { Text("Clear cookies & history") }, leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) }, onClick = {
                                 menu = false
                                 CookieManager.getInstance().removeAllCookies(null)
@@ -165,13 +179,25 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                             }
                             return true
                         }
-                        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { if (!editing) address = url }
+                        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { if (!editing) address = url; blocked = 0 }
+                        // Ad blocker: requests to listed ad/tracker domains get an empty answer.
+                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                            if (!adBlock.enabled || request.isForMainFrame) return null
+                            if (adBlock.isAllowedSite(pageHost)) return null
+                            if (!adBlock.blocks(request.url.host)) return null
+                            view.post { blocked++ }
+                            return android.webkit.WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
+                        }
                         override fun onPageFinished(view: WebView, url: String) {
+                            pageHost = Uri.parse(url).host
+                            if (adBlock.enabled && !adBlock.isAllowedSite(pageHost)) view.evaluateJavascript(
+                                "(function(){var s=document.createElement('style');s.textContent='${com.filex.app.core.download.AdBlock.HIDE_CSS}';document.documentElement.appendChild(s);})()", null)
                             if (!editing) address = url
                             canBack = view.canGoBack(); canForward = view.canGoForward()
                             prefs.edit().putString("last", url).apply()
                         }
                         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                            pageHost = Uri.parse(url).host
                             canBack = view.canGoBack(); canForward = view.canGoForward()
                             if (!editing) address = url
                         }
@@ -217,3 +243,50 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         )
     }
 }
+
+@Composable
+private fun AdBlockDialog(ab: com.filex.app.core.download.AdBlock, host: String?, onDismiss: () -> Unit, onChanged: () -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var on by remember { mutableStateOf(ab.enabled) }
+    var auto by remember { mutableStateOf(ab.autoUpdate) }
+    var allowHere by remember { mutableStateOf(ab.isAllowedSite(host)) }
+    var status by remember { mutableStateOf(listStatus(ab)) }
+    var busy by remember { mutableStateOf(false) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ad blocker") },
+        text = {
+            androidx.compose.foundation.layout.Column {
+                @Composable fun row(label: String, sub: String?, v: Boolean, set: (Boolean) -> Unit) =
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                            Text(label)
+                            if (sub != null) Text(sub, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        androidx.compose.material3.Switch(v, set)
+                    }
+                row("Block ads and trackers", null, on) { on = it; ab.enabled = it; onChanged() }
+                row("Update the list every week", null, auto) { auto = it; ab.autoUpdate = it }
+                if (host != null) row("Allow ads on this site", host.removePrefix("www."), allowHere) { allowHere = it; ab.setAllowedSite(host, it); onChanged() }
+                Text(status, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = !busy, onClick = {
+                busy = true; status = "Updating…"
+                scope.launch {
+                    status = runCatching { ab.update() }.fold({ listStatus(ab) }, { "Update failed: ${it.message}" })
+                    busy = false
+                }
+            }) { Text("Update now") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+private fun listStatus(ab: com.filex.app.core.download.AdBlock) =
+    "%,d blocked domains · ".format(ab.count) +
+        (if (ab.updatedAt == 0L) "built-in list (not downloaded yet)" else "updated " + com.filex.app.util.Format.fullDate(ab.updatedAt))
