@@ -457,7 +457,15 @@ object PdfTools {
     // ---------------------------------------------------------------- helpers
 
     /** PdfRenderer can't open encrypted files: write a decrypted temp copy when needed. */
-    fun decryptedCopy(input: File, password: String?): File = load(input, password).use { d ->
+    fun decryptedCopy(input: File, password: String?): File {
+        // Unlocked PDF: Android's renderer opens it straight away, no need to parse the whole file first.
+        if (password.isNullOrEmpty() && runCatching {
+                ParcelFileDescriptor.open(input, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd -> PdfRenderer(pfd).close() }
+            }.isSuccess) return input
+        return decryptedCopySlow(input, password)
+    }
+
+    private fun decryptedCopySlow(input: File, password: String?): File = load(input, password).use { d ->
         if (!d.isEncrypted) input
         else File(System.getProperty("java.io.tmpdir") ?: input.parent, "filex_dec_${System.nanoTime()}.pdf").also {
             d.isAllSecurityToBeRemoved = true
