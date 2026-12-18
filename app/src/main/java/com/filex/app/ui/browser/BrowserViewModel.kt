@@ -621,7 +621,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 val t = operations.tasks.first { l -> l.none { it.id == id && it.isActive } }.firstOrNull { it.id == id }
                 if (t == null || (t.status is TaskStatus.Done && t.errors.isEmpty())) {
                     withContext(Dispatchers.IO) {
-                        sources.forEach { p -> if (graph.recycleBin.canBin(p)) graph.recycleBin.moveOne(p) else File(p).let { f -> if (f.isDirectory) f.deleteRecursively() else f.delete() } }
+                        sources.forEach { p -> if (graph.recycleBin.canBin(p)) graph.recycleBin.moveOne(p) else com.filex.app.util.FileTrees.delete(File(p)) }
                     }
                     panes.forEach { it.refresh() }
                 } else _messages.tryEmit("Kept the originals: compressing didn't finish cleanly")

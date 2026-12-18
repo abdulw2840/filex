@@ -319,14 +319,15 @@ object PdfTools {
     private fun rasterize(j: PdfJob.Rasterize, task: TaskContext): File {
         val plain = decryptedCopy(j.input, j.password)
         try {
-            PDDocument().use { dst ->
+            // Pages go to a temp file as they're made, not RAM: a 500-page scan no longer runs out of memory.
+            PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dst ->
                 ParcelFileDescriptor.open(plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                     PdfRenderer(pfd).use { r ->
                         task.setTotals(r.pageCount, 0)
                         val scale = j.preset.dpi / 72f
                         for (i in 0 until r.pageCount) {
                             r.openPage(i).use { p ->
-                                val bmp = Bitmap.createBitmap((p.width * scale).toInt().coerceAtLeast(50), (p.height * scale).toInt().coerceAtLeast(50), Bitmap.Config.ARGB_8888)
+                                val bmp = pageBitmap(p.width, p.height, scale)
                                 bmp.eraseColor(android.graphics.Color.WHITE)
                                 p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                                 val fin = if (j.grayscale) grayscale(bmp).also { bmp.recycle() } else bmp
@@ -386,7 +387,7 @@ object PdfTools {
                     val scale = j.dpi / 72f
                     for (i in pages) {
                         r.openPage(i).use { p ->
-                            val bmp = Bitmap.createBitmap((p.width * scale).toInt().coerceAtLeast(50), (p.height * scale).toInt().coerceAtLeast(50), Bitmap.Config.ARGB_8888)
+                            val bmp = pageBitmap(p.width, p.height, scale)
                             bmp.eraseColor(android.graphics.Color.WHITE)
                             p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                             val f = File(folder, "${j.baseName}_page_${(i + 1).toString().padStart(3, '0')}.$ext")
@@ -471,6 +472,13 @@ object PdfTools {
             d.isAllSecurityToBeRemoved = true
             d.save(it)
         }
+    }
+
+    /** A page bitmap at [scale], capped at about 24 megapixels so huge pages (posters, plans) can't run out of memory. */
+    private fun pageBitmap(w: Int, h: Int, scale: Float): Bitmap {
+        val cap = 24_000_000f
+        val s = minOf(scale, kotlin.math.sqrt(cap / (w.toFloat() * h).coerceAtLeast(1f)))
+        return Bitmap.createBitmap((w * s).toInt().coerceAtLeast(50), (h * s).toInt().coerceAtLeast(50), Bitmap.Config.ARGB_8888)
     }
 
     private fun grayscale(src: Bitmap): Bitmap {

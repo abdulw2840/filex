@@ -298,7 +298,7 @@ class Cleaner(private val context: Context) {
                     // Your own files (duplicates, big files) go to the recycle bin when it's on.
                     bin != null && bin.enabled == true && (item.category == CleanCategory.DUPLICATES || item.category == CleanCategory.LARGE) &&
                         bin.canBin(item.path) -> bin.moveOne(item.path)
-                    else -> File(item.path).let { f -> if (f.isDirectory) f.deleteRecursively() else f.delete() || !f.exists() }
+                    else -> com.filex.app.util.FileTrees.delete(File(item.path))
                 }
                 if (!ok) task.warn("${item.label}: could not delete")
                 task.progressBytes(item.size)

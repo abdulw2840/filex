@@ -45,7 +45,7 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
                 TextButton(onClick = {
                     deleting = null
                     scope.launch {
-                        withContext(Dispatchers.IO) { if (toBin) bin.moveOne(p) else File(p).let { if (it.isDirectory) it.deleteRecursively() else it.delete() } }
+                        withContext(Dispatchers.IO) { if (toBin) bin.moveOne(p) else com.filex.app.util.FileTrees.delete(File(p)) }
                         com.filex.app.core.media.RecentEdits.remove(context, p, category)
                         reload++
                     }
