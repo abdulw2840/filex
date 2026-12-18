@@ -242,11 +242,11 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             setDownloadListener { url, userAgent, contentDisposition, mimetype, length ->
                 when {
                     url.startsWith("blob:") || url.startsWith("data:") ->
-                        pageFile = PageFile(url, safeFileName(URLUtil.guessFileName(url, contentDisposition, mimetype)), this)
+                        pageFile = PageFile(url, safeFileName(com.filex.app.core.download.DownloadNames.guess(url, contentDisposition, mimetype)), this)
                     // "Preparing your download…" pages send an empty placeholder first; wait for the real link.
                     length == 0L -> Intents.toast(ctx, "Waiting for the real download link…")
                     else -> {
-                        val name = URLUtil.guessFileName(url, contentDisposition, mimetype)
+                        val name = com.filex.app.core.download.DownloadNames.guess(url, contentDisposition, mimetype)
                         pending = PageDownload(url, name, headersFor(url, userAgent, this))
                         // A tab that only existed to start this download isn't needed any more.
                         if (t.popup && t.title.isEmpty() && !canGoBack()) post { closeTab(t) }

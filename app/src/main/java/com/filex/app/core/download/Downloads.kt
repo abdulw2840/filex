@@ -314,15 +314,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         throw IOException("Too many redirects")
     }
 
-    private fun fileName(url: String, disposition: String?, mime: String?): String {
-        val fromHeader = disposition?.let { d ->
-            Regex("filename\\*=(?:UTF-8'')?([^;]+)", RegexOption.IGNORE_CASE).find(d)?.groupValues?.get(1)?.let { java.net.URLDecoder.decode(it.trim('"', ' '), "UTF-8") }
-                ?: Regex("filename=\"?([^\";]+)\"?", RegexOption.IGNORE_CASE).find(d)?.groupValues?.get(1)?.trim()
-        }
-        var name = (fromHeader ?: URLUtil.guessFileName(url, disposition, mime)).replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "download" }
-        if (!name.contains('.') && mime != null) MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.let { name += ".$it" }
-        return name.take(200)
-    }
+    private fun fileName(url: String, disposition: String?, mime: String?): String = DownloadNames.guess(url, disposition, mime)
 
     // ------------------------------------------------------------------ state
 
