@@ -68,6 +68,17 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     val cs = MaterialTheme.colorScheme
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val scanning by ls.scanning.collectAsState()
+    fun scanNow() {
+        if (scanning) return
+        ls.scan()
+        scope.launch {
+            kotlinx.coroutines.delay(300)
+            ls.scanning.first { !it }
+            val n = ls.peers.value.size
+            snackbar.showSnackbar(if (n == 0) "No devices found. Is LocalSend open on the other device?" else "Found $n ${if (n == 1) "device" else "devices"}")
+        }
+    }
     val ip = ls.localIp() ?: "no Wi-Fi"
     val shortFp = ls.fingerprint.take(6).uppercase()
 
@@ -103,19 +114,8 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                 actions = {
                     when (tab) {
                         0 -> IconButton(onClick = { showHistory = true }) { Icon(Icons.Rounded.History, "Transfer history") }
-                        1 -> {
-                            val scanning by ls.scanning.collectAsState()
-                            if (scanning) LoadingIndicator(Modifier.padding(horizontal = 8.dp).size(36.dp))
-                            else IconButton(onClick = {
-                                ls.scan()
-                                scope.launch {
-                                    kotlinx.coroutines.delay(300)
-                                    ls.scanning.first { !it }
-                                    val n = ls.peers.value.size
-                                    snackbar.showSnackbar(if (n == 0) "No devices found. Is LocalSend open on the other device?" else "Found $n ${if (n == 1) "device" else "devices"}")
-                                }
-                            }) { Icon(Icons.Rounded.Refresh, "Scan for devices") }
-                        }
+                        1 -> if (scanning) LoadingIndicator(Modifier.padding(horizontal = 8.dp).size(36.dp))
+                            else IconButton(onClick = ::scanNow) { Icon(Icons.Rounded.Refresh, "Scan for devices") }
                     }
                 },
             )
@@ -130,8 +130,10 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
             }
         },
     ) { pad ->
+      // Pull down on the Send tab to look for devices again.
+      com.filex.app.ui.common.FxPullToRefresh(isRefreshing = tab == 1 && scanning, onRefresh = { if (tab == 1) scanNow() }, modifier = Modifier.padding(pad).fillMaxSize()) {
         LazyColumn(
-            Modifier.padding(pad).fillMaxSize(),
+            Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -148,7 +150,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                             TextButton(onClick = { graph.operations.cancel(t.id) }) { Text("Cancel", maxLines = 1, softWrap = false) }
                         }
                         val p = t.progress
-                        if (p != null) LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth()) else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                        if (p != null) LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth()) else com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
                         Row {
                             Text("${t.doneItems}/${t.totalItems} · ${Format.size(t.doneBytes)} / ${Format.size(t.totalBytes)}",
                                 style = MaterialTheme.typography.labelSmall, color = cs.onPrimaryContainer, modifier = Modifier.weight(1f), maxLines = 1)
@@ -243,8 +245,8 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                     if (peers.isEmpty()) item {
                         Surface(shape = MaterialTheme.shapes.extraLarge, color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                LinearWavyProgressIndicator(Modifier.fillMaxWidth(0.5f))
-                                Text("No nearby LocalSend devices found", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+                                if (scanning) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
+                                Text(if (scanning) "Looking for devices…" else "No nearby LocalSend devices found", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
                                 Text("Open LocalSend on the other device, on the same Wi-Fi or hotspot.", style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
                             }
@@ -318,6 +320,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                 }
             }
         }
+      }
     }
 
     // ---------------------------------------------------------------- dialogs

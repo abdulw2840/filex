@@ -228,8 +228,8 @@ fun AppManagerScreen(onClose: () -> Unit) {
                     )
                 }
             }
-            if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
-            androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+            if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+            com.filex.app.ui.common.FxPullToRefresh(
                 isRefreshing = ui.loading && ui.apps.isNotEmpty(), onRefresh = vm::reload,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {

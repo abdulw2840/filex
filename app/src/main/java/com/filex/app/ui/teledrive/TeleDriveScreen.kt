@@ -197,7 +197,7 @@ private fun SetupFlow(auth: DriveAuth) {
                     }
                     is DriveAuth.Ready -> Unit
                 }
-                if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             }
         }
@@ -399,14 +399,14 @@ private fun DriveBrowser(
                 )
             }
             if (index == null || scanning != null) {
-                LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp))
+                com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp))
                 Text(
                     if (index == null) "Reading your files from Telegram… ${scanning ?: 0}" else "Checking for changes…",
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
-            PullToRefreshBox(
+            com.filex.app.ui.common.FxPullToRefresh(
                 isRefreshing = refreshing,
                 onRefresh = { scope.launch { refreshing = true; runCatching { drive.rescan() }.onFailure { say(it.message ?: "Couldn't refresh") }; refreshing = false } },
                 modifier = Modifier.weight(1f).fillMaxWidth(),

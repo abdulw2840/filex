@@ -146,7 +146,7 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
         Box(
             Modifier.padding(pad).fillMaxSize().background(Color.Black).then(
                 // Dimmer than elsewhere so text stays readable.
-                if (wpPainter != null) Modifier.paint(wpPainter, contentScale = androidx.compose.ui.layout.ContentScale.Crop, alpha = com.filex.app.ui.common.WallpaperState.alpha * 0.6f) else Modifier,
+                if (wpPainter != null) Modifier.paint(wpPainter, sizeToIntrinsics = false, contentScale = androidx.compose.ui.layout.ContentScale.Crop, alpha = com.filex.app.ui.common.WallpaperState.alpha * 0.6f) else Modifier,
             ),
         ) {
             if (t != null) AndroidView(
