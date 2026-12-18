@@ -355,7 +355,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
      */
     fun send(p: Peer, files: List<File>, pin: String? = null, onDone: (String?) -> Unit = {}): Long {
         val list = files.flatMap { f ->
-            if (f.isDirectory) f.walkTopDown().filter { it.isFile }.map { it to "${f.name}/${it.relativeTo(f).path}" }.toList() else listOf(f to f.name)
+            if (f.isDirectory) com.filex.app.util.FileTrees.walk(f).filter { it.isFile }.map { it to "${f.name}/${it.relativeTo(f).path}" } else listOf(f to f.name)
         }
         val title = if (list.size == 1) list[0].first.name else "${list.size} files"
         return ops.custom(OpKind.SEND, "$title to ${p.alias}", p.alias, origin = "localsend") {

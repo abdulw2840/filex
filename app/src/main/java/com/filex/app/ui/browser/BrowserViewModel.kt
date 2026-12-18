@@ -249,7 +249,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val name = runCatching {
             ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
         }.getOrNull()
-        val distinct = candidates.distinct()
+        // A link's own "_data" or path can name anything, including filex's private files: never those.
+        val distinct = candidates.distinct().filterNot { Intents.isPrivate(ctx, it) }
         distinct.firstOrNull { val f = java.io.File(it); f.isFile && f.canRead() }
             // App-private folders (Android/data) can't be checked without root, but the link names them exactly.
             ?: distinct.firstOrNull { p ->
@@ -298,7 +299,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val ctx = getApplication<Application>()
             kotlinx.coroutines.withTimeoutOrNull(15_000) { restored.await() }
             val paths = withContext(Dispatchers.IO) {
-                uris.mapNotNull { u -> realPath(ctx, u) ?: if (mode == SharedMode.LOCATE) null else copyIncoming(ctx, u) }
+                uris.filterNot { Intents.pointsToPrivate(ctx, it) }
+                    .mapNotNull { u -> realPath(ctx, u) ?: if (mode == SharedMode.LOCATE) null else copyIncoming(ctx, u) }
             }
             if (paths.isEmpty()) {
                 Intents.toast(ctx, if (mode == SharedMode.LOCATE) "That app didn't share where the file is stored" else "Couldn't read the shared file")
@@ -318,7 +320,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Copies a shared file into the app cache (when its real location is hidden). */
-    private fun copyIncoming(ctx: Application, uri: android.net.Uri): String? = runCatching {
+    private fun copyIncoming(ctx: Application, uri: android.net.Uri): String? = if (Intents.pointsToPrivate(ctx, uri)) null else runCatching {
         val name = ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }?.replace('/', '_') ?: "shared_${System.currentTimeMillis()}"
         val dir = File(ctx.cacheDir, "incoming/" + System.nanoTime()).apply { mkdirs() }
@@ -332,6 +334,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val ctx = getApplication<Application>()
             // Storage permission granted and startup restore done (a few ms normally).
             kotlinx.coroutines.withTimeoutOrNull(15_000) { restored.await() }
+            if (Intents.pointsToPrivate(ctx, uri)) { Intents.toast(ctx, "Couldn't open that file"); return@launch }
             _home.trySend(Unit)
             if (mode == IncomingMode.LOCATE) {
                 val real = withContext(Dispatchers.IO) { realPath(ctx, uri) ?: uri.takeIf { it.scheme == "file" }?.path }

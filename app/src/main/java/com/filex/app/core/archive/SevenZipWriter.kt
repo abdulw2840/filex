@@ -22,7 +22,7 @@ object SevenZipWriter {
         val jobs = ArrayList<Pair<File, String>>()
         for (src in sources) {
             val base = src.parentFile?.path ?: ""
-            src.walkTopDown().forEach { f -> jobs += f to f.path.removePrefix(base).trimStart('/') }
+            com.filex.app.util.FileTrees.walk(src).forEach { f -> jobs += f to f.path.removePrefix(base).trimStart('/') }
         }
         ctx.setTotals(jobs.count { it.first.isFile }, jobs.filter { it.first.isFile }.sumOf { it.first.length() })
         val lzma = listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(preset(level))))

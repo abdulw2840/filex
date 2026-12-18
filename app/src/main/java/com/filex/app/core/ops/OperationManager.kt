@@ -368,6 +368,8 @@ class OperationManager(
                 return false
             }
             var dest = target
+            /** File over file: the new one is written beside it and swapped in only once complete. */
+            var swapInto: String? = null
             val existing = fs.stat(target)
             // The "existing" file is the source itself (another spelling of the same path, or a name that
             // differs only in letter case on storage that ignores case). Overwriting would delete the
@@ -394,7 +396,11 @@ class OperationManager(
                     }
                     ConflictChoice.OVERWRITE -> {
                         val merge = item.isDirectory && existing.isDirectory
-                        if (!merge && !removeForOverwrite(existing)) {
+                        if (!item.isDirectory && !existing.isDirectory) {
+                            // The old file used to be deleted before copying: a copy that then failed
+                            // (drive unplugged, source unreadable, cancel) lost both versions.
+                            swapInto = target
+                        } else if (!merge && !removeForOverwrite(existing)) {
                             val acc = LongArray(2)
                             count(item, false, acc)
                             skipProgress(acc)
@@ -415,6 +421,18 @@ class OperationManager(
                     }
                     if (move && allOk) fs.deleteSingle(item.path)
                     allOk
+                } else if (swapInto != null) {
+                    val tmp = PathUtils.join(PathUtils.parent(swapInto) ?: "/", ".${PathUtils.name(swapInto)}.filex-part")
+                    // Same drive: moving is just a rename, no need to copy the bytes.
+                    val renamed = move && !ArchivePaths.isInside(item.path) && fs.rename(item.path, tmp)
+                    if (!renamed) copyFile(item, tmp)
+                    if (!fs.replace(tmp, swapInto)) {
+                        if (renamed) fs.rename(tmp, item.path) else runCatching { fs.deleteSingle(tmp) }
+                        throw FsException("${item.name}: couldn't replace the existing file (it was left as it was)")
+                    }
+                    if (renamed) { addBytes(item.size); itemDone(item.name); touch(item.path) }
+                    else if (move) fs.deleteSingle(item.path)
+                    true
                 } else {
                     copyFile(item, dest)
                     if (move) fs.deleteSingle(item.path)

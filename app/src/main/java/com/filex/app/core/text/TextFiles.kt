@@ -74,15 +74,21 @@ object TextFiles {
 
     /** Writes to a temp file next to [path], then swaps it in, so a failed save never truncates the original. */
     fun write(fs: FileSystem, path: String, text: String, charset: Charset = Charsets.UTF_8, bom: ByteArray? = null) {
-        val dir = PathUtils.parent(path) ?: throw FsException("Invalid path")
-        val tmp = PathUtils.join(dir, ".${PathUtils.name(path)}.filex-save")
+        // Saving through a link edits the file it points to (swapping would turn the link into a plain file).
+        val target = if (fs.stat(path)?.isSymlink == true) runCatching { java.io.File(path).canonicalPath }.getOrDefault(path) else path
+        val dir = PathUtils.parent(target) ?: throw FsException("Invalid path")
+        val tmp = PathUtils.join(dir, ".${PathUtils.name(target)}.filex-save")
         fs.openWrite(tmp).use { out ->
             bom?.let { out.write(it) }
             out.write(text.toByteArray(charset))
+            out.flush()
+            // On the disk before the swap: otherwise a crash right after saving can leave an empty file.
+            (out as? java.io.FileOutputStream)?.let { runCatching { it.fd.sync() } }
         }
-        if (fs.exists(path)) fs.deleteSingle(path)
-        if (!fs.rename(tmp, path)) {
-            fs.openRead(tmp).use { input -> fs.openWrite(path).use { input.copyTo(it) } }
+        // The original used to be deleted first: a crash or failed rename in between lost the file.
+        if (!fs.replace(tmp, target)) {
+            // Last resort: write over the original. The complete new text stays in tmp if this fails.
+            fs.openRead(tmp).use { input -> fs.openWrite(target).use { input.copyTo(it) } }
             runCatching { fs.deleteSingle(tmp) }
         }
     }

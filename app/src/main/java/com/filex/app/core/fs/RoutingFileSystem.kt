@@ -38,6 +38,11 @@ class RoutingFileSystem(
         return if (a === pick(to)) a.rename(from, to) else false
     }
 
+    override fun replace(from: String, to: String): Boolean {
+        val a = pick(from)
+        return if (a === pick(to)) a.replace(from, to) else false
+    }
+
     override fun openRead(path: String): InputStream = pick(path).openRead(path)
     override fun openWrite(path: String): OutputStream = pick(path).openWrite(path)
     override fun setLastModified(path: String, time: Long) = pick(path).setLastModified(path, time)
