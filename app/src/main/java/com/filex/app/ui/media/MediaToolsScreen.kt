@@ -1,5 +1,7 @@
 package com.filex.app.ui.media
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.Button
@@ -110,7 +112,7 @@ fun MediaToolsScreen(
                     Triple("Images", Icons.Rounded.Image, 0), Triple("Video", Icons.Rounded.Movie, 1),
                     Triple("Audio", Icons.Rounded.MusicNote, 2), Triple("Recent", Icons.Rounded.PhotoLibrary, 3),
                 ).forEach { (name, icon, i) ->
-                    androidx.compose.material3.NavigationBarItem(tab == i, { tab = i }, icon = { Icon(icon, null) }, label = { Text(name) })
+                    NavigationBarItem(tab == i, { tab = i }, icon = { Icon(icon, null) }, label = { Text(name) })
                 }
             }
         },
