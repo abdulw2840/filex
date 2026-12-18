@@ -141,6 +141,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) checkPlayerIntent(intent)
+        lifecycleScope.launch {
+            (application as FilexApp).graph.settings.settings.collect { s ->
+                com.filex.app.ui.common.WallpaperState.path = s.wallpaper
+                com.filex.app.ui.common.WallpaperState.alpha = s.wallpaperAlpha
+            }
+        }
         keepScreenOnWhileBusy()
         setContent {
             val settings by vm.settings.collectAsState()

@@ -262,7 +262,7 @@ fun PropertiesDialog(fs: FileSystem, items: List<FileItem>, onDismiss: () -> Uni
                         Prop("Path", single.path)
                         Prop("Type", if (single.isDirectory) "Folder" else FileTypes.mimeOf(single))
                         Prop("Modified", Format.fullDate(single.lastModified))
-                        Prop("Access", (if (single.canRead) "r" else "-") + (if (single.canWrite) "w" else "-") + if (single.isSymlink) " (symlink)" else "")
+                        com.filex.app.ui.browser.PermissionsProp(single)
                     } else {
                         Prop("Location", PathUtils.parent(items.first().path) ?: "/")
                     }

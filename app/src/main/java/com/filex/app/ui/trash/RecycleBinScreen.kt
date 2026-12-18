@@ -1,5 +1,6 @@
 package com.filex.app.ui.trash
 
+import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -60,6 +61,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
     val list = entries.orEmpty()
     val sel = list.filter { it.id in selected }
     Scaffold(
+        modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(

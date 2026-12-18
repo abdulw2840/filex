@@ -1,5 +1,6 @@
 package com.filex.app.ui.common
 
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,7 +45,14 @@ fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, mem
     val state by pane.state.collectAsState()
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Choose folder") },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Choose folder", Modifier.weight(1f))
+                androidx.compose.material3.IconButton(onClick = { pane.navigate(com.filex.app.core.fs.StorageRoots.internal) }) {
+                    Icon(androidx.compose.material.icons.Icons.Rounded.Home, "Internal storage")
+                }
+            }
+        },
         text = {
             Column {
                 Text(state.path, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)

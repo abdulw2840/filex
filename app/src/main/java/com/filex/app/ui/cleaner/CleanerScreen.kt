@@ -1,5 +1,6 @@
 package com.filex.app.ui.cleaner
 
+import com.filex.app.ui.common.wallpaper
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.runtime.mutableStateMapOf
@@ -211,6 +212,8 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
     }
 
     Scaffold(
+
+        modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },

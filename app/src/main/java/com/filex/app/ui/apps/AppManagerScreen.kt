@@ -1,5 +1,6 @@
 package com.filex.app.ui.apps
 
+import com.filex.app.ui.common.wallpaper
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -131,8 +132,9 @@ fun AppManagerScreen(onClose: () -> Unit) {
     }
 
     Scaffold(
+        modifier = Modifier.wallpaper(),
         snackbarHost = { SnackbarHost(snackbar) },
-        containerColor = cs.surface,
+        containerColor = com.filex.app.ui.common.wallpaperContainer(cs.surface),
         topBar = {
             TopAppBar(
                 navigationIcon = {

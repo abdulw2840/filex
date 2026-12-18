@@ -1,5 +1,8 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.ui.focus.focusRequester
+import com.filex.app.ui.common.wallpaper
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.paint
 import androidx.activity.compose.BackHandler
@@ -155,14 +158,9 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onRemoveFolder = { vm.toggleBookmark(it) })
         },
     ) {
-        val wallpaper = settings.wallpaper.takeIf { it.isNotEmpty() }
-        val wpPainter = wallpaper?.let { coil3.compose.rememberAsyncImagePainter(java.io.File(it)) }
-        androidx.compose.runtime.SideEffect { WallpaperState.on = wpPainter != null }
         Scaffold(
-            modifier = if (wpPainter == null) Modifier else Modifier
-                .background(MaterialTheme.colorScheme.background)
-                .paint(wpPainter, contentScale = androidx.compose.ui.layout.ContentScale.Crop, alpha = settings.wallpaperAlpha),
-            containerColor = if (wpPainter == null) MaterialTheme.colorScheme.background else androidx.compose.ui.graphics.Color.Transparent,
+            modifier = Modifier.wallpaper(),
+            containerColor = com.filex.app.ui.common.wallpaperContainer(),
             snackbarHost = { SnackbarHost(snackbar) },
             topBar = {
                 if (active.selectionMode) {
@@ -182,6 +180,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         showHidden = settings.showHidden,
                         bookmarked = active.path in settings.bookmarks,
                         onMenu = { scope.launch { drawer.open() } },
+                        onJump = { vm.jumpTo(it) },
                         onSearch = { searching = !searching; if (!searching) vm.activePane.setFilter("") },
                         onToggleDual = { vm.setDualPane(!dual) },
                         onTasks = { showTasks = true },
@@ -443,6 +442,7 @@ private fun MainTopBar(
     showHidden: Boolean,
     bookmarked: Boolean,
     onMenu: () -> Unit,
+    onJump: (String) -> Unit,
     onSearch: () -> Unit,
     onToggleDual: () -> Unit,
     onTasks: () -> Unit,
@@ -457,19 +457,25 @@ private fun MainTopBar(
     TopAppBar(
         navigationIcon = { IconButton(onClick = onMenu) { Icon(Icons.Rounded.Menu, "Menu") } },
         title = {
-            Column {
+            var jump by remember { mutableStateOf(false) }
+            // Tap the title area: "Jump to path".
+            Column(Modifier.clip(MaterialTheme.shapes.small).clickable { jump = true }) {
                 Text(
                     if (state.path == StorageRoots.internal) "Internal storage" else PathUtils.name(state.path),
                     style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                val free = if (state.total > 0) " · ${Format.size(state.free)} free of ${Format.size(state.total)}" else ""
                 Text(
-                    "${state.folderCount} folders, ${state.fileCount} files$free",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    "${state.folderCount} folders, ${state.fileCount} files",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (state.total > 0) Text(
+                    "${Format.size(state.free)} free of ${Format.size(state.total)}",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (jump) JumpToPathDialog(state.path, { jump = false }) { jump = false; onJump(it) }
         },
         actions = {
             IconButton(onClick = onSearch) { Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, "Filter") }
@@ -631,3 +637,32 @@ private fun PasteBar(clip: Clip, onCancel: () -> Unit, onPaste: () -> Unit) {
 
 
 enum class ArchiveAction { OPEN, EXTRACT_HERE, EXTRACT_FOLDER, EXTRACT_OTHER, EXTRACT_PICK }
+
+/** Type or paste a path (to a folder or a file) and go there. */
+@Composable
+private fun JumpToPathDialog(current: String, onDismiss: () -> Unit, onGo: (String) -> Unit) {
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(current, androidx.compose.ui.text.TextRange(0, current.length))) }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
+    val go = { text.text.trim().takeIf { it.isNotEmpty() }?.let(onGo) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Jump to path") },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                text, { text = it }, label = { Text("Folder or file path") }, maxLines = 4,
+                trailingIcon = {
+                    IconButton(onClick = { clip.getText()?.text?.trim()?.let { text = androidx.compose.ui.text.input.TextFieldValue(it, androidx.compose.ui.text.TextRange(it.length)) } }) {
+                        Icon(Icons.Rounded.ContentPaste, "Paste")
+                    }
+                },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { go() }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { go() }) { Text("Go") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
