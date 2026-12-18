@@ -91,7 +91,7 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
             if (active.isNotEmpty()) item { Header("In progress") }
             items(active, key = { it.id }) { d ->
                 val t = d.taskId?.let { id -> tasks.firstOrNull { it.id == id } }
-                Surface(shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerLow) {
+                Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FileIcon(FileItem(d.name, d.name, false, d.total, 0), 36.dp, false)
@@ -140,7 +140,7 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
             if (done.isNotEmpty()) item { Header("Finished") }
             items(done, key = { it.id }) { d ->
                 val path = d.path
-                Surface(shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerLow, onClick = { path?.let(onOpen) }) {
+                Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow, onClick = { path?.let(onOpen) }) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         FileIcon(FileItem(path ?: d.name, d.name, false, d.total, d.finished), 40.dp, true)
                         Spacer(Modifier.width(12.dp))
