@@ -1,5 +1,25 @@
 package com.filex.app.ui.media
 
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.toShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.LocationOff
+import androidx.compose.material.icons.rounded.Transform
+import androidx.compose.material.icons.rounded.PhotoSizeSelectLarge
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.animation.animateContentSize
@@ -66,11 +86,11 @@ fun MediaToolsScreen(
     val images = remember { paths.filter { kind(it) == FileKind.IMAGE } }
     val videos = remember { paths.filter { kind(it) == FileKind.VIDEO } }
     val audios = remember { paths.filter { kind(it) == FileKind.AUDIO } }
-    // -1 = the tile home. Opening with files goes straight into the matching tool.
-    val startTab = when { images.isNotEmpty() -> 0; videos.isNotEmpty() -> 1; audios.isNotEmpty() -> 2; else -> -1 }
-    var tab by rememberSaveable { mutableIntStateOf(startTab) }
+    var tab by rememberSaveable {
+        mutableIntStateOf(when { images.isNotEmpty() -> 0; videos.isNotEmpty() -> 1; audios.isNotEmpty() -> 2; else -> 0 })
+    }
     val snackbar = remember { SnackbarHostState() }
-    val goBack = { if (tab >= 0 && startTab < 0) tab = -1 else onClose() }
+    val goBack = onClose
     BackHandler(onBack = goBack)
     // Progress dialog for the job just started (Background hides it; it keeps running).
     val app = LocalContext.current.applicationContext as FilexApp
@@ -83,36 +103,25 @@ fun MediaToolsScreen(
     Scaffold(
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         snackbarHost = { SnackbarHost(snackbar) },
+        // Big bottom tabs: easy to reach with a thumb.
+        bottomBar = {
+            androidx.compose.material3.NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                listOf(
+                    Triple("Images", Icons.Rounded.Image, 0), Triple("Video", Icons.Rounded.Movie, 1),
+                    Triple("Audio", Icons.Rounded.MusicNote, 2), Triple("Recent", Icons.Rounded.PhotoLibrary, 3),
+                ).forEach { (name, icon, i) ->
+                    androidx.compose.material3.NavigationBarItem(tab == i, { tab = i }, icon = { Icon(icon, null) }, label = { Text(name) })
+                }
+            }
+        },
         topBar = {
             TopAppBar(
-                title = { Text(when (tab) { 0 -> "Images"; 1 -> "Video"; 2 -> "Audio"; 3 -> "Recent"; else -> "Media tools" }) },
+                title = { Text("Media tools") },
                 navigationIcon = { IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
             )
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            if (tab < 0) {
-                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                    androidx.compose.foundation.lazy.grid.GridCells.Fixed(2), Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    item { com.filex.app.ui.common.ToolTile("Images", "Resize, convert, remove location", Icons.Rounded.Image, com.filex.app.ui.common.TileTone.PRIMARY) { tab = 0 } }
-                    item { com.filex.app.ui.common.ToolTile("Video", "Compress, trim, extract sound", Icons.Rounded.Movie, com.filex.app.ui.common.TileTone.TERTIARY) { tab = 1 } }
-                    item { com.filex.app.ui.common.ToolTile("Audio", "Convert, trim, make a video", Icons.Rounded.MusicNote, com.filex.app.ui.common.TileTone.SECONDARY) { tab = 2 } }
-                    item { com.filex.app.ui.common.ToolTile("Recent", "Files you edited here", Icons.Rounded.PhotoLibrary, com.filex.app.ui.common.TileTone.NEUTRAL) { tab = 3 } }
-                }
-                return@Column
-            }
-            // Slim switcher between the tools once inside one.
-            androidx.compose.foundation.lazy.LazyRow(
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(listOf("Images", "Video", "Audio", "Recent").withIndex().toList()) { (i, name) ->
-                    androidx.compose.material3.FilterChip(tab == i, { tab = i }, label = { Text(name) })
-                }
-            }
+        Column(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize()) {
             when (tab) {
                 0 -> ImageTab(images, snackbar, onShowFolder)
                 1 -> VideoTab(videos.firstOrNull(), snackbar, onShowFolder)
@@ -191,6 +200,11 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
     var pickingDir by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
+    if (files.isEmpty()) EmptyHero(Icons.Rounded.AddPhotoAlternate, "Edit pictures", listOf(
+            Icons.Rounded.PhotoSizeSelectLarge to "Make them smaller to send or save space",
+            Icons.Rounded.Transform to "Change format: JPG, PNG or WebP",
+            Icons.Rounded.LocationOff to "Remove where a photo was taken",
+        ), "Add images") { picking = true } else {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card("${files.size} image${if (files.size == 1) "" else "s"}") {
             if (files.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -204,7 +218,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                     }
                 }
             }
-            OutlinedButton(onClick = { picking = true }) { Icon(Icons.Rounded.AddPhotoAlternate, null); Spacer(Modifier.width(8.dp)); Text("Add images") }
+            OutlinedButton(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Icon(Icons.Rounded.AddPhotoAlternate, null); Spacer(Modifier.width(8.dp)); Text("Add images") }
         }
         Card("What to do") {
             Choices(listOf(false to "Resize & convert", true to "Remove location only"), stripOnly) { stripOnly = it }
@@ -282,6 +296,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
         ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(if (stripOnly) "Remove location" else "Convert ${files.size}") }
     }
     }
+    }
     if (picking) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "bmp", "gif"), multiple = true,
         title = "Choose images", onDismiss = { picking = false }, memoryKey = "media-images") { picked -> picking = false; files = (files + picked).distinct() }
     if (pickingDir) FolderPickerDialog(app.graph.fs, outDir ?: StorageRoots.internal, { pickingDir = false }, memoryKey = "media-out") { outDir = it; pickingDir = false }
@@ -322,6 +337,11 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     }
 
     Column(Modifier.fillMaxSize()) {
+    if (file == null) EmptyHero(Icons.Rounded.VideoLibrary, "Edit a video", listOf(
+            Icons.Rounded.Compress to "Shrink it for WhatsApp or email",
+            Icons.Rounded.ContentCut to "Trim the start and end",
+            Icons.Rounded.MusicNote to "Save just the sound as MP3 or M4A",
+        ), "Choose video") { picking = true } else {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card("Video") {
             val f = file
@@ -336,7 +356,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     info?.let { Text("${time(it.durationMs)} · ${it.width}×${it.height} · ${Format.size(File(f).length())}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
-            OutlinedButton(onClick = { picking = true }) { Icon(Icons.Rounded.VideoLibrary, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose video" else "Choose another") }
+            OutlinedButton(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Icon(Icons.Rounded.VideoLibrary, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose video" else "Choose another") }
         }
         Card("What to do") {
             Choices(VideoAction.entries.map { it to it.label }, action) { action = it }
@@ -407,6 +427,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(action.label) }
     }
     }
+    }
     if (picking) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("mp4", "mkv", "webm", "mov", "3gp", "m4v", "avi", "ts"), multiple = false,
         title = "Choose a video", onDismiss = { picking = false }, memoryKey = "media-video") { picked -> picking = false; picked.firstOrNull()?.let { file = it } }
     if (pickingDir) FolderPickerDialog(app.graph.fs, outDir ?: StorageRoots.internal, { pickingDir = false }, memoryKey = "media-out") { outDir = it; pickingDir = false }
@@ -458,6 +479,11 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     LaunchedEffect(file) { info = null; range = 0f..1f; file?.let { info = withContext(Dispatchers.IO) { VideoTools.info(File(it)) } } }
 
     Column(Modifier.fillMaxSize()) {
+    if (file == null) EmptyHero(Icons.Rounded.LibraryMusic, "Edit audio", listOf(
+            Icons.Rounded.Transform to "Convert to MP3 or M4A",
+            Icons.Rounded.ContentCut to "Trim a ringtone or clip",
+            Icons.Rounded.Movie to "Turn it into a video with a picture",
+        ), "Choose audio") { picking = true } else {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Card("Audio") {
             val f = file
@@ -472,7 +498,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     info?.let { Text("${time(it.durationMs)} · ${Format.size(File(f).length())}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
-            OutlinedButton(onClick = { picking = true }) { Icon(Icons.Rounded.LibraryMusic, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose audio" else "Choose another") }
+            OutlinedButton(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Icon(Icons.Rounded.LibraryMusic, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose audio" else "Choose another") }
         }
         Card("What to do") {
             Choices(AudioAction.entries.map { it to it.label }, action) { action = it }
@@ -543,9 +569,49 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(action.label) }
     }
     }
+    }
     if (picking) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("mp3", "m4a", "aac", "wav", "ogg", "opus", "flac", "amr", "wma", "mp4", "mkv", "webm"), multiple = false,
         title = "Choose a sound file", onDismiss = { picking = false }, memoryKey = "media-audio") { p -> picking = false; p.firstOrNull()?.let { file = it } }
     if (pickingPic) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("jpg", "jpeg", "png", "webp", "heic"), multiple = false,
         title = "Choose a picture", onDismiss = { pickingPic = false }, memoryKey = "media-images") { p -> pickingPic = false; p.firstOrNull()?.let { picture = it } }
     if (pickingDir) FolderPickerDialog(app.graph.fs, outDir ?: StorageRoots.internal, { pickingDir = false }, memoryKey = "media-out") { outDir = it; pickingDir = false }
+}
+
+
+/** Fills the empty tool page: a big shaped icon, what the tool can do, and one centred button to start. */
+@Composable
+private fun ColumnScope.EmptyHero(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, points: List<Pair<androidx.compose.ui.graphics.vector.ImageVector, String>>, button: String, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val spin = androidx.compose.animation.core.rememberInfiniteTransition(label = "hero")
+    val angle by spin.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(24000, easing = androidx.compose.animation.core.LinearEasing)), label = "spin")
+    Column(
+        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Spacer(Modifier.weight(1f, fill = false).height(8.dp))
+        Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = angle }.clip(androidx.compose.material3.MaterialShapes.Cookie9Sided.toShape()).background(cs.primaryContainer))
+            Icon(icon, null, Modifier.size(56.dp), tint = cs.onPrimaryContainer)
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        Spacer(Modifier.height(16.dp))
+        Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                points.forEach { (ic, text) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(cs.secondaryContainer), contentAlignment = Alignment.Center) {
+                            Icon(ic, null, Modifier.size(20.dp), tint = cs.onSecondaryContainer)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(text, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = onClick, modifier = Modifier.height(56.dp)) {
+            Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text(button, style = MaterialTheme.typography.titleSmall)
+        }
+    }
 }
