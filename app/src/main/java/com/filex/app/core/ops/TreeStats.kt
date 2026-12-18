@@ -65,7 +65,7 @@ object TreeMeasure {
             if (f.isDirectory && !it.isSymlink) {
                 folders.incrementAndGet()
                 f.listFiles()?.forEach { c ->
-                    if (c.isDirectory && !java.nio.file.Files.isSymbolicLink(c.toPath())) roots += c.toPath()
+                    if (c.isDirectory && !java.nio.file.Files.isSymbolicLink(c.toPath())) roots.add(c.toPath())
                     else { files.incrementAndGet(); bytes.addAndGet(c.length()) }
                 }
             } else if (f.isDirectory) folders.incrementAndGet()
