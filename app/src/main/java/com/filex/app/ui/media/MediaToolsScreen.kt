@@ -137,14 +137,7 @@ fun MediaToolsScreen(
 // ---------------------------------------------------------------------------------------- shared bits
 
 @Composable
-private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.animateContentSize().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            content()
-        }
-    }
-}
+private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) = com.filex.app.ui.common.FxCard(title, content = content)
 
 @Composable
 private fun <T> Choices(options: List<Pair<T, String>>, value: T, onPick: (T) -> Unit) {

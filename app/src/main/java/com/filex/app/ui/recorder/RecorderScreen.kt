@@ -107,26 +107,10 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
                     )
                     Waveform(state.levels, state.recording && !state.paused, Modifier.fillMaxWidth().height(72.dp))
                     if (!state.recording) {
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            RecordFormat.entries.forEachIndexed { i, f ->
-                                SegmentedButton(format == f, { format = f }, SegmentedButtonDefaults.itemShape(i, RecordFormat.entries.size), icon = {}) {
-                                    Text(f.label, maxLines = 1)
-                                }
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            RecordQuality.entries.forEach { q ->
-                                FilterChip(
-                                    quality == q, { quality = q },
-                                    label = {
-                                        Column(Modifier.padding(vertical = 6.dp)) {
-                                            Text(q.label, style = MaterialTheme.typography.labelLarge)
-                                            Text(q.hint, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 2)
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
+                        com.filex.app.ui.common.OptionGrid(RecordFormat.entries.map { it to it.label }, format) { format = it }
+                        // Three qualities: two on top, one wide below, each with its hint.
+                        com.filex.app.ui.common.BalancedGrid {
+                            RecordQuality.entries.forEach { q -> com.filex.app.ui.common.OptionButton(quality == q, q.label, { quality = q }, hint = q.hint) }
                         }
                     } else {
                         Text(

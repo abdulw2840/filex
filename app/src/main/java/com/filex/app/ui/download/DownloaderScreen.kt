@@ -246,11 +246,7 @@ internal fun AddDownloadDialog(
                     TextButton(onClick = { picking = true }) { Text("Change") }
                 }
                 Text("Connections", style = MaterialTheme.typography.labelMedium)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf(1, 4, 8, 16).forEachIndexed { i, n ->
-                        SegmentedButton(conns == n, { conns = n }, SegmentedButtonDefaults.itemShape(i, 4), icon = {}) { Text("$n") }
-                    }
-                }
+                com.filex.app.ui.common.OptionGrid(listOf(1, 4, 8, 16).map { it to "$it" }, conns, columns = 4, showCheck = false) { conns = it }
                 Text("More connections = faster on servers that allow it.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },

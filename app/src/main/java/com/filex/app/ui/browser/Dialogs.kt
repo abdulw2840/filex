@@ -98,18 +98,7 @@ fun NewItemDialog(onDismiss: () -> Unit, onFolder: (String) -> Unit, onFile: (St
         title = { Text(if (folder) "New folder" else "New file") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    SegmentedButton(
-                        selected = folder, onClick = { folder = true },
-                        shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(0, 2),
-                        icon = {},
-                    ) { Text("Folder") }
-                    SegmentedButton(
-                        selected = !folder, onClick = { folder = false },
-                        shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(1, 2),
-                        icon = {},
-                    ) { Text("File") }
-                }
+                com.filex.app.ui.common.OptionGrid(listOf(true to "Folder", false to "File"), folder) { folder = it }
                 OutlinedTextField(
                     value = value,
                     onValueChange = { value = it },
