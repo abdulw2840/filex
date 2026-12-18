@@ -438,6 +438,8 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         try {
             val s = tls?.first?.serverSocketFactory?.createServerSocket() ?: ServerSocket()
             s.reuseAddress = true
+            // Ask senders for their certificate (official LocalSend sends one): it proves who a "favourite" really is.
+            (s as? javax.net.ssl.SSLServerSocket)?.wantClientAuth = true
             s.bind(InetSocketAddress(PORT))
             server = s
             while (currentCoroutineContext().isActive) {
@@ -547,6 +549,8 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         val out = sock.getOutputStream()
         val r = readRequest(input) ?: return
         val ip = sock.inetAddress.hostAddress ?: ""
+        // The fingerprint of the certificate the sender actually proved it holds (not the one it claims in JSON).
+        val proven = (sock as? SSLSocket)?.let { s -> runCatching { sha256(s.session.peerCertificates[0].encoded) }.getOrNull() }
         val path = r.path.replace("/v1/", "/v2/")
         when {
             path == "/api/localsend/v2/info" -> respond(out, 200, info())
@@ -554,7 +558,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
                 runCatching { upsert(peerFrom(JSONObject(body(r)), ip)) }
                 respond(out, 200, info())
             }
-            path == "/api/localsend/v2/prepare-upload" && r.method == "POST" -> prepare(r, ip, out)
+            path == "/api/localsend/v2/prepare-upload" && r.method == "POST" -> prepare(r, ip, out, proven)
             path == "/api/localsend/v2/upload" && r.method == "POST" -> upload(r, out)
             path == "/api/localsend/v2/cancel" && r.method == "POST" -> {
                 active?.let { a ->
@@ -566,7 +570,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         }
     }
 
-    private suspend fun prepare(r: Request, ip: String, out: OutputStream) {
+    private suspend fun prepare(r: Request, ip: String, out: OutputStream, proven: String?) {
         val s = settings
         if (s.pin.isNotEmpty() && r.query["pin"] != s.pin) { body(r); respond(out, 401); return }
         if (active != null) { body(r); respond(out, 409); return }
@@ -579,7 +583,9 @@ class LocalSend(context: Context, private val ops: OperationManager) {
             OfferFile(o.optString("id", k), o.optString("fileName", k), o.optLong("size"), o.optString("fileType").ifBlank { null }, o.optString("preview").ifBlank { null })
         }.toList()
         val offer = Offer(sender, files)
-        val auto = s.autoAccept == "all" || (s.autoAccept == "favorites" && sender.fingerprint in s.favorites)
+        // A favourite is only trusted when its certificate matches; anyone can type a fingerprint into a request.
+        val auto = s.autoAccept == "all" || (s.autoAccept == "favorites" && proven != null &&
+            proven.equals(sender.fingerprint, true) && sender.fingerprint in s.favorites)
         val accepted = if (auto && !offer.isText) true else {
             _offer.value = offer
             val a = withTimeoutOrNull(110_000) { offer.answer.await() } ?: false
@@ -699,7 +705,13 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         }
         keyManager = km
         val sc = SSLContext.getInstance("TLS")
-        sc.init(arrayOf<KeyManager>(km), null, SecureRandom())
+        // Senders' certificates are self-signed: accept any (fingerprints are checked where trust matters).
+        val anyClient = object : javax.net.ssl.X509TrustManager {
+            override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {}
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        sc.init(arrayOf<KeyManager>(km), arrayOf<javax.net.ssl.TrustManager>(anyClient), SecureRandom())
         return sc to sha256(cert.encoded)
     }
 
