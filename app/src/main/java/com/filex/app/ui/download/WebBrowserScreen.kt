@@ -54,7 +54,6 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     var pageHost: String? by remember { mutableStateOf(null) }
     var adDialog by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { adBlock.prepare() }
-    if (adDialog) AdBlockDialog(adBlock, pageHost, { adDialog = false }) { web?.reload() }
     val focus = LocalFocusManager.current
     var web by remember { mutableStateOf<WebView?>(null) }
     var address by remember { mutableStateOf("") }
@@ -88,6 +87,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
 
     BackHandler { if (web?.canGoBack() == true) web?.goBack() else onClose() }
 
+    if (adDialog) AdBlockDialog(adBlock, pageHost, { adDialog = false }) { web?.reload() }
     Scaffold(
         topBar = {
             Surface(color = cs.surfaceContainer) {
