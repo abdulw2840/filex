@@ -67,7 +67,8 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     val shortFp = ls.fingerprint.take(6).uppercase()
 
     LaunchedEffect(Unit) { if (!running) LocalSendService.start(context); kotlinx.coroutines.delay(800); ls.scan() }
-    BackHandler { if (tab != 0 && initial.isEmpty()) tab = 0 else onClose() }
+    val goBack: () -> Unit = { if (tab != 0 && initial.isEmpty()) tab = 0 else onClose() }
+    BackHandler(onBack = goBack)
 
     fun save(s: com.filex.app.core.localsend.Settings) { settings = s; ls.settings = s }
     fun sendTo(p: Peer, pin: String? = null) {
@@ -84,7 +85,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = {
                     Column {
                         Text("LocalSend", fontWeight = FontWeight.SemiBold, maxLines = 1)

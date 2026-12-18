@@ -202,7 +202,7 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
     // The analyzer opens straight on its overview: scanning starts by itself.
     LaunchedEffect(Unit) { if (ui.results == null && !ui.scanning && !ui.cleaning && ui.done == null) vm.scan() }
     val backToOverview = { vm.dismissDone(); tab = 0; vm.scan() }
-    BackHandler {
+    val goBack: () -> Unit = {
         when {
             ui.done != null -> backToOverview()
             ui.cleaning -> Unit
@@ -210,13 +210,14 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
             else -> { vm.cancel(); onClose() }
         }
     }
+    BackHandler(onBack = goBack)
 
     Scaffold(
 
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         topBar = {
             TopAppBar(
-                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                navigationIcon = { IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = { Text("Storage analyzer") },
             )
         },

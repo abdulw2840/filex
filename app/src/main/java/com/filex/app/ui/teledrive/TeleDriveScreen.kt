@@ -279,7 +279,7 @@ private fun DriveBrowser(
     val selectedFiles = files.filter { it.messageId in selFiles }
     val selectedFolders = selFolders.toList()
 
-    BackHandler {
+    val goBack: () -> Unit = {
         when {
             selecting -> clearSel()
             filter != null -> filter = null
@@ -287,6 +287,7 @@ private fun DriveBrowser(
             else -> onClose()
         }
     }
+    BackHandler(onBack = goBack)
 
     Scaffold(
 
@@ -323,7 +324,7 @@ private fun DriveBrowser(
                             }
                         }
                     },
-                    navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                    navigationIcon = { IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                     actions = {
                         IconButton(onClick = { filter = if (filter == null) "" else null }) { Icon(Icons.Rounded.Search, "Search this folder") }
                         IconButton(onClick = { dialog = DriveDialog.NewFolder }) { Icon(Icons.Rounded.CreateNewFolder, "New folder") }
