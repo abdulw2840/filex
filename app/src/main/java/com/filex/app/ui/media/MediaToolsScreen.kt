@@ -1,5 +1,6 @@
 package com.filex.app.ui.media
 
+import kotlinx.coroutines.sync.withLock
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -218,25 +219,38 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                 val j = job; val strip = stripOnly; val dir = outDir; val sfx = suffix
                 val id = app.graph.operations.custom(OpKind.MEDIA, "${list.size} image${if (list.size == 1) "" else "s"}", dir, origin = "media") {
                     setTotals(list.size, list.sumOf { File(it).length() })
-                    for (p in list) {
+                    // Two images at a time: about twice as fast, without holding many big photos in memory.
+                    val queue = java.util.concurrent.ConcurrentLinkedQueue(list)
+                    val lock = kotlinx.coroutines.sync.Mutex()
+                    kotlinx.coroutines.coroutineScope { repeat(minOf(2, list.size)) { launch {
+                    while (true) {
+                        val p = queue.poll() ?: break
                         currentCoroutineContext().ensureActive()
                         val src = File(p)
-                        status(src.name)
+                        lock.withLock { status(src.name) }
                         try {
                             val folder = File(dir ?: src.parent ?: StorageRoots.internal)
-                            if (strip && !ImageTools.canStripInPlace(src.name)) { warn("${src.name}: can't remove location from this type"); step(src.name); continue }
+                            if (strip && !ImageTools.canStripInPlace(src.name)) { lock.withLock { warn("${src.name}: can't remove location from this type"); step(src.name) }; continue }
                             val ext = if (strip) src.extension else (if (j.format == ImageFormat.SAME) ImageTools.formatOf(src.name) else j.format).ext
-                            val dest = DriveTasks.freeName(folder, src.nameWithoutExtension + sfx + "." + ext)
-                            runInterruptible(Dispatchers.IO) { if (strip) ImageTools.removeLocation(src, dest) else ImageTools.convert(src, dest, j) }
-                            com.filex.app.core.media.RecentEdits.add(app, dest.path)
-                            touched(folder.path)
+                            // Reserve the name so the other worker can't pick the same one.
+                            val dest = lock.withLock { DriveTasks.freeName(folder, src.nameWithoutExtension + sfx + "." + ext).also { runCatching { it.createNewFile() } } }
+                            try {
+                                runInterruptible(Dispatchers.IO) { if (strip) ImageTools.removeLocation(src, dest) else ImageTools.convert(src, dest, j) }
+                            } catch (e: Throwable) {
+                                if (dest.length() == 0L) dest.delete()
+                                throw e
+                            }
+                            lock.withLock {
+                                com.filex.app.core.media.RecentEdits.add(app, dest.path)
+                                touched(folder.path)
+                            }
                         } catch (e: Exception) {
                             if (e is kotlinx.coroutines.CancellationException) throw e
-                            warn("${src.name}: ${e.message}")
+                            lock.withLock { warn("${src.name}: ${e.message}") }
                         }
-                        progressBytes(src.length())
-                        step(src.name)
+                        lock.withLock { progressBytes(src.length()); step(src.name) }
                     }
+                    } } }
                 }
                 MediaJobs.started.tryEmit(id)
                 scope.launch { report(id, snackbar, dir ?: list.firstOrNull()?.let { File(it).parent }, "Done: ${list.size} image(s) saved", onShowFolder, app) }

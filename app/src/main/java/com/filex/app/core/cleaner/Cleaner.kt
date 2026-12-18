@@ -5,7 +5,10 @@ import android.content.pm.PackageManager
 import com.filex.app.core.apps.RootShell
 import com.filex.app.core.fs.StorageRoots
 import com.filex.app.core.ops.TaskContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.FileInputStream
@@ -144,7 +147,17 @@ class Cleaner(private val context: Context) {
         return result
     }
 
-    private fun dirSize(f: File): Long = runCatching { f.walkTopDown().filter { it.isFile }.sumOf { it.length() } }.getOrDefault(0L)
+    private fun dirSize(f: File): Long = runCatching {
+        var t = 0L
+        java.nio.file.Files.walkFileTree(f.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+            override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                if (attrs.isRegularFile) t += attrs.size()
+                return java.nio.file.FileVisitResult.CONTINUE
+            }
+            override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException) = java.nio.file.FileVisitResult.CONTINUE
+        })
+        t
+    }.getOrDefault(0L)
 
     /** Returns true when [dir] ended up empty (so a parent can be reported as one empty tree). */
     private suspend fun walk(
@@ -162,9 +175,12 @@ class Cleaner(private val context: Context) {
         val subdirs = ArrayList<String>()
         val emptyKids = ArrayList<File>()
         for (c in children) {
-            val isLink = runCatching { java.nio.file.Files.isSymbolicLink(c.toPath()) }.getOrDefault(false)
-            if (isLink) { empty = false; continue }
-            if (c.isDirectory) {
+            // One attribute read per entry (type, size, date) instead of four separate checks.
+            val a = runCatching {
+                java.nio.file.Files.readAttributes(c.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            }.getOrNull()
+            if (a == null || a.isSymbolicLink) { empty = false; continue }
+            if (a.isDirectory) {
                 if (depth == 0 && c.name == "Android") { empty = false; continue }
                 // filex's own recycle bin and vault: not junk, not duplicates.
                 if (depth == 0 && c.name in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS) { empty = false; continue }
@@ -180,7 +196,8 @@ class Cleaner(private val context: Context) {
             } else {
                 empty = false
                 val n = c.name.lowercase()
-                val len = c.length()
+                val len = a.size()
+                val mod = a.lastModifiedTime().toMillis()
                 total += len
                 files++
                 val kind = com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(c.path, c.name, false, len, 0))
@@ -191,9 +208,9 @@ class Cleaner(private val context: Context) {
                 largestKind.getOrPut(kind) { java.util.PriorityQueue(compareBy { it.second }) }.let { q -> q += c.path to len; if (q.size > 20) q.poll() }
                 when {
                     n in junkNames || n.substringAfterLast('.', "") in junkExt ->
-                        out.getValue(CleanCategory.JUNK) += CleanItem(c.path, len, CleanCategory.JUNK, c.path.removePrefix(home.path + "/"), modified = c.lastModified())
+                        out.getValue(CleanCategory.JUNK) += CleanItem(c.path, len, CleanCategory.JUNK, c.path.removePrefix(home.path + "/"), modified = mod)
                     len >= 100L * 1024 * 1024 ->
-                        out.getValue(CleanCategory.LARGE) += CleanItem(c.path, len, CleanCategory.LARGE, c.path.removePrefix(home.path + "/"), modified = c.lastModified())
+                        out.getValue(CleanCategory.LARGE) += CleanItem(c.path, len, CleanCategory.LARGE, c.path.removePrefix(home.path + "/"), modified = mod)
                 }
                 if (len >= 512 * 1024) bySize.getOrPut(len) { ArrayList() } += c
             }
@@ -222,17 +239,41 @@ class Cleaner(private val context: Context) {
         md.digest().joinToString("") { "%02x".format(it) }
     }.getOrNull()
 
+    /** Hash of three 64 KB samples (start, middle, end): files that differ almost always differ here. */
+    private fun sampleHash(f: File, size: Long): String? = runCatching {
+        val md = MessageDigest.getInstance("SHA-1")
+        val buf = ByteArray(64 * 1024)
+        java.io.RandomAccessFile(f, "r").use { r ->
+            for (pos in listOf(0L, size / 2 - buf.size / 2, size - buf.size)) {
+                r.seek(pos.coerceIn(0L, (size - buf.size).coerceAtLeast(0L)))
+                val n = r.read(buf)
+                if (n > 0) md.update(buf, 0, n)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
+
     private suspend fun duplicates(bySize: Map<Long, List<File>>): List<CleanItem> {
         val out = ArrayList<CleanItem>()
         var group = 0
-        for ((size, files) in bySize) {
-            if (files.size < 2) continue
-            currentCoroutineContext().ensureActive()
-            // Cheap pass on the first 64 KB, full hash only for files that still match.
-            val sameHead = files.groupBy { hash(it, 64 * 1024) }.filterKeys { it != null }.values.filter { it.size > 1 }
-            for (cands in sameHead) {
-                val same = cands.groupBy { hash(it, Long.MAX_VALUE) }.filterKeys { it != null }.values.filter { it.size > 1 }
-                for (g in same) {
+        // Same-size groups are checked four at a time; reading is the slow part, so this overlaps it.
+        val sem = kotlinx.coroutines.sync.Semaphore(4)
+        val found = kotlinx.coroutines.coroutineScope {
+            bySize.filterValues { it.size > 1 }.map { (size, files) ->
+                async(kotlinx.coroutines.Dispatchers.IO) {
+                    sem.withPermit {
+                        currentCoroutineContext().ensureActive()
+                        // Cheap sampled pass first; full hash only for files that still match.
+                        files.groupBy { sampleHash(it, size) }.filterKeys { it != null }.values.filter { it.size > 1 }
+                            .flatMap { cands -> cands.groupBy { hash(it, Long.MAX_VALUE) }.filterKeys { it != null }.values.filter { it.size > 1 } }
+                            .map { size to it }
+                    }
+                }
+            }.awaitAll().flatten()
+        }
+        run {
+            for ((size, g) in found) {
+                run {
                     group++
                     val keeper = g.minBy { it.path.length }
                     g.forEach { f ->
