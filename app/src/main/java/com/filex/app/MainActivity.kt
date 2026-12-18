@@ -84,9 +84,12 @@ class MainActivity : ComponentActivity() {
             intent.getBooleanExtra("filex.handled", false).not()
         ) {
             val target = intent.component?.className?.substringAfterLast('.')
-            val uris = if (action == android.content.Intent.ACTION_SEND)
-                listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(intent, android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java))
-            else androidx.core.content.IntentCompat.getParcelableArrayListExtra(intent, android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java).orEmpty()
+            // A malformed share from another app must not crash filex.
+            val uris = runCatching {
+                if (action == android.content.Intent.ACTION_SEND)
+                    listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(intent, android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java))
+                else androidx.core.content.IntentCompat.getParcelableArrayListExtra(intent, android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java).orEmpty()
+            }.getOrDefault(emptyList())
             val mode = when (target) {
                 "ShareToMediaTools" -> com.filex.app.ui.browser.SharedMode.MEDIA
                 "ShareToPdfTools" -> com.filex.app.ui.browser.SharedMode.PDF

@@ -34,15 +34,19 @@ class ShareToTeleDriveActivity : ComponentActivity() {
     }
 
     private fun parse(i: Intent): DriveRequest.UploadShared? {
-        val uris = when (i.action) {
-            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java))
-            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-            else -> return null
-        }.filterNot { com.filex.app.util.Intents.pointsToPrivate(this, it) } // never filex's own private files
+        val uris = runCatching {
+            when (i.action) {
+                Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java))
+                Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+                else -> null
+            }
+        }.getOrDefault(emptyList()) ?: return null
+        // Never filex's own private files (another app could pass a link to them).
+        val safe = uris.filterNot { com.filex.app.util.Intents.pointsToPrivate(this, it) }
         val text = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        if (uris.isEmpty() && text.isNullOrBlank()) return null
+        if (safe.isEmpty() && text.isNullOrBlank()) return null
         // Keep read access to the shared files for the upload task, which outlives this screen.
-        uris.forEach { u -> runCatching { grantUriPermission(packageName, u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-        return DriveRequest.UploadShared(uris, text, i.getStringExtra(Intent.EXTRA_SUBJECT))
+        safe.forEach { u -> runCatching { grantUriPermission(packageName, u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+        return DriveRequest.UploadShared(safe, text, i.getStringExtra(Intent.EXTRA_SUBJECT))
     }
 }
