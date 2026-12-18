@@ -1,5 +1,6 @@
 package com.filex.app.ui.terminal
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.draw.drawBehind
 import com.filex.app.ui.common.drawCropped
 import android.content.ClipData
@@ -81,12 +82,12 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
                                 label = { Text(t.title.value.take(22) + if (finished) " (done)" else "", maxLines = 1) },
                                 leadingIcon = { Icon(if (t.root) Icons.Rounded.AdminPanelSettings else Icons.Rounded.Terminal, null, Modifier.size(16.dp)) },
                                 trailingIcon = {
-                                    Icon(Icons.Rounded.Close, "Close tab", Modifier.size(16.dp).clickableNoIndication {
+                                    Icon(Icons.Rounded.Close, "Close tab", Modifier.size(28.dp).clickableNoIndication {
                                         val i = terms.sessions.indexOf(t)
                                         terms.close(t)
                                         if (current == t) current = terms.sessions.getOrNull(i) ?: terms.sessions.lastOrNull()
                                         if (terms.sessions.isEmpty()) onClose()
-                                    })
+                                    }.padding(6.dp))
                                 },
                             )
                         }

@@ -215,8 +215,9 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                         AsyncImage(model = File(p), contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest))
                         Icon(Icons.Rounded.Cancel, "Remove", tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(2.dp).size(20.dp).clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)).clickableNoRipple { files = files - p })
+                            // The whole top-right corner (36 dp) is tappable, not just the 20 dp icon.
+                            modifier = Modifier.align(Alignment.TopEnd).size(36.dp).clickableNoRipple { files = files - p }.padding(6.dp)
+                                .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)).padding(1.dp))
                     }
                 }
             }
