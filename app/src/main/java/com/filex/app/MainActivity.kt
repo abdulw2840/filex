@@ -124,6 +124,20 @@ class MainActivity : ComponentActivity() {
     }
 
     /** While a copy, compression, extraction… is running and filex is open, the screen stays on. */
+    /**
+     * While the vault is unlocked, its decrypted photos and files must not show up in the recent-apps
+     * preview or in screenshots / screen recordings (the same protection banking apps use).
+     */
+    private fun hideVaultFromRecents() {
+        val vault = (application as FilexApp).graph.vault
+        lifecycleScope.launch {
+            vault.unlocked.collect { open ->
+                if (open) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
     private fun keepScreenOnWhileBusy() {
         val ops = (application as FilexApp).graph.operations
         lifecycleScope.launch {
@@ -153,6 +167,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         keepScreenOnWhileBusy()
+        hideVaultFromRecents()
         setContent {
             val settings by vm.settings.collectAsState()
             FilexTheme(settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }) {

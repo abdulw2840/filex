@@ -1,5 +1,7 @@
 package com.filex.app.ui.editor
 
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarDuration
 import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -85,6 +87,11 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
     var loading by remember { mutableStateOf(initialPath != null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var modified by remember { mutableStateOf(false) }
+    /** Counts edits, so typing during a save isn't marked as saved. */
+    var edits by remember { mutableStateOf(0L) }
+    /** The file's date when opened or last saved: a newer one means another app changed it. */
+    var stamp by remember { mutableStateOf(0L) }
+    var saving by remember { mutableStateOf(false) }
     var ignoreChanges by remember { mutableStateOf(false) }
     var charset by remember { mutableStateOf<Charset>(Charsets.UTF_8) }
     var bom by remember { mutableStateOf<ByteArray?>(null) }
@@ -102,7 +109,7 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
             typefaceText = Typeface.MONOSPACE
             setTextSize(14f)
             isWordwrap = false
-            subscribeEvent(ContentChangeEvent::class.java) { _, _ -> if (!ignoreChanges) modified = true }
+            subscribeEvent(ContentChangeEvent::class.java) { _, _ -> if (!ignoreChanges) { modified = true; edits++ } }
         }
     }
     DisposableEffect(Unit) { onDispose { editor.release() } }
@@ -117,6 +124,7 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
         if (initialPath == null) return@LaunchedEffect
         try {
             val loaded = withContext(Dispatchers.IO) { TextFiles.read(fs, initialPath) }
+            stamp = withContext(Dispatchers.IO) { runCatching { fs.stat(initialPath)?.lastModified }.getOrNull() ?: 0L }
             charset = loaded.charset
             bom = loaded.bom
             // Syntax highlighting on multi-MB files makes the editor crawl: show them as plain text.
@@ -136,16 +144,35 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
         loading = false
     }
 
-    fun save(target: String, after: () -> Unit = {}) {
+    fun save(target: String, force: Boolean = false, after: () -> Unit = {}) {
+        if (saving) return // a second tap while saving would write the same temporary file twice
         val text = editor.text.toString()
+        val at = edits
+        saving = true
         scope.launch {
             try {
+                // Another app changed the file since it was opened: ask before replacing its version.
+                if (!force && target == path && stamp > 0) {
+                    val now = withContext(Dispatchers.IO) { runCatching { fs.stat(target)?.lastModified }.getOrNull() }
+                    if (now != null && now != stamp) {
+                        saving = false
+                        val r = snackbar.showSnackbar("Another app changed this file since you opened it", actionLabel = "Overwrite", duration = SnackbarDuration.Long)
+                        if (r == SnackbarResult.ActionPerformed) save(target, force = true, after = after)
+                        return@launch
+                    }
+                }
+                // Characters the file's old encoding can't hold would be saved as "?": switch to UTF-8 instead.
+                var note = ""
+                if (!charset.newEncoder().canEncode(text)) { charset = Charsets.UTF_8; bom = null; note = " (now UTF-8, so every character fits)" }
                 withContext(Dispatchers.IO) { TextFiles.write(fs, target, text, charset, bom) }
+                stamp = withContext(Dispatchers.IO) { runCatching { fs.stat(target)?.lastModified }.getOrNull() ?: 0L }
                 path = target
-                modified = false
-                snackbar.showSnackbar("Saved ${PathUtils.name(target)}")
+                modified = edits != at
+                saving = false
+                snackbar.showSnackbar("Saved ${PathUtils.name(target)}$note")
                 after()
             } catch (e: Exception) {
+                saving = false
                 snackbar.showSnackbar("Save failed: ${e.message}")
             }
         }
@@ -249,7 +276,7 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
             confirmButton = {
                 TextButton(onClick = {
                     confirmExit = false
-                    path?.let { save(it, onClose) } ?: run { showSaveAs = true }
+                    path?.let { save(it, after = onClose) } ?: run { showSaveAs = true }
                 }) { Text("Save") }
             },
             dismissButton = {
