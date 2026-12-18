@@ -456,9 +456,11 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         val parts = line.split(' ')
         if (parts.size < 2) return null
         val headers = HashMap<String, String>()
+        var count = 0
         while (true) {
             val h = readLine(input) ?: break
             if (h.isEmpty()) break
+            if (++count > 100) return null // no real client sends this many headers
             val i = h.indexOf(':'); if (i > 0) headers[h.substring(0, i).trim().lowercase()] = h.substring(i + 1).trim()
         }
         val target = parts[1]
@@ -512,9 +514,17 @@ class LocalSend(context: Context, private val ops: OperationManager) {
 
     private fun body(r: Request, max: Int = 4 * 1024 * 1024): String {
         if (r.chunked()) {
-            val bytes = ChunkedInput(r.input).readBytes()
-            if (bytes.size > max) throw java.io.IOException("Too big")
-            return String(bytes)
+            // Read at most max + 1 bytes: a device on the network sending an endless body can't fill the memory.
+            val input = ChunkedInput(r.input)
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > max) throw java.io.IOException("Too big")
+            }
+            return out.toString("UTF-8")
         }
         val len = r.headers["content-length"]?.toIntOrNull() ?: 0
         if (len > max) throw java.io.IOException("Too big")
