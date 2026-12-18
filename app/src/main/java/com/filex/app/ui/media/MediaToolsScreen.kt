@@ -1,5 +1,8 @@
 package com.filex.app.ui.media
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.animation.animateContentSize
 import kotlinx.coroutines.sync.withLock
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
@@ -124,8 +127,8 @@ fun MediaToolsScreen(
 
 @Composable
 private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.animateContentSize().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             content()
         }
@@ -134,11 +137,15 @@ private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun <T> Choices(options: List<Pair<T, String>>, value: T, onPick: (T) -> Unit) {
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        options.forEachIndexed { i, (v, label) ->
-            SegmentedButton(value == v, { onPick(v) }, SegmentedButtonDefaults.itemShape(i, options.size), icon = {}) {
-                Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium)
-            }
+    // Chips wrap onto a second line instead of squeezing labels until they're cut off.
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { (v, label) ->
+            androidx.compose.material3.FilterChip(
+                selected = value == v, onClick = { onPick(v) }, label = { Text(label) },
+                leadingIcon = if (value == v) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
+            )
         }
     }
 }
@@ -414,7 +421,7 @@ private fun time(ms: Long): String {
 @Composable
 private fun ActionBar(content: @Composable () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp)) { content() }
+        Box(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 12.dp)) { content() }
     }
 }
 

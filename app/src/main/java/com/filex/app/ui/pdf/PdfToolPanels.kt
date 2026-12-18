@@ -110,7 +110,7 @@ internal fun req(ws: PdfWorkspace): File {
 
 @Composable
 internal fun Chips(content: @Composable () -> Unit) =
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
 
 @Composable
 private fun SimplePanel(ws: PdfWorkspace, note: String, factory: (File, File, String) -> PdfJob) {
