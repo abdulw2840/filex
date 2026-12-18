@@ -85,10 +85,10 @@ object ArchiveWriter {
 
     private fun compressor(out: OutputStream, format: ArchiveFormat, level: ZipLevel): OutputStream = when (format) {
         ArchiveFormat.TAR_GZ -> GzipCompressorOutputStream(out, GzipParameters().apply {
-            compressionLevel = when (level) { ZipLevel.FAST -> 1; ZipLevel.SMALLEST -> 9; ZipLevel.STORE -> 0; else -> 6 }
+            compressionLevel = level.gz
         })
-        ArchiveFormat.TAR_XZ -> XZCompressorOutputStream(out, when (level) { ZipLevel.FAST -> 1; ZipLevel.SMALLEST -> 6; ZipLevel.STORE -> 0; else -> 4 })
-        ArchiveFormat.TAR_BZ2 -> BZip2CompressorOutputStream(out, when (level) { ZipLevel.FAST -> 1; ZipLevel.SMALLEST -> 9; else -> 6 })
+        ArchiveFormat.TAR_XZ -> XZCompressorOutputStream(out, level.xz)
+        ArchiveFormat.TAR_BZ2 -> BZip2CompressorOutputStream(out, level.gz.coerceIn(1, 9))
         ArchiveFormat.TAR_LZ4 -> FramedLZ4CompressorOutputStream(out)
         else -> object : java.io.FilterOutputStream(out) {
             override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)

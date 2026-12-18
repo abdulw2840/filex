@@ -399,7 +399,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     else -> external(item.path)
                 }
                 FileKind.TEXT, FileKind.CODE -> when (item.extension) {
-                    "sh", "bash" -> if (fromOutside || ArchivePaths.isInside(item.path)) openEditor(item.path) else _scriptPrompt.value = item.path
+                    "sh", "bash" -> if (ArchivePaths.isInside(item.path)) openEditor(item.path) else _scriptPrompt.value = item.path
                     "md", "markdown", "mdown", "mkd" -> _nav.send(Screen.Markdown(item.path))
                     "csv", "tsv" -> _nav.send(Screen.Table(item.path))
                     else -> openEditor(item.path)
