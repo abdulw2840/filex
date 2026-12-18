@@ -13,7 +13,10 @@ import kotlinx.coroutines.withContext
 
 /** Icons for installed packages and for .apk files, decoded off the main thread and cached. */
 object AppIcons {
-    private val cache = LruCache<String, ImageBitmap>(300)
+    /** Sized by memory (8 MB), not count: 300 icons could hold ~25 MB on a sharp screen. */
+    private val cache = object : LruCache<String, ImageBitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+    }
 
     @Suppress("DEPRECATION")
     private fun load(context: Context, key: String, apkPath: String?): ImageBitmap? {
