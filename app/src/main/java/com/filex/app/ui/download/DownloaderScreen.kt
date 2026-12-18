@@ -175,7 +175,10 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
         }
     }
 
-    adding?.let { start -> AddDownloadDialog(start, onDismiss = { adding = null }, onStarted = { adding = null }) }
+    adding?.let { start ->
+        AddDownloadDialog(start, onDismiss = { adding = null }, onStarted = { adding = null },
+            onOpenInBrowser = { u -> BrowserLaunch.url = u; adding = null; onBrowser() })
+    }
 }
 
 @Composable
@@ -190,6 +193,7 @@ private fun clipboardUrl(context: Context): String? = runCatching {
 internal fun AddDownloadDialog(
     initial: String, onDismiss: () -> Unit, onStarted: () -> Unit,
     headers: Map<String, String> = emptyMap(), suggestedName: String? = null,
+    onOpenInBrowser: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
@@ -236,6 +240,15 @@ internal fun AddDownloadDialog(
                         (if (p.size > 0) Format.size(p.size) else "Size unknown") + " · " + (if (p.resumable) "can pause and resume" else "can't pause (server doesn't allow it)"),
                         style = MaterialTheme.typography.labelMedium, color = if (p.resumable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (probe?.page == true) {
+                    Text(
+                        "This link opens a web page, not the file. The site probably needs its page first (login, countdown or captcha); " +
+                            "links handed over by another browser don't carry its login.",
+                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium,
+                    )
+                    if (onOpenInBrowser != null) com.filex.app.ui.common.GridAction("Open in filex's browser", { onOpenInBrowser(url.trim()) },
+                        Modifier.fillMaxWidth(), icon = Icons.Rounded.Language)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
