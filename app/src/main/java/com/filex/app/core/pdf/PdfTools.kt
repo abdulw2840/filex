@@ -140,7 +140,42 @@ object PdfTools {
     }
 
     /** Runs [job]; returns the files it created. */
-    fun run(job: PdfJob, task: TaskContext): List<File> = when (job) {
+    /**
+     * Runs a job. Cancel works mid-job (the caller runs this interruptibly and every page checks), and a job
+     * that fails or is cancelled leaves no half-written output file behind.
+     */
+    fun run(job: PdfJob, task: TaskContext): List<File> {
+        val existing = splitOutputs(job)
+        return try {
+            runJob(job, task)
+        } catch (e: Throwable) {
+            outputOf(job)?.delete()
+            // Folder outputs: remove only the files this run created.
+            splitOutputs(job)?.let { now -> (now - (existing ?: emptySet())).forEach { it.deleteRecursively() } }
+            throw e
+        }
+    }
+
+    private fun outputOf(job: PdfJob): File? = when (job) {
+        is PdfJob.Merge -> job.out; is PdfJob.Extract -> job.out; is PdfJob.Organize -> job.out; is PdfJob.Sign -> job.out
+        is PdfJob.Watermark -> job.out; is PdfJob.PageNumbers -> job.out; is PdfJob.Rasterize -> job.out; is PdfJob.Protect -> job.out
+        is PdfJob.Unlock -> job.out; is PdfJob.Metadata -> job.out; is PdfJob.FromImages -> job.out; is PdfJob.ToText -> job.out
+        else -> null
+    }
+
+    private fun splitOutputs(job: PdfJob): Set<File>? = when (job) {
+        is PdfJob.SplitEvery -> job.outDir.listFiles()?.toSet()
+        is PdfJob.ToImages -> job.outDir.listFiles()?.toSet()
+        else -> null
+    }
+
+    /** A page done: also where a cancel takes effect. */
+    private fun TaskContext.tick(name: String) {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        step(name)
+    }
+
+    private fun runJob(job: PdfJob, task: TaskContext): List<File> = when (job) {
         is PdfJob.Merge -> listOf(merge(job, task))
         is PdfJob.Extract -> listOf(extract(job, task))
         is PdfJob.SplitEvery -> splitEvery(job, task)
@@ -169,11 +204,11 @@ object PdfTools {
         if (j.inputs.size < 2) throw IllegalArgumentException("Choose at least 2 PDFs")
         task.setTotals(j.inputs.size + 1, 0)
         val merger = PDFMergerUtility()
-        j.inputs.forEach { merger.addSource(it); task.step(it.name) }
+        j.inputs.forEach { merger.addSource(it); task.tick(it.name) }
         merger.destinationFileName = j.out.path
         task.status("Writing ${j.out.name}")
         merger.mergeDocuments(MemoryUsageSetting.setupTempFileOnly())
-        task.step(j.out.name)
+        task.tick(j.out.name)
         return j.out
     }
 
@@ -182,7 +217,7 @@ object PdfTools {
         val pages = parsePages(j.pages, src.numberOfPages)
         PDDocument().use { dst ->
             task.setTotals(pages.size, 0)
-            pages.forEach { i -> dst.importPage(src.getPage(i)); task.step("Page ${i + 1}") }
+            pages.forEach { i -> dst.importPage(src.getPage(i)); task.tick("Page ${i + 1}") }
             dst.save(j.out)
         }
         j.out
@@ -199,7 +234,7 @@ object PdfTools {
                 val f = unique(j.outDir, "${j.baseName}_part${idx + 1}.pdf")
                 PDDocument().use { dst -> chunk.forEach { dst.importPage(src.getPage(it)) }; dst.save(f) }
                 outs += f
-                task.step(f.name)
+                task.tick(f.name)
             }
         }
         return outs
@@ -214,7 +249,7 @@ object PdfTools {
                 val page = dst.importPage(src.getPage(i))
                 val extra = j.rotations[i] ?: 0
                 if (extra != 0) page.rotation = ((page.rotation + extra) % 360 + 360) % 360
-                task.step("Page ${i + 1}")
+                task.tick("Page ${i + 1}")
             }
             dst.save(j.out)
         }
@@ -235,7 +270,7 @@ object PdfTools {
         val y = (cy - h / 2).coerceIn(box.lowerLeftY + 12f, box.upperRightY - h - 12f)
         PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { it.drawImage(img, x, y, w, h) }
         doc.save(j.out)
-        task.step(j.out.name)
+        task.tick(j.out.name)
         j.out
     }
 
@@ -282,7 +317,7 @@ object PdfTools {
                     }
                 }
             }
-            task.step("Page ${idx + 1}")
+            task.tick("Page ${idx + 1}")
         }
         doc.save(j.out)
         j.out
@@ -294,7 +329,7 @@ object PdfTools {
         val total = doc.numberOfPages
         task.setTotals(total, 0)
         doc.pages.forEachIndexed { idx, page ->
-            if (j.skipFirst && idx == 0) { task.step("Page 1"); return@forEachIndexed }
+            if (j.skipFirst && idx == 0) { task.tick("Page 1"); return@forEachIndexed }
             val label = j.format.replace("{n}", "${idx + 1}").replace("{total}", "$total")
             val safe = label.filter { canEncode(it.toString()) }
             val box = page.mediaBox
@@ -307,7 +342,7 @@ object PdfTools {
                 cs.beginText(); cs.setFont(font, j.fontSize); cs.setNonStrokingColor(70, 70, 70)
                 cs.newLineAtOffset(x, y); cs.showText(safe); cs.endText()
             }
-            task.step("Page ${idx + 1}")
+            task.tick("Page ${idx + 1}")
         }
         doc.save(j.out)
         j.out
@@ -338,7 +373,7 @@ object PdfTools {
                                 dst.addPage(page)
                                 PDPageContentStream(dst, page).use { it.drawImage(img, 0f, 0f, rect.width, rect.height) }
                             }
-                            task.step("Page ${i + 1}")
+                            task.tick("Page ${i + 1}")
                         }
                     }
                 }
@@ -364,12 +399,12 @@ object PdfTools {
         }
         doc.protect(StandardProtectionPolicy(j.ownerPassword.ifEmpty { j.newPassword }, j.newPassword, perms).apply { encryptionKeyLength = 256 })
         doc.save(j.out)
-        task.step(j.out.name)
+        task.tick(j.out.name)
         j.out
     }
 
     private fun simpleResave(input: File, password: String?, out: File, task: TaskContext, edit: (PDDocument) -> Unit): File =
-        load(input, password).use { d -> task.setTotals(1, 0); edit(d); d.save(out); task.step(out.name); out }
+        load(input, password).use { d -> task.setTotals(1, 0); edit(d); d.save(out); task.tick(out.name); out }
 
     // ---------------------------------------------------------------- convert
 
@@ -395,7 +430,7 @@ object PdfTools {
                             bmp.recycle()
                             outs += f
                         }
-                        task.step("Page ${i + 1}")
+                        task.tick("Page ${i + 1}")
                     }
                 }
             }
@@ -405,7 +440,7 @@ object PdfTools {
             ZipOutputStream(zip.outputStream().buffered()).use { z ->
                 outs.forEach { f -> z.putNextEntry(ZipEntry(f.name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry() }
             }
-            task.step(zip.name)
+            task.tick(zip.name)
             return listOf(zip)
         } finally {
             if (j.zip) folder.deleteRecursively()
@@ -416,7 +451,7 @@ object PdfTools {
     private fun fromImages(j: PdfJob.FromImages, task: TaskContext): File {
         if (j.images.isEmpty()) throw IllegalArgumentException("Choose at least one image")
         task.setTotals(j.images.size, 0)
-        PDDocument().use { doc ->
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { doc ->
             for (f in j.images) {
                 val bmp = decodeSampled(f, 3000)
                 if (bmp == null) { task.warn("${f.name}: not a readable image"); continue }
@@ -437,7 +472,7 @@ object PdfTools {
                 } finally {
                     bmp.recycle()
                 }
-                task.step(f.name)
+                task.tick(f.name)
             }
             if (doc.numberOfPages == 0) throw IllegalArgumentException("None of the images could be read")
             doc.save(j.out)
@@ -446,12 +481,22 @@ object PdfTools {
     }
 
     private fun toText(j: PdfJob.ToText, task: TaskContext): File = load(j.input, j.password).use { d ->
-        task.setTotals(1, 0)
-        task.status("Reading ${d.numberOfPages} pages")
-        val text = PDFTextStripper().getText(d)
-        if (text.isBlank()) task.warn("No text found: the PDF is probably scanned images")
-        j.out.writeText(text)
-        task.step(j.out.name)
+        // Page by page straight into the file: progress shows, cancel works, and a 1000-page book never
+        // sits in memory as one huge string.
+        val n = d.numberOfPages
+        task.setTotals(n, 0)
+        val stripper = PDFTextStripper()
+        var any = false
+        j.out.bufferedWriter().use { w ->
+            for (p in 1..n) {
+                stripper.startPage = p; stripper.endPage = p
+                val t = stripper.getText(d)
+                if (t.isNotBlank()) any = true
+                w.write(t)
+                task.tick("Page $p")
+            }
+        }
+        if (!any) task.warn("No text found: the PDF is probably scanned images")
         j.out
     }
 

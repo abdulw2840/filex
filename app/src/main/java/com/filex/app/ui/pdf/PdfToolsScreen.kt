@@ -240,7 +240,7 @@ fun PdfToolsScreen(
             results = emptyList()
             askSave = false
             runId = graph.operations.custom(OpKind.PDF, "${w.tool.title}: ${w.primary?.name ?: base}", dir.path, origin = "pdf") {
-                results = PdfTools.run(job, this)
+                results = kotlinx.coroutines.runInterruptible { PdfTools.run(job, this) } // Cancel stops it mid-job
                 results.forEach { com.filex.app.core.media.RecentEdits.add(context, it.path, "pdf") }
                 touched(dir.path)
             }
