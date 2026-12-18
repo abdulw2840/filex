@@ -129,7 +129,8 @@ fun GridAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
 
 /** A whole single-choice group laid out by [BalancedGrid]. */
 @Composable
-fun <T> OptionGrid(options: List<Pair<T, String>>, value: T, columns: Int = 2, showCheck: Boolean = true, onPick: (T) -> Unit) {
+/** In 3+ columns the ✓ is left out: there's no room for it, and words like "Maximum" were broken in two. */
+fun <T> OptionGrid(options: List<Pair<T, String>>, value: T, columns: Int = 2, showCheck: Boolean = columns < 3, onPick: (T) -> Unit) {
     BalancedGrid(columns = columns) {
         options.forEach { (v, label) -> OptionButton(value == v, label, { onPick(v) }, showCheck = showCheck) }
     }
