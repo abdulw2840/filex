@@ -34,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import com.filex.app.ui.common.wallpaper
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -102,7 +103,10 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     }
     var current by remember { mutableIntStateOf(prefs.getInt("current", 0).coerceIn(0, tabs.lastIndex).let { if (tabs.size == 1) 0 else it }) }
     val tab = tabs[current.coerceIn(0, tabs.lastIndex)]
-    var recent by remember { mutableStateOf(prefs.getString("recent", "")!!.split('\n').filter { '|' in it }) }
+    // History: "time|url|title", newest first.
+    var history by remember { mutableStateOf(prefs.getString("history", "")!!.split('\n').filter { it.count { c -> c == '|' } >= 2 }) }
+    var showHistory by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
 
     fun save() {
         prefs.edit()
@@ -195,9 +199,9 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     if (adBlock.enabled && !adBlock.isAllowedSite(t.host)) view.evaluateJavascript(
                         "(function(){var s=document.createElement('style');s.textContent='${com.filex.app.core.download.AdBlock.HIDE_CSS}';document.documentElement.appendChild(s);})()", null)
                     if (url.startsWith("http")) {
-                        val entry = url + "|" + (view.title ?: t.host ?: url).replace('\n', ' ')
-                        recent = (listOf(entry) + recent.filterNot { it.substringBefore('|').let { u -> Uri.parse(u).host == t.host } }).take(12)
-                        prefs.edit().putString("recent", recent.joinToString("\n")).apply()
+                        val entry = "${System.currentTimeMillis()}|$url|" + (view.title ?: t.host ?: url).replace('\n', ' ')
+                        history = (listOf(entry) + history.filterNot { it.split('|', limit = 3)[1] == url }).take(500)
+                        prefs.edit().putString("history", history.joinToString("\n")).apply()
                     }
                     save()
                 }
@@ -289,81 +293,79 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     BackHandler(onBack = ::back)
 
     if (adDialog) AdBlockDialog(adBlock, tab.host, { adDialog = false }) { tab.web?.reload() }
+    // Firefox-style: the address bar sits at the bottom with the tab counter and the menu; nothing else on screen.
     Scaffold(
-        topBar = {
+        bottomBar = {
             Surface(color = cs.surfaceContainer) {
-                Column(Modifier.statusBarsPadding()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Close browser") }
-                        OutlinedTextField(
+                Column(Modifier.navigationBarsPadding().imePadding()) {
+                    if (tab.progress in 1..99 && !tab.home) LinearProgressIndicator(progress = { tab.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp), gapSize = 0.dp, drawStopIndicator = {})
+                    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextField(
                             value = address,
                             onValueChange = { address = it; editing = true },
                             singleLine = true,
-                            placeholder = { Text("Search or type a web address", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingIcon = { Icon(if (address.startsWith("https://")) Icons.Rounded.Lock else Icons.Rounded.Language, null, Modifier.size(18.dp)) },
+                            placeholder = { Text("Search or enter address", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(if (address.startsWith("https://")) Icons.Rounded.Lock else Icons.Rounded.Search, null, Modifier.size(18.dp)) },
                             trailingIcon = if (address.isNotEmpty()) ({
                                 IconButton(onClick = { address = ""; editing = true }) { Icon(Icons.Rounded.Cancel, "Clear", Modifier.size(20.dp)) }
                             }) else null,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                             keyboardActions = KeyboardActions(onGo = { go(address) }),
-                            shape = MaterialTheme.shapes.extraLarge,
+                            shape = RoundedCornerShape(24.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent, unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                                focusedContainerColor = cs.surfaceContainerHighest, unfocusedContainerColor = cs.surfaceContainerHighest,
+                            ),
                             textStyle = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f).height(52.dp),
+                            modifier = Modifier.weight(1f).height(48.dp),
                         )
-                        if (tab.progress in 1..99 && !tab.home) IconButton(onClick = { tab.web?.stopLoading() }) { Icon(Icons.Rounded.Close, "Stop") }
-                        else IconButton(onClick = { if (!tab.home) tab.web?.reload() }, enabled = !tab.home) { Icon(Icons.Rounded.Refresh, "Reload") }
-                    }
-                    if (tab.progress in 1..99 && !tab.home) LinearProgressIndicator(progress = { tab.progress / 100f }, modifier = Modifier.fillMaxWidth().height(3.dp), gapSize = 0.dp, drawStopIndicator = {})
-                }
-            }
-        },
-        bottomBar = {
-            Surface(color = cs.surfaceContainer) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().height(56.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = ::back, enabled = !tab.home) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                    IconButton(onClick = { if (tab.home && tab.web != null) { tab.url = tab.web?.url ?: "" } else tab.web?.goForward() }, enabled = tab.canForward || (tab.home && tab.web?.url?.startsWith("http") == true)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Forward")
-                    }
-                    IconButton(onClick = { tab.web?.stopLoading(); tab.url = ""; editing = false }) { Icon(Icons.Rounded.Home, "Home") }
-                    // Tabs: the number of open tabs in a rounded square.
-                    IconButton(onClick = { showTabs = true }) {
-                        Box(Modifier.size(22.dp).border(2.dp, cs.onSurfaceVariant, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-                            Text(if (tabs.size > 99) "99+" else "${tabs.size}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    BadgedBox(badge = { if (running > 0) Badge { Text("$running") } }) {
-                        IconButton(onClick = onDownloads) { Icon(Icons.Rounded.Download, "Downloads") }
-                    }
-                    var menu by remember { mutableStateOf(false) }
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-                        DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem(text = { Text("New tab") }, leadingIcon = { Icon(Icons.Rounded.Add, null) }, onClick = { menu = false; newTab() })
-                            if (!tab.home) {
-                                DropdownMenuItem(text = { Text("Share page") }, leadingIcon = { Icon(Icons.Rounded.Share, null) }, onClick = {
-                                    menu = false
-                                    tab.web?.url?.let { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                                })
-                                DropdownMenuItem(text = { Text("Copy link") }, leadingIcon = { Icon(Icons.Rounded.Link, null) }, onClick = { menu = false; tab.web?.url?.let { Intents.copyText(context, "link", it); Intents.toast(context, "Link copied") } })
-                                DropdownMenuItem(text = { Text("Download this page's link") }, leadingIcon = { Icon(Icons.Rounded.Download, null) }, onClick = {
-                                    menu = false; tab.web?.url?.let { u -> pending = PageDownload(u, null, headersFor(u, null, tab.web)) }
-                                })
-                                DropdownMenuItem(text = { Text("Open in another browser") }, leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, null) }, onClick = {
-                                    menu = false; tab.web?.url?.let { u -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
-                                })
+                        IconButton(onClick = { showTabs = true }) {
+                            Box(Modifier.size(22.dp).border(2.dp, cs.onSurface, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                                Text(if (tabs.size > 99) "99+" else "${tabs.size}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             }
-                            DropdownMenuItem(
-                                text = { Text(if (adBlock.enabled) "Ad blocker: on · ${tab.blocked} blocked" else "Ad blocker: off") },
-                                leadingIcon = { Icon(Icons.Rounded.Block, null) },
-                                onClick = { menu = false; adDialog = true },
-                            )
-                            DropdownMenuItem(text = { Text("Clear cookies & history") }, leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) }, onClick = {
-                                menu = false
-                                CookieManager.getInstance().removeAllCookies(null)
-                                tabs.forEach { it.web?.clearHistory(); it.web?.clearCache(true) }
-                                recent = emptyList(); prefs.edit().remove("recent").apply()
-                                Intents.toast(context, "Cleared")
-                            })
+                        }
+                        var menu by remember { mutableStateOf(false) }
+                        Box {
+                            BadgedBox(badge = { if (running > 0) Badge() }) {
+                                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Menu") }
+                            }
+                            DropdownMenu(menu, { menu = false }) {
+                                // Navigation row, like Firefox's menu.
+                                Row(Modifier.padding(horizontal = 8.dp)) {
+                                    IconButton(onClick = { menu = false; back() }, enabled = !tab.home) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                                    IconButton(onClick = { menu = false; tab.web?.goForward() }, enabled = tab.canForward && !tab.home) { Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Forward") }
+                                    if (tab.progress in 1..99 && !tab.home) IconButton(onClick = { menu = false; tab.web?.stopLoading() }) { Icon(Icons.Rounded.Close, "Stop") }
+                                    else IconButton(onClick = { menu = false; tab.web?.reload() }, enabled = !tab.home) { Icon(Icons.Rounded.Refresh, "Reload") }
+                                    IconButton(onClick = { menu = false; tab.web?.stopLoading(); tab.url = ""; editing = false }) { Icon(Icons.Rounded.Home, "Home") }
+                                }
+                                HorizontalDivider()
+                                DropdownMenuItem(text = { Text("New tab") }, leadingIcon = { Icon(Icons.Rounded.Add, null) }, onClick = { menu = false; newTab() })
+                                DropdownMenuItem(text = { Text("History") }, leadingIcon = { Icon(Icons.Rounded.History, null) }, onClick = { menu = false; showHistory = true })
+                                DropdownMenuItem(
+                                    text = { Text(if (running > 0) "Downloads ($running running)" else "Downloads") },
+                                    leadingIcon = { Icon(Icons.Rounded.Download, null) }, onClick = { menu = false; onDownloads() },
+                                )
+                                if (!tab.home) {
+                                    DropdownMenuItem(text = { Text("Share page") }, leadingIcon = { Icon(Icons.Rounded.Share, null) }, onClick = {
+                                        menu = false
+                                        tab.web?.url?.let { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                    })
+                                    DropdownMenuItem(text = { Text("Copy link") }, leadingIcon = { Icon(Icons.Rounded.Link, null) }, onClick = { menu = false; tab.web?.url?.let { Intents.copyText(context, "link", it); Intents.toast(context, "Link copied") } })
+                                    DropdownMenuItem(text = { Text("Download this page's link") }, leadingIcon = { Icon(Icons.Rounded.FileDownload, null) }, onClick = {
+                                        menu = false; tab.web?.url?.let { u -> pending = PageDownload(u, null, headersFor(u, null, tab.web)) }
+                                    })
+                                    DropdownMenuItem(text = { Text("Open in another browser") }, leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, null) }, onClick = {
+                                        menu = false; tab.web?.url?.let { u -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+                                    })
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(if (adBlock.enabled) "Ad blocker: on · ${tab.blocked} blocked" else "Ad blocker: off") },
+                                    leadingIcon = { Icon(Icons.Rounded.Block, null) },
+                                    onClick = { menu = false; adDialog = true },
+                                )
+                                DropdownMenuItem(text = { Text("Clear browsing data") }, leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) }, onClick = { menu = false; confirmClear = true })
+                                DropdownMenuItem(text = { Text("Close browser") }, leadingIcon = { Icon(Icons.Rounded.Close, null) }, onClick = { menu = false; onClose() })
+                            }
                         }
                     }
                 }
@@ -371,7 +373,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            if (tab.home) HomePage(recent, onGo = { go(it) }, onForget = { e -> recent = recent - e; prefs.edit().putString("recent", recent.joinToString("\n")).apply() })
+            if (tab.home) HomePage()
             else key(tab.id) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -393,6 +395,34 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         onNew = { showTabs = false; newTab() },
         onCloseAll = { tabs.toList().forEach { t -> t.web?.destroy() }; tabs.clear(); tabs.add(BrowserTab(System.nanoTime(), "")); current = 0; showTabs = false; save() },
         onDismiss = { showTabs = false },
+    )
+
+    if (showHistory) HistorySheet(
+        history,
+        onOpen = { url -> showHistory = false; go(url) },
+        onRemove = { e -> history = history - e; prefs.edit().putString("history", history.joinToString("\n")).apply() },
+        onClearAll = { history = emptyList(); prefs.edit().remove("history").apply() },
+        onDismiss = { showHistory = false },
+    )
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        icon = { Icon(Icons.Rounded.DeleteSweep, null) },
+        title = { Text("Clear browsing data?") },
+        text = { Text("Closes all tabs and deletes history, cookies, site data and cache. Your downloads stay.") },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmClear = false
+                tabs.toList().forEach { t -> t.web?.let { it.clearHistory(); it.clearCache(true); it.destroy() } }
+                tabs.clear(); tabs.add(BrowserTab(System.nanoTime(), "")); current = 0
+                CookieManager.getInstance().removeAllCookies(null); CookieManager.getInstance().flush()
+                android.webkit.WebStorage.getInstance().deleteAllData()
+                android.webkit.WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
+                history = emptyList(); prefs.edit().remove("history").remove("recent").remove("tabs").apply()
+                save()
+                Intents.toast(context, "Browsing data cleared")
+            }) { Text("Clear") }
+        },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
     )
 
     pending?.let { p -> AddDownloadDialog(p.url, { pending = null }, { pending = null; Intents.toast(context, "Downloading…") }, p.headers, p.name) }
@@ -419,65 +449,47 @@ private fun FilexSaveData(w: WebView, url: String, name: String) {
     w.evaluateJavascript("FilexBlob.save('${url.replace("'", "")}','${name.replace("'", "")}')", null)
 }
 
-private val SHORTCUTS = listOf(
-    "DuckDuckGo" to "https://duckduckgo.com/", "Google" to "https://www.google.com/", "YouTube" to "https://m.youtube.com/",
-    "GitHub" to "https://github.com/", "Internet Archive" to "https://archive.org/", "Wikipedia" to "https://en.m.wikipedia.org/",
-    "Reddit" to "https://www.reddit.com/", "SourceForge" to "https://sourceforge.net/",
-)
-
-/** The landing page of a new tab: search, shortcuts and recently visited sites. */
+/** New tab: an empty page (with the background picture, if one is set). Search from the address bar. */
 @Composable
-private fun HomePage(recent: List<String>, onGo: (String) -> Unit, onForget: (String) -> Unit) {
+private fun HomePage() {
+    Box(Modifier.fillMaxSize().wallpaper(), contentAlignment = Alignment.Center) {
+        Text("filex", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HistorySheet(entries: List<String>, onOpen: (String) -> Unit, onRemove: (String) -> Unit, onClearAll: () -> Unit, onDismiss: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     var q by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.height(28.dp))
-        Box(Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(cs.primaryContainer), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Download, null, Modifier.size(34.dp), tint = cs.onPrimaryContainer)
+    val shown = entries.filter { q.isBlank() || it.contains(q, ignoreCase = true) }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            if (entries.isNotEmpty()) TextButton(onClick = onClearAll) { Text("Clear all") }
         }
-        Text("filex browser", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 10.dp))
-        Text("Find a file, tap download, and the downloader takes it from there", style = MaterialTheme.typography.bodySmall,
-            color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 18.dp))
         OutlinedTextField(
-            q, { q = it }, singleLine = true, placeholder = { Text("Search the web") },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            trailingIcon = if (q.isNotEmpty()) ({ IconButton(onClick = { q = "" }) { Icon(Icons.Rounded.Cancel, "Clear") } }) else null,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onGo(q) }),
-            shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth(),
+            q, { q = it }, singleLine = true, placeholder = { Text("Search history") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         )
-        Spacer(Modifier.height(20.dp))
-        SHORTCUTS.chunked(4).forEach { row ->
-            Row(Modifier.fillMaxWidth()) {
-                row.forEach { (label, url) ->
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { onGo(url) }.padding(vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(Modifier.size(48.dp).clip(CircleShape).background(cs.secondaryContainer), contentAlignment = Alignment.Center) {
-                            Text(label.take(1), style = MaterialTheme.typography.titleMedium, color = cs.onSecondaryContainer, fontWeight = FontWeight.Bold)
-                        }
-                        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                    }
-                }
-            }
-        }
-        if (recent.isNotEmpty()) {
-            Text("Recent", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp))
-            recent.forEach { e ->
-                val url = e.substringBefore('|'); val title = e.substringAfter('|')
+        if (shown.isEmpty()) Text(if (entries.isEmpty()) "No history yet" else "Nothing matches", color = cs.onSurfaceVariant, modifier = Modifier.padding(24.dp))
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+            items(shown, key = { it }) { e ->
+                val (time, url, title) = e.split('|', limit = 3)
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onGo(url) }.padding(vertical = 6.dp, horizontal = 4.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onOpen(url) }.padding(start = 10.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.History, null, tint = cs.onSurfaceVariant)
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        Text(Uri.parse(url).host ?: url, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Column(Modifier.weight(1f)) {
+                        Text(title.ifBlank { url }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        Text((Uri.parse(url).host ?: url) + " · " + com.filex.app.util.Format.date(time.toLongOrNull() ?: 0L),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                     }
-                    IconButton(onClick = { onForget(e) }) { Icon(Icons.Rounded.Close, "Remove", Modifier.size(18.dp)) }
+                    IconButton(onClick = { onRemove(e) }) { Icon(Icons.Rounded.Close, "Remove", Modifier.size(18.dp)) }
                 }
             }
         }
+        Spacer(Modifier.navigationBarsPadding().height(8.dp))
     }
 }
 

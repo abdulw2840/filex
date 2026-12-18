@@ -1,5 +1,6 @@
 package com.filex.app.ui.qr
 
+import com.filex.app.ui.common.wallpaper
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -185,6 +186,7 @@ fun QrScreen(onClose: () -> Unit) {
     }
 
     Scaffold(
+        modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(

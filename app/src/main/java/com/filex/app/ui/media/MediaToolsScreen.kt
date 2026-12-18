@@ -1,5 +1,6 @@
 package com.filex.app.ui.media
 
+import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -75,6 +76,7 @@ fun MediaToolsScreen(
         com.filex.app.ui.browser.TaskDialog(t, onBackground = { shown = null }, onCancel = { app.graph.operations.cancel(t.id) })
     }
     Scaffold(
+        modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(

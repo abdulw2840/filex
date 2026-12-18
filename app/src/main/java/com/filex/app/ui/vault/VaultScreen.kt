@@ -1,5 +1,6 @@
 package com.filex.app.ui.vault
 
+import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -109,6 +110,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
 
     if (recovering && question != null) RecoverDialog(question) { recovering = false }
     Scaffold(
+        modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         topBar = {
             TopAppBar(
                 title = { Text("Vault") },
@@ -377,6 +379,7 @@ private fun VaultBrowser(importPaths: List<String>, onClose: () -> Unit, onOpenL
     BackHandler(enabled = selecting) { selected = emptySet() }
 
     Scaffold(
+        modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
