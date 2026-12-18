@@ -48,7 +48,7 @@ fun ToolTile(title: String, hint: String, icon: ImageVector, tone: TileTone, mod
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "tile")
     Surface(
-        onClick = onClick, interactionSource = source, shape = RoundedCornerShape(28.dp), color = cs.surfaceContainer,
+        onClick = onClick, interactionSource = source, shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow,
         modifier = modifier.fillMaxWidth().heightIn(min = 124.dp).graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {

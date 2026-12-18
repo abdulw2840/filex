@@ -206,7 +206,7 @@ fun QrScreen(onClose: () -> Unit) {
     ) { padding ->
         Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PreviewCard(preview, payload, style)
             Card("Content") {

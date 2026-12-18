@@ -470,7 +470,7 @@ private fun CleanUpList(
         val selCount = list.count { it.path in ui.selected }
         val state = when (selCount) { 0 -> ToggleableState.Off; list.size -> ToggleableState.On; else -> ToggleableState.Indeterminate }
         val open = cat in expanded
-        Surface(shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerLow) {
+        Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow) {
             Column {
                 Row(
             Modifier.fillMaxWidth().clickable { expanded = if (open) expanded - cat else expanded + cat }.padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
@@ -562,7 +562,7 @@ private fun AnalyzerOverview(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     LazyColumn(modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerLow) {
+            Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow) {
                 Column(Modifier.padding(16.dp)) {
                     Text(
                         "${Format.size(used)}/${Format.size(ui.total)} occupied  |  ${Format.size(ui.free)} available",
@@ -844,7 +844,7 @@ private fun DuplicatesList(items: List<CleanItem>, selected: Set<String>, modifi
             )
         }
         items(groups, key = { it.first().group }) { g ->
-            Surface(shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerLow) {
+            Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow) {
                 Column(Modifier.padding(vertical = 6.dp)) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         FileIcon(FileItem(g.first().path, java.io.File(g.first().path).name, false, g.first().size, 0), 34.dp, true)

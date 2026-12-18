@@ -149,7 +149,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
             // Live transfers, on every tab.
             val live = tasks.filter { it.origin == "localsend" && it.isActive }
             items(live, key = { "t" + it.id }) { t ->
-                Surface(shape = MaterialTheme.shapes.extraLarge, color = cs.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(24.dp), color = cs.primaryContainer, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (t.kind == com.filex.app.core.ops.OpKind.RECEIVE) Icons.Rounded.Download else Icons.Rounded.Upload, null, tint = cs.onPrimaryContainer)

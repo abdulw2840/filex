@@ -191,7 +191,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
             Icons.Rounded.Transform to "Change format: JPG, PNG or WebP",
             Icons.Rounded.LocationOff to "Remove where a photo was taken",
         ), "Add images") { picking = true } else {
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card("${files.size} image${if (files.size == 1) "" else "s"}") {
             if (files.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(files, key = { it }) { p ->
@@ -329,7 +329,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
             Icons.Rounded.ContentCut to "Trim the start and end",
             Icons.Rounded.MusicNote to "Save just the sound as MP3 or M4A",
         ), "Choose video") { picking = true } else {
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card("Video") {
             val f = file
             if (f == null) Text("Pick a video to work on", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -471,7 +471,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
             Icons.Rounded.ContentCut to "Trim a ringtone or clip",
             Icons.Rounded.Movie to "Turn it into a video with a picture",
         ), "Choose audio") { picking = true } else {
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card("Audio") {
             val f = file
             if (f == null) Text("Pick a sound file to work on", color = MaterialTheme.colorScheme.onSurfaceVariant)
