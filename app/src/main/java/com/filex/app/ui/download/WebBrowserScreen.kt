@@ -88,6 +88,10 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     var address by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<PageDownload?>(null) }
+    /** A file the page built itself (blob: / data:), waiting for the user to agree to save it. */
+    var pageFile by remember { mutableStateOf<PageFile?>(null) }
+    val blobJobs = remember { BlobJobs(context.applicationContext) }
+    DisposableEffect(Unit) { onDispose { blobJobs.abortAll() } }
     var linkMenu by remember { mutableStateOf<String?>(null) }
     var showTabs by remember { mutableStateOf(false) }
     val running = graph.downloads.items.collectAsState().value.count { it.active }
@@ -150,18 +154,22 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             settings.javaScriptCanOpenWindowsAutomatically = false
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            // blob: downloads (files the page builds itself) are read by the page and handed over here.
+            // Web pages never get at local files or filex's content links.
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            // blob: downloads (files the page builds itself) are read by the page and handed over here in
+            // pieces. Every page can see this object, so it only accepts a save the user just confirmed in
+            // filex (one-time key), and filex picks the name and folder. It used to take any name from any
+            // page at any time: a site could silently write files anywhere on storage ("../DCIM/…").
             addJavascriptInterface(object {
-                @JavascriptInterface fun save(dataUrl: String, name: String) {
-                    runCatching {
-                        val bytes = android.util.Base64.decode(dataUrl.substringAfter(','), android.util.Base64.DEFAULT)
-                        val dir = java.io.File(com.filex.app.core.fs.StorageRoots.internal, "Download")
-                        var f = java.io.File(dir, name.ifBlank { "download.bin" }); var n = 2
-                        val base = f.name.substringBeforeLast('.'); val ext = if ('.' in f.name) "." + f.name.substringAfterLast('.') else ""
-                        while (f.exists()) { f = java.io.File(dir, "$base ($n)$ext"); n++ }
-                        f.writeBytes(bytes)
-                        post { Intents.toast(ctx, "Saved to Download/${f.name}") }
-                    }.onFailure { post { Intents.toast(ctx, "Couldn't save: ${it.message}") } }
+                @JavascriptInterface fun part(key: String, b64: String): Boolean = blobJobs.part(key, b64)
+                @JavascriptInterface fun done(key: String) {
+                    if (!blobJobs.has(key)) return
+                    val f = blobJobs.done(key)
+                    post { Intents.toast(ctx, if (f != null) "Saved to Download/${f.name}" else "Couldn't save the file") }
+                }
+                @JavascriptInterface fun fail(key: String, why: String) {
+                    if (blobJobs.fail(key)) post { Intents.toast(ctx, "Couldn't save: ${why.take(100)}") }
                 }
             }, "FilexBlob")
             webViewClient = object : WebViewClient() {
@@ -173,11 +181,11 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                         return false
                     }
                     if (u.scheme == "about" || u.scheme == "blob" || u.scheme == "data") return false
-                    // intent:, market:, mailto:, tel: … go to the right app.
-                    runCatching {
-                        val i = if (u.scheme == "intent") Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, u)
-                        ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }
+                    // intent:, market:, mailto:, tel: … go to the right app, as a plain link (see safeExternalIntent).
+                    val i = safeExternalIntent(ctx, u) ?: return true
+                    val handled = runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+                    if (!handled) i.getStringExtra("browser_fallback_url")?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                        ?.let { view.loadUrl(it) }
                     return true
                 }
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
@@ -233,13 +241,8 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             }
             setDownloadListener { url, userAgent, contentDisposition, mimetype, length ->
                 when {
-                    url.startsWith("blob:") -> {
-                        val name = URLUtil.guessFileName(url, contentDisposition, mimetype)
-                        evaluateJavascript(
-                            "(async function(){try{const r=await fetch('$url');const b=await r.blob();const f=new FileReader();" +
-                                "f.onload=function(){FilexBlob.save(f.result,'${name.replace("'", "")}')};f.readAsDataURL(b);}catch(e){}})()", null)
-                    }
-                    url.startsWith("data:") -> FilexSaveData(this, url, URLUtil.guessFileName(url, contentDisposition, mimetype))
+                    url.startsWith("blob:") || url.startsWith("data:") ->
+                        pageFile = PageFile(url, safeFileName(URLUtil.guessFileName(url, contentDisposition, mimetype)), this)
                     // "Preparing your download…" pages send an empty placeholder first; wait for the real link.
                     length == 0L -> Intents.toast(ctx, "Waiting for the real download link…")
                     else -> {
@@ -453,6 +456,27 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
     )
 
+    pageFile?.let { pf ->
+        AlertDialog(
+            onDismissRequest = { pageFile = null },
+            title = { Text("Save this file?") },
+            text = { Text("${pf.name}\n\nThe page made this file itself. It will be saved to Download.", maxLines = 6, overflow = TextOverflow.Ellipsis) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pageFile = null
+                    if (pf.url.startsWith("data:")) scope.launch {
+                        val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { saveDataUrl(context, pf.url, pf.name) } }
+                        Intents.toast(context, r.fold({ "Saved to Download/${it.name}" }, { "Couldn't save: ${it.message}" }))
+                    } else {
+                        val key = blobJobs.start(pf.name)
+                        pf.web.evaluateJavascript(blobFetchJs(pf.url, key), null)
+                        Intents.toast(context, "Saving…")
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { pageFile = null }) { Text("Cancel") } },
+        )
+    }
     pending?.let { p -> AddDownloadDialog(p.url, { pending = null }, { pending = null; Intents.toast(context, "Downloading…") }, p.headers, p.name) }
     linkMenu?.let { link ->
         AlertDialog(
@@ -473,9 +497,113 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     }
 }
 
-private fun FilexSaveData(w: WebView, url: String, name: String) {
-    w.evaluateJavascript("FilexBlob.save('${url.replace("'", "")}','${name.replace("'", "")}')", null)
+/** A blob:/data: file offered by a page. */
+private class PageFile(val url: String, val name: String, val web: WebView)
+
+/** A name for a file the page suggested: no folders, no hidden/".." names, no control characters. */
+internal fun safeFileName(raw: String?, fallback: String = "download.bin"): String {
+    val n = (raw ?: "").substringAfterLast('/').substringAfterLast('\\')
+        .filter { it >= ' ' && it != '\u007f' }.trim().trimStart('.').trim()
+    return n.take(180).ifBlank { fallback }
 }
+
+private fun downloadDir() = java.io.File(com.filex.app.core.fs.StorageRoots.internal, "Download").apply { mkdirs() }
+
+/** data: links are decoded here (base64 or percent-encoded text). */
+private fun saveDataUrl(ctx: android.content.Context, url: String, name: String): java.io.File {
+    if (url.length > 120_000_000) throw java.io.IOException("too big to save from the page")
+    val comma = url.indexOf(',')
+    if (comma < 0) throw java.io.IOException("not a valid data link")
+    val meta = url.substring(5, comma)
+    val payload = url.substring(comma + 1)
+    val bytes = if (meta.endsWith(";base64", true)) android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+    else Uri.decode(payload).toByteArray()
+    val dir = downloadDir()
+    val tmp = java.io.File(dir, ".$name.${System.nanoTime()}.filex-part")
+    try {
+        tmp.writeBytes(bytes)
+        val dest = com.filex.app.core.teledrive.DriveTasks.freeName(dir, name)
+        if (!tmp.renameTo(dest)) throw java.io.IOException("couldn't save $name")
+        android.media.MediaScannerConnection.scanFile(ctx, arrayOf(dest.path), null, null)
+        return dest
+    } catch (e: Throwable) {
+        tmp.delete(); throw e
+    }
+}
+
+/** Reads a blob in 1 MB pieces and hands them to FilexBlob with the one-time key (big files never sit in memory whole). */
+private fun blobFetchJs(url: String, key: String): String =
+    "(async function(){const K='$key';try{const r=await fetch(" + org.json.JSONObject.quote(url) + ");const b=await r.blob();const C=1048576;" +
+        "for(let i=0;i<b.size;i+=C){const u=new Uint8Array(await b.slice(i,i+C).arrayBuffer());let s='';" +
+        "for(let j=0;j<u.length;j+=32768){s+=String.fromCharCode.apply(null,u.subarray(j,j+32768));}" +
+        "if(!FilexBlob.part(K,btoa(s)))return;}FilexBlob.done(K);}catch(e){FilexBlob.fail(K,String(e));}})()"
+
+/** Saves the user agreed to: one-time key → temp file in Download, renamed when complete. */
+private class BlobJobs(private val ctx: android.content.Context) {
+    private class Job(val name: String, val tmp: java.io.File) { var out: java.io.OutputStream? = null }
+    private val jobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
+    fun start(name: String): String {
+        val key = java.util.UUID.randomUUID().toString().replace("-", "")
+        jobs[key] = Job(name, java.io.File(downloadDir(), ".$name.$key.filex-part"))
+        return key
+    }
+
+    fun has(key: String) = jobs.containsKey(key)
+
+    /** False = not a save the user confirmed (or writing failed): the page stops. */
+    fun part(key: String, b64: String): Boolean {
+        val j = jobs[key] ?: return false
+        return runCatching {
+            val o = j.out ?: java.io.BufferedOutputStream(java.io.FileOutputStream(j.tmp), 1 shl 20).also { j.out = it }
+            o.write(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+            true
+        }.getOrElse { fail(key); false }
+    }
+
+    fun done(key: String): java.io.File? {
+        val j = jobs.remove(key) ?: return null
+        return runCatching {
+            (j.out ?: java.io.FileOutputStream(j.tmp)).close()
+            val dest = com.filex.app.core.teledrive.DriveTasks.freeName(downloadDir(), j.name)
+            if (!j.tmp.renameTo(dest)) throw java.io.IOException("rename failed")
+            android.media.MediaScannerConnection.scanFile(ctx, arrayOf(dest.path), null, null)
+            dest
+        }.getOrElse { j.tmp.delete(); null }
+    }
+
+    fun fail(key: String): Boolean {
+        val j = jobs.remove(key) ?: return false
+        runCatching { j.out?.close() }
+        j.tmp.delete()
+        return true
+    }
+
+    fun abortAll() { jobs.keys.toList().forEach { fail(it) } }
+}
+
+/**
+ * An intent: / market: / mailto: … link from a web page, made safe to start. Like Chrome: the target is
+ * whatever app normally opens such links (no explicit component or selector, BROWSABLE only), with no
+ * permission grants. Otherwise a page could make filex open its own internal screens, or hand another app
+ * read access to any file filex can read (its private data included) through filex's file provider.
+ */
+private fun safeExternalIntent(ctx: android.content.Context, u: Uri): Intent? = runCatching {
+    when (u.scheme?.lowercase()) {
+        null, "file", "content", "javascript", "filesystem", "chrome", "about" -> return null
+    }
+    val i = if (u.scheme.equals("intent", true)) Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, u)
+    val grants = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+    i.flags = i.flags and grants.inv()
+    i.addCategory(Intent.CATEGORY_BROWSABLE)
+    i.component = null
+    i.selector = null
+    i.clipData = null
+    if (i.`package` == ctx.packageName) return null
+    when (i.data?.scheme?.lowercase()) { "file", "content", "javascript" -> return null }
+    i
+}.getOrNull()
 
 /** New tab: an empty page (with the background picture, if one is set). Search from the address bar. */
 @Composable

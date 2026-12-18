@@ -44,21 +44,36 @@ object FileTools {
         require(partBytes > 0)
         val count = ((file.length() + partBytes - 1) / partBytes).toInt().coerceAtLeast(1)
         ctx.setTotals(count, file.length())
+        val names = (1..count).map { File(dir, "${file.name}.%03d".format(it)) }
+        names.firstOrNull { it.exists() }?.let { throw IllegalStateException("\"${it.name}\" already exists") }
         val parts = ArrayList<File>()
-        file.inputStream().buffered(BUF).use { input ->
-            for (i in 1..count) {
-                val part = File(dir, "${file.name}.%03d".format(i))
-                if (part.exists()) throw IllegalStateException("\"${part.name}\" already exists")
-                FileOutputStream(part).use { pump(input, it, ctx, partBytes) }
-                parts += part; ctx.step(part.name)
+        try {
+            file.inputStream().buffered(BUF).use { input ->
+                for (part in names) {
+                    parts += part
+                    FileOutputStream(part).use { pump(input, it, ctx, partBytes) }
+                    ctx.step(part.name)
+                }
             }
+        } catch (e: Throwable) {
+            // A cancelled or failed split used to leave half a set of parts behind.
+            parts.forEach { it.delete() }
+            throw e
         }
         return parts
     }
 
     /** Joins [parts] (in name order) into one file; for name.001 the result is "name". */
     suspend fun merge(parts: List<File>, dir: File, ctx: TaskContext): File {
-        val sorted = parts.sortedBy { it.name }
+        // Number order, not text order: after "x.999" comes "x.1000" (text order put it before "x.101",
+        // which joined big files in the wrong order).
+        val sorted = parts.sortedWith(compareBy(com.filex.app.core.fs.NaturalOrder) { it.name })
+        val numbered = sorted.map { Regex("\\.(\\d{3,})$").find(it.name)?.groupValues?.get(1)?.toIntOrNull() }
+        if (numbered.all { it != null } && sorted.size > 1) {
+            numbered.forEachIndexed { i, n ->
+                if (n != numbered.first()!! + i) throw IllegalStateException("Part ${"%03d".format(numbered.first()!! + i)} is missing")
+            }
+        }
         val first = sorted.first().name
         val name = if (Regex("\\.\\d{3}$").containsMatchIn(first)) first.dropLast(4) else first.substringBeforeLast('.') + " (merged)." + first.substringAfterLast('.', "bin")
         val out = free(File(dir, name))
