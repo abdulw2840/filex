@@ -299,6 +299,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
     /** Opens a connection, following redirects across http/https (HttpURLConnection won't). */
     private fun open(url: String, range: String?, headers: Map<String, String> = emptyMap()): HttpURLConnection {
         var u = URL(url)
+        val origin = u.host
         repeat(10) {
             val c = u.openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
@@ -308,7 +309,11 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             c.setRequestProperty("Accept", "*/*")
             c.setRequestProperty("Accept-Encoding", "identity")
             range?.let { c.setRequestProperty("Range", it) }
-            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+            // Login cookies and passwords only go to the site they belong to, never to a redirect elsewhere.
+            val sameSite = u.host.equals(origin, true)
+            headers.forEach { (k, v) ->
+                if (sameSite || k.lowercase() !in setOf("cookie", "authorization", "proxy-authorization")) c.setRequestProperty(k, v)
+            }
             val code = c.responseCode
             if (code in 300..399) {
                 val loc = c.getHeaderField("Location") ?: throw IOException("Redirect without a target")
