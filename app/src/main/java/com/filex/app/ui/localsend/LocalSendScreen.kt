@@ -1,5 +1,14 @@
 package com.filex.app.ui.localsend
 
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -62,7 +71,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     var pickingFolder by remember { mutableStateOf(false) }
     var writingText by remember { mutableStateOf(false) }
     var manualIp by remember { mutableStateOf(false) }
-    var showHistory by remember { mutableStateOf(false) }
+    var historyView by remember { mutableIntStateOf(0) } // 0 received, 1 sent, 2 all
     var pickDir by remember { mutableStateOf(false) }
     var pinFor by remember { mutableStateOf<Peer?>(null) }
     var settings by remember { mutableStateOf(ls.settings) }
@@ -201,19 +210,38 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                             }
                         }
                     }
-                    // Received files right here: tap to view, hold to show in its folder.
-                    val received = history.filter { it.incoming && it.path != null }
+                    // Transfers right here (last 200): tap to open, hold to show in its folder. The chip switches the view.
+                    val shown = when (historyView) { 0 -> history.filter { it.incoming }; 1 -> history.filter { !it.incoming }; else -> history }
                     item {
                         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Received", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            if (history.isNotEmpty()) TextButton(onClick = { showHistory = true }) { Text("All transfers") }
+                            Box {
+                                var open by remember { mutableStateOf(false) }
+                                Surface(onClick = { open = true }, shape = CircleShape, color = cs.secondaryContainer) {
+                                    Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("${listOf("Received", "Sent", "All transfers")[historyView]} · ${shown.size}",
+                                            style = MaterialTheme.typography.titleSmall, color = cs.onSecondaryContainer)
+                                        Icon(Icons.Rounded.ArrowDropDown, "Choose what to show", tint = cs.onSecondaryContainer)
+                                    }
+                                }
+                                DropdownMenu(open, { open = false }) {
+                                    listOf("Received", "Sent", "All transfers").forEachIndexed { i, l ->
+                                        DropdownMenuItem(text = { Text(l) }, onClick = { historyView = i; open = false },
+                                            leadingIcon = { if (i == historyView) Icon(Icons.Rounded.Check, null) else Spacer(Modifier.size(24.dp)) })
+                                    }
+                                    if (history.isNotEmpty()) {
+                                        HorizontalDivider()
+                                        DropdownMenuItem(text = { Text("Clear history") }, onClick = { ls.clearHistory(); open = false },
+                                            leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) })
+                                    }
+                                }
+                            }
                         }
                     }
-                    if (received.isEmpty()) item {
-                        Text("Files you receive will show here. Tap one to open it, hold to see it in its folder.",
+                    if (shown.isEmpty()) item {
+                        Text(when (historyView) { 1 -> "Files you send will show here."; else -> "Files you receive will show here. Tap one to open it, hold to see it in its folder." },
                             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                     }
-                    items(received.take(50), key = { "r" + it.time + it.path }) { h -> ReceivedRow(h, onOpen = { onOpen(h.path!!) }, onLocate = { onLocate(h.path!!) }) }
+                    items(shown) { h -> ReceivedRow(h, onOpen = { h.path?.let(onOpen) }, onLocate = { h.path?.let(onLocate) }) }
                     item {
                         Card("Saving to") {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -385,29 +413,6 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
             dismissButton = { TextButton(onClick = { manualIp = false }) { Text("Cancel") } },
         )
     }
-    if (showHistory) AlertDialog(
-        onDismissRequest = { showHistory = false },
-        title = { Text("Transfer history (${history.size})") },
-        text = {
-            if (history.isEmpty()) Text("No transfers yet.")
-            else LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                items(history) { h ->
-                    Row(Modifier.fillMaxWidth().clickable(enabled = h.incoming && h.path != null) { showHistory = false; h.path?.let(onOpen) }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (h.incoming) Icons.Rounded.Download else Icons.Rounded.Upload, null, tint = if (h.incoming) cs.primary else cs.tertiary)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(h.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)
-                            Text("${if (h.incoming) "From" else "To"} ${h.peer} · ${Format.size(h.size)}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1)
-                        }
-                        if (h.incoming && h.path != null) IconButton(onClick = { showHistory = false; onLocate(h.path) }) { Icon(Icons.Rounded.FolderOpen, "Show in folder", Modifier.size(20.dp)) }
-                    }
-                }
-            }
-        },
-        confirmButton = { Button(onClick = { showHistory = false }) { Text("Close") } },
-        dismissButton = { if (history.isNotEmpty()) TextButton(onClick = { ls.clearHistory() }) { Text("Clear") } },
-    )
     pinFor?.let { p ->
         var pin by remember { mutableStateOf("") }
         AlertDialog(
@@ -479,7 +484,7 @@ private fun ReceivedRow(h: com.filex.app.core.localsend.HistoryItem, onOpen: () 
     val cs = MaterialTheme.colorScheme
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val exists = remember(h.path) { h.path?.let { File(it).exists() } == true }
-    val kind = remember(h.path) { com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(h.path!!, h.name, false, h.size, 0)) }
+    val kind = remember(h.path) { com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(h.path ?: h.name, h.name, false, h.size, 0)) }
     Surface(
         shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).combinedClickable(
@@ -497,7 +502,7 @@ private fun ReceivedRow(h: com.filex.app.core.localsend.HistoryItem, onOpen: () 
             Column(Modifier.weight(1f)) {
                 Text(h.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                 Text(
-                    if (exists) "From ${h.peer} · ${Format.size(h.size)} · ${Format.date(h.time)}" else "Moved or deleted",
+                    if (exists) "${if (h.incoming) "From" else "To"} ${h.peer} · ${Format.size(h.size)} · ${Format.date(h.time)}" else "Moved or deleted",
                     style = MaterialTheme.typography.labelSmall, color = if (exists) cs.onSurfaceVariant else cs.error, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }

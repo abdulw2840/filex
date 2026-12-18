@@ -277,7 +277,11 @@ class OperationManager(
             val destStat = fs.stat(destDir)
             if (destStat == null || !destStat.isDirectory) throw FsException("Destination folder does not exist")
             for (src in sources) {
-                if (PathUtils.isSameOrInside(destDir, src)) {
+                // Also catches the same folder written two ways (/sdcard/… vs /storage/emulated/0/…).
+                val canonInside = !ArchivePaths.isInside(src) && !ArchivePaths.isInside(destDir) && runCatching {
+                    PathUtils.isSameOrInside(java.io.File(destDir).canonicalPath, java.io.File(src).canonicalPath)
+                }.getOrDefault(false)
+                if (PathUtils.isSameOrInside(destDir, src) || canonInside) {
                     throw FsException("Cannot ${if (move) "move" else "copy"} \"${PathUtils.name(src)}\" into itself")
                 }
             }
@@ -365,6 +369,17 @@ class OperationManager(
             }
             var dest = target
             val existing = fs.stat(target)
+            // The "existing" file is the source itself (another spelling of the same path, or a name that
+            // differs only in letter case on storage that ignores case). Overwriting would delete the
+            // source before copying it: keep both for a copy, leave it alone for a move.
+            if (existing != null && !ArchivePaths.isInside(item.path) && !ArchivePaths.isInside(target) &&
+                com.filex.app.util.FileTrees.same(item.path, target)) {
+                if (move) {
+                    val acc = LongArray(2); count(item, false, acc); skipProgress(acc); return false
+                }
+                val parent = PathUtils.parent(target) ?: "/"
+                return transferItem(item, PathUtils.join(parent, PathUtils.uniqueName(parent, item.name, item.isDirectory) { fs.exists(it) }), false)
+            }
             if (existing != null) {
                 val parent = PathUtils.parent(target) ?: "/"
                 when (askConflict(item, existing, parent)) {

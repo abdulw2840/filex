@@ -130,10 +130,13 @@ object ImageTools {
             ?: throw java.io.IOException("Can't read ${src.name}")
         if (maxSide > 0 && maxOf(bmp.width, bmp.height) > maxSide) {
             val s = maxSide.toFloat() / maxOf(bmp.width, bmp.height)
-            bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * s).toInt(), (bmp.height * s).toInt(), true)
+            val scaled = Bitmap.createScaledBitmap(bmp, (bmp.width * s).toInt(), (bmp.height * s).toInt(), true)
+            if (scaled !== bmp) bmp.recycle()
+            bmp = scaled
         }
         val rot = runCatching { ExifInterface(src.path).rotationDegrees }.getOrDefault(0)
-        return if (rot == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot.toFloat()) }, true)
+        if (rot == 0) return bmp
+        return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot.toFloat()) }, true).also { if (it !== bmp) bmp.recycle() }
     }
 }
 

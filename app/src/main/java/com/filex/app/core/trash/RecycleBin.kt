@@ -86,7 +86,7 @@ class RecycleBin(context: Context) {
     fun moveOne(p: String): Boolean {
         val src = File(p)
         val vol = volumeOf(p) ?: return false
-        val size = if (src.isDirectory) runCatching { src.walkTopDown().filter { it.isFile }.sumOf { it.length() } }.getOrDefault(0) else src.length()
+        val size = com.filex.app.util.FileTrees.size(src)
         val e = TrashEntry(UUID.randomUUID().toString(), src.name, src.path, System.currentTimeMillis(), size, src.isDirectory, vol)
         binDir(vol).mkdirs()
         if (!src.renameTo(e.file)) return false
@@ -102,18 +102,18 @@ class RecycleBin(context: Context) {
             val src = File(p)
             val vol = volumeOf(p)
             if (vol == null) { task.warn("${src.name}: not on phone storage, can't go to the recycle bin"); task.step(src.name); continue }
-            val size = if (src.isDirectory) runCatching { src.walkTopDown().filter { it.isFile }.sumOf { it.length() } }.getOrDefault(0) else src.length()
+            val size = com.filex.app.util.FileTrees.size(src)
             val e = TrashEntry(UUID.randomUUID().toString(), src.name, src.path, System.currentTimeMillis(), size, src.isDirectory, vol)
             binDir(vol).mkdirs()
             val moved = src.renameTo(e.file) || runCatching {
                 // Different disk (shouldn't happen inside one volume): copy, then remove.
-                src.copyRecursively(e.file, overwrite = false) && src.deleteRecursively()
+                src.copyRecursively(e.file, overwrite = false) && com.filex.app.util.FileTrees.delete(src)
             }.getOrDefault(false)
             if (moved) {
                 write(vol, read(vol).apply { add(e) })
                 task.touched(src.parent ?: "/")
             } else {
-                runCatching { e.file.deleteRecursively() }
+                runCatching { com.filex.app.util.FileTrees.delete(e.file) }
                 task.warn("${src.name}: couldn't move it to the recycle bin")
             }
             task.step(src.name)
@@ -130,7 +130,7 @@ class RecycleBin(context: Context) {
             val all = read(v)
             val (expired, alive) = all.partition { (keepMs > 0 && now - it.deletedAt > keepMs) || !it.file.exists() }
             if (expired.isNotEmpty()) {
-                expired.forEach { runCatching { it.file.deleteRecursively() } }
+                expired.forEach { runCatching { com.filex.app.util.FileTrees.delete(it.file) } }
                 write(v, alive)
             }
             out += alive
@@ -164,7 +164,7 @@ class RecycleBin(context: Context) {
             val ids = HashSet<String>()
             for (e in group) {
                 currentCoroutineContext().ensureActive()
-                if (e.file.deleteRecursively() || !e.file.exists()) ids += e.id else task.warn("${e.name}: couldn't delete")
+                if (com.filex.app.util.FileTrees.delete(e.file)) ids += e.id else task.warn("${e.name}: couldn't delete")
                 task.step(e.name)
             }
             write(vol, read(vol).filterNot { it.id in ids })

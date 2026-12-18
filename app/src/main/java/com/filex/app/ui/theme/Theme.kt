@@ -63,6 +63,7 @@ fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = n
                     val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 }
                     val bmp = android.graphics.BitmapFactory.decodeFile(p, opts) ?: return@runCatching null
                     val pal = androidx.palette.graphics.Palette.from(bmp).maximumColorCount(24).generate()
+                    bmp.recycle()
                     (pal.vibrantSwatch ?: pal.dominantSwatch ?: pal.mutedSwatch)?.rgb
                 }.getOrNull()
             }
