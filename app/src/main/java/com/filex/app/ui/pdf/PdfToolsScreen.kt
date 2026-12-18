@@ -1,5 +1,8 @@
 package com.filex.app.ui.pdf
 
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.ui.graphics.graphicsLayer
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
@@ -312,17 +315,19 @@ private fun ResultDialog(
                     }
                 }
                 errors.take(5).forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = cs.error) }
+                // Actions as an even grid (3 = two on top, one wide below) instead of a crammed button row.
+                if (status == TaskStatus.Done) {
+                    val single = results.singleOrNull()?.takeIf { it.isFile }
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(4.dp))
+                    com.filex.app.ui.common.BalancedGrid {
+                        if (single != null) com.filex.app.ui.common.GridAction("Open", { Intents.open(context, single.path); onDismiss() }, icon = Icons.AutoMirrored.Rounded.OpenInNew)
+                        if (files.isNotEmpty()) com.filex.app.ui.common.GridAction("Share", { Intents.share(context, files.map { it.path }) }, icon = Icons.Rounded.Share)
+                        results.firstOrNull()?.let { f -> com.filex.app.ui.common.GridAction("Show in folder", { onShowFolder(if (f.isDirectory) f.path else f.parent ?: "/") }, icon = Icons.Rounded.FolderOpen) }
+                    }
+                }
             }
         },
-        confirmButton = {
-            if (status == TaskStatus.Done) Row {
-                val single = results.singleOrNull()?.takeIf { it.isFile }
-                if (single != null) TextButton(onClick = { Intents.open(context, single.path); onDismiss() }) { Text("Open") }
-                if (files.isNotEmpty()) TextButton(onClick = { Intents.share(context, files.map { it.path }) }) { Text("Share") }
-                results.firstOrNull()?.let { f -> TextButton(onClick = { onShowFolder(if (f.isDirectory) f.path else f.parent ?: "/") }) { Text("Show") } }
-            } else TextButton(onClick = onDismiss) { Text("OK") }
-        },
-        dismissButton = { if (status == TaskStatus.Done) TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(if (status == TaskStatus.Done) "Done" else "OK") } },
     )
 }
 

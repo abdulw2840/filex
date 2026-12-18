@@ -352,12 +352,8 @@ fun CompressDialog(
                     shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
                 )
                 Section("Format")
-                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(com.filex.app.core.archive.ArchiveFormat.entries.size) { i ->
-                        val f = com.filex.app.core.archive.ArchiveFormat.entries[i]
-                        androidx.compose.material3.FilterChip(format == f, { format = f }, label = { Text(f.label) })
-                    }
-                }
+                // Every option visible in even rows (they used to scroll sideways, half of them off screen).
+                com.filex.app.ui.common.OptionGrid(com.filex.app.core.archive.ArchiveFormat.entries.map { it to it.label }, format, columns = 3) { format = it }
                 Text(
                     when (format) {
                         com.filex.app.core.archive.ArchiveFormat.ZIP -> "Opens everywhere. The only one that can have a password."
@@ -370,13 +366,7 @@ fun CompressDialog(
                 )
                 if (levelMatters) {
                     Section("Compression")
-                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val opts = com.filex.app.core.archive.ZipLevel.entries.map { it to if (it == com.filex.app.core.archive.ZipLevel.STORE) "None" else it.label }
-                        items(opts.size) { i ->
-                            val (l, label) = opts[i]
-                            androidx.compose.material3.FilterChip(level == l, { level = l }, label = { Text(label, maxLines = 1, softWrap = false) })
-                        }
-                    }
+                    com.filex.app.ui.common.OptionGrid(com.filex.app.core.archive.ZipLevel.entries.map { it to if (it == com.filex.app.core.archive.ZipLevel.STORE) "None" else it.label }, level, columns = 3) { level = it }
                     Text(level.hint, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
                 if (format.password) {
@@ -398,13 +388,7 @@ fun CompressDialog(
                 }
                 SwitchRow("Split into parts", "For FAT32 drives, email or Telegram's 2 GB limit", split) { split = it }
                 if (split) {
-                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val presets = listOf("100" to "100 MB", "500" to "500 MB", "1000" to "1 GB", "2000" to "2 GB", "4000" to "4 GB")
-                        items(presets.size) { i ->
-                            val (v, l) = presets[i]
-                            androidx.compose.material3.FilterChip(splitMb == v, { splitMb = v }, label = { Text(l) })
-                        }
-                    }
+                    com.filex.app.ui.common.OptionGrid(listOf("100" to "100 MB", "500" to "500 MB", "1000" to "1 GB", "2000" to "2 GB", "4000" to "4 GB"), splitMb, columns = 3) { splitMb = it }
                     OutlinedTextField(
                         splitMb, { splitMb = it.filter(Char::isDigit).take(7) }, singleLine = true, label = { Text("Part size") },
                         suffix = { Text("MB") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
