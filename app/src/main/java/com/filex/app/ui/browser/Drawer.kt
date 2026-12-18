@@ -1,5 +1,6 @@
 package com.filex.app.ui.browser
 
+import com.filex.app.ui.common.wallpaper
 import android.os.StatFs
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -111,7 +112,10 @@ fun BrowserDrawer(
             ?: runCatching { StatFs("/system").let { it.totalBytes to it.availableBytes } }.getOrNull()
     }
 
-    ModalDrawerSheet {
+    ModalDrawerSheet(
+        modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)).wallpaper(),
+        drawerContainerColor = com.filex.app.ui.common.wallpaperContainer(MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(

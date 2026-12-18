@@ -1,5 +1,6 @@
 package com.filex.app.ui.recorder
 
+import com.filex.app.ui.common.wallpaper
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
@@ -80,6 +81,7 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
 
     BackHandler(onBack = onClose)
     Scaffold(
+        modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
