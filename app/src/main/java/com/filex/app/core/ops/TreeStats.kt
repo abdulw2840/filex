@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 
 data class TreeStats(val files: Int = 0, val folders: Int = 0, val bytes: Long = 0)
 
@@ -14,6 +16,9 @@ object TreeMeasure {
     /** Walks [items] (not following folder symlinks). [onProgress] gets running totals. */
     suspend fun measure(fs: FileSystem, items: List<FileItem>, onProgress: (TreeStats) -> Unit): TreeStats =
         withContext(Dispatchers.IO) {
+            if (items.isNotEmpty() && items.all { !it.path.contains("!/") && java.io.File(it.path).let { f -> f.canRead() && (!f.isDirectory || f.list() != null) } }) {
+                return@withContext fastMeasure(items, onProgress)
+            }
             var files = 0; var folders = 0; var bytes = 0L
             var last = 0L
             suspend fun walk(item: FileItem) {
@@ -33,4 +38,45 @@ object TreeMeasure {
             items.forEach { walk(it) }
             TreeStats(files, folders, bytes).also(onProgress)
         }
+
+    /** Local folders: a parallel walk with java.nio (no per-file objects), like MT Manager's quick size. */
+    private suspend fun fastMeasure(items: List<FileItem>, onProgress: (TreeStats) -> Unit): TreeStats = kotlinx.coroutines.coroutineScope {
+        val files = java.util.concurrent.atomic.AtomicInteger()
+        val folders = java.util.concurrent.atomic.AtomicInteger()
+        val bytes = java.util.concurrent.atomic.AtomicLong()
+        val job = currentCoroutineContext()[kotlinx.coroutines.Job]
+        fun walk(root: java.nio.file.Path) {
+            java.nio.file.Files.walkFileTree(root, object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                override fun preVisitDirectory(dir: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    if (job?.isActive == false) return java.nio.file.FileVisitResult.TERMINATE
+                    folders.incrementAndGet(); return java.nio.file.FileVisitResult.CONTINUE
+                }
+                override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    if (attrs.isDirectory) folders.incrementAndGet() else { files.incrementAndGet(); bytes.addAndGet(attrs.size()) }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+                override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException) = java.nio.file.FileVisitResult.CONTINUE
+            })
+        }
+        // Spread the work: each top-level subfolder is its own task.
+        val roots = ArrayList<java.nio.file.Path>()
+        for (it in items) {
+            val f = java.io.File(it.path)
+            if (f.isDirectory && !it.isSymlink) {
+                folders.incrementAndGet()
+                f.listFiles()?.forEach { c ->
+                    if (c.isDirectory && !java.nio.file.Files.isSymbolicLink(c.toPath())) roots += c.toPath()
+                    else { files.incrementAndGet(); bytes.addAndGet(c.length()) }
+                }
+            } else if (f.isDirectory) folders.incrementAndGet()
+            else { files.incrementAndGet(); bytes.addAndGet(f.length()) }
+        }
+        val ticker = launch {
+            while (true) { onProgress(TreeStats(files.get(), folders.get(), bytes.get())); kotlinx.coroutines.delay(150) }
+        }
+        roots.map { r -> async(Dispatchers.IO) { runCatching { walk(r) } } }.forEach { it.await() }
+        ticker.cancel()
+        currentCoroutineContext().ensureActive()
+        TreeStats(files.get(), folders.get(), bytes.get()).also(onProgress)
+    }
 }

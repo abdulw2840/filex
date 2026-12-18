@@ -1,5 +1,6 @@
 package com.filex.app.ui.settings
 
+import com.filex.app.ui.common.wallpaper
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import android.os.Build
@@ -42,6 +43,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val s by vm.settings.collectAsState()
     Scaffold(
+        modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         topBar = {
             TopAppBar(
                 title = { Text("Settings") },

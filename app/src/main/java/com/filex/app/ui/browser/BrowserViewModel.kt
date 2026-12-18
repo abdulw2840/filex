@@ -616,6 +616,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun navigateActive(path: String) = activePane.navigate(path)
 
+    /** "Jump to path": folders open, files are shown highlighted in their folder. */
+    fun jumpTo(raw: String) {
+        val path = raw.trim().removePrefix("file://").let { if (it.startsWith("/sdcard")) StorageRoots.internal + it.removePrefix("/sdcard") else it }.trimEnd('/').ifEmpty { "/" }
+        viewModelScope.launch {
+            val f = File(path)
+            val kind = withContext(Dispatchers.IO) { if (f.isDirectory) 1 else if (f.exists()) 2 else 0 }
+            when (kind) {
+                1 -> navigateActive(path)
+                2 -> locate(path)
+                else -> if (graph.rootEnabled) navigateActive(path) else _messages.tryEmit("No such folder or file: $path")
+            }
+        }
+    }
+
     fun syncOtherToActive() = otherPane.navigate(activePane.path)
 
     // ---------------------------------------------------------------- simple ops (instant)

@@ -1,5 +1,8 @@
 package com.filex.app.ui.teledrive
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import com.filex.app.ui.common.wallpaper
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -74,6 +77,7 @@ fun TeleDriveScreen(
     val ready = auth as? DriveAuth.Ready
     if (ready == null) {
         Scaffold(
+            modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
             topBar = {
                 TopAppBar(
                     title = { Text("TeleDrive") },
@@ -285,6 +289,8 @@ private fun DriveBrowser(
     }
 
     Scaffold(
+
+        modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             if (selecting) {
@@ -303,11 +309,18 @@ private fun DriveBrowser(
                     title = {
                         Column {
                             Text(if (folder == "/") "TeleDrive" else DrivePaths.name(folder), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                "${chat?.title ?: "…"} · ${me.name}",
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
+                            // Tap to change where files are kept (Saved Messages or a channel).
+                            Row(
+                                Modifier.clip(RoundedCornerShape(8.dp)).clickable { dialog = DriveDialog.Storage },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "${chat?.title ?: "…"} · ${me.name}",
+                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Icon(Icons.Rounded.ArrowDropDown, "Change location", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                            }
                         }
                     },
                     navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },

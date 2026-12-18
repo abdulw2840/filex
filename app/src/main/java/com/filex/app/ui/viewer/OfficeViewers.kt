@@ -242,7 +242,7 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
     }
     var theme by remember { mutableStateOf(runCatching { ReaderTheme.valueOf(prefs.getString("theme", "LIGHT")!!) }.getOrDefault(ReaderTheme.LIGHT)) }
     var zoom by remember { mutableIntStateOf(prefs.getInt("zoom", 100)) }
-    var chapter by remember { mutableIntStateOf(prefs.getInt(bookKey, 0)) }
+    var chapter by remember { mutableIntStateOf(0) }
     var fragment by remember { mutableStateOf<String?>(null) }
     var showToc by remember { mutableStateOf(false) }
     var showLook by remember { mutableStateOf(false) }
@@ -362,6 +362,11 @@ private fun themedCopy(chapter: File, theme: ReaderTheme): File {
         "body{margin:0 auto !important;padding:18px 18px 40px !important;max-width:720px;line-height:1.6;overflow-wrap:break-word;-webkit-text-size-adjust:100%}" +
         "img,svg,video{max-width:100% !important;height:auto !important}a{color:${hex(theme.link)} !important}" +
         "pre{white-space:pre-wrap}table{max-width:100%;display:block;overflow-x:auto}" +
+        // Reader layout: the book's own alignment, indents, floats and drop caps are replaced by plain, even text.
+        "body *{text-align:left !important;text-indent:0 !important;float:none !important;margin-left:0 !important;margin-right:0 !important;padding-left:0 !important;padding-right:0 !important;letter-spacing:normal !important;word-spacing:normal !important}" +
+        "p,li,div{line-height:1.7 !important}p{margin:0 0 1em !important}" +
+        "p span,p b,p i,p em,p strong,p small,p big,p a,p sup:not([id]){font-size:inherit !important;vertical-align:baseline}" +
+        "h1,h2,h3,h4,h5,h6{line-height:1.3 !important;margin:0.6em 0 0.6em !important}" +
         (if (theme != ReaderTheme.LIGHT) "body *{color:inherit !important;background-color:transparent !important;border-color:${hex(theme.fg)}40 !important}" else "") +
         "</style><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes\"/>"
     val i = Regex("</head\\s*>", RegexOption.IGNORE_CASE).find(src)?.range?.first

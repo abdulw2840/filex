@@ -117,6 +117,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
     private var multicast: MulticastSocket? = null
     private var lock: WifiManager.MulticastLock? = null
     private var tls: Pair<SSLContext, String>? = null
+    @Volatile private var keyManager: X509ExtendedKeyManager? = null
     val fingerprint: String get() = tls?.second ?: prefs.getString("fp", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("fp", it).apply() }
     private val https get() = tls != null
 
@@ -317,7 +318,9 @@ class LocalSend(context: Context, private val ops: OperationManager) {
                 }
                 override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
             }
-            val sc = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(trust), SecureRandom()) }
+            // Official LocalSend asks for our certificate too (it identifies the sender by its fingerprint).
+            if (keyManager == null) tls = tls ?: runCatching { tlsContext() }.getOrNull()
+            val sc = SSLContext.getInstance("TLS").apply { init(keyManager?.let { arrayOf<KeyManager>(it) }, arrayOf<TrustManager>(trust), SecureRandom()) }
             c.sslSocketFactory = sc.socketFactory
             c.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
         }
@@ -619,6 +622,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
             override fun getCertificateChain(alias: String?) = arrayOf(cert)
             override fun getPrivateKey(alias: String?) = key
         }
+        keyManager = km
         val sc = SSLContext.getInstance("TLS")
         sc.init(arrayOf<KeyManager>(km), null, SecureRandom())
         return sc to sha256(cert.encoded)

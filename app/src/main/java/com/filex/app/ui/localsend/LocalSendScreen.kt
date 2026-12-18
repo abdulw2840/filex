@@ -1,5 +1,6 @@
 package com.filex.app.ui.localsend
 
+import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.animateFloat
@@ -78,6 +79,8 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     }
 
     Scaffold(
+
+        modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(

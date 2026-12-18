@@ -1,5 +1,6 @@
 package com.filex.app.ui.download
 
+import com.filex.app.ui.common.wallpaper
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -49,6 +50,8 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
     val done = items.filter { it.state == DlState.DONE }
 
     Scaffold(
+
+        modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         topBar = {
             TopAppBar(
                 title = {
