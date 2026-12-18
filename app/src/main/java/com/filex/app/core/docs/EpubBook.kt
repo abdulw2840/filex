@@ -97,6 +97,8 @@ class EpubBook private constructor(
             return EpubBook(outDir, title, author, chapters, toc)
         }
 
+        private const val MAX_UNPACKED = 1L shl 30
+
         private fun decode(href: String) = runCatching { java.net.URLDecoder.decode(href.replace("+", "%2B"), "UTF-8") }.getOrDefault(href)
 
         /** [rel] resolved under [dir], or null if it escapes it. */
@@ -111,13 +113,28 @@ class EpubBook private constructor(
             if (stamp.isFile) return
             outDir.mkdirs()
             val root = outDir.canonicalPath + File.separator
+            // A real book is a few MB; a booby-trapped zip ("zip bomb") could fill the phone's storage.
+            var total = 0L
+            var count = 0
+            val buf = ByteArray(128 * 1024)
             ZipFile(epub).use { z ->
                 for (e in z.entries()) {
+                    if (++count > 20_000) throw IllegalStateException("This EPUB has too many files to be a book")
                     val dest = File(outDir, e.name).canonicalFile
                     if (!dest.path.startsWith(root)) continue // zip-slip
                     if (e.isDirectory) { dest.mkdirs(); continue }
                     dest.parentFile?.mkdirs()
-                    z.getInputStream(e).use { i -> dest.outputStream().use { o -> i.copyTo(o, 128 * 1024) } }
+                    z.getInputStream(e).use { i ->
+                        dest.outputStream().use { o ->
+                            while (true) {
+                                val n = i.read(buf)
+                                if (n < 0) break
+                                total += n
+                                if (total > MAX_UNPACKED) throw IllegalStateException("This EPUB unpacks to more than 1 GB; it can't be opened")
+                                o.write(buf, 0, n)
+                            }
+                        }
+                    }
                 }
             }
             stamp.writeText("ok")

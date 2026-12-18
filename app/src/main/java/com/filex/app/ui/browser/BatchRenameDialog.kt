@@ -27,7 +27,8 @@ import com.filex.app.core.rename.RenameRule
 fun BatchRenameDialog(paths: List<String>, onDismiss: () -> Unit, onApply: (List<RenamePreview>) -> Unit) {
     var rule by remember { mutableStateOf(RenameRule()) }
     var changeExt by remember { mutableStateOf(false) }
-    val preview = remember(rule, changeExt) { BatchRename.apply(paths, if (changeExt) rule else rule.copy(extension = null)) }
+    val snap = remember(paths) { BatchRename.Snapshot(paths) }
+    val preview = remember(rule, changeExt) { BatchRename.apply(paths, if (changeExt) rule else rule.copy(extension = null), snap) }
     val changed = preview.count { it.changed && it.error == null }
     val errors = preview.count { it.error != null }
     val cs = MaterialTheme.colorScheme

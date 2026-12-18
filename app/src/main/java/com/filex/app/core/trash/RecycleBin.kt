@@ -89,34 +89,51 @@ class RecycleBin(context: Context) {
         val size = com.filex.app.util.FileTrees.size(src)
         val e = TrashEntry(UUID.randomUUID().toString(), src.name, src.path, System.currentTimeMillis(), size, src.isDirectory, vol)
         binDir(vol).mkdirs()
-        if (!src.renameTo(e.file)) return false
-        write(vol, read(vol).apply { add(e) })
-        return true
+        // Listed first, then moved (see moveIn): a crash in between can't leave an unlisted file in the bin.
+        synchronized(this) { write(vol, read(vol).apply { add(e) }) }
+        if (src.renameTo(e.file)) return true
+        synchronized(this) { write(vol, read(vol).filterNot { it.id == e.id }) }
+        return false
     }
 
-    /** Moves [paths] into the bin. Items that can't be binned are deleted for good (returned as warnings by the caller). */
+    /**
+     * Moves [paths] into the bin. Items that can't be binned are reported as warnings.
+     * Works in batches: the index used to be read and rewritten for every single file (minutes for a few
+     * thousand). Entries are written before the files move: if filex dies halfway, an entry whose file never
+     * moved is dropped automatically by [list], and nothing that did move goes missing from the bin.
+     */
     suspend fun moveIn(paths: List<String>, task: TaskContext) {
         task.setTotals(paths.size, 0)
-        for (p in paths) {
+        for (chunk in paths.chunked(200)) {
             currentCoroutineContext().ensureActive()
-            val src = File(p)
-            val vol = volumeOf(p)
-            if (vol == null) { task.warn("${src.name}: not on phone storage, can't go to the recycle bin"); task.step(src.name); continue }
-            val size = com.filex.app.util.FileTrees.size(src)
-            val e = TrashEntry(UUID.randomUUID().toString(), src.name, src.path, System.currentTimeMillis(), size, src.isDirectory, vol)
-            binDir(vol).mkdirs()
-            val moved = src.renameTo(e.file) || runCatching {
-                // Different disk (shouldn't happen inside one volume): copy, then remove.
-                src.copyRecursively(e.file, overwrite = false) && com.filex.app.util.FileTrees.delete(src)
-            }.getOrDefault(false)
-            if (moved) {
-                write(vol, read(vol).apply { add(e) })
-                task.touched(src.parent ?: "/")
-            } else {
-                runCatching { com.filex.app.util.FileTrees.delete(e.file) }
-                task.warn("${src.name}: couldn't move it to the recycle bin")
+            val planned = ArrayList<Pair<File, TrashEntry>>()
+            for (p in chunk) {
+                val src = File(p)
+                val vol = volumeOf(p)
+                if (vol == null) { task.warn("${src.name}: not on phone storage, can't go to the recycle bin"); task.step(src.name); continue }
+                planned += src to TrashEntry(UUID.randomUUID().toString(), src.name, src.path, System.currentTimeMillis(),
+                    com.filex.app.util.FileTrees.size(src), src.isDirectory, vol)
             }
-            task.step(src.name)
+            val byVol = planned.groupBy { it.second.volume }
+            for ((vol, items) in byVol) {
+                binDir(vol).mkdirs()
+                synchronized(this) { write(vol, read(vol).apply { addAll(items.map { it.second }) }) }
+            }
+            val failed = HashSet<String>()
+            for ((src, e) in planned) {
+                val moved = src.renameTo(e.file) || runCatching {
+                    // Different disk (shouldn't happen inside one volume): copy, then remove.
+                    src.copyRecursively(e.file, overwrite = false) && com.filex.app.util.FileTrees.delete(src)
+                }.getOrDefault(false)
+                if (moved) task.touched(src.parent ?: "/")
+                else {
+                    failed += e.id
+                    runCatching { com.filex.app.util.FileTrees.delete(e.file) }
+                    task.warn("${src.name}: couldn't move it to the recycle bin")
+                }
+                task.step(src.name)
+            }
+            if (failed.isNotEmpty()) for (vol in byVol.keys) synchronized(this) { write(vol, read(vol).filterNot { it.id in failed }) }
         }
     }
 
@@ -127,34 +144,41 @@ class RecycleBin(context: Context) {
         val out = ArrayList<TrashEntry>()
         for (v in volumes()) {
             if (!binDir(v).isDirectory) continue
-            val all = read(v)
-            val (expired, alive) = all.partition { (keepMs > 0 && now - it.deletedAt > keepMs) || !it.file.exists() }
-            if (expired.isNotEmpty()) {
-                expired.forEach { runCatching { com.filex.app.util.FileTrees.delete(it.file) } }
-                write(v, alive)
+            // Read-prune-write as one step: a move into the bin running at the same time can't be lost.
+            val (expired, alive) = synchronized(this) {
+                // A missing file is only dropped after a while: entries are written just before their file moves in.
+                read(v).partition { (keepMs > 0 && now - it.deletedAt > keepMs) || (now - it.deletedAt > 10 * 60_000L && !it.file.exists()) }
+                    .also { (gone, keep) -> if (gone.isNotEmpty()) write(v, keep) }
             }
-            out += alive
+            expired.forEach { runCatching { com.filex.app.util.FileTrees.delete(it.file) } }
+            out += alive.filter { it.file.exists() }
         }
         return out.sortedByDescending { it.deletedAt }
     }
 
-    /** Puts entries back where they were (with " (1)" if that name is taken again). */
+    /** Puts entries back where they were (with " (1)" if that name is taken again). The index is written once per bin. */
     suspend fun restore(entries: List<TrashEntry>, task: TaskContext) {
         task.setTotals(entries.size, 0)
-        for (e in entries) {
-            currentCoroutineContext().ensureActive()
-            val orig = File(e.origin)
-            orig.parentFile?.mkdirs()
-            var target = orig
-            var i = 1
-            val base = orig.name.substringBeforeLast('.', orig.name)
-            val ext = if (!e.isDir && orig.name.contains('.')) "." + orig.name.substringAfterLast('.') else ""
-            while (target.exists()) target = File(orig.parentFile, "$base (${i++})$ext")
-            if (e.file.renameTo(target)) {
-                write(e.volume, read(e.volume).filterNot { it.id == e.id })
-                task.touched(target.parent ?: "/")
-            } else task.warn("${e.name}: couldn't restore")
-            task.step(e.name)
+        val restored = HashMap<String, HashSet<String>>()
+        try {
+            for (e in entries) {
+                currentCoroutineContext().ensureActive()
+                val orig = File(e.origin)
+                orig.parentFile?.mkdirs()
+                var target = orig
+                var i = 1
+                val base = orig.name.substringBeforeLast('.', orig.name)
+                val ext = if (!e.isDir && orig.name.contains('.')) "." + orig.name.substringAfterLast('.') else ""
+                while (target.exists()) target = File(orig.parentFile, "$base (${i++})$ext")
+                if (e.file.renameTo(target)) {
+                    restored.getOrPut(e.volume) { HashSet() } += e.id
+                    task.touched(target.parent ?: "/")
+                } else task.warn("${e.name}: couldn't restore")
+                task.step(e.name)
+            }
+        } finally {
+            // (Entries whose file already left the bin would also be dropped by list(); this keeps the index tidy.)
+            for ((vol, ids) in restored) synchronized(this) { write(vol, read(vol).filterNot { it.id in ids }) }
         }
     }
 
@@ -167,7 +191,7 @@ class RecycleBin(context: Context) {
                 if (com.filex.app.util.FileTrees.delete(e.file)) ids += e.id else task.warn("${e.name}: couldn't delete")
                 task.step(e.name)
             }
-            write(vol, read(vol).filterNot { it.id in ids })
+            synchronized(this) { write(vol, read(vol).filterNot { it.id in ids }) }
         }
     }
 

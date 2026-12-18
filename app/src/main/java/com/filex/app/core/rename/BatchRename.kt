@@ -31,14 +31,24 @@ data class RenamePreview(val from: String, val to: String, val error: String?) {
 object BatchRename {
     private val bad = Regex("[/\\u0000]")
 
-    fun apply(paths: List<String>, rule: RenameRule): List<RenamePreview> {
+    /**
+     * Facts read from disk once when the dialog opens: which items are folders and which names each
+     * folder already has. The preview is rebuilt on every keystroke; it used to stat every file each time.
+     */
+    class Snapshot(paths: List<String>) {
+        val dirs: Set<String> = paths.filterTo(HashSet()) { File(it).isDirectory }
+        val names: Map<String, Set<String>> = paths.mapNotNull { File(it).parent }.distinct()
+            .associateWith { d -> File(d).list()?.mapTo(HashSet()) { it.lowercase() } ?: emptySet() }
+    }
+
+    fun apply(paths: List<String>, rule: RenameRule, snap: Snapshot = Snapshot(paths)): List<RenamePreview> {
         val regex = if (rule.regex && rule.find.isNotEmpty()) runCatching {
             Regex(rule.find, if (rule.ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet())
         }.getOrNull() else null
         val regexError = rule.regex && rule.find.isNotEmpty() && regex == null
         val names = paths.mapIndexed { i, p ->
             val f = File(p)
-            val isDir = f.isDirectory
+            val isDir = p in snap.dirs
             val ext = if (!isDir && f.name.contains('.') && !f.name.startsWith('.')) f.name.substringAfterLast('.') else ""
             var base = if (ext.isEmpty()) f.name else f.name.substringBeforeLast('.')
             if (rule.newName.isNotBlank()) base = rule.newName
@@ -66,14 +76,14 @@ object BatchRename {
         return paths.mapIndexed { i, p ->
             val f = File(p)
             val to = names[i]
-            val target = File(f.parentFile, to)
+            val exists = snap.names[f.parent]?.contains(to.lowercase()) == true
             val error = when {
                 regexError -> "Invalid pattern"
                 to.isBlank() || to == "." || to == ".." -> "Empty name"
                 bad.containsMatchIn(to) -> "Can't contain /"
                 to.length > 255 -> "Name too long"
                 (counts[to.lowercase()] ?: 0) > 1 -> "Same name twice"
-                to != f.name && target.exists() && target.path.lowercase() !in sources && !to.equals(f.name, ignoreCase = true) -> "Already exists"
+                to != f.name && exists && File(f.parentFile, to).path.lowercase() !in sources && !to.equals(f.name, ignoreCase = true) -> "Already exists"
                 else -> null
             }
             RenamePreview(p, to, error)
@@ -96,7 +106,9 @@ object BatchRename {
         val done = ArrayList<Pair<String, String>>()
         for ((src, tmp, dest) in temp) {
             if (!dest.exists() && tmp.renameTo(dest)) { done += dest.path to src.path; onStep(dest.name) }
-            else { tmp.renameTo(src); errors += "${src.name}: couldn't rename to ${dest.name}" }
+            else if (tmp.renameTo(src)) errors += "${src.name}: couldn't rename to ${dest.name}"
+            // Couldn't even put the old name back: say where it is, it's hidden under the temporary name.
+            else errors += "${src.name}: couldn't rename; it is now \"${tmp.name}\" in the same folder"
         }
         return done to errors
     }
