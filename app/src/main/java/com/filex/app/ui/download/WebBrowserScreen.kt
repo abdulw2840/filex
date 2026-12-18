@@ -67,8 +67,22 @@ private class BrowserTab(val id: Long, start: String) {
     var web: WebView? = null
     /** Opened by a page (window.open / target=_blank): closed automatically if it turns out to be an ad. */
     var popup = false
+    /** Downloadable files this page loaded or linked (video, archives, APKs…), like download managers' detector. */
+    val found = mutableStateListOf<String>()
     val home get() = url.isEmpty()
 }
+
+/** A link to open when the browser starts (e.g. "Open in filex's browser" from the downloader). */
+internal object BrowserLaunch { @Volatile var url: String? = null }
+
+private val fileExts = setOf(
+    "mkv", "mp4", "avi", "mov", "webm", "m4v", "3gp", "flv", "wmv", "zip", "rar", "7z", "tar", "gz", "tgz", "xz", "bz2", "zst",
+    "iso", "img", "apk", "apks", "xapk", "apkm", "exe", "msi", "dmg", "deb", "pdf", "epub", "mobi", "azw3", "cbz", "cbr",
+    "mp3", "flac", "m4a", "wav", "opus", "aac", "srt", "torrent", "jar",
+)
+
+private fun fileLink(u: Uri): Boolean =
+    (u.scheme == "http" || u.scheme == "https") && u.lastPathSegment?.substringAfterLast('.', "")?.lowercase() in fileExts
 
 /**
  * filex downloader's browser: tabs, a home page, an ad blocker, and every download the page starts goes to
@@ -90,6 +104,9 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     var pending by remember { mutableStateOf<PageDownload?>(null) }
     /** A file the page built itself (blob: / data:), waiting for the user to agree to save it. */
     var pageFile by remember { mutableStateOf<PageFile?>(null) }
+    /** A pop-up the page tried to open by itself: shown as an offer, not opened. */
+    var popupOffer by remember { mutableStateOf<String?>(null) }
+    var showFound by remember { mutableStateOf(false) }
     val blobJobs = remember { BlobJobs(context.applicationContext) }
     DisposableEffect(Unit) { onDispose { blobJobs.abortAll() } }
     var linkMenu by remember { mutableStateOf<String?>(null) }
@@ -151,7 +168,8 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
             settings.setSupportMultipleWindows(true)
-            settings.javaScriptCanOpenWindowsAutomatically = false
+            // Pop-ups a page opens by itself reach onCreateWindow, which catches their link instead of opening them.
+            settings.javaScriptCanOpenWindowsAutomatically = true
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             // Web pages never get at local files or filex's content links.
@@ -189,6 +207,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     return true
                 }
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                    t.found.clear()
                     t.host = Uri.parse(url).host
                     if (t.popup && adBlock.blocks(t.host)) { view.post { closeTab(t) }; return }
                     if (url.startsWith("http")) t.url = url
@@ -196,9 +215,12 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 }
                 // Ad blocker: requests to listed ad/tracker domains get an empty answer.
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
-                    if (!adBlock.enabled || request.isForMainFrame) return null
-                    if (adBlock.isAllowedSite(t.host)) return null
-                    if (!adBlock.blocks(request.url.host)) return null
+                    val blocked = adBlock.enabled && !request.isForMainFrame && !adBlock.isAllowedSite(t.host) && adBlock.blocks(request.url.host)
+                    if (!blocked && fileLink(request.url)) {
+                        val link = request.url.toString()
+                        view.post { if (link !in t.found) { t.found.add(link); if (t.found.size > 40) t.found.removeAt(0) } }
+                    }
+                    if (!blocked) return null
                     view.post { t.blocked++ }
                     return android.webkit.WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
                 }
@@ -227,7 +249,29 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 override fun onReceivedTitle(view: WebView, title: String?) { t.title = title.orEmpty() }
                 // Links opening a new window become a new tab in the background (pop-up ads stay out of the way).
                 override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
-                    if (!isUserGesture) return false
+                    if (!isUserGesture) {
+                        // Opened by the page on its own (after a countdown, or an ad): load it in a hidden view just far
+                        // enough to learn where it goes, then offer it instead of opening it.
+                        val probe = WebView(ctx)
+                        var taken = false
+                        fun take(u: String) {
+                            if (taken || u.isBlank() || u == "about:blank") return
+                            taken = true
+                            view.post {
+                                runCatching { probe.stopLoading(); probe.destroy() }
+                                val host = Uri.parse(u).host
+                                if (adBlock.enabled && adBlock.blocks(host)) t.blocked++ else popupOffer = u
+                            }
+                        }
+                        probe.webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { take(r.url.toString()); return true }
+                            override fun onPageStarted(v: WebView, url: String, f: Bitmap?) { take(url) }
+                        }
+                        probe.setDownloadListener { u, _, _, _, _ -> take(u) }
+                        (resultMsg.obj as WebView.WebViewTransport).webView = probe
+                        resultMsg.sendToTarget()
+                        return true
+                    }
                     val nt = BrowserTab(System.nanoTime(), "about:blank").apply { popup = true }
                     val w = makeWeb(ctx, nt)
                     nt.web = w
@@ -297,6 +341,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         }
     }
     BackHandler(onBack = ::back)
+    LaunchedEffect(Unit) { BrowserLaunch.url?.let { BrowserLaunch.url = null; newTab(it) } }
 
     if (adDialog) AdBlockDialog(adBlock, tab.host, { adDialog = false }) { tab.web?.reload() }
     // Firefox-style: the address bar sits at the bottom with the tab counter and the menu; nothing else on screen.
@@ -416,8 +461,55 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     onRelease = { (it.parent as? android.view.ViewGroup)?.removeView(it) },
                 )
             }
+            // Files the page loaded or linked: one tap away, with the page's login cookies.
+            if (!tab.home && tab.found.isNotEmpty() && popupOffer == null) ExtendedFloatingActionButton(
+                onClick = { showFound = true }, icon = { Icon(Icons.Rounded.Download, null) },
+                text = { Text(if (tab.found.size == 1) "1 file found" else "${tab.found.size} files found") },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            )
+            popupOffer?.let { u ->
+                Surface(
+                    shape = RoundedCornerShape(24.dp), color = cs.secondaryContainer, tonalElevation = 3.dp, shadowElevation = 6.dp,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 6.dp)) {
+                        Text("The page wants to open a new window", style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer)
+                        Text(u, style = MaterialTheme.typography.bodySmall, color = cs.onSecondaryContainer, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { popupOffer = null }) { Text("Ignore") }
+                            TextButton(onClick = {
+                                popupOffer = null
+                                pending = PageDownload(u, com.filex.app.core.download.DownloadNames.guess(u, null, null), headersFor(u, null, tab.web))
+                            }) { Text("Download") }
+                            TextButton(onClick = { popupOffer = null; newTab(u) }) { Text("Open") }
+                        }
+                    }
+                }
+            }
         }
     }
+    if (showFound) AlertDialog(
+        onDismissRequest = { showFound = false },
+        icon = { Icon(Icons.Rounded.Download, null) },
+        title = { Text("Files on this page") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                items(tab.found.toList().asReversed()) { u ->
+                    val name = com.filex.app.core.download.DownloadNames.guess(u, null, null)
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                            showFound = false
+                            pending = PageDownload(u, name, headersFor(u, null, tab.web))
+                        }.padding(vertical = 8.dp, horizontal = 4.dp),
+                    ) {
+                        Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                        Text(Uri.parse(u).host.orEmpty(), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showFound = false }) { Text("Close") } },
+    )
 
     if (showTabs) TabsSheet(
         tabs, current,

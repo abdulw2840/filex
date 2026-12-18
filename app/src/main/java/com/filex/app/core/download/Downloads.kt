@@ -68,7 +68,8 @@ data class Download(
 }
 
 /** What a server says about a link before downloading. */
-data class Probe(val url: String, val name: String, val size: Long, val resumable: Boolean, val mime: String?)
+/** [page]: the link answered with a web page, not a file (it needs its website first: login, countdown, captcha). */
+data class Probe(val url: String, val name: String, val size: Long, val resumable: Boolean, val mime: String?, val page: Boolean = false)
 
 /**
  * filex downloader: multi-connection, resumable HTTP(S) downloads. Each running download is a
@@ -95,7 +96,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             val size = range?.substringAfter('/')?.toLongOrNull() ?: c.contentLengthLong.takeIf { code == 200 } ?: -1
             val mime = c.contentType?.substringBefore(';')?.trim()
             val name = fileName(c.url.toString(), c.getHeaderField("Content-Disposition"), mime)
-            Probe(c.url.toString(), name, size, code == 206 && range != null, mime)
+            Probe(c.url.toString(), name, size, code == 206 && range != null, mime, page = isPage(mime, name))
         } finally { c.disconnect() }
     }
 
@@ -230,6 +231,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         // Never call it done with bytes missing (the space was reserved up front, so a short download would
         // otherwise look complete with zeros at the end).
         if (d.total > 0 && d.done < d.total) throw IOException("Download incomplete (${d.done} of ${d.total} bytes); resume to finish it")
+        if (d.done == 0L) throw IOException("The server sent an empty file. The link probably needs its website (login, countdown or captcha) or has expired: open it in filex's browser")
         if (d.total > 0 && d.part.length() != d.total) RandomAccessFile(d.part, "rw").use { it.setLength(d.total) }
         val target = DriveTasks.freeName(File(d.dir), d.name)
         if (!d.part.renameTo(target)) throw IOException("Couldn't save ${d.name}")
@@ -257,6 +259,8 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                     if (code !in 200..299) throw IOException("Server answered $code")
                     // Asked for a range but got the whole file: only acceptable for a fresh single stream.
                     if (code == 200 && from > 0) throw IOException("The server no longer supports resuming; restart the download")
+                    // A web page instead of the file (login, countdown or an expired link): stop, don't save the page.
+                    if (from == 0L && isPage(c.contentType?.substringBefore(';')?.trim(), d.name)) throw NotAFile()
                     RandomAccessFile(d.part, "rw").use { raf ->
                         raf.seek(from)
                         c.inputStream.use { input ->
@@ -290,6 +294,13 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             }
         }
     }
+
+    class NotAFile : IllegalStateException(
+        "The link gave a web page, not the file. It probably needs its website first (login, countdown or captcha): open it in filex's browser",
+    )
+
+    private fun isPage(mime: String?, name: String) = mime != null && (mime.contains("html", true) || mime.contains("xhtml", true)) &&
+        !name.endsWith(".htm", true) && !name.endsWith(".html", true) && !name.endsWith(".mhtml", true)
 
     private fun split(total: Long, n: Int): List<Segment> {
         val size = total / n
