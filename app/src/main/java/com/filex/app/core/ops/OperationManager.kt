@@ -281,7 +281,29 @@ class OperationManager(
                     throw FsException("Cannot ${if (move) "move" else "copy"} \"${PathUtils.name(src)}\" into itself")
                 }
             }
-            val items = sources.mapNotNull { p -> fs.stat(p).also { if (it == null) error("${PathUtils.name(p)}: not found") } }
+            var items = sources.mapNotNull { p -> fs.stat(p).also { if (it == null) error("${PathUtils.name(p)}: not found") } }
+            destVolume = if (ArchivePaths.isInside(destDir)) null else VolumeInfo.of(destDir)
+            // Moves on the same storage are instant renames: do those first, without walking the
+            // folder trees (a folder with 50,000 files moves in a blink instead of after a long count).
+            var renamed = 0
+            if (move) {
+                state = state.copy(status = TaskStatus.Running)
+                items = items.filter { item ->
+                    currentCoroutineContext().ensureActive()
+                    if (PathUtils.parent(item.path) == destDir) { renamed++; return@filter false }
+                    if (ArchivePaths.isInside(item.path) || ArchivePaths.isInside(destDir)) return@filter true
+                    val target = PathUtils.join(destDir, targetName(item.name))
+                    if (!fs.exists(target) && fs.rename(item.path, target)) {
+                        renamed++; touch(item.path); state = state.copy(currentName = item.name); false
+                    } else true
+                }
+                touched += destDir
+                if (items.isEmpty()) {
+                    state = state.copy(totalItems = renamed, doneItems = renamed)
+                    publish(force = true)
+                    return
+                }
+            }
             val sizes = HashMap<String, LongArray>()
             val total = LongArray(2)
             for (item in items) {
@@ -290,12 +312,11 @@ class OperationManager(
                 sizes[item.path] = acc
                 total[0] += acc[0]; total[1] += acc[1]
             }
-            state = state.copy(status = TaskStatus.Running, totalItems = total[0].toInt(), totalBytes = total[1])
+            state = state.copy(status = TaskStatus.Running, totalItems = total[0].toInt() + renamed, doneItems = renamed, totalBytes = total[1])
             publish(force = true)
             touched += destDir
 
             // Pre-flight: know the destination's limits before writing anything.
-            destVolume = if (ArchivePaths.isInside(destDir)) null else VolumeInfo.of(destDir)
             val crossVolume = items.any { !VolumeInfo.sameVolume(it.path, destDir) || ArchivePaths.isInside(it.path) }
             if (!move || crossVolume) {
                 val free = fs.freeSpace(destDir)
@@ -435,12 +456,38 @@ class OperationManager(
                 throw FsException("${item.name}: ${humanSize(item.size)} is too large for this FAT32 drive (max 4 GB per file). Format it as exFAT to copy it.")
             }
             val buf = ByteArray(1024 * 1024)
+            // Plain files the app can reach directly are copied by the kernel (FileChannel.transferTo),
+            // without passing every byte through the app — much faster, less battery.
+            val direct = !ArchivePaths.isInside(item.path) && !ArchivePaths.isInside(dest) &&
+                java.io.File(item.path).canRead() && java.io.File(dest).parentFile?.canWrite() == true
+            // Forcing data to the device is what makes USB/SD copies safe, but on internal storage it only
+            // slows down folders full of small files; there it's done for big files only.
+            val removable = destVolume?.root?.startsWith("/storage/emulated") == false
+            val fullSync = removable || item.size >= 16L * 1024 * 1024
             var attempt = 0
             while (true) {
                 attempt++
                 var written = 0L
                 try {
-                    fs.openRead(item.path).use { input ->
+                    if (direct && attempt == 1) {
+                        java.io.FileInputStream(item.path).channel.use { inCh ->
+                            java.io.FileOutputStream(dest).use { fos ->
+                                val outCh = fos.channel
+                                val size = inCh.size()
+                                var sinceSync = 0L
+                                while (written < size) {
+                                    currentCoroutineContext().ensureActive()
+                                    val n = inCh.transferTo(written, minOf(8L * 1024 * 1024, size - written), outCh)
+                                    if (n <= 0) break
+                                    written += n; sinceSync += n
+                                    addBytes(n)
+                                    if (removable && sinceSync >= 64L * 1024 * 1024) { forceToDisk(fos, full = false); sinceSync = 0 }
+                                }
+                                if (written < size) throw IOException("${item.name}: copy stopped early")
+                                if (fullSync) forceToDisk(fos, full = true)
+                            }
+                        }
+                    } else fs.openRead(item.path).use { input ->
                         fs.openWrite(dest).use { out ->
                             var sinceSync = 0L
                             while (true) {
@@ -451,14 +498,16 @@ class OperationManager(
                                 written += n
                                 sinceSync += n
                                 addBytes(n.toLong())
-                                if (sinceSync >= 64L * 1024 * 1024) { forceToDisk(out, full = false); sinceSync = 0 }
+                                if (removable && sinceSync >= 64L * 1024 * 1024) { forceToDisk(out, full = false); sinceSync = 0 }
                             }
                             out.flush()
-                            forceToDisk(out, full = true)
+                            if (fullSync) forceToDisk(out, full = true)
                         }
                     }
                     val actual = fs.stat(dest)?.size
                     if (actual != null && actual != written) throw IOException("${item.name}: wrote $written bytes but the file has $actual")
+                    // The size we counted may differ from what was actually read (file changed meanwhile).
+                    if (actual != null && actual != item.size) state = state.copy(doneBytes = state.doneBytes - actual + item.size)
                     break
                 } catch (e: Throwable) {
                     // Never leave a truncated file behind.
@@ -472,8 +521,6 @@ class OperationManager(
                     delay(1500L * attempt)
                 }
             }
-            // The size we counted may differ from what was actually read (file changed meanwhile).
-            fs.stat(dest)?.size?.let { if (it != item.size) state = state.copy(doneBytes = state.doneBytes - it + item.size) }
             fs.setLastModified(dest, item.lastModified)
             itemDone(item.name)
         }
