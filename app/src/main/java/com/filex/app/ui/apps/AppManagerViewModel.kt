@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,7 +71,8 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
                 },
             ).toList()
         o.copy(apps = shown, counts = AppFilter.entries.associateWith { f -> list.count { matches(it, f) } })
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, AppListUi())
+    }.flowOn(Dispatchers.Default) // filtering and sorting hundreds of apps on every keystroke stays off the UI thread
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppListUi())
 
     init {
         reload()
