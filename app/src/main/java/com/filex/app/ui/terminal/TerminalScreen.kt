@@ -1,6 +1,7 @@
 package com.filex.app.ui.terminal
 
-import androidx.compose.ui.draw.paint
+import androidx.compose.ui.draw.drawBehind
+import com.filex.app.ui.common.drawCropped
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -142,11 +143,11 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
     ) { pad ->
         val t = current
         val wp = com.filex.app.ui.common.WallpaperState.path
-        val wpPainter = if (wp.isNotEmpty()) coil3.compose.rememberAsyncImagePainter(java.io.File(wp)) else null
+        val wpPainter = if (wp.isNotEmpty()) com.filex.app.ui.common.rememberWallpaperPainter(wp) else null
         Box(
             Modifier.padding(pad).fillMaxSize().background(Color.Black).then(
                 // Dimmer than elsewhere so text stays readable.
-                if (wpPainter != null) Modifier.paint(wpPainter, sizeToIntrinsics = false, contentScale = androidx.compose.ui.layout.ContentScale.Crop, alpha = com.filex.app.ui.common.WallpaperState.alpha * 0.6f) else Modifier,
+                if (wpPainter != null) Modifier.drawBehind { with(com.filex.app.ui.common.WallpaperState) { drawCropped(wpPainter, alpha * 0.6f) } } else Modifier,
             ),
         ) {
             if (t != null) AndroidView(
