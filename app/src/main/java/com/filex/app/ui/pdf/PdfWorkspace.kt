@@ -1,5 +1,7 @@
 package com.filex.app.ui.pdf
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.animation.animateContentSize
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
@@ -159,7 +161,7 @@ fun SingleInputCard(ws: PdfWorkspace, onPick: () -> Unit) {
                 val i = ws.info
                 Text(
                     when {
-                        f == null -> "Tap Choose to pick a PDF"
+                        f == null -> "Pick the PDF to work on"
                         ws.loading -> "Reading…"
                         i != null -> "${i.pages} pages · ${Format.size(f.length())}" + if (i.encrypted) " · password-protected" else ""
                         else -> ws.infoError ?: ""
@@ -168,7 +170,13 @@ fun SingleInputCard(ws: PdfWorkspace, onPick: () -> Unit) {
                     color = if (ws.infoError != null && ws.info == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            OutlinedButton(onClick = onPick) { Text(if (f == null) "Choose" else "Change") }
+            if (f != null) OutlinedButton(onClick = onPick) { Text("Change") }
+        }
+        if (f == null) androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            androidx.compose.material3.FilledTonalButton(onClick = onPick, modifier = Modifier.height(48.dp)) {
+                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Add, null)
+                Spacer(Modifier.width(8.dp)); Text("Choose PDF")
+            }
         }
         if (ws.needsPassword || ws.info?.encrypted == true) PasswordField(ws.password, "PDF password") { ws.password = it }
     }

@@ -155,8 +155,10 @@ private fun FileListCard(ws: PdfWorkspace, title: String, images: Boolean, onAdd
                 }
             }
         }
-        OutlinedButton(onClick = onAdd, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text(if (images) "Add images" else "Add PDFs")
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            androidx.compose.material3.FilledTonalButton(onClick = onAdd, modifier = Modifier.height(48.dp)) {
+                Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text(if (images) "Add images" else "Add PDFs")
+            }
         }
     }
 }
