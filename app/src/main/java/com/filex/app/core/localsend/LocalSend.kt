@@ -1,5 +1,6 @@
 package com.filex.app.core.localsend
 
+import kotlinx.coroutines.flow.updateAndGet
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -110,7 +111,21 @@ class LocalSend(context: Context, private val ops: OperationManager) {
     val offer: StateFlow<Offer?> = _offer.asStateFlow()
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running.asStateFlow()
-    private val _history = MutableStateFlow<List<HistoryItem>>(emptyList())
+    private val historyPrefs by lazy { app.getSharedPreferences("localsend_history", android.content.Context.MODE_PRIVATE) }
+    private val _history = MutableStateFlow<List<HistoryItem>>(loadHistory())
+
+    private fun loadHistory(): List<HistoryItem> = runCatching {
+        val a = org.json.JSONArray(app.getSharedPreferences("localsend_history", android.content.Context.MODE_PRIVATE).getString("items", "[]"))
+        (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
+            HistoryItem(o.getString("n"), o.optString("p").ifEmpty { null }, o.optLong("s"), o.optString("f"), o.optBoolean("in"), o.optLong("t"))
+        } }
+    }.getOrDefault(emptyList())
+
+    private fun saveHistory(l: List<HistoryItem>) {
+        val a = org.json.JSONArray()
+        l.forEach { h -> a.put(JSONObject().put("n", h.name).put("p", h.path ?: "").put("s", h.size).put("f", h.peer).put("in", h.incoming).put("t", h.time)) }
+        historyPrefs.edit().putString("items", a.toString()).apply()
+    }
     val history: StateFlow<List<HistoryItem>> = _history.asStateFlow()
     private val _status = MutableStateFlow<String?>(null)
     val status: StateFlow<String?> = _status.asStateFlow()
@@ -463,7 +478,44 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         }
     }
 
+    /** True when the sender streams the body in pieces (official LocalSend does this for files) instead of giving a length. */
+    private fun Request.chunked() = headers["transfer-encoding"]?.contains("chunked", true) == true
+
+    /** Decodes a "Transfer-Encoding: chunked" body: hex size line, data, CRLF … ending with a 0 size. */
+    private inner class ChunkedInput(private val src: InputStream) : InputStream() {
+        private var left = 0L
+        private var started = false
+        private var eof = false
+        private fun ready(): Boolean {
+            if (eof) return false
+            if (left > 0) return true
+            var line = readLine(src) ?: run { eof = true; return false }
+            if (started && line.isEmpty()) line = readLine(src) ?: run { eof = true; return false }
+            started = true
+            left = line.substringBefore(';').trim().toLongOrNull(16) ?: throw java.io.IOException("Bad chunk")
+            if (left == 0L) {
+                while (true) { val t = readLine(src) ?: break; if (t.isEmpty()) break } // trailers
+                eof = true; return false
+            }
+            return true
+        }
+        override fun read(): Int { val b = ByteArray(1); return if (read(b, 0, 1) < 0) -1 else b[0].toInt() and 0xff }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (!ready()) return -1
+            val n = src.read(b, off, minOf(len.toLong(), left).toInt())
+            if (n < 0) { eof = true; return -1 }
+            left -= n
+            return n
+        }
+    }
+
     private fun body(r: Request, max: Int = 4 * 1024 * 1024): String {
+        if (r.chunked()) {
+            val bytes = ChunkedInput(r.input).readBytes()
+            if (bytes.size > max) throw java.io.IOException("Too big")
+            return String(bytes)
+        }
         val len = r.headers["content-length"]?.toIntOrNull() ?: 0
         if (len > max) throw java.io.IOException("Too big")
         val b = ByteArray(len); var off = 0
@@ -553,20 +605,27 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         val parent = rel.dropLast(1).fold(dir) { d, s -> File(d, s) }.apply { mkdirs() }
         val target = DriveTasks.freeName(parent, rel.lastOrNull() ?: "file")
         val part = File(parent, ".${target.name}.filex-part")
-        val len = r.headers["content-length"]?.toLongOrNull() ?: f.size
+        // Official LocalSend streams files "chunked" (no length up front). Reading that raw used to save the
+        // chunk markers inside the file, which is what broke received pictures and PDFs.
+        val chunked = r.chunked()
+        val src: InputStream = if (chunked) ChunkedInput(r.input) else r.input
+        val len = if (chunked) Long.MAX_VALUE else r.headers["content-length"]?.toLongOrNull() ?: f.size
         var ok = false
+        var written = 0L
         try {
             FileOutputStream(part).use { o ->
                 val buf = ByteArray(256 * 1024)
                 var left = len
                 while (left > 0) {
                     if (a.cancelled) throw java.io.IOException("Cancelled")
-                    val n = r.input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                    val n = src.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
                     if (n < 0) break
-                    o.write(buf, 0, n); left -= n
+                    o.write(buf, 0, n); left -= n; written += n
                     a.task?.progressBytes(n.toLong())
                 }
-                if (left > 0) throw java.io.IOException("Connection lost")
+                if (!chunked && left > 0) throw java.io.IOException("Connection lost")
+                if (f.size > 0 && written != f.size) throw java.io.IOException("Incomplete: got ${written} of ${f.size} bytes")
+                o.fd.sync()
             }
             if (!part.renameTo(target)) throw java.io.IOException("Couldn't save ${target.name}")
             ok = true
@@ -589,8 +648,9 @@ class LocalSend(context: Context, private val ops: OperationManager) {
 
     // ------------------------------------------------------------------ history
 
-    private fun addHistory(h: HistoryItem) { _history.update { (listOf(h) + it).take(200) } }
-    fun clearHistory() { _history.value = emptyList() }
+    private fun addHistory(h: HistoryItem) { saveHistory(_history.updateAndGet { (listOf(h) + it).take(200) }) }
+    fun clearHistory() { _history.value = emptyList(); saveHistory(emptyList()) }
+    fun removeHistory(h: HistoryItem) { saveHistory(_history.updateAndGet { it - h }) }
 
     fun answer(offer: Offer, accept: Boolean) { offer.answer.complete(accept); if (_offer.value === offer) _offer.value = null }
 
