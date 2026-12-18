@@ -63,6 +63,8 @@ fun FileRow(
     onLongClick: () -> Unit,
     /** Flashes the row (after "Show in folder"). */
     highlighted: Boolean = false,
+    /** Shown instead of the date (subfolder search: where the item is). */
+    location: String? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     // Three soft pulses, then it settles back.
@@ -109,7 +111,8 @@ fun FileRow(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 val meta = if (compact) MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp) else MaterialTheme.typography.labelSmall
                 val date = androidx.compose.runtime.remember(item.lastModified) { Format.date(item.lastModified) }
-                Text(date, style = meta, color = cs.onSurfaceVariant, maxLines = 1)
+                if (location != null) Text(location, style = meta, color = cs.primary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
+                else Text(date, style = meta, color = cs.onSurfaceVariant, maxLines = 1)
                 val right = when {
                     item.isDirectory && item.childCount >= 0 -> "${item.childCount} items"
                     item.isDirectory -> ""

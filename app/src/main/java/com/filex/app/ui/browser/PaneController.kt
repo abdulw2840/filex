@@ -1,5 +1,7 @@
 package com.filex.app.ui.browser
 
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
 import com.filex.app.core.archive.ArchivePasswordException
@@ -41,6 +43,10 @@ data class PaneState(
     val refreshing: Boolean = false,
     /** Item to scroll to and flash after "Show in folder". */
     val highlight: String? = null,
+    /** Search includes all subfolders (results from anywhere below this folder). */
+    val deep: Boolean = false,
+    /** A subfolder search is still running. */
+    val deepRunning: Boolean = false,
 ) {
     val selectionMode: Boolean get() = selection.isNotEmpty()
     val selectedItems: List<FileItem> get() = items.filter { it.path in selection }
@@ -76,8 +82,9 @@ class PaneController(
 
     fun navigate(path: String) {
         if (path != this.path) {
-            _state.update { it.copy(path = path, selection = emptySet(), filter = "", items = emptyList(), error = null, highlight = null) }
-            raw = emptyList()
+            deepJob?.cancel()
+            _state.update { it.copy(path = path, selection = emptySet(), filter = "", items = emptyList(), error = null, highlight = null, deep = false, deepRunning = false) }
+            raw = emptyList(); sortedCache = null
             onPathChanged(path)
         }
         load(keepSelection = false)
@@ -183,7 +190,66 @@ class PaneController(
 
     fun dismissPassword() = _state.update { it.copy(passwordFor = null) }
 
-    fun setFilter(text: String) = _state.update { rebuild(it.copy(filter = text)) }
+    fun setFilter(text: String) {
+        _state.update { it.copy(filter = text) }
+        if (_state.value.deep) runDeepSearch() else _state.update { rebuild(it) }
+    }
+
+    /** Turns "search in subfolders" on or off for the current text. */
+    fun setDeep(on: Boolean) {
+        deepJob?.cancel()
+        _state.update { it.copy(deep = on, deepRunning = false, selection = emptySet()) }
+        if (on) runDeepSearch() else _state.update { rebuild(it) }
+    }
+
+    private var deepJob: Job? = null
+
+    /**
+     * Walks every folder below the current one and lists matching names (* and ? work as wildcards).
+     * Results stream in while it runs; capped so a search for "a" on the whole storage stays usable.
+     */
+    private fun runDeepSearch() {
+        deepJob?.cancel()
+        val q = _state.value.filter.trim()
+        val root = path
+        if (q.isEmpty()) { _state.update { it.copy(items = emptyList(), deepRunning = false, folderCount = 0, fileCount = 0) }; return }
+        val match = nameMatcher(q)
+        val showHidden = options.showHidden
+        _state.update { it.copy(deepRunning = true, items = emptyList()) }
+        deepJob = scope.launch {
+            kotlinx.coroutines.delay(250) // wait for typing to pause
+            val found = ArrayList<FileItem>()
+            var lastPush = 0L
+            fun push(done: Boolean) {
+                val list = found.toList().sortedWith(comparator(options.sort))
+                val folders = list.count { it.isDirectory }
+                _state.update { it.copy(items = list, folderCount = folders, fileCount = list.size - folders, deepRunning = !done) }
+            }
+            withContext(Dispatchers.IO) {
+                val queue = ArrayDeque<String>().apply { add(root) }
+                while (queue.isNotEmpty() && found.size < 5000) {
+                    currentCoroutineContext().ensureActive()
+                    val dir = queue.removeFirst()
+                    val children = try { fs.list(dir) } catch (e: Exception) { continue }
+                    for (c in children) {
+                        if (!showHidden && c.isHidden) continue
+                        if (c.name in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS) continue
+                        if (match(c.name)) synchronized(found) { found += c }
+                        if (c.isDirectory && !c.isSymlink) queue.add(c.path)
+                    }
+                    val now = System.currentTimeMillis()
+                    if (now - lastPush > 400) { lastPush = now; withContext(Dispatchers.Main) { push(false) } }
+                }
+            }
+            push(true)
+        }
+    }
+
+    private fun nameMatcher(q: String): (String) -> Boolean =
+        if ('*' in q || '?' in q) {
+            val rx = Regex(q.split('*').joinToString(".*") { part -> part.split('?').joinToString(".") { Regex.escape(it) } }, RegexOption.IGNORE_CASE)
+            ({ rx.matches(it) })
+        } else ({ it.contains(q, ignoreCase = true) })
 
     fun toggleSelect(item: FileItem) = _state.update {
         it.copy(selection = if (item.path in it.selection) it.selection - item.path else it.selection + item.path)
@@ -193,15 +259,21 @@ class PaneController(
     fun invertSelection() = _state.update { s -> s.copy(selection = s.items.map { it.path }.filterNot { it in s.selection }.toSet()) }
     fun clearSelection() = _state.update { it.copy(selection = emptySet()) }
 
+    /** The folder's entries sorted once; typing in the filter only narrows this list (no re-sort per key). */
+    private var sortedCache: Pair<Pair<List<FileItem>, ViewOptions>, List<FileItem>>? = null
+
     private fun rebuild(s: PaneState): PaneState {
+        if (s.deep) return s
         val q = s.filter.trim()
-        val visible = raw.asSequence()
-            .filter { options.showHidden || !it.isHidden }
-            // filex's own recycle bin and vault folders are never shown as folders.
-            .filter { it.name !in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS }
-            .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
-            .sortedWith(comparator(options.sort))
-            .toList()
+        val key = raw to options
+        val sorted = sortedCache?.takeIf { it.first.first === raw && it.first.second == options }?.second
+            ?: raw.asSequence()
+                .filter { options.showHidden || !it.isHidden }
+                // filex's own recycle bin and vault folders are never shown as folders.
+                .filter { it.name !in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS }
+                .sortedWith(comparator(options.sort))
+                .toList().also { sortedCache = key to it }
+        val visible = if (q.isEmpty()) sorted else nameMatcher(q).let { m -> sorted.filter { m(it.name) } }
         val folders = visible.count { it.isDirectory }
         return s.copy(items = visible, folderCount = folders, fileCount = visible.size - folders)
     }

@@ -1,5 +1,8 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.ui.focus.focusRequester
 import com.filex.app.ui.common.wallpaper
@@ -119,7 +122,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     BackHandler(enabled = active.selectionMode || searching || !atRoot) {
         when {
             active.selectionMode -> vm.activePane.clearSelection()
-            searching -> { searching = false; vm.activePane.setFilter("") }
+            searching -> { searching = false; vm.activePane.setFilter(""); vm.activePane.setDeep(false) }
             else -> vm.activePane.up()
         }
     }
@@ -181,7 +184,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         bookmarked = active.path in settings.bookmarks,
                         onMenu = { scope.launch { drawer.open() } },
                         onJump = { vm.jumpTo(it) },
-                        onSearch = { searching = !searching; if (!searching) vm.activePane.setFilter("") },
+                        onSearch = { searching = !searching; if (!searching) { vm.activePane.setFilter(""); vm.activePane.setDeep(false) } },
                         onToggleDual = { vm.setDualPane(!dual) },
                         onTasks = { showTasks = true },
                         onSort = { dialog = BrowserDialog.Sort },
@@ -268,12 +271,31 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                     OutlinedTextField(
                         value = active.filter,
                         onValueChange = { vm.activePane.setFilter(it) },
-                        placeholder = { Text("Filter this folder") },
+                        placeholder = { Text(if (active.deep) "Search here and in subfolders" else "Filter this folder", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         singleLine = true,
                         leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                        trailingIcon = if (active.filter.isNotEmpty()) ({
+                            IconButton(onClick = { vm.activePane.setFilter("") }) { Icon(Icons.Rounded.Close, "Clear") }
+                        }) else null,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                         shape = MaterialTheme.shapes.extraLarge,
                     )
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.FilterChip(
+                            active.deep, { vm.activePane.setDeep(!active.deep) },
+                            label = { Text("Include subfolders", maxLines = 1) },
+                            leadingIcon = if (active.deep) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (active.filter.isNotBlank()) {
+                            if (active.deepRunning) com.filex.app.ui.common.BusyIndicator(Modifier.size(28.dp))
+                            Text(
+                                "${active.items.size}${if (active.items.size >= 5000) "+" else ""} found",
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
+                    }
                 }
                 if (dual) {
                     Row(Modifier.fillMaxSize()) {

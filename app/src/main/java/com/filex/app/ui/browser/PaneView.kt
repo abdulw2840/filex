@@ -157,6 +157,7 @@ private fun FileList(
                 onClick = { if (state.selectionMode) controller.toggleSelect(item) else onOpen(item) },
                 onLongClick = { controller.toggleSelect(item) },
                 highlighted = item.path == state.highlight,
+                location = if (state.deep) (PathUtils.parent(item.path) ?: "").removePrefix(state.path).trimStart('/').ifEmpty { "this folder" } else null,
             )
         }
     }
