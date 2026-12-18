@@ -67,6 +67,8 @@ private class BrowserTab(val id: Long, start: String) {
     var web: WebView? = null
     /** Opened by a page (window.open / target=_blank): closed automatically if it turns out to be an ad. */
     var popup = false
+    /** For a tab a page opened: that page's address (the referrer its downloads need). */
+    var openedBy: String? = null
     /** Downloadable files this page loaded or linked (video, archives, APKs…), like download managers' detector. */
     val found = mutableStateListOf<String>()
     val home get() = url.isEmpty()
@@ -104,6 +106,8 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     var pending by remember { mutableStateOf<PageDownload?>(null) }
     /** A file the page built itself (blob: / data:), waiting for the user to agree to save it. */
     var pageFile by remember { mutableStateOf<PageFile?>(null) }
+    /** url -> (time, headers) of what the pages requested recently, for replaying downloads exactly. */
+    val seenRequests = remember { java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Map<String, String>>>() }
     /** A pop-up the page tried to open by itself: shown as an offer, not opened. */
     var popupOffer by remember { mutableStateOf<String?>(null) }
     var showFound by remember { mutableStateOf(false) }
@@ -140,10 +144,25 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     LaunchedEffect(tab, tab.web) { tabs.forEach { t -> if (t === tab) t.web?.onResume() else t.web?.onPause() } }
     LaunchedEffect(tab, tab.url, editing) { if (!editing) address = if (tab.home) "" else tab.url }
 
-    fun headersFor(url: String, ua: String?, w: WebView?): Map<String, String> = buildMap {
-        CookieManager.getInstance().getCookie(url)?.let { put("Cookie", it) }
-        (ua ?: w?.settings?.userAgentString)?.let { put("User-Agent", it) }
-        w?.url?.let { put("Referer", it) }
+    /**
+     * Headers for downloading [url] like the page itself asked for it (approach from AB Download Manager,
+     * Apache-2.0): the exact headers WebView sent for that link in the last 20 s (referrer, site tokens),
+     * plus cookies and user agent, and the opening page as referrer for pop-up tabs.
+     */
+    fun headersFor(url: String, ua: String?, w: WebView?): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        seenRequests[url]?.takeIf { System.currentTimeMillis() - it.first < 20_000 }?.second?.forEach { (k, v) ->
+            if (k.lowercase() !in setOf("range", "accept-encoding", "host", "content-length", "connection", "cookie")) out[k] = v
+        }
+        fun has(k: String) = out.keys.any { it.equals(k, true) }
+        (ua ?: w?.settings?.userAgentString)?.let { if (!has("User-Agent")) out["User-Agent"] = it }
+        CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { out["Cookie"] = it }
+        if (!has("Referer")) {
+            val tabOf = tabs.firstOrNull { it.web === w }
+            (w?.originalUrl?.takeIf { it.startsWith("http") && it != url } ?: tabOf?.openedBy ?: w?.url?.takeIf { it.startsWith("http") && it != url })
+                ?.let { out["Referer"] = it }
+        }
+        return out
     }
 
     fun closeTab(t: BrowserTab) {
@@ -216,6 +235,11 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 // Ad blocker: requests to listed ad/tracker domains get an empty answer.
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
                     val blocked = adBlock.enabled && !request.isForMainFrame && !adBlock.isAllowedSite(t.host) && adBlock.blocks(request.url.host)
+                    if (!blocked) {
+                        val now = System.currentTimeMillis()
+                        seenRequests[request.url.toString()] = now to request.requestHeaders.orEmpty()
+                        if (seenRequests.size > 400) seenRequests.entries.removeIf { now - it.value.first > 20_000 }
+                    }
                     if (!blocked && fileLink(request.url)) {
                         val link = request.url.toString()
                         view.post { if (link !in t.found) { t.found.add(link); if (t.found.size > 40) t.found.removeAt(0) } }
@@ -272,7 +296,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                         resultMsg.sendToTarget()
                         return true
                     }
-                    val nt = BrowserTab(System.nanoTime(), "about:blank").apply { popup = true }
+                    val nt = BrowserTab(System.nanoTime(), "about:blank").apply { popup = true; openedBy = view.originalUrl ?: view.url }
                     val w = makeWeb(ctx, nt)
                     nt.web = w
                     tabs.add(nt)
