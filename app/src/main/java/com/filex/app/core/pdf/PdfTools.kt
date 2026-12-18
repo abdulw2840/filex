@@ -496,7 +496,8 @@ object PdfTools {
                 task.tick("Page $p")
             }
         }
-        if (!any) task.warn("No text found: the PDF is probably scanned images")
+        // Image-only PDF: say so, and don't leave an empty .txt behind (run() removes the output on failure).
+        if (!any) throw IllegalStateException("No text in this PDF: its pages are pictures (a scan), so there's nothing to copy out")
         j.out
     }
 

@@ -77,7 +77,7 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
                 for (item in items) {
                     currentCoroutineContext().ensureActive()
                     status(item.name)
-                    val dir = toDir?.let(::File) ?: File(item.origin).parentFile ?: File(toDir ?: "/")
+                    val dir = toDir?.let(::File) ?: restoreDir(item.origin)
                     try {
                         dir.mkdirs()
                         val dest = DriveTasks.freeName(dir, item.name)
@@ -94,6 +94,17 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
             }
             MediaScannerConnection.scanFile(app, written.toTypedArray(), null, null)
         }
+    }
+
+    /**
+     * Where Restore puts an item: its old folder when that can still be written. A raw SD-card path
+     * (/mnt/media_rw/ID/…) becomes the normal /storage/ID/… one; if the card or folder is gone, the file
+     * goes to "Download/Restored from vault" instead of failing.
+     */
+    private fun restoreDir(origin: String): File {
+        val parent = File(origin.replaceFirst(Regex("^/mnt/media_rw/"), "/storage/")).parentFile
+        if (parent != null && (parent.isDirectory || parent.mkdirs()) && parent.canWrite()) return parent
+        return File(com.filex.app.core.fs.StorageRoots.internal, "Download/Restored from vault")
     }
 
     /** Decrypts one item into app-private cache for viewing; wiped when the vault locks. */
