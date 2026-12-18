@@ -148,17 +148,8 @@ private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun <T> Choices(options: List<Pair<T, String>>, value: T, onPick: (T) -> Unit) {
-    // Chips wrap onto a second line instead of squeezing labels until they're cut off.
-    androidx.compose.foundation.layout.FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        options.forEach { (v, label) ->
-            androidx.compose.material3.FilterChip(
-                selected = value == v, onClick = { onPick(v) }, label = { Text(label) },
-                leadingIcon = if (value == v) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
-            )
-        }
-    }
+    // Even rows, same-size buttons: 3 choices = two on top, one wide below (no ragged gaps).
+    com.filex.app.ui.common.OptionGrid(options, value) { onPick(it) }
 }
 
 @Composable

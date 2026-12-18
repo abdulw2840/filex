@@ -142,31 +142,31 @@ fun WatermarkPanel(ws: PdfWorkspace, onPickImage: () -> Unit) {
         }
     }
     SectionCard("Stamp") {
-        Chips {
-            FilterChip(!imageMode, { imageMode = false }, label = { Text("Text") })
-            FilterChip(imageMode, { imageMode = true; if (StampPick.image == null) onPickImage() }, label = { Text("Image / logo") })
-        }
+        com.filex.app.ui.common.OptionGrid(listOf(false to "Text", true to "Image / logo"), imageMode) { imageMode = it; if (it && StampPick.image == null) onPickImage() }
         if (imageMode) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(image?.name ?: "No image chosen", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = onPickImage) { Text(if (image == null) "Choose" else "Change") }
         } else {
             OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("Watermark text") }, modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Two even rows of colours (one long row ran off narrow screens).
+            com.filex.app.ui.common.BalancedGrid(columns = (palette.size + 1) / 2, gap = 4.dp) {
                 palette.forEach { c ->
-                    Box(
-                        Modifier.size(26.dp).clip(CircleShape).background(c)
-                            .border(if (c == color) 3.dp else 1.dp, if (c == color) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
-                            .clickable { color = c },
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier.size(30.dp).clip(CircleShape).background(c)
+                                .border(if (c == color) 3.dp else 1.dp, if (c == color) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
+                                .clickable { color = c },
+                        )
+                    }
                 }
             }
         }
         Text("Quick positions", style = MaterialTheme.typography.labelMedium)
-        Chips {
-            FilterChip(false, { nx = 0.5f; ny = 0.5f; rotation = -45f; tiled = false }, label = { Text("Diagonal") })
-            FilterChip(false, { nx = 0.5f; ny = 0.5f; rotation = 0f; tiled = false }, label = { Text("Centre") })
-            FilterChip(false, { nx = 0.5f; ny = 0.08f; rotation = 0f; tiled = false }, label = { Text("Header") })
-            FilterChip(false, { nx = 0.5f; ny = 0.92f; rotation = 0f; tiled = false }, label = { Text("Footer") })
+        com.filex.app.ui.common.BalancedGrid {
+            com.filex.app.ui.common.GridAction("Diagonal", { nx = 0.5f; ny = 0.5f; rotation = -45f; tiled = false })
+            com.filex.app.ui.common.GridAction("Centre", { nx = 0.5f; ny = 0.5f; rotation = 0f; tiled = false })
+            com.filex.app.ui.common.GridAction("Header", { nx = 0.5f; ny = 0.08f; rotation = 0f; tiled = false })
+            com.filex.app.ui.common.GridAction("Footer", { nx = 0.5f; ny = 0.92f; rotation = 0f; tiled = false })
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Tile across page (3×3)", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium); Switch(tiled, { tiled = it })
@@ -242,7 +242,7 @@ fun SignPanel(ws: PdfWorkspace) {
                 modifier = Modifier.width(130.dp))
         }
         Text("Position", style = MaterialTheme.typography.labelMedium)
-        Chips { Anchor.entries.forEach { a -> FilterChip(anchor == a, { anchor = a }, label = { Text(a.label) }) } }
+        AnchorPicker(anchor) { anchor = it }
         Text("Size ${"%.1f".format(scale)}×", style = MaterialTheme.typography.labelMedium)
         Slider(scale, { scale = it }, valueRange = 0.4f..2.5f)
     }

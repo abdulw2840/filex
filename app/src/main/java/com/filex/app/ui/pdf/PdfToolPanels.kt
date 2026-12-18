@@ -1,5 +1,7 @@
 package com.filex.app.ui.pdf
 
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.height
@@ -108,6 +110,17 @@ internal fun req(ws: PdfWorkspace): File {
     return f
 }
 
+/** Page position picker shared by page numbers and watermark: a dot per spot, the chosen one named. */
+@Composable
+internal fun AnchorPicker(value: Anchor, onPick: (Anchor) -> Unit) = com.filex.app.ui.common.PositionPicker(
+    mapOf(
+        (0 to 0) to Anchor.TOP_LEFT, (1 to 0) to Anchor.TOP_CENTER, (2 to 0) to Anchor.TOP_RIGHT,
+        (1 to 1) to Anchor.CENTER,
+        (0 to 2) to Anchor.BOTTOM_LEFT, (1 to 2) to Anchor.BOTTOM_CENTER, (2 to 2) to Anchor.BOTTOM_RIGHT,
+    ),
+    value, { it.label }, onPick,
+)
+
 @Composable
 internal fun Chips(content: @Composable () -> Unit) =
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { content() }
@@ -124,9 +137,9 @@ private fun SimplePanel(ws: PdfWorkspace, note: String, factory: (File, File, St
 private fun FileListCard(ws: PdfWorkspace, title: String, images: Boolean, onAdd: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     SectionCard("$title (${ws.inputs.size})") {
-        if (ws.inputs.size > 1) Chips {
-            AssistChip({ ws.inputs = ws.inputs.sortedWith(compareBy(com.filex.app.core.fs.NaturalOrder) { it.name }) }, label = { Text("Sort by name") })
-            AssistChip({ ws.inputs = ws.inputs.reversed() }, label = { Text("Reverse") })
+        if (ws.inputs.size > 1) com.filex.app.ui.common.BalancedGrid {
+            com.filex.app.ui.common.GridAction("Sort by name", { ws.inputs = ws.inputs.sortedWith(compareBy(com.filex.app.core.fs.NaturalOrder) { it.name }) }, icon = Icons.Rounded.SortByAlpha)
+            com.filex.app.ui.common.GridAction("Reverse", { ws.inputs = ws.inputs.reversed() }, icon = Icons.Rounded.SwapVert)
         }
         ReorderableColumn(
             list = ws.inputs,
@@ -175,7 +188,7 @@ private fun ImagesPanel(ws: PdfWorkspace, onAdd: () -> Unit) {
     var margin by remember { mutableStateOf(0f) }
     FileListCard(ws, "Images, one per page", images = true, onAdd = onAdd)
     SectionCard("Page") {
-        Chips { listOf("Fit", "A4", "Letter").forEach { s -> FilterChip(size == s, { size = s }, label = { Text(if (s == "Fit") "Fit to image" else s) }) } }
+        com.filex.app.ui.common.OptionGrid(listOf("Fit" to "Fit to image", "A4" to "A4", "Letter" to "Letter"), size) { size = it }
         Text("Margin: ${margin.toInt()} pt", style = MaterialTheme.typography.labelMedium)
         Slider(margin, { margin = it }, valueRange = 0f..72f, steps = 7)
     }
@@ -191,10 +204,7 @@ private fun SplitPanel(ws: PdfWorkspace) {
     var every by remember { mutableStateOf("1") }
     val count = ws.info?.pages
     SectionCard("Split") {
-        Chips {
-            FilterChip(ranges, { ranges = true; ws.folderMode = false }, label = { Text("Page ranges → one PDF") })
-            FilterChip(!ranges, { ranges = false; ws.folderMode = true }, label = { Text("Every N pages → many PDFs") })
-        }
+        com.filex.app.ui.common.OptionGrid(listOf(true to "Page ranges → one PDF", false to "Every N pages → many PDFs"), ranges) { ranges = it; ws.folderMode = !it }
         if (ranges) {
             val err = if (count != null && spec.isNotBlank()) runCatching { PdfTools.parsePages(spec, count); null }.getOrElse { it.message } else null
             OutlinedTextField(spec, { spec = it }, singleLine = true, label = { Text("Pages, e.g. 1-3, 5, 8-") }, isError = err != null,
@@ -236,10 +246,10 @@ private fun OrganizePanel(ws: PdfWorkspace) {
             androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp))
             Text("Hold a page, then drag it to a new spot", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Chips {
-            AssistChip({ order.clear(); order.addAll(0 until total); rot.clear() }, label = { Text("Reset") }, leadingIcon = { Icon(Icons.Rounded.RestartAlt, null, Modifier.size(18.dp)) })
-            AssistChip({ order.reverse() }, label = { Text("Reverse") })
-            AssistChip({ order.forEach { rot[it] = ((rot[it] ?: 0) + 90) % 360 } }, label = { Text("Rotate all") })
+        com.filex.app.ui.common.BalancedGrid {
+            com.filex.app.ui.common.GridAction("Reverse", { order.reverse() }, icon = Icons.Rounded.SwapVert)
+            com.filex.app.ui.common.GridAction("Rotate all", { order.forEach { rot[it] = ((rot[it] ?: 0) + 90) % 360 } }, icon = Icons.AutoMirrored.Rounded.RotateRight)
+            com.filex.app.ui.common.GridAction("Reset", { order.clear(); order.addAll(0 until total); rot.clear() }, icon = Icons.Rounded.RestartAlt)
         }
         LazyVerticalGrid(
             GridCells.Adaptive(104.dp), state = gridState,
@@ -284,10 +294,10 @@ private fun PageNumbersPanel(ws: PdfWorkspace) {
     var size by remember { mutableStateOf(11f) }
     var skipFirst by remember { mutableStateOf(false) }
     SectionCard("Format") {
-        Chips { listOf("{n}", "{n} / {total}", "Page {n} of {total}", "- {n} -").forEach { f -> FilterChip(format == f, { format = f }, label = { Text(f.replace("{n}", "3").replace("{total}", "12")) }) } }
+        com.filex.app.ui.common.OptionGrid(listOf("{n}", "{n} / {total}", "Page {n} of {total}", "- {n} -").map { it to it.replace("{n}", "3").replace("{total}", "12") }, format) { format = it }
         OutlinedTextField(format, { format = it }, singleLine = true, label = { Text("Custom ({n} = page, {total} = count)") }, modifier = Modifier.fillMaxWidth())
         Text("Position", style = MaterialTheme.typography.labelMedium)
-        Chips { Anchor.entries.forEach { a -> FilterChip(anchor == a, { anchor = a }, label = { Text(a.label) }) } }
+        AnchorPicker(anchor) { anchor = it }
         Text("Size: ${size.toInt()} pt", style = MaterialTheme.typography.labelMedium)
         Slider(size, { size = it }, valueRange = 7f..24f)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -383,21 +393,11 @@ private fun ToImagesPanel(ws: PdfWorkspace) {
     var pages by remember { mutableStateOf("") }
     SectionCard("Images") {
         Text("Quality", style = MaterialTheme.typography.labelMedium)
-        Chips {
-            listOf(96 to "Small", 150 to "Standard", 220 to "High", 300 to "Print").forEach { (d, label) ->
-                FilterChip(dpi == d, { dpi = d }, label = { Text(label) })
-            }
-        }
+        com.filex.app.ui.common.OptionGrid(listOf(96 to "Small", 150 to "Standard", 220 to "High", 300 to "Print"), dpi) { dpi = it }
         Text("Format", style = MaterialTheme.typography.labelMedium)
-        Chips {
-            FilterChip(!jpeg, { jpeg = false }, label = { Text("PNG (sharpest)") }, leadingIcon = { Icon(Icons.Rounded.Image, null, Modifier.size(18.dp)) })
-            FilterChip(jpeg, { jpeg = true }, label = { Text("JPG (smaller)") })
-        }
+        com.filex.app.ui.common.OptionGrid(listOf(false to "PNG (sharpest)", true to "JPG (smaller)"), jpeg) { jpeg = it }
         Text("Save as", style = MaterialTheme.typography.labelMedium)
-        Chips {
-            FilterChip(!zip, { zip = false }, label = { Text("Folder of images") })
-            FilterChip(zip, { zip = true }, label = { Text("One ZIP file") })
-        }
+        com.filex.app.ui.common.OptionGrid(listOf(false to "Folder of images", true to "One ZIP file"), zip) { zip = it }
         val count = ws.info?.pages
         val err = if (count != null && pages.isNotBlank()) runCatching { PdfTools.parsePages(pages, count); null }.getOrElse { it.message } else null
         OutlinedTextField(pages, { pages = it }, singleLine = true, label = { Text("Pages (empty = all)") }, isError = err != null,
