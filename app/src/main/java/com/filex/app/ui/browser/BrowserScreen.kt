@@ -142,6 +142,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onAppManager = { scope.launch { drawer.close() }; vm.openAppManager() },
                 onPdfTools = { scope.launch { drawer.close() }; vm.openPdfTools() },
                 onQr = { scope.launch { drawer.close() }; vm.openQr() },
+                onWifiDns = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.WifiDns) },
                 onCleaner = { scope.launch { drawer.close() }; vm.openCleaner() },
                 onMediaTools = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.MediaTools()) },
                 onRecycleBin = { scope.launch { drawer.close() }; vm.openRecycleBin() },
