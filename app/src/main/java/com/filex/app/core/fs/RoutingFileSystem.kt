@@ -19,15 +19,30 @@ class RoutingFileSystem(
     private val root: FileSystem,
     private val archive: FileSystem,
     private val rootEnabled: () -> Boolean,
+    /** Fallback for phones without root: the ADB-level shell user, enough for Android/data and hidden storage folders. */
+    private val shizuku: RootFileSystem? = null,
 ) : FileSystem {
+
+    /** Which helper opens what Android hides from apps: root first (it can do everything), else Shizuku. */
+    private fun helper(): RootFileSystem? = when {
+        rootEnabled() && (root as? RootFileSystem)?.isAvailable() != false -> root as? RootFileSystem
+        shizuku?.isAvailable() == true -> shizuku
+        else -> null
+    }
+    private fun usesRoot(h: RootFileSystem) = h !== shizuku
+
+    /** Root reads app folders at their real place (/data/media); Shizuku's shell user goes through /storage as is. */
+    private fun real(h: RootFileSystem, p: String) = if (usesRoot(h)) toReal(p) else p
+    private fun FileItem.shownFrom(h: RootFileSystem) = if (usesRoot(h)) shown() else this
 
     private fun isShared(p: String) =
         p.startsWith("/storage/") || p == "/storage" || p.startsWith("/sdcard")
 
     private val appFolders = Regex("^(?:/storage/emulated/\\d+|/sdcard)/Android/(?:data|obb)(?:/|$)")
 
-    /** Android/data or Android/obb with root on: handled through root at the real location. */
-    private fun viaRoot(p: String) = rootEnabled() && !ArchivePaths.isInside(p) && appFolders.containsMatchIn(p)
+    /** Android/data or Android/obb: handled by root or Shizuku when one is available. */
+    private fun special(p: String): RootFileSystem? =
+        if (!ArchivePaths.isInside(p) && appFolders.containsMatchIn(p)) helper() else null
 
     private fun toReal(p: String): String {
         val m = Regex("^/storage/emulated/(\\d+)/").find(p)
@@ -58,51 +73,60 @@ class RoutingFileSystem(
     private fun guarded(p: String) = p == "/storage" || p.trimEnd('/') == "/storage/emulated" || p.startsWith("/storage/self") || p == "/mnt" || p.startsWith("/mnt/")
 
     override fun list(dir: String): List<FileItem> {
-        if (viaRoot(dir)) return root.list(toReal(dir)).map { it.shown() }
+        special(dir)?.let { h -> return h.list(real(h, dir)).map { it.shownFrom(h) } }
         val fs = pick(dir)
-        if (fs !== local || !rootEnabled()) return fs.list(dir)
-        if (guarded(dir)) return runCatching { root.list(dir) }.getOrElse { local.list(dir) }
-        // Root on and the normal way is refused: ask root instead of showing "Access denied".
-        return try { local.list(dir) } catch (e: FsException) { runCatching { root.list(dir) }.getOrElse { throw e } }
+        if (fs !== local) return fs.list(dir)
+        val h = if (guarded(dir)) helper() else null
+        if (h != null) return runCatching { h.list(dir) }.getOrElse { local.list(dir) }
+        // The normal way is refused: ask root / Shizuku instead of showing "Access denied".
+        return try { local.list(dir) } catch (e: FsException) {
+            val fallback = helper() ?: throw e
+            runCatching { fallback.list(dir) }.getOrElse { throw e }
+        }
     }
 
     override fun stat(path: String): FileItem? {
-        if (viaRoot(path)) return root.stat(toReal(path))?.shown()
+        special(path)?.let { h -> return h.stat(real(h, path))?.shownFrom(h) }
         val fs = pick(path)
         val found = fs.stat(path)
-        if (found != null || fs !== local || !rootEnabled()) return found
+        if (found != null || fs !== local) return found
         // Only where Android hides the folder from apps; a plain "doesn't exist yet" (checked for every file
-        // a copy writes) must not cost a root command each time.
+        // a copy writes) must not cost a root or Shizuku command each time.
         val hidden = guarded(path) || java.io.File(path).parentFile?.canRead() == false
-        return if (hidden) runCatching { root.stat(path) }.getOrNull() else null
+        val h = if (hidden) helper() else null
+        return h?.let { runCatching { it.stat(path) }.getOrNull() }
     }
 
-    override fun exists(path: String) = if (viaRoot(path)) root.exists(toReal(path)) else pick(path).exists(path)
-    override fun mkdirs(path: String) = if (viaRoot(path)) root.mkdirs(toReal(path)) else pick(path).mkdirs(path)
-    override fun createFile(path: String) = if (viaRoot(path)) root.createFile(toReal(path)) else pick(path).createFile(path)
-    override fun deleteSingle(path: String) = if (viaRoot(path)) root.deleteSingle(toReal(path)) else pick(path).deleteSingle(path)
+    override fun exists(path: String) = special(path)?.let { h -> h.exists(real(h, path)) } ?: pick(path).exists(path)
+    override fun mkdirs(path: String) = special(path)?.let { h -> h.mkdirs(real(h, path)) } ?: pick(path).mkdirs(path)
+    override fun createFile(path: String) = special(path)?.let { h -> h.createFile(real(h, path)) } ?: pick(path).createFile(path)
+    override fun deleteSingle(path: String) = special(path)?.let { h -> h.deleteSingle(real(h, path)) } ?: pick(path).deleteSingle(path)
 
     override fun rename(from: String, to: String): Boolean {
-        if (viaRoot(from) || viaRoot(to)) {
-            // Root sees the whole of /data/media, so moves between Android/data and the rest of storage work too.
-            if (!(viaRoot(from) || isShared(from)) || !(viaRoot(to) || isShared(to))) return false
-            return root.rename(toReal(from), toReal(to))
+        val h = special(from) ?: special(to)
+        if (h != null) {
+            // The helper sees all of storage, so moves between Android/data and the rest work too.
+            if (!(special(from) != null || isShared(from)) || !(special(to) != null || isShared(to))) return false
+            return h.rename(real(h, from), real(h, to))
         }
         val a = pick(from)
         return if (a === pick(to)) a.rename(from, to) else false
     }
 
     override fun replace(from: String, to: String): Boolean {
-        if (viaRoot(from) || viaRoot(to)) return root.replace(toReal(from), toReal(to))
+        val h = special(from) ?: special(to)
+        if (h != null) return h.replace(real(h, from), real(h, to))
         val a = pick(from)
         return if (a === pick(to)) a.replace(from, to) else false
     }
 
-    override fun openRead(path: String): InputStream = if (viaRoot(path)) root.openRead(toReal(path)) else pick(path).openRead(path)
-    override fun openWrite(path: String): OutputStream = if (viaRoot(path)) root.openWrite(toReal(path)) else pick(path).openWrite(path)
-    override fun setLastModified(path: String, time: Long) =
-        if (viaRoot(path)) root.setLastModified(toReal(path), time) else pick(path).setLastModified(path, time)
-    override fun childCount(path: String) = if (viaRoot(path)) root.childCount(toReal(path)) else pick(path).childCount(path)
+    override fun openRead(path: String): InputStream = special(path)?.let { h -> h.openRead(real(h, path)) } ?: pick(path).openRead(path)
+    override fun openWrite(path: String): OutputStream = special(path)?.let { h -> h.openWrite(real(h, path)) } ?: pick(path).openWrite(path)
+    override fun setLastModified(path: String, time: Long) {
+        special(path)?.let { h -> h.setLastModified(real(h, path), time); return }
+        pick(path).setLastModified(path, time)
+    }
+    override fun childCount(path: String) = special(path)?.let { h -> h.childCount(real(h, path)) } ?: pick(path).childCount(path)
     override fun freeSpace(path: String) = pick(path).freeSpace(path)
     override fun totalSpace(path: String) = pick(path).totalSpace(path)
 }

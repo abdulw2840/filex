@@ -119,11 +119,39 @@ fun BrowserDrawer(
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "filex", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 16.dp).weight(1f)
-                        .combinedClickable(onClick = {}, onLongClick = onVault),
-                )
+                Column(Modifier.padding(start = 16.dp).weight(1f)) {
+                    Text(
+                        "filex", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onVault),
+                    )
+                    // Which helper opens the folders Android hides: ROOT, SHIZUKU, or nothing shown.
+                    val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph
+                    val mode by androidx.compose.runtime.produceState<String?>(null) {
+                        while (true) {
+                            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                when {
+                                    graph.rootEnabled && graph.root.isAvailable() -> "ROOT"
+                                    graph.shizukuFs.isAvailable() -> "SHIZUKU"
+                                    else -> null
+                                }
+                            }
+                            kotlinx.coroutines.delay(3000)
+                        }
+                    }
+                    mode?.let { m ->
+                        val cs = MaterialTheme.colorScheme
+                        androidx.compose.material3.Surface(
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                            color = if (m == "ROOT") cs.errorContainer else cs.tertiaryContainer,
+                        ) {
+                            Text(
+                                m, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                                color = if (m == "ROOT") cs.onErrorContainer else cs.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
                 // The real current look (follows "System" too): moon lit up = dark mode on.
                 val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                 var center by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
