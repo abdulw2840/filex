@@ -16,16 +16,20 @@ import java.util.Locale
  * (toybox `stat` on every entry) instead of one command per file, so big folders stay fast.
  * Streams go through libsu's SuFileInputStream/SuFileOutputStream.
  */
-class RootFileSystem : FileSystem {
+/** Output of one shell command (root or Shizuku). */
+data class ShellOut(val isSuccess: Boolean, val out: List<String>, val err: List<String>)
+
+open class RootFileSystem : FileSystem {
 
     /** Blocking. Asks Magisk/KernelSU for root the first time. */
-    fun isAvailable(): Boolean = runCatching { Shell.getShell().isRoot }.getOrDefault(false)
+    open fun isAvailable(): Boolean = runCatching { Shell.getShell().isRoot }.getOrDefault(false)
 
-    private fun q(p: String) = "'" + p.replace("'", "'\\''") + "'"
+    protected fun q(p: String) = "'" + p.replace("'", "'\\''") + "'"
 
-    private fun sh(vararg cmd: String): Shell.Result {
+    protected open fun sh(vararg cmd: String): ShellOut {
         if (!isAvailable()) throw FsException("Root access not granted")
-        return Shell.cmd(*cmd).exec()
+        val r = Shell.cmd(*cmd).exec()
+        return ShellOut(r.isSuccess, r.out, r.err)
     }
 
     override fun list(dir: String): List<FileItem> {
@@ -77,7 +81,7 @@ class RootFileSystem : FileSystem {
         )
     }
 
-    private fun ok(res: Shell.Result, msg: String) { if (!res.isSuccess) throw FsException(msg + (res.err.firstOrNull()?.let { ": $it" } ?: "")) }
+    private fun ok(res: ShellOut, msg: String) { if (!res.isSuccess) throw FsException(msg + (res.err.firstOrNull()?.let { ": $it" } ?: "")) }
 
     override fun mkdirs(path: String) = ok(sh("mkdir -p -- ${q(path)}"), "Cannot create folder \"${PathUtils.name(path)}\"")
 

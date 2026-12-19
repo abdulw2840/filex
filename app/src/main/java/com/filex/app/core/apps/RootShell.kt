@@ -72,5 +72,23 @@ object RootShell {
 
     fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
+    /** A shell process through Shizuku (file streams), or null when Shizuku isn't usable. */
+    fun shizukuProcess(script: String): Process? = runCatching {
+        val m = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
+        m.isAccessible = true
+        m.invoke(null, arrayOf("sh", "-c", script), null, null) as Process
+    }.getOrNull()
+
+    /** Runs a script through Shizuku; success = exit code 0 (file names in the output can't fake a failure). */
+    fun shizukuExec(script: String): com.filex.app.core.fs.ShellOut {
+        val p = shizukuProcess(script) ?: return com.filex.app.core.fs.ShellOut(false, emptyList(), listOf("Shizuku isn't available"))
+        val err = ArrayList<String>()
+        val errReader = Thread { runCatching { p.errorStream.bufferedReader().forEachLine { err += it } } }.apply { start() }
+        val out = runCatching { p.inputStream.bufferedReader().readLines() }.getOrDefault(emptyList())
+        val code = runCatching { p.waitFor() }.getOrDefault(1)
+        errReader.join(2000)
+        return com.filex.app.core.fs.ShellOut(code == 0, out, err)
+    }
+
     const val SHIZUKU_REQUEST = 4711
 }

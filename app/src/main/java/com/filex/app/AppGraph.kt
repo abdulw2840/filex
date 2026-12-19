@@ -30,7 +30,8 @@ class AppGraph(context: Context) {
 
     val archives = ArchiveFileSystem { app.cacheDir }
 
-    val fs: FileSystem = RoutingFileSystem(LocalFileSystem(), root, archives) { rootEnabled }
+    val shizukuFs = com.filex.app.core.fs.ShizukuFileSystem()
+    val fs: FileSystem = RoutingFileSystem(LocalFileSystem(), root, archives, { rootEnabled }, shizukuFs)
 
     init {
         appScope.launch { settings.settings.map { it.rootEnabled }.distinctUntilChanged().collect { rootEnabled = it } }
