@@ -60,7 +60,10 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
 
     LaunchedEffect(reload, state.saved) {
         files = withContext(Dispatchers.IO) {
-            RecorderService.recordingsDir().listFiles { f -> f.isFile && !f.name.startsWith(".") }?.sortedByDescending { it.lastModified() }.orEmpty()
+            // New ones in FileX/Recordings, older ones still in Recordings/filex.
+            listOf(RecorderService.recordingsDir(), RecorderService.oldRecordingsDir()).distinctBy { it.canonicalPath }
+                .flatMap { d -> d.listFiles { f -> f.isFile && !f.name.startsWith(".") }.orEmpty().toList() }
+                .sortedByDescending { it.lastModified() }
         }
     }
     LaunchedEffect(state.saved, state.error) {

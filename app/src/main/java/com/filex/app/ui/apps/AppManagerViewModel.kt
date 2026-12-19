@@ -55,7 +55,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
-    val exportDir: String get() = "${StorageRoots.internal}/filex/apks"
+    val exportDir: String get() = com.filex.app.util.Outputs.dir(com.filex.app.util.Outputs.APKS).path
 
     /** "root", "Shizuku" or "" (none): shown in the header. */
     private val _access = MutableStateFlow("")

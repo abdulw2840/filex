@@ -83,7 +83,8 @@ class PdfWorkspace(val tool: PdfTool, initial: List<File>, private val fallbackD
     val primary: File? get() = inputs.firstOrNull()
     val needsPassword get() = infoError != null && infoError!!.contains("password", true)
 
-    fun defaultDir(): String = inputs.firstOrNull()?.parentFile?.takeIf { it.canWrite() }?.path ?: fallbackDir
+    /** Internal storage/FileX/PDF unless another folder is picked for this job. */
+    fun defaultDir(): String = com.filex.app.util.Outputs.dir(com.filex.app.util.Outputs.PDF).path
     fun defaultName(): String = (inputs.firstOrNull()?.nameWithoutExtension ?: "document") + "_" + tool.suffix
 
     fun inputsChanged(list: List<File>) {

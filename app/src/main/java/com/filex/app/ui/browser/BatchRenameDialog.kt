@@ -27,7 +27,8 @@ import com.filex.app.core.rename.RenameRule
 fun BatchRenameDialog(paths: List<String>, onDismiss: () -> Unit, onApply: (List<RenamePreview>) -> Unit) {
     var rule by remember { mutableStateOf(RenameRule()) }
     var changeExt by remember { mutableStateOf(false) }
-    val snap = remember(paths) { BatchRename.Snapshot(paths) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val snap = remember(paths) { BatchRename.Snapshot(paths, BatchRename.apkReader(ctx.applicationContext)) }
     val preview = remember(rule, changeExt) { BatchRename.apply(paths, if (changeExt) rule else rule.copy(extension = null), snap) }
     val changed = preview.count { it.changed && it.error == null }
     val errors = preview.count { it.error != null }
@@ -38,7 +39,18 @@ fun BatchRenameDialog(paths: List<String>, onDismiss: () -> Unit, onApply: (List
             Column(Modifier.padding(20.dp)) {
                 Text("Rename ${paths.size} items", style = MaterialTheme.typography.headlineSmall)
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(rule.newName, { rule = rule.copy(newName = it) }, label = { Text("New name (optional)") },
+                    // MT Manager style template: tap a token to add it.
+                    OutlinedTextField(rule.template, { rule = rule.copy(template = it) }, label = { Text("Name template (optional)") },
+                        placeholder = { Text("{P}{S}") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    val tokens = listOf("{P}" to "name", "{S}" to ".ext", "{T}" to "date", "{1}" to "1, 2, 3", "{z1}" to "01, 02", "{AN}" to "app name", "{AP}" to "package", "{AV}" to "version", "{AC}" to "build")
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(tokens) { (t, hint) ->
+                            AssistChip(onClick = { rule = rule.copy(template = rule.template + t) }, label = { Text("$t  $hint", maxLines = 1) })
+                        }
+                    }
+                    if (rule.template.contains("{T}")) OutlinedTextField(rule.datePattern, { rule = rule.copy(datePattern = it) }, label = { Text("Date pattern") },
+                        supportingText = { Text("yyyy year, MM month, dd day, HH hour, mm minute, ss second") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    if (rule.template.isBlank()) OutlinedTextField(rule.newName, { rule = rule.copy(newName = it) }, label = { Text("New name (optional)") },
                         supportingText = { Text("Replaces every name; use numbering below to tell them apart") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(rule.find, { rule = rule.copy(find = it) }, label = { Text("Find") }, singleLine = true, modifier = Modifier.weight(1f))

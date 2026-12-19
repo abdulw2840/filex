@@ -157,11 +157,15 @@ private fun OutputRow(dir: String?, onPick: () -> Unit) {
 }
 
 /** Waits for a task and reports how it went, with a "Show" action. */
-private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String?, ok: String, onShowFolder: (String) -> Unit, ctxApp: FilexApp) {
+private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String?, ok: String, onShowFolder: (String) -> Unit, ctxApp: FilexApp) =
+    report(id, snackbar, folder, { ok }, onShowFolder, ctxApp)
+
+/** [ok] is worked out once the task has finished (so it can count what was really saved). */
+private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String?, ok: () -> String, onShowFolder: (String) -> Unit, ctxApp: FilexApp) {
     val ops = ctxApp.graph.operations
     val t = ops.tasks.first { l -> l.none { it.id == id && it.isActive } }.firstOrNull { it.id == id }
     val msg = when {
-        t == null || (t.errors.isEmpty() && t.status is com.filex.app.core.ops.TaskStatus.Done) -> ok
+        t == null || (t.errors.isEmpty() && t.status is com.filex.app.core.ops.TaskStatus.Done) -> ok()
         t.status is com.filex.app.core.ops.TaskStatus.Failed -> "Failed: ${(t.status as com.filex.app.core.ops.TaskStatus.Failed).message}"
         t.status is com.filex.app.core.ops.TaskStatus.Cancelled -> "Cancelled"
         else -> "Finished with ${t.errors.size} problem(s): ${t.errors.first()}"
@@ -178,9 +182,11 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
     val app = context.applicationContext as FilexApp
     val scope = rememberCoroutineScope()
     var files by remember { mutableStateOf(initial) }
-    var stripOnly by remember { mutableStateOf(false) }
+    // null = resize & convert; otherwise what info to remove.
+    var stripMode by remember { mutableStateOf<ImageTools.Strip?>(null) }
+    val stripOnly = stripMode != null
     var job by remember { mutableStateOf(ImageJob()) }
-    var outDir by remember { mutableStateOf(defaultOut(context, initial)) }
+    var outDir by remember { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.IMAGES)) }
     var suffix by remember { mutableStateOf("_edited") }
     var picking by remember { mutableStateOf(false) }
     var pickingDir by remember { mutableStateOf(false) }
@@ -208,8 +214,11 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
             OutlinedButton(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Icon(Icons.Rounded.AddPhotoAlternate, null); Spacer(Modifier.width(8.dp)); Text("Add images") }
         }
         Card("What to do") {
-            Choices(listOf(false to "Resize & convert", true to "Remove location only"), stripOnly) { stripOnly = it }
-            if (stripOnly) Text("Keeps the picture exactly as it is (no quality loss) and removes where it was taken. Works for JPG, PNG and WebP.",
+            Choices(listOf<Pair<ImageTools.Strip?, String>>(null to "Resize & convert", ImageTools.Strip.LOCATION to "Remove location", ImageTools.Strip.ALL_BUT_DATE to "Remove all info"), stripMode) { stripMode = it }
+            if (stripOnly) Text(
+                (if (stripMode == ImageTools.Strip.LOCATION) "Removes where it was taken."
+                else "Removes everything hidden in the picture (location, phone and lens, camera settings, serial numbers, software, owner) except the date and time it was taken.") +
+                    " JPG, PNG and WebP stay exactly as they are (no quality loss); HEIC and others are saved as a JPG copy.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (!stripOnly) {
@@ -241,7 +250,9 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
             modifier = Modifier.fillMaxWidth().height(52.dp),
             onClick = {
                 val list = files
-                val j = job; val strip = stripOnly; val dir = outDir; val sfx = suffix
+                val j = job; val strip = stripOnly; val mode = stripMode; val dir = outDir; val sfx = suffix
+                // Counted as they really land on disk, so the message never says "saved" for a skipped file.
+                val saved = java.util.concurrent.atomic.AtomicInteger(0)
                 val id = app.graph.operations.custom(OpKind.MEDIA, "${list.size} image${if (list.size == 1) "" else "s"}", dir, origin = "media") {
                     setTotals(list.size, list.sumOf { File(it).length() })
                     // Two images at a time: about twice as fast, without holding many big photos in memory.
@@ -255,12 +266,13 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                         lock.withLock { status(src.name) }
                         try {
                             val folder = File(dir ?: src.parent ?: StorageRoots.internal)
-                            if (strip && !ImageTools.canStripInPlace(src.name)) { lock.withLock { warn("${src.name}: can't remove location from this type"); step(src.name) }; continue }
-                            val ext = if (strip) src.extension else (if (j.format == ImageFormat.SAME) ImageTools.formatOf(src.name) else j.format).ext
+                            val ext = if (strip) (if (ImageTools.canStripInPlace(src.name)) src.extension else "jpg") else (if (j.format == ImageFormat.SAME) ImageTools.formatOf(src.name) else j.format).ext
                             // Reserve the name so the other worker can't pick the same one.
                             val dest = lock.withLock { DriveTasks.freeName(folder, src.nameWithoutExtension + sfx + "." + ext).also { runCatching { it.createNewFile() } } }
                             try {
-                                runInterruptible(Dispatchers.IO) { if (strip) ImageTools.removeLocation(src, dest) else ImageTools.convert(src, dest, j) }
+                                runInterruptible(Dispatchers.IO) { if (strip) ImageTools.strip(src, dest, mode!!) else ImageTools.convert(src, dest, j) }
+                                if (!dest.isFile || dest.length() == 0L) throw java.io.IOException("the result wasn't written")
+                                saved.incrementAndGet()
                             } catch (e: Throwable) {
                                 if (dest.length() == 0L) dest.delete()
                                 throw e
@@ -278,9 +290,14 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                     } } }
                 }
                 MediaJobs.started.tryEmit(id)
-                scope.launch { report(id, snackbar, dir ?: list.firstOrNull()?.let { File(it).parent }, "Done: ${list.size} image(s) saved", onShowFolder, app) }
+                scope.launch {
+                    report(id, snackbar, dir ?: list.firstOrNull()?.let { File(it).parent }, {
+                        val n = saved.get()
+                        if (n == list.size) "Saved ${n} image${if (n == 1) "" else "s"}" else "Saved $n of ${list.size} images"
+                    }, onShowFolder, app)
+                }
             },
-        ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(if (stripOnly) "Remove location" else "Convert ${files.size}") }
+        ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(when (stripMode) { ImageTools.Strip.LOCATION -> "Remove location"; ImageTools.Strip.ALL_BUT_DATE -> "Remove info"; null -> "Convert ${files.size}" }) }
     }
     }
     }
@@ -307,7 +324,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     var range by remember { mutableStateOf(0f..1f) }
     var preset by remember { mutableIntStateOf(720) }
     var mp3 by remember { mutableStateOf(false) }
-    var outDir by remember { mutableStateOf(defaultOut(context, listOfNotNull(initial))) }
+    var outDir by remember { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.VIDEOS)) }
     var picking by remember { mutableStateOf(false) }
     var pickingDir by remember { mutableStateOf(false) }
 
@@ -440,8 +457,8 @@ private object MediaJobs {
 }
 
 /** Files shared from other apps are temporary copies: save results to Download instead of next to them. */
-internal fun defaultOut(context: android.content.Context, paths: List<String>): String? =
-    if (paths.any { it.startsWith(context.cacheDir.path) }) File(StorageRoots.internal, "Download").path else null
+/** Results go to Internal storage/FileX/<kind> unless another folder is picked. */
+internal fun defaultOut(kind: String): String = com.filex.app.util.Outputs.dir(kind).path
 
 // ---------------------------------------------------------------------------------------- audio
 
@@ -459,7 +476,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     var mp3 by remember { mutableStateOf(true) }
     var kbps by remember { mutableIntStateOf(192) }
     var picture by remember { mutableStateOf<String?>(null) }
-    var outDir by remember { mutableStateOf(defaultOut(context, listOfNotNull(initial))) }
+    var outDir by remember { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.AUDIO)) }
     var picking by remember { mutableStateOf(false) }
     var pickingPic by remember { mutableStateOf(false) }
     var pickingDir by remember { mutableStateOf(false) }

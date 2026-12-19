@@ -317,7 +317,9 @@ class RecorderService : Service() {
         fun clearMessages() { _state.value = _state.value.copy(saved = null, error = null) }
 
         /** Recordings live in the standard Recordings folder, visible to other apps and backups. */
-        fun recordingsDir(): File = File(StorageRoots.internal, "Recordings/filex")
+        fun recordingsDir(): File = com.filex.app.util.Outputs.dir(com.filex.app.util.Outputs.RECORDINGS)
+        /** Where recordings went before the FileX folder; still listed so none go missing. */
+        fun oldRecordingsDir(): File = File(StorageRoots.internal, "Recordings/filex")
 
         fun start(context: Context, f: RecordFormat, q: RecordQuality) {
             ContextCompat.startForegroundService(

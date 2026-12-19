@@ -104,6 +104,58 @@ object ImageTools {
 
     fun canStripInPlace(name: String) = name.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "webp")
 
+    /** What "remove info" takes out. */
+    enum class Strip { LOCATION, ALL_BUT_DATE }
+
+    /** Kept by [Strip.ALL_BUT_DATE]: when the picture was taken, and which way up it is (or it would show sideways). */
+    private val DATE_TAGS = setOf(
+        ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED,
+        ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+        ExifInterface.TAG_SUBSEC_TIME, ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
+        ExifInterface.TAG_ORIENTATION,
+    )
+
+    /** Every tag ExifInterface knows (camera, lens, serial numbers, software, owner, XMP…). */
+    private val ALL_TAGS: List<String> by lazy {
+        ExifInterface::class.java.fields.filter { it.name.startsWith("TAG_") && it.type == String::class.java && java.lang.reflect.Modifier.isStatic(it.modifiers) }
+            .mapNotNull { runCatching { it.get(null) as String }.getOrNull() }.distinct()
+    }
+
+    /**
+     * Saves [src] as [dest] without the chosen information. JPG, PNG and WebP keep their exact pixels;
+     * other types (HEIC from iPhones…) can't be edited in place and are saved as a JPG (dest should end in .jpg).
+     * Returns a note for the user, or null.
+     */
+    fun strip(src: File, dest: File, mode: Strip): String? {
+        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        var note: String? = null
+        try {
+            if (canStripInPlace(src.name)) src.copyTo(tmp, overwrite = true)
+            else {
+                val bmp = decode(src, 0)
+                FileOutputStream(tmp).use { if (!bmp.compress(Bitmap.CompressFormat.JPEG, 95, it)) throw java.io.IOException("Couldn't encode ${src.name}") }
+                bmp.recycle()
+                note = "saved as JPG (${src.extension.uppercase()} can't be edited in place)"
+            }
+            val exif = ExifInterface(tmp.path)
+            if (!canStripInPlace(src.name)) {
+                // Re-encoded: copy back only what may stay.
+                val from = runCatching { ExifInterface(src.path) }.getOrNull()
+                val keep = if (mode == Strip.LOCATION) KEEP_TAGS + DATE_TAGS else DATE_TAGS.toList()
+                if (from != null) keep.forEach { t -> if (t != ExifInterface.TAG_ORIENTATION) from.getAttribute(t)?.let { exif.setAttribute(t, it) } }
+            } else when (mode) {
+                Strip.LOCATION -> GPS_TAGS.forEach { exif.setAttribute(it, null) }
+                Strip.ALL_BUT_DATE -> ALL_TAGS.filter { it !in DATE_TAGS }.forEach { t -> runCatching { exif.setAttribute(t, null) } }
+            }
+            exif.saveAttributes()
+            if (!tmp.renameTo(dest)) { dest.delete(); if (!tmp.renameTo(dest)) throw java.io.IOException("Couldn't save ${dest.name}") }
+            dest.setLastModified(src.lastModified())
+            return note
+        } catch (e: Throwable) {
+            tmp.delete(); throw e
+        }
+    }
+
     fun formatOf(name: String) = when (name.substringAfterLast('.').lowercase()) {
         "png" -> ImageFormat.PNG
         "webp" -> ImageFormat.WEBP

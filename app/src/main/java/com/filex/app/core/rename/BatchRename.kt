@@ -6,6 +6,14 @@ enum class NameCase(val label: String) { KEEP("Keep"), LOWER("lower"), UPPER("UP
 
 /** Everything the batch-rename dialog can do, applied in this order. */
 data class RenameRule(
+    /**
+     * MT Manager style name template for the whole name, e.g. "{P}{S}" (empty = not used):
+     * {P} name without extension, {S} extension with its dot, {T} modified time ([datePattern]),
+     * {N} a number counting up from N (e.g. {1}), {zN} the same padded with zeros (e.g. {z8} → 08, 09, 10),
+     * {AN} {AP} {AV} {AC}: an APK's app name, package, version name and version code.
+     */
+    val template: String = "",
+    val datePattern: String = "yyyy-MM-dd_HH.mm.ss",
     /** Replaces the whole name (before numbering). Empty = keep the original name. */
     val newName: String = "",
     val find: String = "",
@@ -28,15 +36,34 @@ data class RenamePreview(val from: String, val to: String, val error: String?) {
     val changed get() = from != to
 }
 
+/** What a template can read from an APK. */
+data class ApkMeta(val label: String, val pkg: String, val versionName: String, val versionCode: Long)
+
 object BatchRename {
+    /** Reads an APK's name, package and version (for {AN} {AP} {AV} {AC}). */
+    fun apkReader(ctx: android.content.Context): (String) -> ApkMeta? = { path ->
+        if (!path.endsWith(".apk", true)) null else runCatching {
+            val pm = ctx.packageManager
+            @Suppress("DEPRECATION")
+            val pi = pm.getPackageArchiveInfo(path, 0) ?: return@runCatching null
+            val ai = pi.applicationInfo?.apply { sourceDir = path; publicSourceDir = path }
+            val code = if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+            ApkMeta(ai?.loadLabel(pm)?.toString() ?: pi.packageName, pi.packageName, pi.versionName ?: "", code)
+        }.getOrNull()
+    }
+
     private val bad = Regex("[/\\u0000]")
 
     /**
      * Facts read from disk once when the dialog opens: which items are folders and which names each
      * folder already has. The preview is rebuilt on every keystroke; it used to stat every file each time.
      */
-    class Snapshot(paths: List<String>) {
+    class Snapshot(paths: List<String>, private val apkReader: ((String) -> ApkMeta?)? = null) {
         val dirs: Set<String> = paths.filterTo(HashSet()) { File(it).isDirectory }
+        val modified: Map<String, Long> = paths.associateWith { File(it).lastModified() }
+        private val apks = HashMap<String, ApkMeta?>()
+        /** Read once per APK, only when a template asks for it. */
+        fun apk(path: String): ApkMeta? = synchronized(apks) { apks.getOrPut(path) { apkReader?.invoke(path) } }
         val names: Map<String, Set<String>> = paths.mapNotNull { File(it).parent }.distinct()
             .associateWith { d -> File(d).list()?.mapTo(HashSet()) { it.lowercase() } ?: emptySet() }
     }
@@ -46,11 +73,31 @@ object BatchRename {
             Regex(rule.find, if (rule.ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet())
         }.getOrNull() else null
         val regexError = rule.regex && rule.find.isNotEmpty() && regex == null
+        val fmt = runCatching { java.text.SimpleDateFormat(rule.datePattern.ifBlank { "yyyy-MM-dd_HH.mm.ss" }, java.util.Locale.US) }
+            .getOrElse { java.text.SimpleDateFormat("yyyy-MM-dd_HH.mm.ss", java.util.Locale.US) }
+        // Widest number any {zN} counter reaches, so every name gets the same number of digits.
+        val counterRe = Regex("\\{(z?)(\\d+)\\}")
         val names = paths.mapIndexed { i, p ->
             val f = File(p)
             val isDir = p in snap.dirs
-            val ext = if (!isDir && f.name.contains('.') && !f.name.startsWith('.')) f.name.substringAfterLast('.') else ""
+            var ext = if (!isDir && f.name.contains('.') && !f.name.startsWith('.')) f.name.substringAfterLast('.') else ""
             var base = if (ext.isEmpty()) f.name else f.name.substringBeforeLast('.')
+            if (rule.template.isNotBlank()) {
+                val apk = if (rule.template.contains("{A")) snap.apk(p) else null
+                var full = rule.template
+                    .replace("{P}", base).replace("{S}", if (ext.isEmpty()) "" else ".$ext")
+                    .replace("{T}", fmt.format(java.util.Date(snap.modified[p] ?: f.lastModified())))
+                    .replace("{AN}", apk?.label ?: "").replace("{AP}", apk?.pkg ?: "")
+                    .replace("{AV}", apk?.versionName ?: "").replace("{AC}", apk?.versionCode?.toString() ?: "")
+                full = counterRe.replace(full) { m ->
+                    val start = m.groupValues[2].toLong()
+                    val n = start + i
+                    if (m.groupValues[1] == "z") n.toString().padStart((start + paths.size - 1).toString().length, '0') else n.toString()
+                }
+                full = full.replace(Regex("[/\\u0000]"), "_")
+                ext = if (!isDir && full.contains('.') && !full.startsWith('.')) full.substringAfterLast('.') else ""
+                base = if (ext.isEmpty()) full else full.substringBeforeLast('.')
+            }
             if (rule.newName.isNotBlank()) base = rule.newName
             if (rule.find.isNotEmpty()) base = when {
                 regex != null -> runCatching { base.replace(regex, rule.replace) }.getOrDefault(base)

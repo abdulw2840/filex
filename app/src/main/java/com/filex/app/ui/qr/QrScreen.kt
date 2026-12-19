@@ -140,7 +140,7 @@ fun QrScreen(onClose: () -> Unit) {
     var style by remember { mutableStateOf(QrStyle()) }
     var logo by remember { mutableStateOf<File?>(null) }
     var sizePx by remember { mutableStateOf(1024) }
-    var outDir by remember { mutableStateOf("${StorageRoots.internal}/Pictures") }
+    var outDir by remember { mutableStateOf(com.filex.app.util.Outputs.dir(com.filex.app.util.Outputs.QR).path) }
     var outName by remember { mutableStateOf("qr_code") }
     var picker by remember { mutableStateOf<Picker?>(null) }
 
