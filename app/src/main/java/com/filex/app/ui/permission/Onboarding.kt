@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
