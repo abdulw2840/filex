@@ -2,6 +2,7 @@ package com.filex.app.ui.apps
 
 import com.filex.app.util.Intents
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.PrivacyTip
 import com.filex.app.ui.common.wallpaper
 import android.content.Intent
 import android.net.Uri
