@@ -51,11 +51,31 @@ class RoutingFileSystem(
         else -> root
     }
 
-    override fun list(dir: String) =
-        if (viaRoot(dir)) root.list(toReal(dir)).map { it.shown() } else pick(dir).list(dir)
+    /**
+     * Storage folders Android hides from apps even with All files access (/storage, /storage/emulated,
+     * /storage/self…): with root on, root lists them, like MT Manager.
+     */
+    private fun guarded(p: String) = p == "/storage" || p.trimEnd('/') == "/storage/emulated" || p.startsWith("/storage/self") || p == "/mnt" || p.startsWith("/mnt/")
 
-    override fun stat(path: String) =
-        if (viaRoot(path)) root.stat(toReal(path))?.shown() else pick(path).stat(path)
+    override fun list(dir: String): List<FileItem> {
+        if (viaRoot(dir)) return root.list(toReal(dir)).map { it.shown() }
+        val fs = pick(dir)
+        if (fs !== local || !rootEnabled()) return fs.list(dir)
+        if (guarded(dir)) return runCatching { root.list(dir) }.getOrElse { local.list(dir) }
+        // Root on and the normal way is refused: ask root instead of showing "Access denied".
+        return try { local.list(dir) } catch (e: FsException) { runCatching { root.list(dir) }.getOrElse { throw e } }
+    }
+
+    override fun stat(path: String): FileItem? {
+        if (viaRoot(path)) return root.stat(toReal(path))?.shown()
+        val fs = pick(path)
+        val found = fs.stat(path)
+        if (found != null || fs !== local || !rootEnabled()) return found
+        // Only where Android hides the folder from apps; a plain "doesn't exist yet" (checked for every file
+        // a copy writes) must not cost a root command each time.
+        val hidden = guarded(path) || java.io.File(path).parentFile?.canRead() == false
+        return if (hidden) runCatching { root.stat(path) }.getOrNull() else null
+    }
 
     override fun exists(path: String) = if (viaRoot(path)) root.exists(toReal(path)) else pick(path).exists(path)
     override fun mkdirs(path: String) = if (viaRoot(path)) root.mkdirs(toReal(path)) else pick(path).mkdirs(path)
