@@ -24,6 +24,11 @@ Rules for anyone (human or AI) working on filex. They come from real misses; fol
   `Android/data` / `Android/obb`, system folders, protected actions. A file only root/Shizuku can read is
   previewed through them (thumbnails via `ui/common/FsImage.kt`, big videos read in pieces); tools and viewers
   that need a real file work on a short-lived copy in cache, like MT Manager.
+- **Capability order, everywhere:** use the plain way where it works; otherwise root; otherwise Shizuku; and only
+  without both ask the user (system permission screen / prompt, or open Android's own screen for the action).
+  Never ask for a permission root/Shizuku can grant (`core/apps/AutoGrant.kt`), and never leave a dead greyed-out
+  button when a normal-user fallback exists. Use `RootShell.privileged()` (root or Shizuku), not `available()`
+  (root only), unless the feature truly needs root (`/data/data`, `/data/system`: Android ID, saved Wi-Fi passwords).
 - Think a feature through for storage kinds (internal, SD card, USB) and for archives, but don't force root into things that work without it.
 - The side menu shows **ROOT** or **SHIZUKU** as plain text under "filex" (no coloured chip) when one is in use.
 - Root shell commands that use `exit`, `cd` or `umask` must run in a sub-shell `( … )`: filex shares one root shell.
