@@ -110,6 +110,17 @@ class OperationService : LifecycleService() {
         }
     }
 
+    /**
+     * Swiped away from recents. With work running the service (and so the process) carries on until it's
+     * done — it stops by itself once idle. Idle: nothing is held. Some phones kill the app anyway on a swipe;
+     * anything left over is offered again on the next start (see InterruptedWorkDialog).
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val busy = (application as FilexApp).graph.operations.tasks.value.any { it.isActive }
+        if (!busy) { stopped = true; stopSelf() }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_PAUSE) {
             val id = intent.getLongExtra(EXTRA_TASK, -1)

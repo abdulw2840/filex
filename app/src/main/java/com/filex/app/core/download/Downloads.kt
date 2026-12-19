@@ -79,7 +79,11 @@ data class Probe(val url: String, val name: String, val size: Long, val resumabl
 class Downloads(context: Context, private val ops: OperationManager, private val scope: CoroutineScope) {
     private val app = context.applicationContext
     private val store = File(app.filesDir, "downloads.json")
+    /** Downloads that were running or queued when filex was last closed or killed (they come back paused). */
+    private val stoppedEarlier = ArrayList<Long>()
     private val _items = MutableStateFlow(load())
+    /** Asked once per start: the ids are handed over and forgotten. */
+    fun takeInterrupted(): List<Long> = synchronized(stoppedEarlier) { stoppedEarlier.filter { id -> find(id)?.state == DlState.PAUSED }.also { stoppedEarlier.clear() } }
     val items: StateFlow<List<Download>> = _items.asStateFlow()
     private val pausing = ConcurrentHashMap.newKeySet<Long>()
     var maxParallel = 3
@@ -437,6 +441,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             val o = arr.getJSONObject(i)
             val segs = o.optJSONArray("seg")?.let { a -> List(a.length()) { j -> a.getJSONArray(j).let { Segment(it.getLong(0), it.getLong(1), it.getLong(2)) } } }.orEmpty()
             val st = runCatching { DlState.valueOf(o.getString("state")) }.getOrDefault(DlState.PAUSED)
+            if (st == DlState.RUNNING || st == DlState.QUEUED) stoppedEarlier += o.getLong("id")
             Download(
                 o.getLong("id"), o.getString("url"), o.getString("name"), o.getString("dir"), o.optLong("total", -1), o.optLong("done"),
                 // Unfinished work from a previous run comes back paused.

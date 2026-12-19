@@ -70,7 +70,7 @@ import java.io.File
 import kotlin.math.roundToInt
 
 private val palette = listOf(
-    Color.Black, Color.DarkGray, Color.Gray, Color.White, Color(0xFFD32F2F), Color(0xFF1976D2),
+    Color.Black, Color.DarkGray, Color.White, Color(0xFFD32F2F), Color(0xFF1976D2),
     Color(0xFF10B981), Color(0xFF8B5CF6), Color(0xFFF59E0B), Color(0xFFEC4899),
 )
 
@@ -149,7 +149,7 @@ fun WatermarkPanel(ws: PdfWorkspace, onPickImage: () -> Unit) {
         } else {
             OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("Watermark text") }, modifier = Modifier.fillMaxWidth())
             // Two even rows of colours (one long row ran off narrow screens).
-            com.filex.app.ui.common.BalancedGrid(columns = (palette.size + 1) / 2, gap = 4.dp) {
+            com.filex.app.ui.common.BalancedGrid(columns = (palette.size + 2) / 2, gap = 4.dp) {
                 palette.forEach { c ->
                     Box(contentAlignment = Alignment.Center) {
                         Box(
@@ -158,6 +158,9 @@ fun WatermarkPanel(ws: PdfWorkspace, onPickImage: () -> Unit) {
                                 .clickable { color = c },
                         )
                     }
+                }
+                Box(contentAlignment = Alignment.Center) {
+                    com.filex.app.ui.common.CustomColorSwatch(color.toArgb(), selected = color !in palette) { color = Color(it) }
                 }
             }
         }

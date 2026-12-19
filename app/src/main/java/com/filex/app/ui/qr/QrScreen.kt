@@ -121,8 +121,8 @@ private val palettes = listOf(
 private val swatches = listOf(
     Color(0xFF111111), Color(0xFF475569), Color(0xFFFFFFFF), Color(0xFFDC2626), Color(0xFFEA580C), Color(0xFFF59E0B),
     Color(0xFF16A34A), Color(0xFF0D9488), Color(0xFF0284C7), Color(0xFF4F46E5), Color(0xFF7C3AED), Color(0xFFDB2777),
-    Color(0xFFF1F5F9), Color(0xFFFEF3C7), Color(0xFFDCFCE7), Color(0xFFE0F2FE),
-) // 16: two even rows of 8
+    Color(0xFFF1F5F9), Color(0xFFFEF3C7), Color(0xFFDCFCE7),
+) // 15 + the custom-colour wheel = two even rows of 8
 
 private fun QrType.icon(): ImageVector = when (this) {
     QrType.TEXT -> Icons.Rounded.TextFields; QrType.URL -> Icons.Rounded.Link; QrType.WIFI -> Icons.Rounded.Wifi
@@ -394,6 +394,10 @@ private fun SwatchRow(label: String, current: Int, onPick: (Int) -> Unit) {
                         .clickable { onPick(c.toArgb()) },
                 )
             }
+        }
+        // Any other colour: opens the colour wheel.
+        Box(contentAlignment = Alignment.Center) {
+            com.filex.app.ui.common.CustomColorSwatch(current, selected = swatches.none { it.toArgb() == current }) { onPick(it) }
         }
     }
 }

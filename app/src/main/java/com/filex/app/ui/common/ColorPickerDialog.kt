@@ -1,0 +1,282 @@
+package com.filex.app.ui.common
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.sqrt
+
+/**
+ * Colour wheel picker: hue on the outer ring, shade (saturation / brightness) in the inner circle,
+ * an optional transparency bar, and hex + R / G / B boxes for typing exact values.
+ */
+@Composable
+fun ColorPickerDialog(initial: Int, showAlpha: Boolean = false, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+    val start = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial, it) } }
+    var hue by remember { mutableFloatStateOf(start[0]) }
+    var sat by remember { mutableFloatStateOf(start[1]) }
+    var value by remember { mutableFloatStateOf(start[2]) }
+    var alpha by remember { mutableFloatStateOf(if (showAlpha) android.graphics.Color.alpha(initial) / 255f else 1f) }
+    val rgb = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value))
+    val argb = (rgb and 0xFFFFFF) or ((alpha * 255).toInt().coerceIn(0, 255) shl 24)
+
+    fun setRgb(c: Int) {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(c, hsv)
+        // Greys have no hue: keep the ring where it was instead of jumping to red.
+        if (hsv[1] > 0f && hsv[2] > 0f) hue = hsv[0]
+        sat = hsv[1]; value = hsv[2]
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Colour") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                HueRingWithShade(hue, sat, value, { hue = it }) { s, v -> sat = s; value = v }
+                if (showAlpha) AlphaBar(rgb, alpha) { alpha = it }
+                ValueBoxes(argb, showAlpha, onRgb = { setRgb(it) }, onAlpha = { alpha = it })
+            }
+        },
+        confirmButton = { TextButton(onClick = { onPick(argb) }) { Text("Use") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Small round swatch that opens [ColorPickerDialog]: a rainbow ring so it reads as "any colour". */
+@Composable
+fun CustomColorSwatch(current: Int, selected: Boolean, size: androidx.compose.ui.unit.Dp = 30.dp, showAlpha: Boolean = false, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(
+        Modifier.size(size).clip(CircleShape)
+            .background(Brush.sweepGradient(RAINBOW))
+            .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+            .clickable { open = true },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(size * 0.5f).clip(CircleShape).background(if (selected) Color(current) else Color.White))
+    }
+    if (open) ColorPickerDialog(current, showAlpha, onDismiss = { open = false }) { open = false; onPick(it) }
+}
+
+private val RAINBOW = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)
+
+@Composable
+private fun HueRingWithShade(hue: Float, sat: Float, value: Float, onHue: (Float) -> Unit, onShade: (Float, Float) -> Unit) {
+    var box by remember { mutableStateOf(IntSize.Zero) }
+    // Which part a drag started on, so sliding off the ring doesn't suddenly change the shade.
+    var dragging by remember { mutableStateOf(0) }
+    val shade = remember(hue) { shadeDisc(hue, 192) }
+    val ringFrac = 0.16f
+    val gapFrac = 0.05f
+
+    fun handle(p: Offset, first: Boolean) {
+        val r = minOf(box.width, box.height) / 2f
+        if (r <= 0f) return
+        val dx = p.x - box.width / 2f
+        val dy = p.y - box.height / 2f
+        val d = hypot(dx, dy)
+        val inner = r * (1 - ringFrac - gapFrac)
+        if (first) dragging = if (d > inner + r * gapFrac / 2) 1 else 2
+        if (dragging == 1) {
+            // 0° (red) at the right, going round the same way as the drawn sweep gradient.
+            var deg = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
+            if (deg < 0) deg += 360f
+            onHue(deg)
+        } else {
+            var u = dx / inner
+            var v = dy / inner
+            val len = hypot(u, v)
+            if (len > 1f) { u /= len; v /= len }
+            val (x, y) = discToSquare(u, v)
+            onShade(((x + 1) / 2).coerceIn(0f, 1f), (1 - (y + 1) / 2).coerceIn(0f, 1f))
+        }
+    }
+
+    Canvas(
+        Modifier.fillMaxWidth().aspectRatio(1f).padding(4.dp)
+            .pointerInput(Unit) { detectTapGestures { handle(it, true) } }
+            .pointerInput(Unit) { detectDragGestures(onDragStart = { handle(it, true) }) { c, _ -> handle(c.position, false) } },
+    ) {
+        box = IntSize(size.width.toInt(), size.height.toInt())
+        val r = size.minDimension / 2f
+        val c = center
+        val ringW = r * ringFrac
+        drawCircle(Brush.sweepGradient(RAINBOW, c), radius = r - ringW / 2, center = c, style = Stroke(ringW))
+        val inner = r * (1 - ringFrac - gapFrac)
+        drawImage(
+            shade.asImageBitmap(),
+            dstOffset = androidx.compose.ui.unit.IntOffset((c.x - inner).toInt(), (c.y - inner).toInt()),
+            dstSize = IntSize((inner * 2).toInt(), (inner * 2).toInt()),
+        )
+        // Hue knob on the ring, filled with the pure hue.
+        val a = Math.toRadians(hue.toDouble())
+        val hk = Offset(c.x + (r - ringW / 2) * kotlin.math.cos(a).toFloat(), c.y + (r - ringW / 2) * kotlin.math.sin(a).toFloat())
+        val knob = ringW * 0.72f
+        drawCircle(Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f))), knob, hk)
+        drawCircle(Color.White, knob, hk, style = Stroke(4.dp.toPx()))
+        // Shade knob inside the circle.
+        val (u, v) = squareToDisc(sat * 2 - 1, (1 - value) * 2 - 1)
+        val sk = Offset(c.x + u * inner, c.y + v * inner)
+        drawCircle(Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value))), 9.dp.toPx(), sk)
+        drawCircle(Color.White, 9.dp.toPx(), sk, style = Stroke(2.5.dp.toPx()))
+        drawCircle(Color.Black.copy(alpha = 0.35f), 10.5.dp.toPx(), sk, style = Stroke(1.dp.toPx()))
+    }
+}
+
+/**
+ * The inner circle: the saturation (left → right) × brightness (top → bottom) square stretched to
+ * fill a disc, so every shade — including the pure, bright colour — can be reached.
+ */
+private fun shadeDisc(hue: Float, n: Int): Bitmap {
+    val px = IntArray(n * n)
+    val hsv = floatArrayOf(hue, 0f, 0f)
+    for (j in 0 until n) for (i in 0 until n) {
+        val u = (i + 0.5f) / n * 2 - 1
+        val v = (j + 0.5f) / n * 2 - 1
+        val d = u * u + v * v
+        if (d > 1f) continue
+        val (x, y) = discToSquare(u, v)
+        hsv[1] = ((x + 1) / 2).coerceIn(0f, 1f)
+        hsv[2] = (1 - (y + 1) / 2).coerceIn(0f, 1f)
+        var c = android.graphics.Color.HSVToColor(hsv)
+        // Soft edge: a one-pixel fade instead of jagged steps.
+        val edge = ((1f - sqrt(d)) * n / 2).coerceIn(0f, 1f)
+        if (edge < 1f) c = (c and 0xFFFFFF) or ((edge * 255).toInt() shl 24)
+        px[j * n + i] = c
+    }
+    return Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888)
+}
+
+/** Elliptical grid mapping (disc ↔ square), both in −1..1. */
+private fun discToSquare(u: Float, v: Float): Pair<Float, Float> {
+    val s2 = 2 * sqrt(2f)
+    val uu = u * u
+    val vv = v * v
+    val x = 0.5f * sqrt((2 + uu - vv + s2 * u).coerceAtLeast(0f)) - 0.5f * sqrt((2 + uu - vv - s2 * u).coerceAtLeast(0f))
+    val y = 0.5f * sqrt((2 - uu + vv + s2 * v).coerceAtLeast(0f)) - 0.5f * sqrt((2 - uu + vv - s2 * v).coerceAtLeast(0f))
+    return x.coerceIn(-1f, 1f) to y.coerceIn(-1f, 1f)
+}
+
+private fun squareToDisc(x: Float, y: Float): Pair<Float, Float> =
+    x * sqrt((1 - y * y / 2).coerceAtLeast(0f)) to y * sqrt((1 - x * x / 2).coerceAtLeast(0f))
+
+@Composable
+private fun AlphaBar(rgb: Int, alpha: Float, onAlpha: (Float) -> Unit) {
+    var w by remember { mutableFloatStateOf(1f) }
+    val solid = Color(rgb or 0xFF000000.toInt())
+    Canvas(
+        Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(14.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+            .pointerInput(Unit) { detectTapGestures { onAlpha((it.x / w).coerceIn(0f, 1f)) } }
+            .pointerInput(Unit) { detectDragGestures { c, _ -> onAlpha((c.position.x / w).coerceIn(0f, 1f)) } },
+    ) {
+        w = size.width
+        // Checkerboard under the colour shows how see-through it is.
+        val sq = size.height / 2
+        var x = 0f
+        var col = 0
+        while (x < size.width) {
+            for (row in 0..1) drawRect(if ((col + row) % 2 == 0) Color(0xFFBDBDBD) else Color.White, Offset(x, row * sq), Size(sq, sq))
+            x += sq; col++
+        }
+        drawRect(Brush.horizontalGradient(listOf(solid.copy(alpha = 0f), solid)))
+        val kx = (alpha * size.width).coerceIn(size.height / 2, size.width - size.height / 2)
+        drawCircle(Color.White, size.height / 2 - 3.dp.toPx(), Offset(kx, size.height / 2), style = Stroke(3.dp.toPx()))
+    }
+}
+
+@Composable
+private fun ValueBoxes(argb: Int, showAlpha: Boolean, onRgb: (Int) -> Unit, onAlpha: (Float) -> Unit) {
+    val r = android.graphics.Color.red(argb)
+    val g = android.graphics.Color.green(argb)
+    val b = android.graphics.Color.blue(argb)
+    val hexNow = if (showAlpha) "%08X".format(argb) else "%06X".format(argb and 0xFFFFFF)
+    // What's typed stays as typed until it's a valid colour; dragging the wheel overwrites it.
+    var hexText by remember { mutableStateOf(hexNow) }
+    var lastHex by remember { mutableStateOf(hexNow) }
+    if (hexNow != lastHex) { lastHex = hexNow; if (parseHex(hexText, showAlpha) != argb) hexText = hexNow }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Color(argb)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)))
+        OutlinedTextField(
+            hexText,
+            { t ->
+                hexText = t.removePrefix("#").filter { it.isLetterOrDigit() }.take(if (showAlpha) 8 else 6).uppercase()
+                parseHex(hexText, showAlpha)?.let { c -> onRgb(c); if (showAlpha) onAlpha(android.graphics.Color.alpha(c) / 255f) }
+            },
+            Modifier.weight(1f), singleLine = true, prefix = { Text("#") }, label = { Text("Hex") },
+        )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("R" to r, "G" to g, "B" to b).forEachIndexed { i, (name, v) ->
+            ChannelBox(name, v, Modifier.weight(1f)) { n ->
+                val parts = intArrayOf(r, g, b).also { it[i] = n }
+                onRgb(android.graphics.Color.rgb(parts[0], parts[1], parts[2]))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelBox(name: String, v: Int, modifier: Modifier, onValue: (Int) -> Unit) {
+    var text by remember { mutableStateOf(v.toString()) }
+    if (text.toIntOrNull() != v && text.isNotEmpty()) text = v.toString()
+    OutlinedTextField(
+        text,
+        { t -> text = t.filter { it.isDigit() }.take(3); text.toIntOrNull()?.let { onValue(it.coerceIn(0, 255)) } },
+        modifier, singleLine = true, label = { Text(name, Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(textAlign = TextAlign.Center),
+    )
+}
+
+private fun parseHex(s: String, alpha: Boolean): Int? = when {
+    s.length == 6 && s.all { it.isDigit() || it in 'A'..'F' } -> (0xFF000000 or s.toLong(16)).toInt()
+    alpha && s.length == 8 && s.all { it.isDigit() || it in 'A'..'F' } -> s.toLong(16).toInt()
+    else -> null
+}

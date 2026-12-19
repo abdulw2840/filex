@@ -1,6 +1,8 @@
 package com.filex.app.ui.common
 
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,11 +45,27 @@ fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, mem
     val pane = remember { PaneController(fs, scope, begin) {} }
     LaunchedEffect(Unit) { pane.navigate(begin) }
     val state by pane.state.collectAsState()
+    var naming by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (naming) NewFolderDialog(onDismiss = { naming = false }) { name ->
+        naming = false
+        val parent = state.path
+        scope.launch {
+            val target = PathUtils.join(parent, name)
+            val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { if (fs.exists(target)) error("\"$name\" already exists") else fs.mkdirs(target) }.exceptionOrNull()
+            }
+            if (err == null) pane.navigate(target)
+            else android.widget.Toast.makeText(ctx, "Couldn't create folder: ${err.message}", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Choose folder", Modifier.weight(1f))
+                androidx.compose.material3.IconButton(onClick = { naming = true }) {
+                    Icon(androidx.compose.material.icons.Icons.Rounded.CreateNewFolder, "New folder")
+                }
                 androidx.compose.material3.IconButton(onClick = { pane.navigate(com.filex.app.core.fs.StorageRoots.internal) }) {
                     Icon(androidx.compose.material.icons.Icons.Rounded.Home, "Internal storage")
                 }
@@ -83,4 +101,23 @@ private fun Row1(icon: androidx.compose.ui.graphics.vector.ImageVector, label: S
         Spacer(Modifier.width(12.dp))
         Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+@Composable
+private fun NewFolderDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
+    var name by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    val clean = name.trim()
+    val ok = clean.isNotEmpty() && clean != "." && clean != ".." && '/' !in clean && '\u0000' !in clean
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New folder") },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                name, { name = it }, singleLine = true, label = { Text("Folder name") },
+                isError = clean.isNotEmpty() && !ok, modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = { TextButton(enabled = ok, onClick = { onCreate(clean) }) { Text("Create") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

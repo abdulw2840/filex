@@ -221,7 +221,20 @@
         <service
             android:name=".core.ops.OperationService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- "filex" in Android's own file chooser (the side panel when a site or app asks for a file). -->
+        <provider
+            android:name=".core.provider.FilexDocumentsProvider"
+            android:authorities="${applicationId}.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
 
         <service
             android:name=".core.localsend.LocalSendService"

@@ -45,7 +45,13 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
             }
             setTotals(jobs.size, jobs.sumOf { it.file.length() })
             for (d in emptyDirs.distinct()) runCatching { drive.createFolder(DrivePaths.parent(d) ?: "/", DrivePaths.name(d)) }
-            uploadAll(jobs.map { it.file to it.folder })
+            val jid = PendingUploads.begin()
+            try {
+                PendingUploads.add(app, jobs.map { PendingUploads.Item(jid, it.file.name, it.file.path, it.folder) })
+                uploadAll(jobs.map { it.file to it.folder }.asSequence(), jid)
+            } finally {
+                PendingUploads.finish(app, jid)
+            }
         }
     }
 
@@ -103,7 +109,17 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
                     }
                 }
                 ready()
-                uploadAll(jobs) { f -> if (f in temps) f.delete() }
+                // Noted before starting, so files still to go can be offered again if filex gets killed.
+                val jid = PendingUploads.begin()
+                try {
+                    PendingUploads.add(app, uris.map { u ->
+                        val direct = directFile(u)
+                        PendingUploads.Item(jid, direct?.name ?: displayName(u) ?: "Shared file", direct?.path, DrivePaths.normalize(folder))
+                    })
+                    uploadAll(jobs, jid, isTemp = { it in temps }) { f -> if (f in temps) f.delete() }
+                } finally {
+                    PendingUploads.finish(app, jid)
+                }
             } catch (e: Throwable) {
                 ready()
                 throw e
@@ -113,10 +129,13 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
         }
     }
 
-    private suspend fun TaskContext.uploadAll(jobs: Iterable<Pair<File, String>>) = uploadAll(jobs.asSequence())
-
-    /** [after]: called once a file is done (temporary copies are deleted right away, not at the very end). */
-    private suspend fun TaskContext.uploadAll(jobs: Sequence<Pair<File, String>>, after: (File) -> Unit = {}) {
+    /**
+     * [after]: called once a file is done (temporary copies are deleted right away, not at the very end).
+     * [journal]: the [PendingUploads] id each finished file is crossed off from.
+     */
+    private suspend fun TaskContext.uploadAll(
+        jobs: Sequence<Pair<File, String>>, journal: Long, isTemp: (File) -> Boolean = { false }, after: (File) -> Unit = {},
+    ) {
         val m = Meter(this)
         var before = 0L
         for ((file, folder) in jobs) {
@@ -131,6 +150,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
             before += file.length()
             m.to(before)
             step(file.name)
+            PendingUploads.done(app, journal, if (isTemp(file)) null else file.path)
             after(file)
         }
     }
