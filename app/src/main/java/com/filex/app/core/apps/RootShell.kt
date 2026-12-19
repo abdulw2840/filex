@@ -23,6 +23,9 @@ object RootShell {
         Shizuku.pingBinder() && !Shizuku.isPreV11() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
 
+    /** Shizuku was started with root (not through adb): it can do what root can. */
+    fun shizukuIsRoot(): Boolean = hasShizuku() && runCatching { Shizuku.getUid() == 0 }.getOrDefault(false)
+
     /** Shizuku is running but filex hasn't been allowed yet. */
     fun shizukuNeedsPermission(): Boolean = runCatching {
         Shizuku.pingBinder() && !Shizuku.isPreV11() && Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED

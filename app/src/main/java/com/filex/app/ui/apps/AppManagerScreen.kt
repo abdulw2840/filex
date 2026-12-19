@@ -229,13 +229,14 @@ fun AppManagerScreen(onClose: () -> Unit) {
                     com.filex.app.ui.common.OptionButton(ui.filter == f, f.label, { vm.setFilter(f) }, hint = "${ui.counts[f] ?: 0} apps", showCheck = false)
                 }
             }
+            if (ui.filter == AppFilter.TRACKERS) TrackersHeader(ui, onBlockSafe = vm::blockSafeTrackersEverywhere, onRestore = vm::restoreAllTrackers)
             if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
             com.filex.app.ui.common.FxPullToRefresh(
                 isRefreshing = ui.loading && ui.apps.isNotEmpty(), onRefresh = vm::reload,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
                 if (ui.loading && ui.apps.isEmpty()) LoadingIndicator(Modifier.align(Alignment.Center))
-                else if (ui.apps.isEmpty()) Text("No apps here", Modifier.align(Alignment.Center), color = cs.onSurfaceVariant)
+                else if (ui.apps.isEmpty()) Text(if (ui.filter == AppFilter.TRACKERS && !ui.trackersScanned) "Looking for trackers…" else "No apps here", Modifier.align(Alignment.Center), color = cs.onSurfaceVariant)
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp),
@@ -243,7 +244,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                 ) {
                     itemsIndexed(ui.apps, key = { _, a -> a.pkg }) { i, app ->
                         AppRow(
-                            app, selected = app.pkg in ui.selection,
+                            app, ui.trackers[app.pkg], selected = app.pkg in ui.selection,
                             first = i == 0, last = i == ui.apps.lastIndex,
                             onClick = { if (selecting) vm.toggle(app.pkg) else details = app.pkg },
                             onLongClick = { vm.toggle(app.pkg) },
@@ -257,7 +258,8 @@ fun AppManagerScreen(onClose: () -> Unit) {
     details?.let { pkg ->
         val app = vm.find(pkg)
         if (app != null) AppDetailsDialog(
-            app = app, root = ui.root,
+            app = app, root = ui.root, trackers = ui.trackers[app.pkg],
+            onTrackersChanged = { msg -> vm.refreshTrackers(app.pkg); vm.message(msg) },
             onDismiss = { details = null },
             onLaunch = {
                 context.packageManager.getLaunchIntentForPackage(app.pkg)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -347,7 +349,7 @@ private fun statusPills(app: AppEntry) {
 
 /** Grouped list: rows share one rounded container (big outer corners, small inner ones). */
 @Composable
-private fun AppRow(app: AppEntry, selected: Boolean, first: Boolean, last: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun AppRow(app: AppEntry, trackers: com.filex.app.core.apps.Trackers.Count?, selected: Boolean, first: Boolean, last: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val big = 20.dp; val small = 6.dp
     val shape = RoundedCornerShape(
@@ -378,6 +380,12 @@ private fun AppRow(app: AppEntry, selected: Boolean, first: Boolean, last: Boole
                 statusPills(app)
             }
             Text(app.pkg, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (trackers != null && trackers.trackers > 0) Text(
+                "${trackers.trackers} tracker${if (trackers.trackers == 1) "" else "s"}" +
+                    if (trackers.blocked > 0) " · ${trackers.blocked} blocked" else "",
+                style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                color = if (trackers.blocked >= trackers.trackers) cs.primary else cs.tertiary,
+            )
         }
         Spacer(Modifier.width(10.dp))
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -391,7 +399,7 @@ private data class Action(val icon: ImageVector, val label: String, val enabled:
 
 @Composable
 private fun AppDetailsDialog(
-    app: AppEntry, root: Boolean,
+    app: AppEntry, root: Boolean, trackers: com.filex.app.core.apps.Trackers.Count?, onTrackersChanged: (String) -> Unit,
     onDismiss: () -> Unit, onLaunch: () -> Unit, onInfo: () -> Unit, onExport: () -> Unit,
     onForceStop: () -> Unit, onClearCache: () -> Unit, onClearData: () -> Unit,
     onFreeze: () -> Unit, onHide: () -> Unit, onUninstall: () -> Unit, onRestore: () -> Unit,
@@ -399,6 +407,8 @@ private fun AppDetailsDialog(
     val cs = MaterialTheme.colorScheme
     var ssaid by remember { mutableStateOf(false) }
     if (ssaid) SsaidDialog(app.pkg, app.label) { ssaid = false }
+    var trackerSheet by remember { mutableStateOf(false) }
+    if (trackerSheet) TrackersDialog(app.pkg, app.label, onDismiss = { trackerSheet = false }, onChanged = onTrackersChanged)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp)) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -449,6 +459,8 @@ private fun AppDetailsDialog(
                     Action(Icons.Rounded.AcUnit, if (app.frozen) "Unfreeze" else "Freeze", root, onClick = onFreeze),
                     Action(Icons.Rounded.VisibilityOff, "Hide", root, onClick = onHide),
                     Action(Icons.Rounded.Fingerprint, "Android ID", root) { ssaid = true },
+                    // Always opens: without root it still shows what's inside.
+                    Action(androidx.compose.material.icons.Icons.Rounded.PrivacyTip, "Trackers", true) { trackerSheet = true },
                     Action(Icons.Rounded.Delete, "Uninstall", root || !app.system, danger = true, onClick = onUninstall),
                 ) else listOf(
                     Action(if (app.state == AppState.HIDDEN) Icons.Rounded.Visibility else Icons.Rounded.Restore,
@@ -500,5 +512,31 @@ private fun ActionTile(a: Action, modifier: Modifier) {
         Icon(a.icon, null, tint = tint)
         Spacer(Modifier.height(6.dp))
         Text(a.label, style = MaterialTheme.typography.labelMedium, color = tint, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Top of the Trackers view: one tap blocks the safe ones in every user app, or undoes everything. */
+@Composable
+private fun TrackersHeader(ui: AppListUi, onBlockSafe: () -> Unit, onRestore: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val apps = ui.apps.size
+    val total = ui.apps.sumOf { ui.trackers[it.pkg]?.trackers ?: 0 }
+    Column(
+        Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(cs.surfaceContainerHigh).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            if (!ui.trackersScanned) "Looking for trackers…" else "$total trackers in $apps apps",
+            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            "\"Block safe ones\" covers your own apps (not system apps) and skips anything that could break notifications, logins or app start-up. Open an app to choose yourself.",
+            style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.OutlinedButton(onClick = onRestore, modifier = Modifier.weight(1f)) { Text("Restore all", maxLines = 1) }
+            androidx.compose.material3.Button(onClick = onBlockSafe, enabled = ui.trackersScanned && ui.root, modifier = Modifier.weight(1f)) { Text("Block safe ones", maxLines = 1) }
+        }
     }
 }

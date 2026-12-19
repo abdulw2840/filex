@@ -26,7 +26,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class AppFilter(val label: String) { USER("User"), SYSTEM("System"), FROZEN("Frozen"), HIDDEN("Hidden & removed") }
+enum class AppFilter(val label: String) { USER("User"), SYSTEM("System"), FROZEN("Frozen"), HIDDEN("Hidden & removed"), TRACKERS("Trackers") }
 enum class AppSort(val label: String) { NAME("Name"), SIZE("Size"), INSTALLED("Install date"), UPDATED("Update date") }
 
 data class AppListUi(
@@ -38,6 +38,9 @@ data class AppListUi(
     val selection: Set<String> = emptySet(),
     val root: Boolean = false,
     val counts: Map<AppFilter, Int> = emptyMap(),
+    /** Trackers per app (filled in the background after the list loads). */
+    val trackers: Map<String, com.filex.app.core.apps.Trackers.Count> = emptyMap(),
+    val trackersScanned: Boolean = false,
 )
 
 class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
@@ -51,26 +54,32 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     val exportDir: String get() = "${StorageRoots.internal}/filex/apks"
 
-    val ui: StateFlow<AppListUi> = combine(all, opts) { list, o ->
+    private val trackerCounts = MutableStateFlow<Map<String, com.filex.app.core.apps.Trackers.Count>?>(null)
+
+    val ui: StateFlow<AppListUi> = combine(all, opts, trackerCounts) { list, o, tc ->
         val q = o.query.trim()
+        val counts = tc.orEmpty()
         fun matches(a: AppEntry, f: AppFilter) = when (f) {
             AppFilter.USER -> a.state == AppState.INSTALLED && !a.system
             AppFilter.SYSTEM -> a.state == AppState.INSTALLED && a.system
             AppFilter.FROZEN -> a.state == AppState.INSTALLED && a.frozen
             AppFilter.HIDDEN -> a.state != AppState.INSTALLED
+            AppFilter.TRACKERS -> a.state == AppState.INSTALLED && (counts[a.pkg]?.trackers ?: 0) > 0
         }
         val shown = list.asSequence()
             .filter { matches(it, o.filter) }
             .filter { q.isEmpty() || it.label.contains(q, true) || it.pkg.contains(q, true) }
             .sortedWith(
-                when (o.sort) {
+                // Trackers view: most trackers first.
+                if (o.filter == AppFilter.TRACKERS) compareByDescending<AppEntry> { counts[it.pkg]?.trackers ?: 0 }.thenBy { it.label.lowercase() }
+                else when (o.sort) {
                     AppSort.NAME -> Comparator { a, b -> NaturalOrder.compare(a.label, b.label) }
                     AppSort.SIZE -> compareByDescending<AppEntry> { it.apkSize }
                     AppSort.INSTALLED -> compareByDescending<AppEntry> { it.installed }
                     AppSort.UPDATED -> compareByDescending<AppEntry> { it.updated }
                 },
             ).toList()
-        o.copy(apps = shown, counts = AppFilter.entries.associateWith { f -> list.count { matches(it, f) } })
+        o.copy(apps = shown, counts = AppFilter.entries.associateWith { f -> list.count { matches(it, f) } }, trackers = counts, trackersScanned = tc != null)
     }.flowOn(Dispatchers.Default) // filtering and sorting hundreds of apps on every keystroke stays off the UI thread
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppListUi())
 
@@ -113,8 +122,61 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
             // Keep the refresh indicator up long enough to be seen.
             (450 - (System.currentTimeMillis() - started)).takeIf { it > 0 }?.let { kotlinx.coroutines.delay(it) }
             opts.value = opts.value.copy(loading = false, selection = opts.value.selection.filterTo(HashSet()) { p -> all.value.any { it.pkg == p } })
+            scanTrackers()
         }
     }
+
+    /** Counts trackers in every installed app, several at once, off the main thread. */
+    private fun scanTrackers() {
+        viewModelScope.launch {
+            val ctx: android.content.Context = getApplication()
+            trackerCounts.value = withContext(Dispatchers.IO) {
+                val rec = com.filex.app.core.apps.Trackers.records(ctx)
+                all.value.filter { it.state == AppState.INSTALLED }.parallelStream()
+                    .map { a -> a.pkg to runCatching { com.filex.app.core.apps.Trackers.count(ctx, a.pkg, rec[a.pkg]) }.getOrNull() }
+                    .collect(java.util.stream.Collectors.toList())
+                    .mapNotNull { (p, c) -> c?.let { p to it } }.toMap()
+            }
+        }
+    }
+
+    /** One app's tracker count after its trackers were changed. */
+    fun refreshTrackers(pkg: String) {
+        viewModelScope.launch {
+            val ctx: android.content.Context = getApplication()
+            val c = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.apps.Trackers.count(ctx, pkg, com.filex.app.core.apps.Trackers.records(ctx)[pkg]) }.getOrNull() }
+            if (c != null) trackerCounts.value = trackerCounts.value.orEmpty() + (pkg to c)
+        }
+    }
+
+    /** Blocks the safe trackers (nothing with a warning) in all user apps. */
+    fun blockSafeTrackersEverywhere() {
+        if (!com.filex.app.core.apps.Trackers.canBlock()) { _messages.tryEmit("Blocking trackers needs root"); return }
+        viewModelScope.launch {
+            _busy.value = true
+            val ctx: android.content.Context = getApplication()
+            val pkgs = all.value.filter { it.state == AppState.INSTALLED && !it.system && (trackerCounts.value?.get(it.pkg)?.trackers ?: 0) > 0 }.map { it.pkg }
+            val (apps, n) = withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.blockSafeEverywhere(ctx, pkgs) }
+            _busy.value = false
+            _messages.tryEmit(if (apps == 0) "Nothing safe left to block" else "Blocked $n trackers in $apps apps. Fully applies after each app restarts.")
+            scanTrackers()
+        }
+    }
+
+    /** Undoes all tracker blocking filex did. */
+    fun restoreAllTrackers() {
+        if (!com.filex.app.core.apps.Trackers.canBlock()) { _messages.tryEmit("Needs root"); return }
+        viewModelScope.launch {
+            _busy.value = true
+            val ctx: android.content.Context = getApplication()
+            val n = withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.restoreEverywhere(ctx) }
+            _busy.value = false
+            _messages.tryEmit(if (n == 0) "Nothing was blocked" else "Trackers unblocked in $n apps")
+            scanTrackers()
+        }
+    }
+
+    fun message(m: String) { _messages.tryEmit(m) }
 
     fun setFilter(f: AppFilter) { opts.value = opts.value.copy(filter = f, selection = emptySet()) }
     fun setSort(s: AppSort) { opts.value = opts.value.copy(sort = s) }
