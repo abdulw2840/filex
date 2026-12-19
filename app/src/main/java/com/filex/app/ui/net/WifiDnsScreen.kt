@@ -80,6 +80,8 @@ fun WifiDnsScreen(onClose: () -> Unit) {
     var root by remember { mutableStateOf(false) }
     var current by remember { mutableStateOf("opportunistic" to (null as String?)) }
     var dnsMessage by remember { mutableStateOf<String?>(null) }
+    /** The preset being tested and switched to right now (the check takes a few seconds). */
+    var switching by remember { mutableStateOf<String?>(null) }
     var networks by remember { mutableStateOf<List<SavedWifi>?>(null) }
     var wifiError by remember { mutableStateOf<String?>(null) }
     var loadingWifi by remember { mutableStateOf(false) }
@@ -140,8 +142,11 @@ fun WifiDnsScreen(onClose: () -> Unit) {
                                 else -> mode == "hostname" && host.equals(p.host, true)
                             }
                             OptionButton(selected, p.name, {
+                                if (switching != null) return@OptionButton
                                 if (privileged == true) scope.launch {
+                                    switching = p.name; dnsMessage = null
                                     dnsMessage = withContext(Dispatchers.IO) { WifiDns.applyDns(p) }
+                                    switching = null
                                     tick++
                                 } else {
                                     // No permission to change it: hand the address to the system screen.
@@ -151,6 +156,12 @@ fun WifiDnsScreen(onClose: () -> Unit) {
                                     }
                                 }
                             }, hint = p.note, showCheck = false)
+                        }
+                    }
+                    switching?.let { name ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            BusyIndicator(Modifier.size(32.dp))
+                            Text("Checking $name can be reached, then switching…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp))
                         }
                     }
                     dnsMessage?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
