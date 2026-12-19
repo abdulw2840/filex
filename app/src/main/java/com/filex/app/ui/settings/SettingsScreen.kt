@@ -3,6 +3,7 @@ package com.filex.app.ui.settings
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Image
 import com.filex.app.ui.common.wallpaper
 import androidx.compose.foundation.layout.size
@@ -82,6 +83,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
             RecycleBinSettings()
             VaultSettings()
             TempFilesSettings()
+            TourSettings()
             com.filex.app.ui.common.FxCard("Advanced") {
                 Toggle(
                     "Root access",
@@ -235,6 +237,19 @@ private fun WallpaperSettings(path: String, alpha: Float, vm: com.filex.app.ui.b
     }
 }
 
+
+/** Shows the swipe-through welcome tour again (it only appears by itself on the very first start). */
+@Composable
+private fun TourSettings() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    com.filex.app.ui.common.FxCard("Welcome tour") {
+        com.filex.app.ui.common.FxLabel("The pages that introduce filex and its permissions. Nothing you've set up is changed.")
+        com.filex.app.ui.common.GridAction("Show the welcome tour again", {
+            ctx.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE).edit().putBoolean("done", false).commit()
+            (ctx as? android.app.Activity)?.recreate()
+        }, Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome)
+    }
+}
 
 /** How much room filex's temporary copies take, and a way to clear them. */
 @Composable
