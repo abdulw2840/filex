@@ -235,8 +235,64 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         canWrite = false,
     )
 
+    // ------------------------------------------------------------------ an update package inside a zip
+
+    /** "payload.bin!/boot.img" -> ("payload.bin", "boot.img"); null when [inner] doesn't go into a package. */
+    private fun nestedOf(inner: String): Pair<String, String>? {
+        val i = inner.indexOf('!')
+        if (i <= 0) return null
+        val rest = inner.substring(i + 1)
+        if (rest.isNotEmpty() && !rest.startsWith("/")) return null
+        return inner.substring(0, i) to rest.trim('/')
+    }
+
+    private val nestedCache = object : LinkedHashMap<String, Pair<Long, PayloadFile>>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, PayloadFile>>?) = size > 3
+    }
+
+    /**
+     * The update package stored in the zip [archive] as [entry], read in place: a stored (uncompressed) zip entry is
+     * one continuous block of the zip file, so nothing is unpacked first (ROM zips store payload.bin like that).
+     */
+    private fun nestedPayload(archive: String, entry: String): PayloadFile {
+        val file = File(archive)
+        val stamp = stampOf(file)
+        val key = "$archive!$entry"
+        synchronized(nestedCache) { nestedCache[key]?.takeIf { it.first == stamp }?.let { return it.second } }
+        if (index(archive).format != Format.ZIP) throw FsException("An update package can only be opened in place inside a zip")
+        val offset = ZipFile(file).use { zf ->
+            val h = zf.fileHeaders.firstOrNull { clean(it.fileName) == entry } ?: throw FsException("Entry not found")
+            if (h.isEncrypted) throw FsException("This zip is password-protected: extract the update package first")
+            if (h.compressionMethod != net.lingala.zip4j.model.enums.CompressionMethod.STORE) {
+                throw FsException("This update package is compressed inside the zip, so it can't be opened in place. Copy it out of the zip first.")
+            }
+            // The data follows the entry's local header (30 bytes + its name + extra field).
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                raf.seek(h.offsetLocalHeader)
+                val lh = ByteArray(30)
+                raf.readFully(lh)
+                if (lh[0].toInt() != 0x50 || lh[1].toInt() != 0x4b || lh[2].toInt() != 3 || lh[3].toInt() != 4) throw FsException("The zip is damaged")
+                val name = (lh[26].toInt() and 0xff) or ((lh[27].toInt() and 0xff) shl 8)
+                val extra = (lh[28].toInt() and 0xff) or ((lh[29].toInt() and 0xff) shl 8)
+                h.offsetLocalHeader + 30 + name + extra
+            }
+        }
+        val pf = try { PayloadFile.open(file, offset) } catch (e: FsException) { throw e } catch (e: Exception) { throw FsException(e.message ?: "Not an Android update package", e) }
+        synchronized(nestedCache) { nestedCache[key] = stamp to pf }
+        return pf
+    }
+
+    private fun nestedItem(archive: String, entry: String, p: PayloadFile.Partition) = FileItem(
+        path = "${ArchivePaths.root(archive)}/$entry!/${p.name}.img", name = "${p.name}.img", isDirectory = false,
+        size = p.size, lastModified = File(archive).lastModified(), childCount = -1, canWrite = false,
+    )
+
     override fun list(dir: String): List<FileItem> {
         val (archive, inner) = split(dir)
+        nestedOf(inner)?.let { (entry, rest) ->
+            if (rest.isNotEmpty()) throw FsException("Folder not found in the update package")
+            return nestedPayload(archive, entry).partitions.map { nestedItem(archive, entry, it) }
+        }
         val idx = index(archive)
         if (inner.isNotEmpty() && idx.entries[inner]?.isDir != true) throw FsException("Folder not found in archive")
         return idx.children[inner].orEmpty().map { item(archive, it, idx) }
@@ -244,6 +300,13 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
 
     override fun stat(path: String): FileItem? {
         val (archive, inner) = split(path)
+        nestedOf(inner)?.let { (entry, rest) ->
+            val pf = try { nestedPayload(archive, entry) } catch (e: FsException) { return null }
+            if (rest.isEmpty()) return FileItem(
+                "${ArchivePaths.root(archive)}/$entry!", "$entry!", true, 0, File(archive).lastModified(), childCount = pf.partitions.size, canWrite = false,
+            )
+            return pf.partitions.firstOrNull { it.name + ".img" == rest }?.let { nestedItem(archive, entry, it) }
+        }
         val idx = try { index(archive) } catch (e: ArchivePasswordException) { throw e } catch (e: FsException) { return null }
         if (inner.isEmpty()) {
             return FileItem(ArchivePaths.root(archive), File(archive).name, true, 0, File(archive).lastModified(),
@@ -254,6 +317,11 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
 
     override fun openRead(path: String): InputStream {
         val (archive, inner) = split(path)
+        nestedOf(inner)?.let { (entry, rest) ->
+            val pf = nestedPayload(archive, entry)
+            val part = pf.partitions.firstOrNull { it.name + ".img" == rest } ?: throw FsException("File not found in the update package")
+            return try { pf.openImage(part) } catch (e: FsException) { throw e } catch (e: Exception) { throw FsException(e.message ?: "Cannot read this update package", e) }
+        }
         val idx = index(archive)
         val entry = idx.entries[inner]?.takeIf { !it.isDir } ?: throw FsException("File not found in archive")
         val file = File(archive)

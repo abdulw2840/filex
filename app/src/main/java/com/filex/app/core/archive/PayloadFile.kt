@@ -21,6 +21,8 @@ import java.security.MessageDigest
  */
 class PayloadFile private constructor(
     private val file: File,
+    /** Where the package starts inside [file]: 0 for a plain payload.bin, the entry's position for one stored in a zip. */
+    private val base: Long,
     private val blockSize: Int,
     /** Where the data blobs start (operations give their offsets from here). */
     private val dataStart: Long,
@@ -46,7 +48,7 @@ class PayloadFile private constructor(
         private fun open() {
             close()
             val fis = FileInputStream(file)
-            fis.channel.position(dataStart + op.dataOffset)
+            fis.channel.position(base + dataStart + op.dataOffset)
             src = fis
             val raw = BufferedInputStream(Bounded(fis, op.dataLength), 256 * 1024)
             stream = when (op.type) {
@@ -227,8 +229,10 @@ class PayloadFile private constructor(
             FileInputStream(path).use { val b = ByteArray(4); it.read(b) == 4 && b[0] == 'C'.code.toByte() && b[1] == 'r'.code.toByte() && b[2] == 'A'.code.toByte() && b[3] == 'U'.code.toByte() }
         }.getOrDefault(false)
 
-        fun open(file: File): PayloadFile {
+        /** [base]: where the package begins in [file] (non-zero when it is stored, uncompressed, inside a zip). */
+        fun open(file: File, base: Long = 0): PayloadFile {
             FileInputStream(file).use { input ->
+                input.channel.position(base)
                 val head = ByteArray(24)
                 var n = 0
                 while (n < head.size) { val k = input.read(head, n, head.size - n); if (k < 0) break; n += k }
@@ -243,7 +247,7 @@ class PayloadFile private constructor(
                 var got = 0
                 while (got < manifest.size) { val k = input.read(manifest, got, manifest.size - got); if (k < 0) throw IOException("The update package is cut short"); got += k }
                 val (block, parts) = parse(manifest)
-                return PayloadFile(file, block, 24 + manifestSize + sigSize, parts)
+                return PayloadFile(file, base, block, 24 + manifestSize + sigSize, parts)
             }
         }
 
