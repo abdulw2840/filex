@@ -67,11 +67,15 @@ object WifiDns {
     /** Every saved network, read from Android's Wi-Fi store (binary ABX on newer Android is converted). Root only. Blocking. */
     fun savedNetworks(): List<SavedWifi> {
         if (!RootShell.available()) throw IllegalStateException("Showing saved Wi-Fi passwords needs root")
-        val tmp = "/data/local/tmp/filex_wifi_${System.nanoTime()}.xml"
+        // Converted copy goes in filex's root-only folder: /data/local/tmp is readable by the ADB shell user
+        // (and so by any app using Shizuku), and this file holds every Wi-Fi password in plain text.
+        val tmp = "/data/adb/filex/wifi_${System.nanoTime()}.xml"
         val r = RootShell.run(
-            "f=/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml; [ -f \"\$f\" ] || f=/data/misc/wifi/WifiConfigStore.xml; " +
+            // In a sub-shell ( … ): "exit" and "umask" must not touch filex's shared root shell.
+            "( f=/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml; [ -f \"\$f\" ] || f=/data/misc/wifi/WifiConfigStore.xml; " +
                 "[ -f \"\$f\" ] || exit 3; " +
-                "if [ \"\$(head -c 3 \"\$f\")\" = ABX ]; then abx2xml \"\$f\" $tmp && cat $tmp; rm -f $tmp; else cat \"\$f\"; fi",
+                "mkdir -p /data/adb/filex && chmod 700 /data/adb/filex; umask 077; " +
+                "if [ \"\$(head -c 3 \"\$f\")\" = ABX ]; then abx2xml \"\$f\" $tmp && cat $tmp; rm -f $tmp; else cat \"\$f\"; fi )",
         )
         if (!r.ok) throw IllegalStateException("Couldn't read the saved networks")
         val xml = r.out.joinToString("\n")

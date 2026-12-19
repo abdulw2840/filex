@@ -19,8 +19,21 @@ object Ssaid {
     private const val PENDING = "$DIR/ssaid_pending"
     private const val ORIGINAL = "$DIR/ssaid_original"
     private const val BOOT = "/data/adb/post-fs-data.d/filex_ssaid.sh"
+    /** Fingerprint of Android's file when the change was saved; the change is only put in place if it still matches. */
+    private const val BASE = "$DIR/ssaid_base"
+    /** Android changed its file after the save (apps installed or removed): the staged change was not applied. */
+    private const val STALE = "$DIR/ssaid_stale"
 
-    data class State(val current: String?, val pending: String?, val original: String?, val hasPending: Boolean)
+    /**
+     * Shell lines that put the staged file in place only if Android's file is still the one it was based on.
+     * Replacing a newer file would undo Android's own changes (other apps' IDs) made since saving.
+     */
+    private val APPLY = "P=$PENDING; S=$STORE; B=$BASE; " +
+        "if [ -s \"\$P\" ] && [ -f \"\$S\" ]; then " +
+        "if [ \"\$(md5sum \"\$S\" | cut -d' ' -f1)\" = \"\$(cat \"\$B\" 2>/dev/null)\" ]; then cat \"\$P\" > \"\$S\" && rm -f \"\$P\" \"\$B\" $STALE; " +
+        "else touch $STALE; fi; fi"
+
+    data class State(val current: String?, val pending: String?, val original: String?, val hasPending: Boolean, val stale: Boolean = false)
 
     class SsaidException(msg: String) : Exception(msg)
 
@@ -39,9 +52,10 @@ object Ssaid {
     /** The XML text of a root-only file (binary ABX converted), or null if it doesn't exist. */
     private fun xml(ctx: Context, file: String): String? {
         val tmp = File(ctx.cacheDir, "ssaid_${System.nanoTime()}.xml")
+        // In a sub-shell ( … ): an "exit" here must not end filex's shared root shell.
         val r = RootShell.run(
-            "f=${q(file)}; [ -f \"\$f\" ] || exit 3; " +
-                "if [ \"\$(head -c 3 \"\$f\")\" = ABX ]; then abx2xml \"\$f\" ${q(tmp.path)}; else cp -f \"\$f\" ${q(tmp.path)}; fi && chmod 644 ${q(tmp.path)}",
+            "( f=${q(file)}; [ -f \"\$f\" ] || exit 3; " +
+                "if [ \"\$(head -c 3 \"\$f\")\" = ABX ]; then abx2xml \"\$f\" ${q(tmp.path)}; else cp -f \"\$f\" ${q(tmp.path)}; fi && chmod 644 ${q(tmp.path)} )",
         )
         return try {
             if (r.ok && tmp.isFile) tmp.readText() else null
@@ -61,7 +75,8 @@ object Ssaid {
         val cur = xml(ctx, STORE) ?: throw SsaidException("Couldn't read Android's ID storage")
         val pend = xml(ctx, PENDING)
         val orig = xml(ctx, ORIGINAL)
-        return State(valueFor(cur, uid), pend?.let { valueFor(it, uid) }, orig?.let { valueFor(it, uid) } ?: valueFor(cur, uid), pend != null)
+        val stale = RootShell.run("test -f $STALE").ok
+        return State(valueFor(cur, uid), pend?.let { valueFor(it, uid) }, orig?.let { valueFor(it, uid) } ?: valueFor(cur, uid), pend != null, stale)
     }
 
     /** Stages [id] for [pkg]/[uid]; applied at the next reboot or by [applyNow]. Blocking. */
@@ -99,6 +114,8 @@ object Ssaid {
     }
 
     private fun stage(ctx: Context, edit: (String) -> String) {
+        // A change that went stale is rebuilt on top of Android's current file, not the outdated copy.
+        if (RootShell.run("test -f $STALE").ok) RootShell.run("rm -f $PENDING $BASE $STALE")
         val base = xml(ctx, PENDING) ?: xml(ctx, STORE) ?: throw SsaidException("Couldn't read Android's ID storage")
         val before = settingRx.findAll(base).count()
         val edited = edit(base)
@@ -113,10 +130,12 @@ object Ssaid {
                 "mkdir -p $DIR && chmod 700 $DIR && " +
                     "{ [ -f $ORIGINAL ] || cp -f $STORE $ORIGINAL; } && " +
                     "if [ \"\$(head -c 3 $STORE)\" = ABX ]; then xml2abx ${q(tmp.path)} $PENDING.tmp; else cp -f ${q(tmp.path)} $PENDING.tmp; fi && " +
+                    // Fingerprint of Android's file as it is now (kept from the first save while changes pile up).
+                    "{ { [ -s $PENDING ] && [ -s $BASE ]; } || md5sum $STORE | cut -d' ' -f1 > $BASE; } && " +
                     "mv -f $PENDING.tmp $PENDING && " +
                     "mkdir -p ${BOOT.substringBeforeLast('/')} && " +
                     "printf '%s\\n' '#!/system/bin/sh' '# filex: puts a staged Android ID change in place before Android starts' " +
-                    "'P=$PENDING; S=$STORE' '[ -s \"\$P\" ] && [ -f \"\$S\" ] && cat \"\$P\" > \"\$S\" && rm -f \"\$P\"' > $BOOT && chmod 755 $BOOT",
+                    "${RootShell.q(APPLY)} > $BOOT && chmod 755 $BOOT",
             )
             if (!r.ok) throw SsaidException("Couldn't save the change: ${r.message}")
         } finally {
@@ -125,7 +144,7 @@ object Ssaid {
     }
 
     /** Drops a staged change that wasn't applied yet. */
-    fun discardPending() { RootShell.run("rm -f $PENDING") }
+    fun discardPending() { RootShell.run("rm -f $PENDING $BASE $STALE") }
 
     /**
      * Applies the staged change now by restarting the Android framework (like a quick reboot: open apps
@@ -133,7 +152,7 @@ object Ssaid {
      */
     fun applyNow(): Boolean {
         val script = "sleep 1; stop; n=0; while pidof system_server >/dev/null 2>&1 && [ \$n -lt 30 ]; do sleep 1; n=\$((n+1)); done; " +
-            "[ -s $PENDING ] && cat $PENDING > $STORE && rm -f $PENDING; start"
+            "$APPLY; start"
         return RootShell.run("(setsid sh -c ${q(script)} || nohup sh -c ${q(script)}) </dev/null >/dev/null 2>&1 &").ok
     }
 }

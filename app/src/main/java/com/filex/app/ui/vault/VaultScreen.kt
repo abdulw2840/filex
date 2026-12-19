@@ -141,7 +141,8 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
                 when {
                     waitMs > 0 -> "Try again in ${(waitMs + 999) / 1000} s"
                     error != null -> error!!
-                    create -> "4 to 12 digits. Files in the vault are encrypted with it. If you forget it, nobody can open them — there's no reset."
+                    create -> "4 to 12 digits; 6 or more is much safer (a short PIN can be guessed on a computer if someone copies the vault folder). " +
+                        "If you forget it, nobody can open your files: there's no reset."
                     importing > 0 -> "Unlock to move $importing item${if (importing == 1) "" else "s"} into the vault"
                     else -> "Your files are encrypted until you unlock"
                 },
@@ -599,12 +600,17 @@ private fun ChangePinDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
         },
         confirmButton = {
             TextButton(enabled = !busy && old.length >= 4 && new.length >= 4 && new == again, onClick = {
+                // Same wrong-PIN wait as the PIN pad: this must not be a way to keep guessing.
+                val wait = vault.lockoutRemaining()
+                if (wait > 0) { error = "Too many wrong PINs: try again in ${(wait + 999) / 1000} s"; return@TextButton }
                 busy = true; error = null
                 scope.launch {
                     try {
                         withContext(Dispatchers.Default) { vault.changePin(old, new) }
+                        vault.recordAttempt(true)
                         onDone("PIN changed")
                     } catch (e: WrongPinException) {
+                        vault.recordAttempt(false)
                         error = "The current PIN is wrong"
                     } catch (e: Exception) {
                         error = e.message
