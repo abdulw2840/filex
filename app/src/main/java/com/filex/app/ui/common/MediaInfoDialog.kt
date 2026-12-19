@@ -44,7 +44,7 @@ fun MediaInfoDialog(path: String, onDismiss: () -> Unit) {
         dismissButton = {
             loc?.let { (la, lo) ->
                 TextButton(onClick = {
-                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:$la,$lo?q=$la,$lo")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    com.filex.app.util.Intents.start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("geo:$la,$lo?q=$la,$lo")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }) { Icon(Icons.Rounded.Map, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Map") }
             }
         },

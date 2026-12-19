@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -55,6 +56,8 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
@@ -135,6 +138,12 @@ private sealed interface Confirm {
     data class Uninstall(val apps: List<AppEntry>) : Confirm
 }
 
+/** What an action row in the details sheet shows: working, or what happened. */
+private sealed interface RowState {
+    data object Working : RowState
+    data class Done(val outcome: com.filex.app.core.apps.AppActions.Outcome) : RowState
+}
+
 /** Icon and one-word name for each filter tab. */
 private val AppFilter.icon: ImageVector
     get() = when (this) {
@@ -169,6 +178,13 @@ fun AppManagerScreen(onClose: () -> Unit) {
     var details by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<Confirm?>(null) }
     var searching by remember { mutableStateOf(false) }
+    // Results shown on the sheet's own rows; a fresh set for every app opened.
+    var rows by remember(details) { mutableStateOf<Map<String, RowState>>(emptyMap()) }
+    fun runRow(key: String, app: AppEntry, work: () -> com.filex.app.core.apps.AppActions.Outcome) {
+        if (rows[key] == RowState.Working) return
+        rows = rows + (key to RowState.Working)
+        vm.runOne(app, work) { o -> rows = rows + (key to RowState.Done(o)) }
+    }
     val selecting = ui.selection.isNotEmpty()
     val cs = MaterialTheme.colorScheme
     val pageColor = com.filex.app.ui.common.wallpaperContainer(cs.surface)
@@ -187,12 +203,12 @@ fun AppManagerScreen(onClose: () -> Unit) {
     BackHandler(onBack = goBack)
 
     fun openInfo(pkg: String) {
-        runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        com.filex.app.util.Intents.start(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     fun uninstallNoRoot(app: AppEntry) {
         vm.pendingUninstall += app.pkg
-        runCatching { context.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.pkg}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        com.filex.app.util.Intents.start(context, Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.pkg}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     Scaffold(
@@ -288,8 +304,9 @@ fun AppManagerScreen(onClose: () -> Unit) {
     details?.let { pkg ->
         val app = vm.find(pkg)
         if (app != null) AppDetailsSheet(
-            app = app, root = ui.root, trackers = ui.trackers[app.pkg],
-            onTrackersChanged = { msg -> vm.refreshTrackers(app.pkg); vm.message(msg) },
+            app = app, root = ui.root, realRoot = access == "root", trackers = ui.trackers[app.pkg], rows = rows,
+            // The trackers window shows its own result; only the count here needs refreshing.
+            onTrackersChanged = { vm.refreshTrackers(app.pkg) },
             onDismiss = { details = null },
             onLaunch = {
                 context.packageManager.getLaunchIntentForPackage(app.pkg)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -298,13 +315,30 @@ fun AppManagerScreen(onClose: () -> Unit) {
             onInfo = { openInfo(app.pkg) },
             onExport = { vm.export(listOf(app)); details = null },
             // Without root or Shizuku Android only lets the user do these in its own App info screen: open it.
-            onForceStop = { if (ui.root) vm.forceStop(listOf(app)) else { Intents.toast(context, "Tap Force stop on this screen"); openInfo(app.pkg) } },
-            onClearCache = { if (ui.root) vm.clearCache(listOf(app)) else { Intents.toast(context, "Open Storage, then Clear cache"); openInfo(app.pkg) } },
+            onForceStop = {
+                if (ui.root) runRow("stop", app) { com.filex.app.core.apps.AppActions.forceStopChecked(app.pkg) }
+                else { Intents.toast(context, "Tap Force stop on this screen"); openInfo(app.pkg) }
+            },
+            onClearCache = {
+                if (ui.root) runRow("cache", app) { com.filex.app.core.apps.AppActions.clearCacheChecked(context, app.pkg) }
+                else { Intents.toast(context, "Open Storage, then Clear cache"); openInfo(app.pkg) }
+            },
             onClearData = { if (ui.root) confirm = Confirm.ClearData(listOf(app)) else { Intents.toast(context, "Open Storage, then Clear data"); openInfo(app.pkg) } },
-            onFreeze = { if (app.frozen) vm.unfreeze(listOf(app)) else vm.freeze(listOf(app)) },
-            onHide = { if (app.state == AppState.HIDDEN) vm.unhide(listOf(app)) else vm.hide(listOf(app)) },
+            onFreeze = {
+                val a = com.filex.app.core.apps.AppActions
+                if (app.frozen) runRow("freeze", app) { a.outcome(a.unfreeze(app.pkg), "Unfrozen") }
+                else runRow("freeze", app) { a.outcome(a.freeze(app.pkg), "Frozen") }
+            },
+            onHide = {
+                val a = com.filex.app.core.apps.AppActions
+                if (app.state == AppState.HIDDEN) runRow("hide", app) { a.outcome(a.unhide(app.pkg), "Visible again") }
+                else runRow("hide", app) { a.outcome(a.hide(app.pkg), "Hidden") }
+            },
             onUninstall = { if (!ui.root && !app.system) uninstallNoRoot(app) else confirm = Confirm.Uninstall(listOf(app)) },
-            onRestore = { vm.restore(listOf(app)) },
+            onRestore = {
+                val a = com.filex.app.core.apps.AppActions
+                runRow("restore", app) { if (app.state == AppState.HIDDEN) a.outcome(a.unhide(app.pkg), "Visible again") else a.outcome(a.restore(app.pkg), "Restored") }
+            },
         )
     }
 
@@ -315,7 +349,15 @@ fun AppManagerScreen(onClose: () -> Unit) {
             icon = { Icon(Icons.Rounded.DeleteSweep, null, tint = cs.error) },
             title = { Text("Clear data of ${names(c.apps)}?", maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
             text = { Text("All app data (accounts, settings, databases) is deleted. This can't be undone.") },
-            confirmButton = { TextButton(onClick = { vm.clearData(c.apps); confirm = null }) { Text("Clear data", color = cs.error) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = null
+                    // From an app's sheet: the result shows on its Clear data row.
+                    val one = c.apps.singleOrNull()
+                    if (one != null && details == one.pkg) runRow("data", one) { com.filex.app.core.apps.AppActions.clearDataChecked(context, one.pkg) }
+                    else vm.clearData(c.apps)
+                }) { Text("Clear data", color = cs.error) }
+            },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
         )
         is Confirm.Uninstall -> {
@@ -666,7 +708,7 @@ private fun ToolbarAction(icon: ImageVector, label: String, danger: Boolean = fa
 
 @Composable
 private fun AppDetailsSheet(
-    app: AppEntry, root: Boolean, trackers: Trackers.Count?, onTrackersChanged: (String) -> Unit,
+    app: AppEntry, root: Boolean, realRoot: Boolean, trackers: Trackers.Count?, rows: Map<String, RowState>, onTrackersChanged: (String) -> Unit,
     onDismiss: () -> Unit, onLaunch: () -> Unit, onInfo: () -> Unit, onExport: () -> Unit,
     onForceStop: () -> Unit, onClearCache: () -> Unit, onClearData: () -> Unit,
     onFreeze: () -> Unit, onHide: () -> Unit, onUninstall: () -> Unit, onRestore: () -> Unit,
@@ -679,7 +721,9 @@ private fun AppDetailsSheet(
     if (trackerSheet) TrackersDialog(app.pkg, app.label, onDismiss = { trackerSheet = false }, onChanged = onTrackersChanged)
     val installed = app.state == AppState.INSTALLED
     // Data and cache sizes: root first, then Shizuku; only without both is "Usage access" asked for.
-    val storage by produceState<com.filex.app.core.apps.AppStorage.Result?>(null, app.pkg) {
+    // Measured again after clearing cache or data, so the tiles show the new sizes.
+    val cleared = listOf("cache", "data").count { rows[it] is RowState.Done }
+    val storage by produceState<com.filex.app.core.apps.AppStorage.Result?>(null, app.pkg, cleared) {
         value = withContext(Dispatchers.IO) { com.filex.app.core.apps.AppStorage.load(ctx, app.pkg) }
     }
     val needsPriv = "Needs root or Shizuku"
@@ -717,7 +761,7 @@ private fun AppDetailsSheet(
                     Icon(Icons.Rounded.Unarchive, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Export", maxLines = 1)
                 }
             } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onRestore, enabled = root, modifier = Modifier.weight(1f).height(52.dp)) {
+                Button(onClick = onRestore, enabled = root && rows["restore"] != RowState.Working, modifier = Modifier.weight(1f).height(52.dp)) {
                     Icon(if (app.state == AppState.HIDDEN) Icons.Rounded.Visibility else Icons.Rounded.Restore, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp)); Text(if (app.state == AppState.HIDDEN) "Unhide" else "Restore", maxLines = 1)
                 }
@@ -742,9 +786,11 @@ private fun AppDetailsSheet(
                 "Allow Usage access to see data and cache sizes",
                 style = MaterialTheme.typography.labelLarge, color = cs.primary,
                 modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
-                    runCatching { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    com.filex.app.util.Intents.start(ctx, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }.padding(vertical = 4.dp),
             )
+            // Restore / unhide result (no rows for those apps).
+            if (!installed) ((rows["restore"] ?: rows["hide"]) as? RowState.Done)?.outcome?.let { o -> ResultLine(o) }
             if (installed) {
                 Section("Privacy") {
                     val t = trackers
@@ -758,20 +804,21 @@ private fun AppDetailsSheet(
                         },
                         tone = if ((t?.trackers ?: 0) > (t?.blocked ?: 0)) cs.tertiary else cs.primary,
                     ) { trackerSheet = true }
-                    ActionRow(Icons.Rounded.Fingerprint, "Android ID", if (root) "Change the ID this app sees" else needsPriv, enabled = root) { ssaid = true }
+                    // Changing it edits a system file: real root only (Shizuku can't).
+                    ActionRow(Icons.Rounded.Fingerprint, "Android ID", if (realRoot) "Change the ID this app sees" else "Needs root", enabled = realRoot) { ssaid = true }
                 }
                 Section("Control") {
-                    ActionRow(Icons.Rounded.Block, "Force stop", "Close it completely, right now", onClick = onForceStop)
-                    ActionRow(Icons.Rounded.CleaningServices, "Clear cache", "Free temporary files; nothing important is lost", onClick = onClearCache)
+                    ActionRow(Icons.Rounded.Block, "Force stop", "Close it completely, right now", state = rows["stop"], onClick = onForceStop)
+                    ActionRow(Icons.Rounded.CleaningServices, "Clear cache", "Free temporary files; nothing important is lost", state = rows["cache"], onClick = onClearCache)
                     ActionRow(
                         Icons.Rounded.AcUnit, if (app.frozen) "Unfreeze" else "Freeze",
                         if (!root) needsPriv else if (app.frozen) "Let it run and show up again" else "Stop it from running without uninstalling",
-                        enabled = root, onClick = onFreeze,
+                        enabled = root, state = rows["freeze"], onClick = onFreeze,
                     )
-                    ActionRow(Icons.Rounded.VisibilityOff, "Hide", if (root) "Hidden from the launcher and other apps" else needsPriv, enabled = root, onClick = onHide)
+                    ActionRow(Icons.Rounded.VisibilityOff, "Hide", if (root) "Hidden from the launcher and other apps" else needsPriv, enabled = root, state = rows["hide"], onClick = onHide)
                 }
                 Section("Danger zone", danger = true) {
-                    ActionRow(Icons.Rounded.DeleteSweep, "Clear data", "Deletes accounts, settings and files of this app", tone = cs.error, onClick = onClearData)
+                    ActionRow(Icons.Rounded.DeleteSweep, "Clear data", "Deletes accounts, settings and files of this app", tone = cs.error, state = rows["data"], onClick = onClearData)
                     ActionRow(
                         Icons.Rounded.Delete, "Uninstall",
                         if (app.system) (if (root) "Removed for you only; can be restored" else needsPriv) else "Remove the app",
@@ -801,12 +848,29 @@ private fun Section(title: String, danger: Boolean = false, content: @Composable
     }
 }
 
-/** A labelled action: coloured icon, name, one line saying what it does. */
 @Composable
-private fun ActionRow(icon: ImageVector, title: String, hint: String, tone: Color = MaterialTheme.colorScheme.primary, enabled: Boolean = true, onClick: () -> Unit) {
+private fun ResultLine(o: com.filex.app.core.apps.AppActions.Outcome) {
     val cs = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (o.ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline, null, Modifier.size(16.dp), tint = if (o.ok) cs.primary else cs.error)
+        Spacer(Modifier.width(6.dp))
+        Text(o.text, style = MaterialTheme.typography.labelMedium, color = if (o.ok) cs.primary else cs.error)
+    }
+}
+
+/**
+ * A labelled action: coloured icon, name, one line saying what it does. While it runs a spinner replaces
+ * the arrow; afterwards the line says what happened (green tick or red message).
+ */
+@Composable
+private fun ActionRow(
+    icon: ImageVector, title: String, hint: String, tone: Color = MaterialTheme.colorScheme.primary, enabled: Boolean = true,
+    state: RowState? = null, onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val working = state == RowState.Working
     Row(
-        Modifier.fillMaxWidth().background(cs.surfaceContainerHigh).clickable(enabled = enabled, onClick = onClick)
+        Modifier.fillMaxWidth().background(cs.surfaceContainerHigh).clickable(enabled = enabled && !working, onClick = onClick)
             .alpha(if (enabled) 1f else 0.45f).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -814,11 +878,16 @@ private fun ActionRow(icon: ImageVector, title: String, hint: String, tone: Colo
             Icon(icon, null, tint = tone)
         }
         Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).animateContentSize()) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (tone == cs.error) cs.error else cs.onSurface)
-            Text(hint, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            when (state) {
+                is RowState.Done -> ResultLine(state.outcome)
+                RowState.Working -> Text("Working…", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                null -> Text(hint, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            }
         }
-        Icon(Icons.Rounded.ChevronRight, null, tint = cs.onSurfaceVariant.copy(alpha = 0.5f))
+        if (working) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp)
+        else Icon(Icons.Rounded.ChevronRight, null, tint = cs.onSurfaceVariant.copy(alpha = 0.5f))
     }
 }
 

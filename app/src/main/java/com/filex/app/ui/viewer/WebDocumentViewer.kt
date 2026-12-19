@@ -147,7 +147,7 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
                             val u = request.url
                             if (u.host == WebViewAssetLoader.DEFAULT_DOMAIN) return false
                             if (u.scheme in setOf("http", "https", "mailto", "tel")) {
-                                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                com.filex.app.util.Intents.start(ctx, Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             }
                             return true
                         }

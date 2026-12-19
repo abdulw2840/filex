@@ -138,7 +138,7 @@ private fun SetupFlow(auth: DriveAuth) {
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         OutlinedButton(onClick = {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://my.telegram.org/apps")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            com.filex.app.util.Intents.start(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://my.telegram.org/apps")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }) { Icon(Icons.Rounded.OpenInNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Open my.telegram.org") }
                         OutlinedTextField(input, { input = it.filter(Char::isDigit) }, label = { Text("api_id") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())

@@ -455,7 +455,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                                         menu = false; tab.web?.url?.let { u -> pending = PageDownload(u, null, headersFor(u, null, tab.web)) }
                                     })
                                     DropdownMenuItem(text = { Text("Open in another browser") }, leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, null) }, onClick = {
-                                        menu = false; tab.web?.url?.let { u -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+                                        menu = false; tab.web?.url?.let { u -> com.filex.app.util.Intents.start(context, Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                     })
                                 }
                                 DropdownMenuItem(

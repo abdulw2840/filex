@@ -290,20 +290,28 @@ class Cleaner(private val context: Context) {
 
     companion object {
         /** Deletes the chosen items as a task. Root-only paths go through `rm -rf`. */
-        suspend fun clean(items: List<CleanItem>, task: TaskContext, bin: com.filex.app.core.trash.RecycleBin? = null) {
+        /** [onDone]: each item that really went (so the "freed" total only counts those). */
+        suspend fun clean(items: List<CleanItem>, task: TaskContext, bin: com.filex.app.core.trash.RecycleBin? = null, onDone: (CleanItem) -> Unit = {}) {
             task.setTotals(items.size, items.sumOf { it.size })
             for (item in items) {
                 currentCoroutineContext().ensureActive()
                 val ok = when {
-                    item.category == CleanCategory.APP_CACHE ->
-                        RootShell.run(item.path.lines().joinToString("; ") { "rm -rf ${RootShell.q(it)}/* ${RootShell.q(it)}/.[!.]*" } + "; true").ok
+                    // Done only if the folders really are empty afterwards (it used to always say done, even
+                    // when Shizuku wasn't allowed to delete there).
+                    item.category == CleanCategory.APP_CACHE -> {
+                        val dirs = item.path.lines().filter { it.isNotBlank() }
+                        RootShell.run(
+                            "( " + dirs.joinToString("; ") { "rm -rf ${RootShell.q(it)}/* ${RootShell.q(it)}/.[!.]* ${RootShell.q(it)}/..?* 2>/dev/null" } +
+                                "; left=0; for d in ${dirs.joinToString(" ") { RootShell.q(it) }}; do [ -z \"\$(ls -A \"\$d\" 2>/dev/null)\" ] || left=1; done; exit \$left )",
+                        ).ok
+                    }
                     item.root -> RootShell.run("rm -rf ${RootShell.q(item.path)}").ok
                     // Your own files (duplicates, big files) go to the recycle bin when it's on.
                     bin != null && bin.enabled == true && (item.category == CleanCategory.DUPLICATES || item.category == CleanCategory.LARGE) &&
                         bin.canBin(item.path) -> bin.moveOne(item.path)
                     else -> com.filex.app.util.FileTrees.delete(File(item.path))
                 }
-                if (!ok) task.warn("${item.label}: could not delete")
+                if (!ok) task.warn("${item.label}: could not delete") else onDone(item)
                 task.progressBytes(item.size)
                 task.step(item.label)
                 item.path.lines().firstOrNull()?.let { File(it).parent?.let(task::touched) }

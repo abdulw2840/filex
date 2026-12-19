@@ -87,5 +87,9 @@ object Intents {
         toast(context, "Copied")
     }
 
+    /** Opens [intent]; when no app can, says so instead of silently doing nothing. */
+    fun start(ctx: Context, intent: android.content.Intent, failure: String = "No app on this phone can open this"): Boolean =
+        runCatching { ctx.startActivity(intent) }.onFailure { toast(ctx, failure) }.isSuccess
+
     fun toast(context: Context, msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
 }

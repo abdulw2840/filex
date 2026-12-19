@@ -69,6 +69,8 @@ fun TrackersDialog(pkg: String, label: String, onDismiss: () -> Unit, onChanged:
     var current by remember { mutableStateOf<Set<String>>(emptySet()) }
     var working by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf<String?>(null) }
+    // What the last Apply / Restore did, shown in this window (a message behind it couldn't be seen).
+    var result by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     suspend fun load() {
         val (r, cb) = withContext(Dispatchers.IO) { Trackers.scan(ctx, pkg) to Trackers.canBlock() }
@@ -172,8 +174,12 @@ fun TrackersDialog(pkg: String, label: String, onDismiss: () -> Unit, onChanged:
                                     val msg = withContext(Dispatchers.IO) { runCatching { block(r) }.getOrElse { it.message ?: "Failed" } }
                                     load()
                                     working = false
+                                    result = (msg.startsWith("Blocked") || msg == "Trackers unblocked") to msg
                                     onChanged(msg)
                                 }
+                            }
+                            result?.let { (ok, msg) ->
+                                Text(msg, style = MaterialTheme.typography.labelLarge, color = if (ok) cs.primary else cs.error)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(

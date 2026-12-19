@@ -236,7 +236,38 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun unfreeze(apps: List<AppEntry>) = act(apps, "Unfreeze") { AppActions.unfreeze(it.pkg) }
     fun hide(apps: List<AppEntry>) = act(apps, "Hide") { AppActions.hide(it.pkg) }
     fun unhide(apps: List<AppEntry>) = act(apps, "Unhide") { AppActions.unhide(it.pkg) }
-    fun clearCache(apps: List<AppEntry>) = act(apps, "Clear cache") { AppActions.clearCache(it.pkg) }
+    /** Several apps: one message with the total freed. */
+    fun clearCache(apps: List<AppEntry>) {
+        if (!opts.value.root) { _messages.tryEmit("\"Clear cache\" needs root or Shizuku"); return }
+        viewModelScope.launch {
+            _busy.value = true
+            val ctx: android.content.Context = getApplication()
+            val results = withContext(Dispatchers.IO) { apps.map { a -> runCatching { AppActions.clearCacheChecked(ctx, a.pkg) }.getOrElse { AppActions.Outcome(false, it.message ?: "Failed") } } }
+            _busy.value = false
+            val freed = results.filter { it.ok && it.bytes > 0 }.sumOf { it.bytes }
+            val failed = results.count { !it.ok }
+            _messages.tryEmit(
+                if (apps.size == 1) "${apps[0].label}: ${results[0].text}"
+                else buildString {
+                    append(if (freed > 0) "Freed ${com.filex.app.util.Format.size(freed)} from ${apps.size - failed} apps" else "Cache cleared in ${apps.size - failed} apps")
+                    if (failed > 0) append(" · $failed couldn't: ${results.first { !it.ok }.text}")
+                },
+            )
+            clearSelection()
+        }
+    }
+
+    /**
+     * One action on one app from its details sheet: the result goes back to the row that started it
+     * (a message at the bottom of the screen would be hidden behind the sheet).
+     */
+    fun runOne(app: AppEntry, work: () -> AppActions.Outcome, onResult: (AppActions.Outcome) -> Unit) {
+        viewModelScope.launch {
+            val o = withContext(Dispatchers.IO) { runCatching(work).getOrElse { AppActions.Outcome(false, it.message ?: "Failed") } }
+            onResult(o)
+            refreshOnly(listOf(app.pkg))
+        }
+    }
     fun clearData(apps: List<AppEntry>) = act(apps, "Clear data") { AppActions.clearData(it.pkg) }
     fun forceStop(apps: List<AppEntry>) = act(apps, "Force stop") { AppActions.forceStop(it.pkg) }
     fun uninstall(apps: List<AppEntry>, keepData: Boolean) = act(apps, "Uninstall") { AppActions.uninstall(it, keepData) }

@@ -165,15 +165,78 @@ object AppActions {
     fun forceStop(pkg: String) = cmd("am force-stop ${q(pkg)}", "Stopped")
     fun clearData(pkg: String) = cmd("pm clear ${q(pkg)}", "Data cleared")
 
-    fun clearCache(pkg: String): String {
-        val p = q(pkg)
-        val r = RootShell.run(
-            "rm -rf /data/data/$p/cache/* /data/data/$p/code_cache/* " +
-                "/data/user_de/0/$p/cache/* /data/user_de/0/$p/code_cache/* " +
-                "/sdcard/Android/data/$p/cache/* 2>/dev/null; true",
-        )
-        return if (r.ok) "Cache cleared" else r.message
+    fun clearCache(pkg: String): String = clearCacheChecked(null, pkg).text
+
+    /** What an action really did, for the row that started it. [bytes]: space freed, -1 = unknown. */
+    data class Outcome(val ok: Boolean, val text: String, val bytes: Long = -1)
+
+    private fun safe(pkg: String) = pkg.isNotEmpty() && pkg.all { it.isLetterOrDigit() || it == '.' || it == '_' }
+    private fun userId() = android.os.Process.myUid() / 100_000
+
+    /**
+     * Clears one app's cache and says how much was freed. Root: the cache folders are emptied (also
+     * Android/data/<app>/cache, read at its real place) and measured before and after. Shizuku: Android's
+     * own per-app cache clear (Android 14+). Without either nothing is claimed.
+     */
+    fun clearCacheChecked(ctx: android.content.Context?, pkg: String): Outcome {
+        if (!safe(pkg)) return Outcome(false, "Odd package name")
+        val u = userId()
+        if (RootShell.available()) {
+            val before = ctx?.let { AppStorage.sizes(it, pkg)?.cache }
+            val dirs = listOf("/data/user/$u/$pkg/cache", "/data/user/$u/$pkg/code_cache", "/data/user_de/$u/$pkg/cache", "/data/user_de/$u/$pkg/code_cache", "/data/media/$u/Android/data/$pkg/cache")
+            val r = RootShell.run("( " + dirs.joinToString("; ") { "rm -rf '$it'/* '$it'/.[!.]* '$it'/..?* 2>/dev/null" } + "; true )")
+            if (!r.ok) return Outcome(false, r.message)
+            val after = ctx?.let { AppStorage.sizes(it, pkg)?.cache }
+            return when {
+                before == null || after == null -> Outcome(true, "Cache cleared")
+                before == 0L -> Outcome(true, "Cache was already empty", 0)
+                else -> {
+                    val freed = (before - after).coerceAtLeast(0)
+                    Outcome(true, "Freed ${com.filex.app.util.Format.size(freed)}" + if (after > 64 * 1024) " · ${com.filex.app.util.Format.size(after)} is in use right now" else "", freed)
+                }
+            }
+        }
+        if (RootShell.hasShizuku()) {
+            val before = ctx?.let { AppStorage.sizes(it, pkg)?.cache }
+            val r = RootShell.run("pm clear --user $u --cache-only ${q(pkg)}")
+            return if (r.ok && (r.out + r.err).any { it.contains("Success", true) })
+                Outcome(true, before?.takeIf { it > 0 }?.let { "Freed about ${com.filex.app.util.Format.size(it)}" } ?: "Cache cleared", before ?: -1)
+            else Outcome(false, "This Android version can't clear one app's cache through Shizuku. Use Info → Storage → Clear cache.")
+        }
+        return Outcome(false, "Needs root or Shizuku")
     }
+
+    /** Running processes of [pkg] (its main one and ":service" ones). */
+    private fun running(pkg: String): Boolean {
+        val re = "^" + pkg.replace(".", "\\.") + "(:|$)"
+        return RootShell.run("ps -A -o NAME 2>/dev/null | grep -cE '$re'").out.firstOrNull()?.trim()?.toIntOrNull()?.let { it > 0 } ?: false
+    }
+
+    /** Force stop that says whether there was anything to stop, and whether it came straight back. */
+    fun forceStopChecked(pkg: String): Outcome {
+        if (!safe(pkg)) return Outcome(false, "Odd package name")
+        val was = running(pkg)
+        val r = RootShell.run("am force-stop --user ${userId()} ${q(pkg)}")
+        if (!r.ok) return Outcome(false, r.message)
+        Thread.sleep(400)
+        return when {
+            running(pkg) -> Outcome(true, if (was) "Stopped, but Android started it again right away" else "Stopped (it's started again by the system)")
+            was -> Outcome(true, "Stopped")
+            else -> Outcome(true, "It wasn't running")
+        }
+    }
+
+    /** Clear data that says how much was deleted. */
+    fun clearDataChecked(ctx: android.content.Context, pkg: String): Outcome {
+        if (!safe(pkg)) return Outcome(false, "Odd package name")
+        val before = AppStorage.sizes(ctx, pkg)?.data
+        val msg = clearData(pkg)
+        return if (msg != "Data cleared") Outcome(false, msg)
+        else Outcome(true, before?.takeIf { it > 0 }?.let { "Deleted ${com.filex.app.util.Format.size(it)} of app data" } ?: "Data cleared", before ?: -1)
+    }
+
+    /** The plain actions, as an [Outcome] (success = their usual success words). */
+    fun outcome(msg: String, vararg okWords: String) = Outcome(okWords.any { msg == it }, msg)
 
     /** User app: full uninstall. System app: removed for user 0 only (restorable with [restore]). */
     fun uninstall(app: AppEntry, keepData: Boolean = false): String {

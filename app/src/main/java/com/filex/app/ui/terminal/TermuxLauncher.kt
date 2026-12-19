@@ -71,7 +71,7 @@ object Termux {
         if (args != null) i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", args)
         ContextCompat.startForegroundService(ctx, i)
         // Bring Termux to the front so the session is visible.
-        ctx.packageManager.getLaunchIntentForPackage(PKG)?.let { runCatching { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        ctx.packageManager.getLaunchIntentForPackage(PKG)?.let { com.filex.app.util.Intents.start(ctx, it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 }
 
@@ -105,7 +105,7 @@ fun rememberTermuxLauncher(): (dir: String, script: String?, root: Boolean) -> U
         confirmButton = {
             TextButton(onClick = {
                 missing = false
-                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/com.termux/")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                com.filex.app.util.Intents.start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/com.termux/")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }) { Text("Get Termux") }
         },
         dismissButton = { TextButton(onClick = { missing = false }) { Text("Cancel") } },

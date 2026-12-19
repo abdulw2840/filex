@@ -249,7 +249,12 @@ private fun TempFilesSettings() {
         Text(size?.let { com.filex.app.util.Format.size(it) } ?: "Measuring…", style = MaterialTheme.typography.headlineSmall)
         com.filex.app.ui.common.FxLabel("Copies filex makes to show files from places other apps can't read (Android/data, archives, TeleDrive), converted documents and previews. They are deleted automatically; nothing here is your own data.")
         com.filex.app.ui.common.GridAction("Clear now", {
-            scope.launch { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.util.TempFiles.clear(ctx) }; tick++ }
+            scope.launch {
+                val before = size ?: 0L
+                val after = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.util.TempFiles.clear(ctx); com.filex.app.util.TempFiles.size(ctx) }
+                com.filex.app.util.Intents.toast(ctx, "Freed ${com.filex.app.util.Format.size((before - after).coerceAtLeast(0))}")
+                tick++
+            }
         }, Modifier.fillMaxWidth(), icon = Icons.Rounded.Close, enabled = (size ?: 0L) > 0L)
     }
 }

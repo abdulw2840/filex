@@ -150,7 +150,7 @@ private fun docWebView(context: Context, root: File, background: Int, onLocalLin
                     return onLocalLink?.invoke(f, url.fragment) ?: false
                 }
                 if (url.scheme in setOf("http", "https", "mailto")) {
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    com.filex.app.util.Intents.start(context, Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
                 return true
             }

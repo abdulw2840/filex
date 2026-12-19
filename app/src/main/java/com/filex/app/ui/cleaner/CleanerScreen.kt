@@ -176,16 +176,18 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
         val items = selectedItems().ifEmpty { return }
         val f = File(StorageRoots.internal)
         val usedBefore = f.totalSpace - f.usableSpace
-        val id = graph.operations.custom(OpKind.CLEAN, "${items.size} items", null, origin = "analyzer") { Cleaner.clean(items, this, graph.recycleBin) }
+        // Counted as they really go: checking afterwards whether a path still exists got app caches (the folder
+        // stays, only its contents go) and root-only folders (filex can't see them) wrong.
+        val gone = java.util.Collections.synchronizedList(ArrayList<CleanItem>())
+        val id = graph.operations.custom(OpKind.CLEAN, "${items.size} items", null, origin = "analyzer") { Cleaner.clean(items, this, graph.recycleBin) { gone += it } }
         _ui.value = _ui.value.copy(results = null, selected = emptySet(), cleaning = true, done = null)
         viewModelScope.launch {
             graph.operations.tasks.first { list -> list.none { it.id == id && it.isActive } }
-            val gone = withContext(Dispatchers.IO) { items.filter { !File(it.path).exists() } }
             updateSpace()
             val u = _ui.value
             _ui.value = u.copy(
                 cleaning = false,
-                done = CleanResult(gone.sumOf { it.size }, gone.size, usedBefore, (u.total - u.free).coerceAtMost(usedBefore), u.total),
+                done = CleanResult(synchronized(gone) { gone.sumOf { it.size } }, gone.size, usedBefore, (u.total - u.free).coerceAtMost(usedBefore), u.total),
             )
         }
     }
