@@ -27,6 +27,8 @@ class PayloadFile private constructor(
     val partitions: List<Partition>,
 ) {
     class Op(val type: Int, val dataOffset: Long, val dataLength: Long, val extents: List<LongArray>)
+    /** A run of one operation's output that lands at byte [dst] of the image. */
+    private class Piece(val dst: Long, val len: Long, val op: Op, val opOffset: Long)
     class Partition(val name: String, val size: Long, val sha256: ByteArray?, val ops: List<Op>)
 
     /** The finished image of [p] as a stream (its length is [Partition.size]). */
@@ -82,8 +84,6 @@ class PayloadFile private constructor(
     // ------------------------------------------------------------------ one partition image
 
     private inner class ImageStream(private val p: Partition) : InputStream() {
-        private class Piece(val dst: Long, val len: Long, val op: Op, val opOffset: Long)
-
         private val block = blockSize.toLong()
         private val pieces: List<Piece> = run {
             val out = ArrayList<Piece>()
