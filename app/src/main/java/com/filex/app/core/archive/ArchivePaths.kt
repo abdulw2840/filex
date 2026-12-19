@@ -8,7 +8,7 @@ package com.filex.app.core.archive
  * and the parent of "/sdcard/a.zip!" is "/sdcard", so ".." leaves the archive.
  */
 object ArchivePaths {
-    enum class Format { ZIP, SEVEN_Z, RAR, TAR, TAR_GZ, TAR_BZ2, TAR_XZ, GZ, BZ2, XZ }
+    enum class Format { ZIP, SEVEN_Z, RAR, TAR, TAR_GZ, TAR_BZ2, TAR_XZ, GZ, BZ2, XZ, PAYLOAD }
 
     private val zipLike = listOf(".zip", ".jar", ".apk", ".apks", ".apkm", ".xapk", ".aab")
 
@@ -25,6 +25,9 @@ object ArchivePaths {
             n.endsWith(".gz") -> Format.GZ
             n.endsWith(".bz2") -> Format.BZ2
             n.endsWith(".xz") -> Format.XZ
+            // An Android update package (payload.bin) opens like a zip of partition images. Other .bin files are
+            // only treated like this after a look at their first bytes (see BrowserViewModel.open).
+            n.endsWith(".bin") -> Format.PAYLOAD
             else -> null
         }
     }

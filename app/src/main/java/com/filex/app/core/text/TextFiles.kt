@@ -24,7 +24,7 @@ object TextFiles {
         val rt = Runtime.getRuntime()
         val free = rt.maxMemory() - (rt.totalMemory() - rt.freeMemory())
         if (st.size * 5 > free) {
-            throw FsException("This file (${st.size / (1024 * 1024)} MB) is larger than the memory available to open it as text (~${free / 5 / (1024 * 1024)} MB)")
+            throw FsException("This file (${com.filex.app.util.Format.size(st.size)}) is larger than the memory available to open it as text (~${com.filex.app.util.Format.size(free / 5)})")
         }
         return try {
             decode(fs.openRead(path).use { it.readBytes() })

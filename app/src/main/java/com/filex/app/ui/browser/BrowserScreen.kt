@@ -228,7 +228,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             onOpenWith = { active.selectedItems.singleOrNull()?.let { vm.openExternal(it.path, chooser = true) } },
                             onOpenInEditor = { active.selectedItems.singleOrNull()?.let { vm.activePane.clearSelection(); vm.openEditor(it.path) } },
                             archiveItem = active.selectedItems.singleOrNull()
-                                ?.takeIf { !it.isDirectory && ArchivePaths.isArchive(it.name) && !ArchivePaths.isInside(it.path) },
+                                ?.takeIf { !it.isDirectory && ArchivePaths.isArchive(it.name) && !ArchivePaths.isInside(it.path) && (it.extension != "bin" || it.name.equals("payload.bin", true)) },
                             onArchive = { action ->
                                 val item = active.selectedItems.single()
                                 when (action) {

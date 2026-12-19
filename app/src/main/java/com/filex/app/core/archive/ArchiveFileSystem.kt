@@ -48,6 +48,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         val encrypted: Boolean,
         val entries: Map<String, Entry>,
         val children: Map<String, List<Entry>>,
+        val payload: PayloadFile? = null,
     )
 
     private val indexes = object : LinkedHashMap<String, Index>(8, 0.75f, true) {
@@ -125,6 +126,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         synchronized(indexes) { indexes[archive]?.takeIf { it.stamp == stamp }?.let { return it } }
         val format = ArchivePaths.formatOf(file.name) ?: throw FsException("Unsupported archive")
         val raw = ArrayList<Entry>()
+        var payload: PayloadFile? = null
         var encrypted = false
         val pw = passwordFor(archive, stamp)
         try {
@@ -159,6 +161,12 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
                 }
                 Format.GZ, Format.BZ2, Format.XZ ->
                     raw += Entry(file.name.substringBeforeLast('.'), false, 0, file.lastModified())
+                Format.PAYLOAD -> {
+                    // Android update package: each partition is a file, rebuilt when you read it.
+                    val pf = PayloadFile.open(file)
+                    payload = pf
+                    pf.partitions.forEach { raw += Entry(it.name + ".img", false, it.size, file.lastModified()) }
+                }
             }
         } catch (e: FsException) {
             throw e
@@ -178,7 +186,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
             children.getOrPut(parent) { ArrayList() } += e
         }
         for (e in raw) add(Entry(clean(e.inner), e.isDir, e.size, e.time, e.order))
-        val idx = Index(stamp, format, encrypted, entries, children)
+        val idx = Index(stamp, format, encrypted, entries, children, payload)
         synchronized(indexes) { indexes[archive] = idx }
         return idx
     }
@@ -251,6 +259,11 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         val file = File(archive)
         if (idx.format == Format.GZ || idx.format == Format.BZ2 || idx.format == Format.XZ) {
             return try { decompress(file, idx.format) } catch (e: Exception) { throw mapError(archive, e) }
+        }
+        if (idx.format == Format.PAYLOAD) {
+            val pf = idx.payload ?: throw FsException("Not an Android update package")
+            val part = pf.partitions.firstOrNull { it.name + ".img" == inner } ?: throw FsException("Entry not found")
+            return try { pf.openImage(part) } catch (e: FsException) { throw e } catch (e: Exception) { throw FsException(e.message ?: "Cannot read this update package", e) }
         }
         val pw = passwordFor(archive, idx.stamp)
         val (cur, shared) = acquire(archive, idx.stamp, pw, idx.format)

@@ -382,7 +382,7 @@ object PdfTools {
         } finally {
             if (plain != j.input) plain.delete()
         }
-        if (!j.grayscale && j.out.length() >= j.input.length()) task.warn("Result isn't smaller than the original (${j.input.length() / 1024} KB → ${j.out.length() / 1024} KB); try a smaller preset")
+        if (!j.grayscale && j.out.length() >= j.input.length()) task.warn("Result isn't smaller than the original (${com.filex.app.util.Format.size(j.input.length())} → ${com.filex.app.util.Format.size(j.out.length())}); try a smaller preset")
         return j.out
     }
 
