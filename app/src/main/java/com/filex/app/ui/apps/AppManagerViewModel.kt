@@ -54,6 +54,13 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     val exportDir: String get() = "${StorageRoots.internal}/filex/apks"
 
+    /** "root", "Shizuku" or "" (none): shown in the header. */
+    private val _access = MutableStateFlow("")
+    val access: StateFlow<String> get() = _access
+
+    /** Apps sent to Android's own uninstall dialog: re-checked when we come back. */
+    val pendingUninstall = mutableSetOf<String>()
+
     private val trackerCounts = MutableStateFlow<Map<String, com.filex.app.core.apps.Trackers.Count>?>(null)
 
     val ui: StateFlow<AppListUi> = combine(all, opts, trackerCounts) { list, o, tc ->
@@ -97,10 +104,6 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(shizukuListener) }
     }
-
-    /** "root", "Shizuku" or "" (none): shown in the header. */
-    private val _access by lazy { MutableStateFlow("") }
-    val access: StateFlow<String> get() = _access
 
     /** Root first; without it, Shizuku (asking for its permission once if it's running). */
     fun refreshAccess(askShizuku: Boolean) {
@@ -211,9 +214,6 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
      * Updates just the apps that changed (uninstalled ones drop out) instead of reloading the whole
      * list with sizes, which is what made actions feel slow. Full reload: on open or pull-to-refresh.
      */
-    /** Apps sent to Android's own uninstall dialog: re-checked when we come back. */
-    val pendingUninstall = mutableSetOf<String>()
-
     fun onResume() {
         if (pendingUninstall.isEmpty()) return
         val p = pendingUninstall.toList(); pendingUninstall.clear()

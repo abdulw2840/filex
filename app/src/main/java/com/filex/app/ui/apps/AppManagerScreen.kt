@@ -224,25 +224,34 @@ fun AppManagerScreen(onClose: () -> Unit) {
                     }
                 }
             }
-            // Two even rows instead of a strip that scrolled the last filter off screen.
-            com.filex.app.ui.common.BalancedGrid(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                AppFilter.entries.forEach { f ->
-                    com.filex.app.ui.common.OptionButton(ui.filter == f, f.label, { vm.setFilter(f) }, hint = "${ui.counts[f] ?: 0} apps", showCheck = false)
-                }
-            }
-            if (ui.filter == AppFilter.TRACKERS) TrackersHeader(ui, onBlockSafe = vm::blockSafeTrackersEverywhere, onRestore = vm::restoreAllTrackers)
             if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
             com.filex.app.ui.common.FxPullToRefresh(
                 isRefreshing = ui.loading && ui.apps.isNotEmpty(), onRefresh = vm::reload,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
-                if (ui.loading && ui.apps.isEmpty()) LoadingIndicator(Modifier.align(Alignment.Center))
-                else if (ui.apps.isEmpty()) Text(if (ui.filter == AppFilter.TRACKERS && !ui.trackersScanned) "Looking for trackers…" else "No apps here", Modifier.align(Alignment.Center), color = cs.onSurfaceVariant)
+                // Filters and the Trackers card scroll away with the list, so the list gets the whole screen
+                // (fixed above it they left only a small strip to scroll in).
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
+                    item(key = "filters", contentType = "filters") {
+                        com.filex.app.ui.common.BalancedGrid(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
+                            AppFilter.entries.forEach { f ->
+                                com.filex.app.ui.common.OptionButton(ui.filter == f, f.label, { vm.setFilter(f) }, hint = "${ui.counts[f] ?: 0} apps", showCheck = false)
+                            }
+                        }
+                    }
+                    if (ui.filter == AppFilter.TRACKERS) item(key = "trackers", contentType = "trackers") {
+                        TrackersHeader(ui, onBlockSafe = vm::blockSafeTrackersEverywhere, onRestore = vm::restoreAllTrackers)
+                    }
+                    if (ui.apps.isEmpty()) item(key = "empty", contentType = "empty") {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                            if (ui.loading) LoadingIndicator()
+                            else Text(if (ui.filter == AppFilter.TRACKERS && !ui.trackersScanned) "Looking for trackers…" else "No apps here", color = cs.onSurfaceVariant)
+                        }
+                    }
                     itemsIndexed(ui.apps, key = { _, a -> a.pkg }) { i, app ->
                         AppRow(
                             app, ui.trackers[app.pkg], selected = app.pkg in ui.selection,
@@ -523,7 +532,7 @@ private fun TrackersHeader(ui: AppListUi, onBlockSafe: () -> Unit, onRestore: ()
     val apps = ui.apps.size
     val total = ui.apps.sumOf { ui.trackers[it.pkg]?.trackers ?: 0 }
     Column(
-        Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
+        Modifier.padding(horizontal = 4.dp, vertical = 4.dp).padding(bottom = 4.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
             .background(cs.surfaceContainerHigh).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
