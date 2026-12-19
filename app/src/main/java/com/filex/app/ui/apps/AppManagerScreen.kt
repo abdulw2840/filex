@@ -1,5 +1,6 @@
 package com.filex.app.ui.apps
 
+import com.filex.app.util.Intents
 import androidx.compose.material.icons.rounded.Fingerprint
 import com.filex.app.ui.common.wallpaper
 import android.content.Intent
@@ -127,6 +128,10 @@ fun AppManagerScreen(onClose: () -> Unit) {
         }
     }
     BackHandler(onBack = goBack)
+
+    fun openInfo(pkg: String) {
+        runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
 
     fun uninstallNoRoot(app: AppEntry) {
         vm.pendingUninstall += app.pkg
@@ -263,9 +268,10 @@ fun AppManagerScreen(onClose: () -> Unit) {
                 }
             },
             onExport = { vm.export(listOf(app)); details = null },
-            onForceStop = { vm.forceStop(listOf(app)) },
-            onClearCache = { vm.clearCache(listOf(app)) },
-            onClearData = { confirm = Confirm.ClearData(listOf(app)) },
+            // Without root or Shizuku Android only lets the user do these in its own App info screen: open it.
+            onForceStop = { if (ui.root) vm.forceStop(listOf(app)) else { Intents.toast(context, "Tap Force stop on this screen"); openInfo(app.pkg) } },
+            onClearCache = { if (ui.root) vm.clearCache(listOf(app)) else { Intents.toast(context, "Open Storage, then Clear cache"); openInfo(app.pkg) } },
+            onClearData = { if (ui.root) confirm = Confirm.ClearData(listOf(app)) else { Intents.toast(context, "Open Storage, then Clear data"); openInfo(app.pkg) } },
             onFreeze = { if (app.frozen) vm.unfreeze(listOf(app)) else vm.freeze(listOf(app)) },
             onHide = { if (app.state == AppState.HIDDEN) vm.unhide(listOf(app)) else vm.hide(listOf(app)) },
             onUninstall = { if (!ui.root && !app.system) uninstallNoRoot(app) else confirm = Confirm.Uninstall(listOf(app)) },
@@ -437,9 +443,9 @@ private fun AppDetailsDialog(
                     Action(Icons.AutoMirrored.Rounded.OpenInNew, "Launch", true, onClick = onLaunch),
                     Action(Icons.Rounded.Info, "App info", true, onClick = onInfo),
                     Action(Icons.Rounded.Unarchive, if (app.isSplit) "Export APKS" else "Export APK", true, onClick = onExport),
-                    Action(Icons.Rounded.Block, "Force stop", root, onClick = onForceStop),
-                    Action(Icons.Rounded.CleaningServices, "Clear cache", root, onClick = onClearCache),
-                    Action(Icons.Rounded.DeleteSweep, "Clear data", root, danger = true, onClick = onClearData),
+                    Action(Icons.Rounded.Block, "Force stop", true, onClick = onForceStop),
+                    Action(Icons.Rounded.CleaningServices, "Clear cache", true, onClick = onClearCache),
+                    Action(Icons.Rounded.DeleteSweep, "Clear data", true, danger = root, onClick = onClearData),
                     Action(Icons.Rounded.AcUnit, if (app.frozen) "Unfreeze" else "Freeze", root, onClick = onFreeze),
                     Action(Icons.Rounded.VisibilityOff, "Hide", root, onClick = onHide),
                     Action(Icons.Rounded.Fingerprint, "Android ID", root) { ssaid = true },

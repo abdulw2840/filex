@@ -1,5 +1,6 @@
 package com.filex.app.ui.recorder
 
+import kotlinx.coroutines.launch
 import com.filex.app.ui.common.wallpaper
 import android.Manifest
 import android.content.pm.PackageManager
@@ -74,9 +75,17 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) start()
     }
+    val micScope = androidx.compose.runtime.rememberCoroutineScope()
     fun record() {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
-        else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        else micScope.launch {
+            // Root or Shizuku allows the microphone without a prompt; otherwise ask the normal way.
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.filex.app.core.apps.AutoGrant.grant(context.packageName, com.filex.app.core.apps.AutoGrant.Key.MICROPHONE)
+            }
+            if (ok && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
+            else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     BackHandler(onBack = onClose)

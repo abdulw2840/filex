@@ -264,7 +264,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             // App-private folders (Android/data) can't be checked without root, but the link names them exactly.
             ?: distinct.firstOrNull { p ->
                 p.contains("/Android/data/") && (name == null || p.endsWith("/$name")) &&
-                    (!com.filex.app.core.apps.RootShell.available() || com.filex.app.core.apps.RootShell.run("test -f ${com.filex.app.core.apps.RootShell.q(p)}").ok)
+                    (!com.filex.app.core.apps.RootShell.privileged() || com.filex.app.core.apps.RootShell.run("test -f ${com.filex.app.core.apps.RootShell.q(p)}").ok)
             }
             ?: findByNameAndSize(ctx, uri)
     }.getOrNull()
@@ -647,12 +647,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun jumpTo(raw: String) {
         val path = raw.trim().removePrefix("file://").let { if (it.startsWith("/sdcard")) StorageRoots.internal + it.removePrefix("/sdcard") else it }.trimEnd('/').ifEmpty { "/" }
         viewModelScope.launch {
-            val f = File(path)
-            val kind = withContext(Dispatchers.IO) { if (f.isDirectory) 1 else if (f.exists()) 2 else 0 }
-            when (kind) {
-                1 -> navigateActive(path)
-                2 -> locate(path)
-                else -> if (graph.rootEnabled) navigateActive(path) else _messages.tryEmit("No such folder or file: $path")
+            // Through the file layer: folders only root or Shizuku can see (Android/data…) are found too.
+            val st = withContext(Dispatchers.IO) { runCatching { fs.stat(path) }.getOrNull() }
+            when {
+                st == null -> _messages.tryEmit("No such folder or file: $path")
+                st.isDirectory -> navigateActive(path)
+                else -> locate(path)
             }
         }
     }
@@ -804,7 +804,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun createSymlink(target: String, name: String) = viewModelScope.launch {
         val dir = activePane.path
         panes.forEach { it.clearSelection() }
-        val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.symlink(File(target), File(dir), name, graph.rootEnabled) } }
+        val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.symlink(File(target), File(dir), name, com.filex.app.core.apps.RootShell.privileged()) } }
         panes.forEach { it.refresh() }
         _messages.tryEmit(r.exceptionOrNull()?.message ?: "Link created")
     }

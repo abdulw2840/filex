@@ -40,6 +40,13 @@ object StoragePermission {
 fun PermissionScreen(onResult: () -> Unit) {
     val context = LocalContext.current
     val legacy = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { onResult() }
+    // Root or Shizuku can allow it without sending the user to Settings.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.filex.app.core.apps.AutoGrant.grant(context.packageName, com.filex.app.core.apps.AutoGrant.Key.ALL_FILES)
+        }
+        if (ok && StoragePermission.granted(context)) onResult()
+    }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier.fillMaxSize().padding(32.dp),

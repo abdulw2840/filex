@@ -30,7 +30,7 @@ object Perms {
     fun read(path: String): Int? =
         runCatching { android.system.Os.lstat(path).st_mode and 0x1FF }.getOrNull()
             ?: runCatching {
-                if (!RootShell.available()) null
+                if (!RootShell.privileged()) null
                 else RootShell.run("stat -c %a ${RootShell.q(path)}").out.firstOrNull()?.trim()?.toInt(8)
             }.getOrNull()
 
@@ -38,10 +38,10 @@ object Perms {
     fun write(path: String, mode: Int): String? {
         val direct = runCatching { android.system.Os.chmod(path, mode) }.isSuccess
         if (!(direct && read(path) == mode)) {
-            if (RootShell.available()) {
+            if (RootShell.privileged()) {
                 val r = RootShell.run("chmod ${Integer.toOctalString(mode)} ${RootShell.q(path)}")
                 if (!r.ok) return r.err.firstOrNull() ?: "chmod failed"
-            } else if (!direct) return "Not allowed here. Turn on root access to change permissions."
+            } else if (!direct) return "Not allowed here. This needs root or Shizuku."
         }
         return if (read(path) == mode) null
         else "This storage doesn't keep permissions (internal storage and SD cards always use their own)."

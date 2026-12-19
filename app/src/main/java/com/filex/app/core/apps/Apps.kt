@@ -56,7 +56,7 @@ object AppRepository {
      */
     private fun refineWithRoot(list: List<AppEntry>): List<AppEntry> {
         val odd = list.filter { it.state != AppState.INSTALLED || it.apkSize == 0L }
-        if (odd.isEmpty() || !RootShell.available()) return list
+        if (odd.isEmpty() || !RootShell.privileged()) return list
         val script = odd.joinToString("; ") { a ->
             val p = RootShell.q(a.pkg)
             "echo '##${a.pkg}'; dumpsys package $p | grep -m1 -E '^ +User 0:'; " +
