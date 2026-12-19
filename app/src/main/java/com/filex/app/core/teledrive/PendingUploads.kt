@@ -11,7 +11,8 @@ import org.json.JSONObject
  */
 object PendingUploads {
     /** [path] null: a file shared from another app; filex lost access to it and it has to be shared again. */
-    data class Item(val task: Long, val name: String, val path: String?, val folder: String)
+    /** [msg]: Telegram's id for the message while it was being sent (0 = not started). */
+    data class Item(val task: Long, val name: String, val path: String?, val folder: String, val msg: Long = 0)
 
     private const val PREFS = "pending_uploads"
     private const val KEY = "items"
@@ -41,6 +42,13 @@ object PendingUploads {
         if (i >= 0) write(c, list.toMutableList().apply { removeAt(i) })
     }
 
+    /** Telegram accepted the file for sending as message [msg]: noted so a Retry can tell if Telegram resumed it. */
+    fun sending(c: Context, task: Long, path: String, msg: Long) = synchronized(lock) {
+        val list = read(c)
+        val i = list.indexOfFirst { it.task == task && it.path == path }
+        if (i >= 0) write(c, list.toMutableList().apply { this[i] = this[i].copy(msg = msg) })
+    }
+
     /** The task ended on its own (finished, failed or cancelled): nothing of it is "left over". */
     fun finish(c: Context, task: Long) = synchronized(lock) {
         live -= task
@@ -57,13 +65,13 @@ object PendingUploads {
         val arr = JSONArray(prefs(c).getString(KEY, "[]"))
         List(arr.length()) { i ->
             val o = arr.getJSONObject(i)
-            Item(o.getLong("t"), o.getString("n"), o.optString("p").takeIf { it.isNotEmpty() }, o.getString("f"))
+            Item(o.getLong("t"), o.getString("n"), o.optString("p").takeIf { it.isNotEmpty() }, o.getString("f"), o.optLong("m"))
         }
     }.getOrDefault(emptyList())
 
     private fun write(c: Context, items: List<Item>) {
         val arr = JSONArray()
-        items.forEach { arr.put(JSONObject().put("t", it.task).put("n", it.name).put("p", it.path ?: "").put("f", it.folder)) }
+        items.forEach { arr.put(JSONObject().put("t", it.task).put("n", it.name).put("p", it.path ?: "").put("f", it.folder).put("m", it.msg)) }
         // commit(): the whole point is surviving a sudden kill right after this line.
         prefs(c).edit().putString(KEY, arr.toString()).commit()
     }

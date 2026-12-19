@@ -64,16 +64,19 @@ fun TrackersDialog(pkg: String, label: String, onDismiss: () -> Unit, onChanged:
     val scope = rememberCoroutineScope()
     var report by remember { mutableStateOf<Trackers.Report?>(null) }
     var canBlock by remember { mutableStateOf(false) }
-    var ticked by remember { mutableStateOf<Set<String>>(emptySet()) } // tracker names
+    // Class names of the parts to block. Risky parts are ticked one by one, never together with the safe ones.
+    var ticked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var current by remember { mutableStateOf<Set<String>>(emptySet()) }
     var working by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf<String?>(null) }
 
     suspend fun load() {
         val (r, cb) = withContext(Dispatchers.IO) { Trackers.scan(ctx, pkg) to Trackers.canBlock() }
         report = r; canBlock = cb
-        val blocked = r.byTracker.filter { (_, h) -> h.any { it.blocked } }.map { it.first }.toSet()
-        // Nothing blocked yet: the safe ones come pre-ticked; risky ones never are.
-        ticked = blocked.ifEmpty { r.byTracker.filter { (_, h) -> h.all { it.risk == null } }.map { it.first }.toSet() }
+        val blocked = r.hits.filter { it.blocked }.mapTo(HashSet()) { it.cls }
+        current = blocked
+        // Nothing blocked yet: the safe parts come pre-ticked; risky ones never are.
+        ticked = blocked.ifEmpty { r.hits.filter { it.risk == null }.mapTo(HashSet()) { it.cls } }
     }
     LaunchedEffect(pkg) { load() }
 
@@ -101,14 +104,18 @@ fun TrackersDialog(pkg: String, label: String, onDismiss: () -> Unit, onChanged:
                         )
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(r.byTracker, key = { it.first }) { (name, hits) ->
-                                val risk = hits.firstNotNullOfOrNull { it.risk }
-                                val on = name in ticked
+                                val safe = hits.filter { it.risk == null }
+                                val risky = hits.filter { it.risk != null }
+                                // The main tick covers the safe parts; a tracker made only of risky parts is ticked as a whole.
+                                val main = safe.ifEmpty { risky }.map { it.cls }
+                                val on = main.all { it in ticked }
+                                val risk = if (safe.isEmpty()) risky.firstOrNull()?.risk else null
                                 Column(
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHighest)
                                         .animateContentSize().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (canBlock) Checkbox(on, { ticked = if (on) ticked - name else ticked + name })
+                                        if (canBlock) Checkbox(on, { ticked = if (on) ticked - main.toSet() else ticked + main })
                                         else Spacer(Modifier.width(12.dp))
                                         Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                                             Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
@@ -126,6 +133,18 @@ fun TrackersDialog(pkg: String, label: String, onDismiss: () -> Unit, onChanged:
                                         Icon(Icons.Rounded.WarningAmber, null, Modifier.size(16.dp), tint = cs.error)
                                         Spacer(Modifier.width(6.dp))
                                         Text("May break: $risk", style = MaterialTheme.typography.labelSmall, color = cs.error)
+                                    }
+                                    // Risky parts of an otherwise safe tracker: each with its own tick and warning.
+                                    if (safe.isNotEmpty()) risky.forEach { h ->
+                                        val hOn = h.cls in ticked
+                                        Row(Modifier.padding(start = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            if (canBlock) Checkbox(hOn, { ticked = if (hOn) ticked - h.cls else ticked + h.cls })
+                                            else Spacer(Modifier.width(8.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text("Also: ${h.cls.substringAfterLast('.')}", style = MaterialTheme.typography.labelMedium)
+                                                Text("May break: ${h.risk}", style = MaterialTheme.typography.labelSmall, color = cs.error)
+                                            }
+                                        }
                                     }
                                     if (expanded == name) Column(Modifier.padding(start = 12.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         hits.forEach { h ->
@@ -162,9 +181,9 @@ fun TrackersDialog(pkg: String, label: String, onDismiss: () -> Unit, onChanged:
                                     onClick = { act { Trackers.restore(ctx, pkg) } },
                                 ) { Text("Restore all", maxLines = 1) }
                                 Button(
-                                    enabled = !working, modifier = Modifier.weight(1f),
+                                    enabled = !working && ticked != current, modifier = Modifier.weight(1f),
                                     onClick = {
-                                        val classes = r.hits.filter { it.tracker in ticked }.mapTo(HashSet()) { it.cls }
+                                        val classes = r.hits.filter { it.cls in ticked }.mapTo(HashSet()) { it.cls }
                                         act { Trackers.apply(ctx, it, classes) }
                                     },
                                 ) { Text(if (working) "Working…" else "Apply", maxLines = 1) }

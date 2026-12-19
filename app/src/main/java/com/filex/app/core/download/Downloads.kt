@@ -82,8 +82,9 @@ class Downloads(context: Context, private val ops: OperationManager, private val
     /** Downloads that were running or queued when filex was last closed or killed (they come back paused). */
     private val stoppedEarlier = ArrayList<Long>()
     private val _items = MutableStateFlow(load())
-    /** Asked once per start: the ids are handed over and forgotten. */
-    fun takeInterrupted(): List<Long> = synchronized(stoppedEarlier) { stoppedEarlier.filter { id -> find(id)?.state == DlState.PAUSED }.also { stoppedEarlier.clear() } }
+    /** Still paused from the last run (kept until [forgetInterrupted], so turning the phone doesn't lose the list). */
+    fun interrupted(): List<Long> = synchronized(stoppedEarlier) { stoppedEarlier.filter { id -> find(id)?.state == DlState.PAUSED } }
+    fun forgetInterrupted() = synchronized(stoppedEarlier) { stoppedEarlier.clear() }
     val items: StateFlow<List<Download>> = _items.asStateFlow()
     private val pausing = ConcurrentHashMap.newKeySet<Long>()
     var maxParallel = 3

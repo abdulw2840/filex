@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -448,10 +449,46 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
     private fun requireChat(): Long = _chat.value?.id ?: throw TdException(0, "TeleDrive isn't connected")
 
     /**
+     * Starts TeleDrive if needed and waits (up to a minute) until it's signed in and knows its storage chat.
+     * Uploads started right as filex opens (Retry after a kill) used to fail with "isn't connected".
+     */
+    suspend fun awaitReady() {
+        ensureStarted()
+        withTimeoutOrNull(60_000) {
+            kotlinx.coroutines.flow.combine(auth, chat) { a, c -> a to c }.first { (a, c) ->
+                (a is DriveAuth.Ready && c != null) || (a !is DriveAuth.Starting && a !is DriveAuth.Ready)
+            }
+        }
+        val a = auth.value
+        when {
+            a is DriveAuth.Ready && chat.value != null -> return
+            a is DriveAuth.Failed -> throw TdException(0, a.message)
+            a is DriveAuth.Starting || a is DriveAuth.Ready -> throw TdException(0, "Couldn't connect to Telegram")
+            else -> throw TdException(0, "Sign in to TeleDrive first")
+        }
+    }
+
+    /** Waits (up to a minute) for the first full list of the storage chat. Null if it didn't come. */
+    suspend fun awaitIndex(): DriveIndex? = withTimeoutOrNull(60_000) { index.first { it != null } }
+
+    /** The message is still being sent (Telegram resumes unfinished sends by itself after a restart). */
+    suspend fun stillSending(messageId: Long): Boolean =
+        runCatching { send(TdApi.GetMessage(requireChat(), messageId)).sendingState != null }.getOrDefault(false)
+
+    /** Stops a send Telegram resumed and removes its half-sent message. */
+    suspend fun cancelSend(messageId: Long) { runCatching { send(TdApi.DeleteMessages(requireChat(), longArrayOf(messageId), true)) } }
+
+    /** A file with this name and size is already in [folder]. */
+    fun has(folder: String, name: String, size: Long): Boolean {
+        val f = DrivePaths.normalize(folder)
+        return index.value?.files?.values?.any { it.folder == f && it.name == name && it.size == size } == true
+    }
+
+    /**
      * Uploads one local file into [folder]. [onProgress] gets uploaded bytes. Cancelling the
      * coroutine stops the upload and removes the half-sent message.
      */
-    suspend fun upload(local: File, folder: String, displayName: String = local.name, onProgress: (Long) -> Unit): DriveFile {
+    suspend fun upload(local: File, folder: String, displayName: String = local.name, onQueued: (Long) -> Unit = {}, onProgress: (Long) -> Unit): DriveFile {
         val chatId = requireChat()
         if (!local.isFile) throw TdException(0, "Can't read ${local.name}")
         if (local.length() > maxFileSize) throw TdException(0, "${local.name} is larger than Telegram's ${if (premium) "4" else "2"} GB limit")
@@ -463,6 +500,7 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
             val pending = send(TdApi.SendMessage().apply { this.chatId = chatId; inputMessageContent = content })
             val fileId = (pending.content as? TdApi.MessageDocument)?.document?.document?.id ?: -1
             if (pending.sendingState == null) return@watch parse(pending)!!
+            onQueued(pending.id)
             try {
                 while (true) {
                     when (val u = ch.receive()) {

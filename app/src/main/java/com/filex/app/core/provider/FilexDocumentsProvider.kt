@@ -4,8 +4,6 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Point
 import android.os.CancellationSignal
-import android.os.Handler
-import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
@@ -31,9 +29,6 @@ import java.io.FileNotFoundException
 class FilexDocumentsProvider : DocumentsProvider() {
 
     private val fs: FileSystem get() = (context!!.applicationContext as FilexApp).graph.fs
-
-    /** Writing back into files only filex (through root) can reach needs a thread to pump the data. */
-    private val io by lazy { HandlerThread("filex-docs").apply { start() }.let { Handler(it.looper) } }
 
     override fun onCreate() = true
 
@@ -77,9 +72,11 @@ class FilexDocumentsProvider : DocumentsProvider() {
         val path = guard(documentId)
         val pfdMode = ParcelFileDescriptor.parseMode(mode)
         val file = File(path)
-        val writing = mode.contains('w')
-        // Plain files: handed over directly (fast, seekable).
-        if (if (writing) file.canWrite() || (!file.exists() && file.parentFile?.canWrite() == true) else file.canRead()) {
+        val writing = mode.contains('w') || mode.contains('a')
+        // Plain files: handed over directly (fast, seekable). Only when the real location is still inside a
+        // storage root (a link can't lead the other app somewhere else).
+        val canonicalOk = runCatching { insideRoot(file.canonicalPath) && !hidden(file.canonicalPath) }.getOrDefault(false)
+        if (canonicalOk && (if (writing) file.canWrite() || (!file.exists() && file.parentFile?.canWrite() == true) else file.canRead())) {
             return ParcelFileDescriptor.open(file, pfdMode)
         }
         // Files only root / Shizuku can reach: streamed through a pipe.
@@ -94,13 +91,25 @@ class FilexDocumentsProvider : DocumentsProvider() {
             }.apply { isDaemon = true }.start()
             return readEnd
         }
-        io.post {
+        // A pipe only goes one way from the start: adding to the end ("a") or read-and-write ("rw") can't be
+        // done through it, and pretending would wipe the file. Refused instead.
+        if (mode.contains('a') || mode.contains('r')) {
+            runCatching { readEnd.close(); writeEnd.close() }
+            throw FileNotFoundException("This file can only be replaced as a whole")
+        }
+        // Written to a temporary file next to it and swapped in only when the other app finished cleanly;
+        // a cancelled or failed save leaves the original untouched.
+        Thread {
+            val parent = PathUtils.parent(path) ?: "/"
+            val tmp = PathUtils.join(parent, ".${PathUtils.name(path)}.filex-save")
             try {
-                ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { input -> fs.openWrite(path).use { input.copyTo(it, 256 * 1024) } }
+                ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { input -> fs.openWrite(tmp).use { input.copyTo(it, 256 * 1024) } }
+                if (!fs.replace(tmp, path)) throw java.io.IOException("Couldn't put the saved file in place")
             } catch (e: Exception) {
+                runCatching { fs.deleteSingle(tmp) }
                 runCatching { readEnd.closeWithError(e.message ?: "write failed") }
             }
-        }
+        }.apply { isDaemon = true }.start()
         return writeEnd
     }
 
@@ -134,7 +143,10 @@ class FilexDocumentsProvider : DocumentsProvider() {
     override fun renameDocument(documentId: String, displayName: String): String {
         val path = guard(documentId)
         val parent = PathUtils.parent(path) ?: throw FileNotFoundException(path)
-        val target = guard(PathUtils.join(parent, displayName.replace('/', '_')))
+        val target = guard(PathUtils.join(parent, displayName.replace('/', '_').trim()))
+        if (target == path) return path
+        // Never onto an existing file: a plain rename would silently replace it.
+        if (runCatching { fs.exists(target) }.getOrDefault(true)) throw IllegalStateException("\"${PathUtils.name(target)}\" already exists")
         if (!fs.rename(path, target)) throw FileNotFoundException("Couldn't rename")
         notifyChange(parent)
         return target
@@ -187,23 +199,26 @@ class FilexDocumentsProvider : DocumentsProvider() {
     /** Only paths inside a storage root; never filex's own data or the vault. */
     private fun guard(documentId: String): String {
         val path = documentId.replace(Regex("/+"), "/").let { if (it.length > 1) it.trimEnd('/') else it }
-        if (path.split('/').any { it == ".." }) throw SecurityException("Bad path")
-        if (roots().none { path == it.path || path.startsWith(it.path.trimEnd('/') + "/") }) throw FileNotFoundException(path)
+        if (path.split('/').any { it == ".." || it == "." }) throw SecurityException("Bad path")
+        if (!insideRoot(path)) throw FileNotFoundException(path)
         if (hidden(path)) throw SecurityException("Not available")
         return path
     }
 
+    private fun insideRoot(path: String) = roots().any { path == it.path || path.startsWith(it.path.trimEnd('/') + "/") }
+
     private fun hidden(path: String): Boolean {
         val ctx = context!!
         if (com.filex.app.util.Intents.isPrivate(ctx, path)) return true
-        if (path.split('/').any { it == ".filex_vault" }) return true
+        // The vault and the recycle bin, like in filex's own browser.
+        if (path.split('/').any { it in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS }) return true
         // filex's own folders in Android/data (TeleDrive files, caches): not another app's business.
         val pkg = ctx.packageName
         return path.contains("/Android/data/$pkg") || path.contains("/Android/obb/$pkg") || path.contains("/Android/media/$pkg")
     }
 
     companion object {
-        const val AUTHORITY = "com.filex.app.documents"
+        val AUTHORITY = com.filex.app.BuildConfig.APPLICATION_ID + ".documents"
         private val ROOT_COLUMNS = arrayOf(
             Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE, Root.COLUMN_SUMMARY, Root.COLUMN_ICON,
             Root.COLUMN_FLAGS, Root.COLUMN_AVAILABLE_BYTES, Root.COLUMN_CAPACITY_BYTES,

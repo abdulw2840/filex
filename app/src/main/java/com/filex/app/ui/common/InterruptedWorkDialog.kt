@@ -48,7 +48,7 @@ fun InterruptedWorkDialog() {
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             uploads = PendingUploads.leftOver(ctx)
-            val ids = runCatching { graph.downloads.takeInterrupted() }.getOrDefault(emptyList())
+            val ids = runCatching { graph.downloads.interrupted() }.getOrDefault(emptyList())
             downloads = ids.mapNotNull { id -> graph.downloads.items.value.firstOrNull { it.id == id }?.let { id to it.name } }
         }
         picked.addAll(uploads.filter { it.path != null })
@@ -56,7 +56,7 @@ fun InterruptedWorkDialog() {
         open = uploads.isNotEmpty() || downloads.isNotEmpty()
     }
     if (!open) return
-    val close = { open = false; PendingUploads.forget(ctx, uploads) }
+    val close = { open = false; PendingUploads.forget(ctx, uploads); graph.downloads.forgetInterrupted() }
     AlertDialog(
         onDismissRequest = {},
         title = { Text("Didn't finish") },
@@ -92,7 +92,7 @@ fun InterruptedWorkDialog() {
         confirmButton = {
             TextButton(enabled = picked.isNotEmpty(), onClick = {
                 val ups = picked.filterIsInstance<PendingUploads.Item>().filter { it.path != null && File(it.path).isFile }
-                ups.groupBy { it.folder }.forEach { (folder, list) -> graph.driveTasks.uploadPaths(list.mapNotNull { it.path }, folder) }
+                if (ups.isNotEmpty()) graph.driveTasks.retry(ups)
                 picked.filterIsInstance<Long>().forEach { graph.downloads.resume(it) }
                 close()
             }) { Text("Retry") }

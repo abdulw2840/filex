@@ -339,6 +339,14 @@ object Trackers {
         return apps to trackers
     }
 
-    /** Undoes filex's blocking in every app. */
-    fun restoreEverywhere(context: Context): Int = records(context).keys.count { restore(context, it) == "Trackers unblocked" }
+    /**
+     * Undoes filex's blocking in every app. Also removes rule files filex left without a record
+     * (filex's data cleared, or the app uninstalled since).
+     */
+    fun restoreEverywhere(context: Context): Int {
+        if (!canBlock()) return 0
+        val n = records(context).keys.count { restore(context, it) == "Trackers unblocked" }
+        RootShell.run("rm -f $IFW_DIR/filex_*.xml")
+        return n
+    }
 }

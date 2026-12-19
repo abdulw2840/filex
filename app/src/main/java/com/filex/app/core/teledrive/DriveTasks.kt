@@ -24,7 +24,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
     fun uploadPaths(paths: List<String>, folder: String): Long {
         val title = if (paths.size == 1) PathUtils.name(paths.first()) else "${paths.size} items"
         return ops.custom(OpKind.UPLOAD, "$title to TeleDrive", label(folder), origin = "teledrive") {
-            drive.ensureStarted()
+            drive.awaitReady()
             data class Job(val file: File, val folder: String)
             val jobs = ArrayList<Job>()
             val emptyDirs = ArrayList<String>()
@@ -45,13 +45,44 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
             }
             setTotals(jobs.size, jobs.sumOf { it.file.length() })
             for (d in emptyDirs.distinct()) runCatching { drive.createFolder(DrivePaths.parent(d) ?: "/", DrivePaths.name(d)) }
-            val jid = PendingUploads.begin()
-            try {
-                PendingUploads.add(app, jobs.map { PendingUploads.Item(jid, it.file.name, it.file.path, it.folder) })
-                uploadAll(jobs.map { it.file to it.folder }.asSequence(), jid)
-            } finally {
-                PendingUploads.finish(app, jid)
+            uploadJournaled(jobs.map { it.file to it.folder })
+        }
+    }
+
+    /** Uploads [jobs], noting them first so whatever is left can be offered again if filex is killed. */
+    private suspend fun TaskContext.uploadJournaled(jobs: List<Pair<File, String>>) {
+        val jid = PendingUploads.begin()
+        try {
+            PendingUploads.add(app, jobs.map { (f, folder) -> PendingUploads.Item(jid, f.name, f.path, folder) })
+            uploadAll(jobs.asSequence(), jid)
+        } finally {
+            PendingUploads.finish(app, jid)
+        }
+    }
+
+    /**
+     * Uploads the files a killed upload left behind. Telegram itself resumes the file that was being sent
+     * when filex died: if it's still going it's stopped and sent again (so progress shows here); files
+     * already in TeleDrive with the same name and size are skipped, so nothing ends up there twice.
+     */
+    fun retry(items: List<PendingUploads.Item>): Long {
+        val title = if (items.size == 1) items.first().name else "${items.size} files"
+        return ops.custom(OpKind.UPLOAD, "$title to TeleDrive", "TeleDrive", origin = "teledrive") {
+            drive.awaitReady()
+            status("Checking what TeleDrive already has…")
+            drive.awaitIndex()
+            val jobs = ArrayList<Pair<File, String>>()
+            var skipped = 0
+            for (it in items) {
+                val f = File(it.path ?: continue)
+                if (!f.isFile) { warn("${it.name}: file no longer there"); continue }
+                if (it.msg != 0L && drive.stillSending(it.msg)) drive.cancelSend(it.msg)
+                if (drive.has(it.folder, f.name, f.length())) { skipped++; continue }
+                jobs += f to it.folder
             }
+            setTotals(jobs.size, jobs.sumOf { it.first.length() })
+            if (skipped > 0) status("$skipped already in TeleDrive")
+            uploadJournaled(jobs)
         }
     }
 
@@ -69,9 +100,10 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
         val prepared = java.util.concurrent.atomic.AtomicBoolean(false)
         val ready = { if (prepared.compareAndSet(false, true)) onPrepared() }
         return ops.custom(OpKind.UPLOAD, "$title to TeleDrive", label(folder), origin = "teledrive") {
-            drive.ensureStarted()
             val dir = File(app.cacheDir, "teledrive-share/${System.nanoTime()}").apply { mkdirs() }
             try {
+                // Inside the try: if TeleDrive can't connect, the sharing screen must still be let go.
+                drive.awaitReady()
                 status("Preparing…")
                 val used = HashSet<String>()
                 fun unique(name: String): String {
@@ -142,7 +174,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
             currentCoroutineContext().ensureActive()
             status(file.name)
             try {
-                drive.upload(file, folder) { sent -> m.to(before + sent) }
+                drive.upload(file, folder, onQueued = { id -> if (!isTemp(file)) PendingUploads.sending(app, journal, file.path, id) }) { sent -> m.to(before + sent) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 warn("${file.name}: ${e.message}")
