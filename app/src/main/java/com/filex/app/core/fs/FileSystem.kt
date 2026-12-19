@@ -40,6 +40,29 @@ interface FileSystem {
     }
 
     fun openRead(path: String): InputStream
+
+    /**
+     * Up to [length] bytes starting at [offset] (fewer at the end of the file), or null if they can't be read.
+     * Previews of big files (a video's frame) read only the parts they need. The default reads through [openRead];
+     * backends that can jump straight to the spot override it.
+     */
+    fun readRange(path: String, offset: Long, length: Int): ByteArray? = runCatching {
+        openRead(path).use { input ->
+            var left = offset
+            while (left > 0) {
+                val n = input.skip(left)
+                if (n > 0) left -= n else if (input.read() < 0) return@runCatching null else left--
+            }
+            val buf = ByteArray(length)
+            var got = 0
+            while (got < length) {
+                val n = input.read(buf, got, length - got)
+                if (n < 0) break
+                got += n
+            }
+            if (got == length) buf else buf.copyOf(got)
+        }
+    }.getOrNull()
     fun openWrite(path: String): OutputStream
     fun setLastModified(path: String, time: Long)
 

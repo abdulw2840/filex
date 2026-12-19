@@ -117,7 +117,11 @@ class LocalSend(context: Context, private val ops: OperationManager) {
     private fun loadHistory(): List<HistoryItem> = runCatching {
         val a = org.json.JSONArray(app.getSharedPreferences("localsend_history", android.content.Context.MODE_PRIVATE).getString("items", "[]"))
         (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
-            HistoryItem(o.getString("n"), o.optString("p").ifEmpty { null }, o.optLong("s"), o.optString("f"), o.optBoolean("in"), o.optLong("t"))
+            val path = o.optString("p").ifEmpty { null }
+            var size = o.optLong("s")
+            // Entries saved by an earlier build for chunked uploads hold an "unlimited" placeholder: use the real file size.
+            if (size <= 0L || size >= (1L shl 50)) size = path?.let { File(it) }?.takeIf { it.isFile }?.length() ?: 0L
+            HistoryItem(o.getString("n"), path, size, o.optString("f"), o.optBoolean("in"), o.optLong("t"))
         } }
     }.getOrDefault(emptyList())
 
@@ -580,7 +584,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         val fj = json.getJSONObject("files")
         val files = fj.keys().asSequence().map { k ->
             val o = fj.getJSONObject(k)
-            OfferFile(o.optString("id", k), o.optString("fileName", k), o.optLong("size"), o.optString("fileType").ifBlank { null }, o.optString("preview").ifBlank { null })
+            OfferFile(o.optString("id", k), o.optString("fileName", k), o.optLong("size").coerceIn(0L, 1L shl 50), o.optString("fileType").ifBlank { null }, o.optString("preview").ifBlank { null })
         }.toList()
         val offer = Offer(sender, files)
         // A favourite is only trusted when its certificate matches; anyone can type a fingerprint into a request.
@@ -646,7 +650,8 @@ class LocalSend(context: Context, private val ops: OperationManager) {
             if (!part.renameTo(target)) throw java.io.IOException("Couldn't save ${target.name}")
             ok = true
             android.media.MediaScannerConnection.scanFile(app, arrayOf(target.path), null, null)
-            addHistory(HistoryItem(target.name, target.path, len, a.sender.alias, true, System.currentTimeMillis()))
+            // The bytes really received (for a chunked upload [len] is only an "unlimited" placeholder).
+            addHistory(HistoryItem(target.name, target.path, written, a.sender.alias, true, System.currentTimeMillis()))
             a.task?.step(target.name)
             respond(out, 200)
         } catch (e: Exception) {

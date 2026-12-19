@@ -113,6 +113,21 @@ open class RootFileSystem : FileSystem {
     }
 
     /**
+     * Reads a range of a file the way MT Manager previews big videos: jump to the spot with dd and carry the bytes
+     * as text (base64), because the shell hands output over as lines. Whole 64 KB blocks, then trimmed. Works the
+     * same through root and through Shizuku.
+     */
+    override fun readRange(path: String, offset: Long, length: Int): ByteArray? = runCatching {
+        val block = 65536L
+        val first = offset / block
+        val count = (offset + length + block - 1) / block - first
+        val r = sh("dd if=${q(path)} bs=$block skip=$first count=$count 2>/dev/null | base64")
+        val all = android.util.Base64.decode(r.out.joinToString(""), android.util.Base64.DEFAULT)
+        val skip = (offset - first * block).toInt()
+        if (skip >= all.size) ByteArray(0) else all.copyOfRange(skip, minOf(all.size, skip + length))
+    }.getOrNull()
+
+    /**
      * Gives [path] the owner, group and SELinux label of its folder (files: read/write for owner and group;
      * folders: the folder's own mode). Used after writing into another app's folder. Errors are ignored
      * (SD cards formatted FAT have no owners).
