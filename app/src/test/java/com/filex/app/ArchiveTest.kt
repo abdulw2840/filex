@@ -38,7 +38,7 @@ class ArchiveTest {
     @Before fun setUp() {
         root = Files.createTempDirectory("filex-arc").toFile()
         archives = ArchiveFileSystem { root }
-        fs = RoutingFileSystem(LocalFileSystem(), LocalFileSystem(), archives) { false }
+        fs = RoutingFileSystem(LocalFileSystem(), LocalFileSystem(), archives, rootEnabled = { false })
         ops = OperationManager(fs, CoroutineScope(SupervisorJob() + Dispatchers.Default)) {}
     }
 
