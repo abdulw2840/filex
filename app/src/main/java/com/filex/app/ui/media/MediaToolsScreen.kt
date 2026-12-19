@@ -1,5 +1,6 @@
 package com.filex.app.ui.media
 
+import androidx.compose.material.icons.rounded.HideSource
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.runtime.getValue
@@ -198,7 +199,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
             Icons.Rounded.LocationOff to "Remove where a photo was taken",
         ), "Add images") { picking = true } else {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card("${files.size} image${if (files.size == 1) "" else "s"}") {
+        com.filex.app.ui.common.HeroCard(Icons.Rounded.Image, if (files.isEmpty()) "Images" else "${files.size} image${if (files.size == 1) "" else "s"}", if (files.isEmpty()) "Resize, convert or clean up photos" else Format.size(files.sumOf { File(it).length() })) {
             if (files.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(files, key = { it }) { p ->
                     Box {
@@ -214,7 +215,11 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
             OutlinedButton(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Icon(Icons.Rounded.AddPhotoAlternate, null); Spacer(Modifier.width(8.dp)); Text("Add images") }
         }
         Card("What to do") {
-            Choices(listOf<Pair<ImageTools.Strip?, String>>(null to "Resize & convert", ImageTools.Strip.LOCATION to "Remove location", ImageTools.Strip.ALL_BUT_DATE to "Remove all info"), stripMode) { stripMode = it }
+            com.filex.app.ui.common.ActionTiles(listOf(
+                com.filex.app.ui.common.TileOption<ImageTools.Strip?>(null, Icons.Rounded.PhotoSizeSelectLarge, "Resize & convert", "Smaller, or JPG / PNG / WebP"),
+                com.filex.app.ui.common.TileOption(ImageTools.Strip.LOCATION, Icons.Rounded.LocationOff, "Remove location", "Where it was taken"),
+                com.filex.app.ui.common.TileOption(ImageTools.Strip.ALL_BUT_DATE, Icons.Rounded.HideSource, "Remove all info", "Everything except the date"),
+            ), stripMode) { stripMode = it }
             if (stripOnly) Text(
                 (if (stripMode == ImageTools.Strip.LOCATION) "Removes where it was taken."
                 else "Removes everything hidden in the picture (location, phone and lens, camera settings, serial numbers, software, owner) except the date and time it was taken.") +
@@ -347,7 +352,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
             Icons.Rounded.MusicNote to "Save just the sound as MP3 or M4A",
         ), "Choose video") { picking = true } else {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card("Video") {
+        com.filex.app.ui.common.HeroCard(Icons.Rounded.Movie, "Video", "Trim, shrink or take the sound out", tone = com.filex.app.ui.common.TileTone.TERTIARY) {
             val f = file
             if (f == null) Text("Pick a video to work on", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else Row(verticalAlignment = Alignment.CenterVertically) {
@@ -363,7 +368,11 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
             OutlinedButton(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Icon(Icons.Rounded.VideoLibrary, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose video" else "Choose another") }
         }
         Card("What to do") {
-            Choices(VideoAction.entries.map { it to it.label }, action) { action = it }
+            com.filex.app.ui.common.ActionTiles(listOf(
+                com.filex.app.ui.common.TileOption(VideoAction.TRIM, Icons.Rounded.ContentCut, "Trim", "Keep just a part"),
+                com.filex.app.ui.common.TileOption(VideoAction.COMPRESS, Icons.Rounded.Compress, "Compress", "Shrink it for sending"),
+                com.filex.app.ui.common.TileOption(VideoAction.AUDIO, Icons.Rounded.MusicNote, "Extract audio", "Save only the sound"),
+            ), action) { action = it }
             val i = info
             when (action) {
                 VideoAction.TRIM -> if (i != null && i.durationMs > 0) {
@@ -489,7 +498,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
             Icons.Rounded.Movie to "Turn it into a video with a picture",
         ), "Choose audio") { picking = true } else {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card("Audio") {
+        com.filex.app.ui.common.HeroCard(Icons.Rounded.MusicNote, "Audio", "Convert, trim or turn into a video", tone = com.filex.app.ui.common.TileTone.SECONDARY) {
             val f = file
             if (f == null) Text("Pick a sound file to work on", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else Row(verticalAlignment = Alignment.CenterVertically) {
@@ -505,7 +514,11 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
             OutlinedButton(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Icon(Icons.Rounded.LibraryMusic, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose audio" else "Choose another") }
         }
         Card("What to do") {
-            Choices(AudioAction.entries.map { it to it.label }, action) { action = it }
+            com.filex.app.ui.common.ActionTiles(listOf(
+                com.filex.app.ui.common.TileOption(AudioAction.TRIM, Icons.Rounded.ContentCut, "Trim", "A ringtone or a clip"),
+                com.filex.app.ui.common.TileOption(AudioAction.CONVERT, Icons.Rounded.Transform, "Convert", "To MP3 or M4A"),
+                com.filex.app.ui.common.TileOption(AudioAction.VIDEO, Icons.Rounded.Movie, "To video", "With a picture or black"),
+            ), action) { action = it }
             val i = info
             when (action) {
                 AudioAction.TRIM -> if (i != null && i.durationMs > 0) {

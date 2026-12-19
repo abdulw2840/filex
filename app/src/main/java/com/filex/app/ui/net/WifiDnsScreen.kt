@@ -1,5 +1,15 @@
 package com.filex.app.ui.net
 
+import androidx.compose.material.icons.rounded.GppBad
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.FamilyRestroom
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Dns
 import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -116,48 +126,29 @@ fun WifiDnsScreen(onClose: () -> Unit) {
         ) {
             // ------------------------------------------------------------ Private DNS
             item {
-                FxCard("Private DNS") {
-                    if (Build.VERSION.SDK_INT < 28) {
-                        Text("Private DNS needs Android 9 or newer.", style = MaterialTheme.typography.bodyMedium)
-                        return@FxCard
+                if (Build.VERSION.SDK_INT < 28) {
+                    FxCard("Private DNS") { Text("Private DNS needs Android 9 or newer.", style = MaterialTheme.typography.bodyMedium) }
+                    return@item
+                }
+                val (mode, host) = current
+                val active = WifiDns.presets.firstOrNull { p ->
+                    when (p.host) {
+                        null -> mode == "off"
+                        "" -> mode == "opportunistic" || mode.isNullOrEmpty()
+                        else -> mode == "hostname" && host.equals(p.host, true)
                     }
-                    val (mode, host) = current
-                    Text(
-                        when (mode) {
-                            "off" -> "Now: off (your network's own DNS)"
-                            "hostname" -> "Now: $host"
-                            else -> "Now: automatic"
-                        },
-                        style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace,
-                    )
-                    FxLabel(
-                        if (privileged == false) "Without root or Shizuku, tapping one copies its address and opens Android's settings: paste it under Private DNS."
-                        else "Encrypted DNS for the whole phone, on Wi-Fi and mobile data.",
-                    )
-                    BalancedGrid {
-                        WifiDns.presets.forEach { p ->
-                            val selected = when (p.host) {
-                                null -> mode == "off"
-                                "" -> mode == "opportunistic" || mode.isNullOrEmpty()
-                                else -> mode == "hostname" && host.equals(p.host, true)
-                            }
-                            OptionButton(selected, p.name, {
-                                if (switching != null) return@OptionButton
-                                if (privileged == true) scope.launch {
-                                    switching = p.name; dnsMessage = null
-                                    dnsMessage = withContext(Dispatchers.IO) { WifiDns.applyDns(p) }
-                                    switching = null
-                                    tick++
-                                } else {
-                                    // No permission to change it: hand the address to the system screen.
-                                    p.host?.takeIf { it.isNotEmpty() }?.let { Intents.copyText(ctx, "Private DNS", it) }
-                                    runCatching {
-                                        ctx.startActivity(Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                    }
-                                }
-                            }, hint = p.note, showCheck = false)
-                        }
-                    }
+                }
+                // What's in use now, big, with how filex can change it.
+                com.filex.app.ui.common.HeroCard(
+                    if (mode == "off") Icons.Rounded.GppBad else Icons.Rounded.Shield,
+                    active?.name ?: host ?: "Automatic",
+                    when (mode) {
+                        "off" -> "Off: your network's own DNS, not encrypted"
+                        "hostname" -> "$host · encrypted on Wi-Fi and mobile data"
+                        else -> "Encrypted whenever the network supports it"
+                    },
+                    tone = if (mode == "off") com.filex.app.ui.common.TileTone.NEUTRAL else com.filex.app.ui.common.TileTone.PRIMARY,
+                ) {
                     switching?.let { name ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             BusyIndicator(Modifier.size(32.dp))
@@ -165,18 +156,55 @@ fun WifiDnsScreen(onClose: () -> Unit) {
                         }
                     }
                     dnsMessage?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
+                    if (privileged == false) Text(
+                        "Without root or Shizuku, tapping a choice copies its address and opens Android's settings: paste it under Private DNS.",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+            item {
+                val (mode, host) = current
+                val activeName = WifiDns.presets.firstOrNull { p ->
+                    when (p.host) {
+                        null -> mode == "off"
+                        "" -> mode == "opportunistic" || mode.isNullOrEmpty()
+                        else -> mode == "hostname" && host.equals(p.host, true)
+                    }
+                }?.name
+                if (Build.VERSION.SDK_INT >= 28) FxCard("Choose a DNS") {
+                    com.filex.app.ui.common.ActionTiles(
+                        WifiDns.presets.map { p -> com.filex.app.ui.common.TileOption(p.name, dnsIcon(p.name), p.name, p.note) },
+                        activeName,
+                    ) { name ->
+                        val p = WifiDns.presets.first { it.name == name }
+                        if (switching != null) return@ActionTiles
+                        if (privileged == true) scope.launch {
+                            switching = p.name; dnsMessage = null
+                            dnsMessage = withContext(Dispatchers.IO) { WifiDns.applyDns(p) }
+                            switching = null
+                            tick++
+                        } else {
+                            // No permission to change it: hand the address to the system screen.
+                            p.host?.takeIf { it.isNotEmpty() }?.let { Intents.copyText(ctx, "Private DNS", it) }
+                            Intents.start(ctx, Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
                 }
             }
             // ------------------------------------------------------------ saved Wi-Fi
             item {
-                FxCard("Saved Wi-Fi passwords") {
+                com.filex.app.ui.common.HeroCard(
+                    Icons.Rounded.Wifi, "Saved Wi-Fi passwords",
+                    networks?.let { "${it.size} network${if (it.size == 1) "" else "s"}" } ?: "Every network this phone remembers",
+                    tone = com.filex.app.ui.common.TileTone.SECONDARY,
+                ) {
                     if (!root) {
                         Text(
                             "Needs root: Android keeps saved Wi-Fi passwords in a system file that no app (and not Shizuku) can read. " +
                                 "Without root you can still see one: Android Settings → Wi-Fi → the network → Share.",
                             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                         )
-                        return@FxCard
+                        return@HeroCard
                     }
                     if (networks == null && !loadingWifi) GridAction("Show saved networks", {
                         scope.launch {
@@ -242,4 +270,18 @@ private fun WifiRow(w: SavedWifi, onQr: () -> Unit) {
             IconButton(onClick = onQr) { Icon(Icons.Rounded.QrCode2, "Share as QR code") }
         }
     }
+}
+
+/** A picture for each DNS choice. */
+private fun dnsIcon(name: String): androidx.compose.ui.graphics.vector.ImageVector = when {
+    name.startsWith("Off") -> Icons.Rounded.CloudOff
+    name.startsWith("Automatic") -> Icons.Rounded.AutoMode
+    name.contains("Family") -> Icons.Rounded.FamilyRestroom
+    name.contains("Security") -> Icons.Rounded.Security
+    name.startsWith("Google") -> Icons.Rounded.Public
+    name.startsWith("Cloudflare") -> Icons.Rounded.Bolt
+    name.startsWith("Quad9") -> Icons.Rounded.Shield
+    name.startsWith("AdGuard") -> Icons.Rounded.Block
+    name.startsWith("Mullvad") -> Icons.Rounded.VisibilityOff
+    else -> Icons.Rounded.Dns
 }

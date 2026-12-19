@@ -203,12 +203,10 @@ fun QrScreen(onClose: () -> Unit) {
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            PreviewCard(preview, payload, style)
-            Card("Content") {
-                // Nine kinds as an even 3 × 3 of icons; the picked one shows its name.
-                com.filex.app.ui.common.BalancedGrid(columns = 3) {
-                    QrType.entries.forEach { t -> com.filex.app.ui.common.IconOption(type == t, t.icon(), t.label, { type = t }) }
-                }
+            PreviewCard(preview, payload, style, type, onSave = { svg -> export(svg = svg, share = false) }, onShare = { export(svg = false, share = true) })
+            Card("What it holds") {
+                // Nine kinds as an even 3 × 3 of tiles.
+                com.filex.app.ui.common.ActionTiles(QrType.entries.map { t -> com.filex.app.ui.common.TileOption(t, t.icon(), t.label) }, type, columns = 3) { type = it }
                 ContentForm(type, f) { f = it }
             }
             Card("Colours") {
@@ -293,9 +291,22 @@ fun QrScreen(onClose: () -> Unit) {
 }
 
 @Composable
-private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrStyle) {
-    Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrStyle, type: QrType, onSave: (Boolean) -> Unit, onShare: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    // Hero: the code on its own card, what kind it is, and the save buttons right under it.
+    Surface(shape = RoundedCornerShape(32.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = Modifier.fillMaxWidth()) {
+      Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(cs.primary), contentAlignment = Alignment.Center) {
+                Icon(type.icon(), null, tint = cs.onPrimary)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(type.label, style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                Text(if (payload == null) "Fill in the details below" else "Ready · ${payload.length} characters", style = MaterialTheme.typography.labelLarge, color = cs.onPrimaryContainer.copy(alpha = 0.8f))
+            }
+        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             val bmp = preview?.getOrNull()
             Box(
                 Modifier.fillMaxWidth(0.78f).aspectRatio(if (bmp != null) bmp.width.toFloat() / bmp.height else 1f)
@@ -312,6 +323,12 @@ private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrSty
                 }
             }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.Button(onClick = { onSave(false) }, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f)) { Text("Save PNG", maxLines = 1) }
+            androidx.compose.material3.FilledTonalButton(onClick = { onSave(true) }, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f)) { Text("SVG", maxLines = 1) }
+            androidx.compose.material3.FilledTonalButton(onClick = onShare, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f)) { Text("Share", maxLines = 1) }
+        }
+      }
     }
 }
 
