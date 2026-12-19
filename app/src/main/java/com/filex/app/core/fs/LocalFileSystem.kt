@@ -64,6 +64,16 @@ class LocalFileSystem : FileSystem {
         super.replace(from, to)
     }
 
+    override fun readRange(path: String, offset: Long, length: Int): ByteArray? = runCatching {
+        java.io.RandomAccessFile(path, "r").use { raf ->
+            raf.seek(offset)
+            val buf = ByteArray(length)
+            var got = 0
+            while (got < length) { val n = raf.read(buf, got, length - got); if (n < 0) break; got += n }
+            if (got == length) buf else buf.copyOf(got)
+        }
+    }.getOrNull()
+
     override fun openRead(path: String): InputStream = try {
         FileInputStream(path)
     } catch (e: Exception) {

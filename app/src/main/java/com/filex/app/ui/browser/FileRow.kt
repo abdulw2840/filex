@@ -162,7 +162,9 @@ fun FileIcon(item: FileItem, size: Dp, thumbnails: Boolean) {
             val ctx = LocalContext.current
             // Built once per file (and rebuilt when the file changes, so edited pictures refresh).
             val request = androidx.compose.runtime.remember(item.path, item.lastModified) {
-                ImageRequest.Builder(ctx).data(File(item.path)).size(160)
+                // Files only root / Shizuku can read (Android/data, /data…) get previews through them, like MT Manager.
+                val model: Any = if (com.filex.app.ui.common.needsHelper(item.path)) com.filex.app.ui.common.FsImage(item.path, item.lastModified, item.size) else File(item.path)
+                ImageRequest.Builder(ctx).data(model).size(160)
                     .memoryCacheKey("thumb:${item.path}:${item.lastModified}").build()
             }
             AsyncImage(

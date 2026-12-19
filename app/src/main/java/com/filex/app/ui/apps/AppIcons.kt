@@ -21,6 +21,23 @@ object AppIcons {
     @Suppress("DEPRECATION")
     private fun load(context: Context, key: String, apkPath: String?): ImageBitmap? {
         cache.get(key)?.let { return it }
+        // An .apk only root / Shizuku can read (Android/data…): read from a short-lived copy in cache.
+        var temp: java.io.File? = null
+        val path = if (apkPath == null || java.io.File(apkPath).canRead()) apkPath else {
+            temp = copyForIcon(context, apkPath) ?: return null
+            temp.path
+        }
+        try { return loadFrom(context, key, path) } finally { temp?.delete() }
+    }
+
+    private fun copyForIcon(context: Context, apk: String): java.io.File? = runCatching {
+        val fs = (context.applicationContext as com.filex.app.FilexApp).graph.fs
+        if ((fs.stat(apk)?.size ?: Long.MAX_VALUE) > 80L * 1024 * 1024) return null
+        val out = java.io.File(context.cacheDir, "apkicon_${System.nanoTime()}.apk")
+        try { fs.openRead(apk).use { i -> out.outputStream().use { o -> i.copyTo(o, 256 * 1024) } }; out } catch (e: Exception) { out.delete(); null }
+    }.getOrNull()
+
+    private fun loadFrom(context: Context, key: String, apkPath: String?): ImageBitmap? {
         val pm = context.packageManager
         val drawable = runCatching {
             if (apkPath != null) {

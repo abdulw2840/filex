@@ -6,8 +6,9 @@ import java.util.Locale
 
 object Format {
     fun size(bytes: Long): String {
+        if (bytes < 0) return "unknown size"
         if (bytes < 1024) return "$bytes B"
-        val units = arrayOf("KB", "MB", "GB", "TB")
+        val units = arrayOf("KB", "MB", "GB", "TB", "PB", "EB")
         var v = bytes / 1024.0
         var i = 0
         while (v >= 1024 && i < units.lastIndex) { v /= 1024; i++ }

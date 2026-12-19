@@ -133,6 +133,9 @@ class RoutingFileSystem(
         return if (a === pick(to)) a.replace(from, to) else false
     }
 
+    override fun readRange(path: String, offset: Long, length: Int): ByteArray? =
+        special(path)?.let { h -> h.readRange(real(h, path), offset, length) } ?: pick(path).readRange(path, offset, length)
+
     override fun openRead(path: String): InputStream = special(path)?.let { h -> h.openRead(real(h, path)) } ?: pick(path).openRead(path)
     override fun openWrite(path: String): OutputStream = special(path)?.let { h ->
         val out = h.openWrite(real(h, path))

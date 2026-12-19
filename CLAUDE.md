@@ -19,7 +19,12 @@ Rules for anyone (human or AI) working on filex. They come from real misses; fol
 - Files root writes into another app's folder get that folder's owner, group and SELinux label.
 - Without root, **Shizuku** is the fallback for the same folders (it's weaker: no `/data/data`, no system folders).
   Root always takes priority when both are available.
-- Every feature must be thought through for: root, Shizuku, neither; internal storage, SD card, USB; inside archives.
+- **Root and Shizuku are used where they're needed, like MT Manager, not everywhere.** Normal files, tools and
+  viewers use the plain, fast way. Root or Shizuku step in only for what Android blocks: hidden folders,
+  `Android/data` / `Android/obb`, system folders, protected actions. A file only root/Shizuku can read is
+  previewed through them (thumbnails via `ui/common/FsImage.kt`, big videos read in pieces); tools and viewers
+  that need a real file work on a short-lived copy in cache, like MT Manager.
+- Think a feature through for storage kinds (internal, SD card, USB) and for archives, but don't force root into things that work without it.
 - The side menu shows **ROOT** or **SHIZUKU** as plain text under "filex" (no coloured chip) when one is in use.
 - Root shell commands that use `exit`, `cd` or `umask` must run in a sub-shell `( … )`: filex shares one root shell.
 
@@ -29,6 +34,7 @@ Rules for anyone (human or AI) working on filex. They come from real misses; fol
 - Folder walks and deletes never follow symbolic links (`util/FileTrees.kt`).
 - filex's own private files are never handed to other apps (`util/Intents.isPrivate` / `pointsToPrivate`).
 - Don't treat `Android/media` as junk: apps keep the user's photos there on purpose.
+- Sizes: never store a placeholder ("unlimited", -1) as a real size; `Format.size` copes with unknown/huge values.
 
 ## 4. Design language
 - Plain, simple wording in the UI. No cut-off text anywhere.

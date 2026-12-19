@@ -1,0 +1,122 @@
+package com.filex.app.ui.common
+
+import android.graphics.Bitmap
+import android.media.MediaDataSource
+import android.media.MediaMetadataRetriever
+import android.util.LruCache
+import android.webkit.MimeTypeMap
+import coil3.ImageLoader
+import coil3.asImage
+import coil3.decode.DataSource
+import coil3.decode.ImageSource
+import coil3.fetch.FetchResult
+import coil3.fetch.Fetcher
+import coil3.fetch.ImageFetchResult
+import coil3.fetch.SourceFetchResult
+import coil3.key.Keyer
+import coil3.request.Options
+import coil3.size.Dimension
+import com.filex.app.core.fs.FileItem
+import com.filex.app.core.fs.FileKind
+import com.filex.app.core.fs.FileSystem
+import com.filex.app.core.fs.FileTypes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import okio.buffer
+import okio.source
+import java.io.File
+import java.io.FileInputStream
+
+/**
+ * A picture or video in a place filex itself may not read: Android/data, /data, /system, an SD card's raw
+ * folder. Like MT Manager, its preview is read through root or Shizuku. Files filex can read directly keep
+ * using plain File thumbnails.
+ */
+data class FsImage(val path: String, val modified: Long, val size: Long)
+
+private val appFolderRx = Regex("/Android/(data|obb)(/|$)")
+
+/** True for paths where the preview may need root or Shizuku (a plain string check, cheap while scrolling). */
+fun needsHelper(path: String): Boolean {
+    if (path.contains('!')) return false // inside an archive
+    val shared = path.startsWith("/storage/") || path.startsWith("/sdcard")
+    return !shared || appFolderRx.containsMatchIn(path)
+}
+
+object FsImageKeyer : Keyer<FsImage> {
+    override fun key(data: FsImage, options: Options): String = "fs:${data.path}:${data.modified}"
+}
+
+class FsImageFetcherFactory(private val fs: () -> FileSystem) : Fetcher.Factory<FsImage> {
+    override fun create(data: FsImage, options: Options, imageLoader: ImageLoader): Fetcher = object : Fetcher {
+        override suspend fun fetch(): FetchResult? = load(data, options, fs())
+    }
+
+    private companion object {
+        /** Root runs one command at a time: a screenful of previews mustn't queue up in front of everything else. */
+        val gate = Semaphore(2)
+
+        suspend fun load(d: FsImage, options: Options, fs: FileSystem): FetchResult? = gate.withPermit {
+            withContext(Dispatchers.IO) {
+                val name = d.path.substringAfterLast('/')
+                if (FileTypes.kindOf(FileItem(d.path, name, false, d.size, 0)) == FileKind.VIDEO) video(d, options, fs) else image(d, name, fs)
+            }
+        }
+
+        fun image(d: FsImage, name: String, fs: FileSystem): FetchResult? {
+            if (d.size > 40L * 1024 * 1024) return null // reading all of it just for a small preview isn't worth it
+            val f = File(d.path)
+            val input = if (f.canRead()) FileInputStream(f) else fs.openRead(d.path)
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+            return SourceFetchResult(ImageSource(input.source().buffer(), okio.FileSystem.SYSTEM), mime, DataSource.DISK)
+        }
+
+        /** First picture of the video; a big file is never copied: only the pieces the decoder asks for are read. */
+        fun video(d: FsImage, options: Options, fs: FileSystem): FetchResult? {
+            val r = MediaMetadataRetriever()
+            return try {
+                val f = File(d.path)
+                if (f.canRead()) r.setDataSource(f.path) else r.setDataSource(RangeSource(d.path, d.size, fs))
+                val frame = r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
+                val max = ((options.size.width as? Dimension.Pixels)?.px ?: 160).coerceIn(64, 512) * 2
+                val scale = minOf(1f, max.toFloat() / maxOf(frame.width, frame.height))
+                val bmp = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(frame, (frame.width * scale).toInt().coerceAtLeast(1), (frame.height * scale).toInt().coerceAtLeast(1), true)
+                        .also { if (it !== frame) frame.recycle() }
+                } else frame
+                ImageFetchResult(bmp.asImage(), isSampled = true, dataSource = DataSource.DISK)
+            } catch (e: Exception) {
+                null
+            } finally {
+                runCatching { r.release() }
+            }
+        }
+    }
+}
+
+/** Feeds the video decoder from a file it can't open: pieces are read on request (and kept for the next request). */
+private class RangeSource(private val path: String, private val total: Long, private val fs: FileSystem) : MediaDataSource() {
+    private val chunk = 512 * 1024
+    private val cache = LruCache<Long, ByteArray>(8)
+
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (total in 1..position) return -1
+        var done = 0
+        var pos = position
+        while (done < size && (total <= 0 || pos < total)) {
+            val idx = pos / chunk
+            val block = cache.get(idx) ?: fs.readRange(path, idx * chunk, chunk)?.also { cache.put(idx, it) } ?: break
+            val inBlock = (pos - idx * chunk).toInt()
+            if (inBlock >= block.size) break
+            val n = minOf(size - done, block.size - inBlock)
+            System.arraycopy(block, inBlock, buffer, offset + done, n)
+            done += n; pos += n
+        }
+        return if (done == 0) -1 else done
+    }
+
+    override fun getSize(): Long = if (total > 0) total else -1
+    override fun close() { cache.evictAll() }
+}
