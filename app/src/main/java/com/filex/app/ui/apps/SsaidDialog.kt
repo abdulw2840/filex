@@ -82,6 +82,11 @@ fun SsaidDialog(pkg: String, label: String, onDismiss: () -> Unit) {
                     if (s.pending != null && s.pending != s.current) Text(
                         "Waiting to apply: ${s.pending}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = cs.primary,
                     )
+                    if (s.stale) Text(
+                        "Android changed its ID list after you saved (apps were installed or removed), so your change was not put in place: " +
+                            "it would have undone those changes. Save it again.",
+                        style = MaterialTheme.typography.bodySmall, color = cs.error,
+                    )
                     if (s.original != null && s.original != s.current) Text(
                         "Original: ${s.original}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                     )

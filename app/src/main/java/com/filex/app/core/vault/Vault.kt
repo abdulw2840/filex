@@ -350,13 +350,44 @@ class Vault(private val context: Context) {
     // ------------------------------------------------------------------ wrong-PIN back-off
 
     /** Milliseconds to wait before the next attempt (after 5 wrong PINs: 30 s, doubling). */
-    fun lockoutRemaining(): Long = (prefs.getLong("lockedUntil", 0) - System.currentTimeMillis()).coerceAtLeast(0)
+    /** Wrong-PIN count and wait: [untilWall] on the normal clock, [untilElapsed] on the since-boot clock of boot [boot]. */
+    private data class Attempts(val fails: Int, val untilWall: Long, val untilElapsed: Long, val boot: Int)
+
+    /** Also kept beside the vault, so clearing filex's app data doesn't reset the count. */
+    private val attemptsFile get() = File(dir, ".attempts")
+
+    private fun bootCount() = runCatching {
+        android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT)
+    }.getOrDefault(-1)
+
+    private fun loadAttempts(): Attempts {
+        val p = Attempts(prefs.getInt("fails", 0), prefs.getLong("lockedUntil", 0), prefs.getLong("lockedUntilElapsed", 0), prefs.getInt("lockBoot", -1))
+        val f = runCatching { attemptsFile.readText().trim().split(',').let { Attempts(it[0].toInt(), it[1].toLong(), it[2].toLong(), it[3].toInt()) } }.getOrNull()
+        return if (f != null && f.fails > p.fails) f else p
+    }
+
+    private fun saveAttempts(a: Attempts) {
+        prefs.edit().putInt("fails", a.fails).putLong("lockedUntil", a.untilWall).putLong("lockedUntilElapsed", a.untilElapsed).putInt("lockBoot", a.boot).apply()
+        runCatching { if (dir.isDirectory) attemptsFile.writeText("${a.fails},${a.untilWall},${a.untilElapsed},${a.boot}") }
+    }
+
+    /**
+     * Milliseconds to wait before the next attempt (after 5 wrong PINs: 30 s, doubling). Until the phone
+     * restarts, the wait runs on the since-boot clock, so moving the date forward in Settings doesn't end it.
+     */
+    fun lockoutRemaining(): Long {
+        val a = loadAttempts()
+        val boot = bootCount()
+        val left = if (boot != -1 && a.boot == boot) a.untilElapsed - android.os.SystemClock.elapsedRealtime()
+        else a.untilWall - System.currentTimeMillis()
+        return left.coerceAtLeast(0)
+    }
 
     fun recordAttempt(ok: Boolean) {
-        if (ok) { prefs.edit().putInt("fails", 0).putLong("lockedUntil", 0).apply(); return }
-        val fails = prefs.getInt("fails", 0) + 1
+        if (ok) { saveAttempts(Attempts(0, 0, 0, -1)); return }
+        val fails = loadAttempts().fails + 1
         val wait = if (fails >= 5) 30_000L shl (fails - 5).coerceAtMost(6) else 0L
-        prefs.edit().putInt("fails", fails).putLong("lockedUntil", System.currentTimeMillis() + wait).apply()
+        saveAttempts(Attempts(fails, System.currentTimeMillis() + wait, android.os.SystemClock.elapsedRealtime() + wait, bootCount()))
     }
 
     // ------------------------------------------------------------------ index

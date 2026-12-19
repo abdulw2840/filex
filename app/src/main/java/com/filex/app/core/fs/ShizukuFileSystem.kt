@@ -25,10 +25,26 @@ class ShizukuFileSystem : RootFileSystem() {
 
     override fun openRead(path: String): InputStream {
         val p = process("cat -- ${q(path)}")
+        // At the end, check cat really succeeded: a refused read would otherwise look like an empty file and be
+        // "copied" as one without any error.
         return object : FilterInputStream(p.inputStream) {
+            private var checked = false
+            private fun atEnd() {
+                if (checked) return
+                checked = true
+                if (p.waitFor() != 0) {
+                    val why = runCatching { p.errorStream.bufferedReader().readText().trim() }.getOrNull().orEmpty()
+                    throw IOException("Couldn't read ${PathUtils.name(path)} through Shizuku" + if (why.isNotEmpty()) ": $why" else "")
+                }
+            }
+            override fun read(): Int = super.read().also { if (it < 0) atEnd() }
+            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it < 0) atEnd() }
             override fun close() { try { super.close() } finally { p.destroy() } }
         }
     }
+
+    /** The shell user writes through Android's storage layer, which sets owners itself. */
+    override fun inheritOwner(path: String) = Unit
 
     override fun openWrite(path: String): OutputStream {
         val p = process("cat > ${q(path)}")

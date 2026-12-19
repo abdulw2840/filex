@@ -38,25 +38,35 @@ class RoutingFileSystem(
     private fun isShared(p: String) =
         p.startsWith("/storage/") || p == "/storage" || p.startsWith("/sdcard")
 
-    private val appFolders = Regex("^(?:/storage/emulated/\\d+|/sdcard)/Android/(?:data|obb)(?:/|$)")
+    /** Android/data and Android/obb on internal storage and on SD cards / USB drives (/storage/<id>/…). */
+    private val appFolders = Regex("^(?:/storage/emulated/\\d+|/sdcard|/storage/(?!emulated/|self/)[^/]+)/Android/(?:data|obb)(?:/|$)")
 
     /** Android/data or Android/obb: handled by root or Shizuku when one is available. */
     private fun special(p: String): RootFileSystem? =
         if (!ArchivePaths.isInside(p) && appFolders.containsMatchIn(p)) helper() else null
 
+    /** Where root really finds a storage path: /data/media/<user>/… inside, /mnt/media_rw/<id>/… for SD cards and USB. */
     private fun toReal(p: String): String {
-        val m = Regex("^/storage/emulated/(\\d+)/").find(p)
-        return when {
-            m != null -> "/data/media/${m.groupValues[1]}/" + p.substring(m.value.length)
-            p.startsWith("/sdcard/") -> "/data/media/0/" + p.removePrefix("/sdcard/")
-            else -> p
-        }
+        Regex("^/storage/emulated/(\\d+)/").find(p)?.let { m -> return "/data/media/${m.groupValues[1]}/" + p.substring(m.value.length) }
+        if (p.startsWith("/sdcard/")) return "/data/media/0/" + p.removePrefix("/sdcard/")
+        Regex("^/storage/(?!emulated/|self/)([^/]+)/").find(p)?.let { m -> return "/mnt/media_rw/${m.groupValues[1]}/" + p.substring(m.value.length) }
+        return p
     }
 
     private fun fromReal(p: String): String {
-        val m = Regex("^/data/media/(\\d+)/").find(p) ?: return p
-        return "/storage/emulated/${m.groupValues[1]}/" + p.substring(m.value.length)
+        Regex("^/data/media/(\\d+)/").find(p)?.let { m -> return "/storage/emulated/${m.groupValues[1]}/" + p.substring(m.value.length) }
+        Regex("^/mnt/media_rw/([^/]+)/").find(p)?.let { m -> return "/storage/${m.groupValues[1]}/" + p.substring(m.value.length) }
+        return p
     }
+
+    /** The disk a real path is on; a rename can't cross disks (that would be a slow, uncancellable copy). */
+    private fun diskOf(real: String) = Regex("^(/data/media/\\d+|/mnt/media_rw/[^/]+)(?:/|$)").find(real)?.groupValues?.get(1) ?: "/"
+
+    /**
+     * Root writes straight to the disk, past Android's storage layer, so a new file would belong to root and
+     * the app owning that Android/data folder couldn't open it. Give it the folder's owner and label, like MT Manager.
+     */
+    private fun owned(h: RootFileSystem, path: String) { if (usesRoot(h)) h.inheritOwner(real(h, path)) }
 
     private fun FileItem.shown() = copy(path = fromReal(path))
 
@@ -98,8 +108,8 @@ class RoutingFileSystem(
     }
 
     override fun exists(path: String) = special(path)?.let { h -> h.exists(real(h, path)) } ?: pick(path).exists(path)
-    override fun mkdirs(path: String) = special(path)?.let { h -> h.mkdirs(real(h, path)) } ?: pick(path).mkdirs(path)
-    override fun createFile(path: String) = special(path)?.let { h -> h.createFile(real(h, path)) } ?: pick(path).createFile(path)
+    override fun mkdirs(path: String) = special(path)?.let { h -> h.mkdirs(real(h, path)); owned(h, path) } ?: pick(path).mkdirs(path)
+    override fun createFile(path: String) = special(path)?.let { h -> h.createFile(real(h, path)); owned(h, path) } ?: pick(path).createFile(path)
     override fun deleteSingle(path: String) = special(path)?.let { h -> h.deleteSingle(real(h, path)) } ?: pick(path).deleteSingle(path)
 
     override fun rename(from: String, to: String): Boolean {
@@ -107,7 +117,10 @@ class RoutingFileSystem(
         if (h != null) {
             // The helper sees all of storage, so moves between Android/data and the rest work too.
             if (!(special(from) != null || isShared(from)) || !(special(to) != null || isShared(to))) return false
-            return h.rename(real(h, from), real(h, to))
+            if (usesRoot(h) && diskOf(real(h, from)) != diskOf(real(h, to))) return false
+            val ok = h.rename(real(h, from), real(h, to))
+            if (ok && special(to) != null) owned(h, to)
+            return ok
         }
         val a = pick(from)
         return if (a === pick(to)) a.rename(from, to) else false
@@ -121,7 +134,14 @@ class RoutingFileSystem(
     }
 
     override fun openRead(path: String): InputStream = special(path)?.let { h -> h.openRead(real(h, path)) } ?: pick(path).openRead(path)
-    override fun openWrite(path: String): OutputStream = special(path)?.let { h -> h.openWrite(real(h, path)) } ?: pick(path).openWrite(path)
+    override fun openWrite(path: String): OutputStream = special(path)?.let { h ->
+        val out = h.openWrite(real(h, path))
+        if (!usesRoot(h)) out
+        else object : java.io.FilterOutputStream(out) {
+            override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
+            override fun close() { try { super.close() } finally { runCatching { owned(h, path) } } }
+        }
+    } ?: pick(path).openWrite(path)
     override fun setLastModified(path: String, time: Long) {
         special(path)?.let { h -> h.setLastModified(real(h, path), time); return }
         pick(path).setLastModified(path, time)

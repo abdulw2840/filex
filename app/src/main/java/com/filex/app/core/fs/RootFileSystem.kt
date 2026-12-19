@@ -112,6 +112,21 @@ open class RootFileSystem : FileSystem {
         ).isSuccess
     }
 
+    /**
+     * Gives [path] the owner, group and SELinux label of its folder (files: read/write for owner and group;
+     * folders: the folder's own mode). Used after writing into another app's folder. Errors are ignored
+     * (SD cards formatted FAT have no owners).
+     */
+    open fun inheritOwner(path: String) {
+        runCatching {
+            sh(
+                "( p=${q(path)}; d=\$(dirname \"\$p\"); o=\$(stat -c '%u:%g' \"\$d\"); c=\$(stat -c '%C' \"\$d\" 2>/dev/null); " +
+                    "chown -h \"\$o\" \"\$p\" 2>/dev/null; [ -n \"\$c\" ] && [ \"\$c\" != '?' ] && chcon -h \"\$c\" \"\$p\" 2>/dev/null; " +
+                    "if [ -d \"\$p\" ]; then chmod \$(stat -c '%a' \"\$d\") \"\$p\"; else chmod 660 \"\$p\"; fi; true )",
+            )
+        }
+    }
+
     override fun openRead(path: String): InputStream = try {
         SuFileInputStream.open(SuFile(path))
     } catch (e: Exception) {

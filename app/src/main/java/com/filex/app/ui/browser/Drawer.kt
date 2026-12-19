@@ -1,5 +1,6 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.foundation.layout.widthIn
 import com.filex.app.ui.common.wallpaper
@@ -140,18 +141,12 @@ fun BrowserDrawer(
                             kotlinx.coroutines.delay(3000)
                         }
                     }
+                    // Plain text, no coloured box: which helper is opening the folders Android hides.
                     mode?.let { m ->
-                        val cs = MaterialTheme.colorScheme
-                        androidx.compose.material3.Surface(
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-                            color = if (m == "ROOT") cs.errorContainer else cs.tertiaryContainer,
-                        ) {
-                            Text(
-                                m, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
-                                color = if (m == "ROOT") cs.onErrorContainer else cs.onTertiaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
-                        }
+                        Text(
+                            m, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.5.sp,
+                        )
                     }
                 }
                 // The real current look (follows "System" too): moon lit up = dark mode on.
