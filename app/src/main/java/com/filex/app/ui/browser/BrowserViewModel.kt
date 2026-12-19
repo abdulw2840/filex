@@ -146,6 +146,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         when {
             item.isDirectory -> panes[paneIndex].navigate(item.path)
             item.extension == "apk" || ApkBundle.isBundleName(item.name) -> openInstaller(item.path)
+            // payload.bin of a ROM / OTA update opens like a zip of its partition images; any other .bin opens as before.
+            item.extension == "bin" && !ArchivePaths.isInside(item.path) -> viewModelScope.launch {
+                val isPayload = withContext(Dispatchers.IO) { com.filex.app.core.archive.PayloadFile.looksLikePayload(item.path) }
+                if (isPayload) panes[paneIndex].navigate(ArchivePaths.root(item.path))
+                else openFile(item, panes[paneIndex].state.value.items)
+            }
             ArchivePaths.isArchive(item.name) && !ArchivePaths.isInside(item.path) ->
                 panes[paneIndex].navigate(ArchivePaths.root(item.path))
             else -> openFile(item, panes[paneIndex].state.value.items)

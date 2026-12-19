@@ -102,7 +102,6 @@ private fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange:
 /** Shizuku: lets the app manager freeze / hide / uninstall without root. */
 @Composable
 private fun ShizukuStatus() {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     var status by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
     var tick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
     androidx.compose.runtime.LaunchedEffect(tick) {
@@ -121,27 +120,20 @@ private fun ShizukuStatus() {
             Text("Shizuku", style = MaterialTheme.typography.bodyLarge)
             Text(
                 when (status) {
-                    2 -> "Allowed: the app manager can freeze, hide and uninstall without root"
+                    2 -> "Active. Works with Shizuku and forks such as Shizuku Next. Without root it opens Android/data and other hidden folders and powers the app manager."
                     1 -> "Running, but filex isn't allowed yet"
-                    else -> "Not running or not installed. Without root, Shizuku unlocks app-manager actions."
+                    else -> "Not active. Start Shizuku (or a fork such as Shizuku Next) from its own app, then come back. Only needed without root."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = if (status == 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        when (status) {
-            1 -> androidx.compose.material3.FilledTonalButton(onClick = { com.filex.app.core.apps.RootShell.requestShizuku() }) { Text("Allow") }
-            0 -> androidx.compose.material3.TextButton(onClick = {
-                val launch = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-                runCatching {
-                    ctx.startActivity(
-                        launch ?: android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/download/"))
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                }
-            }) { Text("Open") }
-            else -> androidx.compose.material3.Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
-        }
+        // No "open Shizuku's website" button: it's no longer maintained and forks are what people use.
+        // The button shows the state; it is only pressable when there's something to do (allowing filex).
+        androidx.compose.material3.FilledTonalButton(
+            onClick = { com.filex.app.core.apps.RootShell.requestShizuku() },
+            enabled = status == 1,
+        ) { Text(when (status) { 2 -> "Active"; 1 -> "Allow"; else -> "Not active" }, maxLines = 1, softWrap = false) }
     }
 }
 
