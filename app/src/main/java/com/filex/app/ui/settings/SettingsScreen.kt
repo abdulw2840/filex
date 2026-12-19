@@ -1,5 +1,6 @@
 package com.filex.app.ui.settings
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Image
@@ -80,6 +81,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
             com.filex.app.ui.common.FxCard("Background picture") { WallpaperSettings(s.wallpaper, s.wallpaperAlpha, vm) }
             RecycleBinSettings()
             VaultSettings()
+            TempFilesSettings()
             com.filex.app.ui.common.FxCard("Advanced") {
                 Toggle(
                     "Root access",
@@ -230,5 +232,24 @@ private fun WallpaperSettings(path: String, alpha: Float, vm: com.filex.app.ui.b
             Text("Visibility ${(v * 100).toInt()}%", style = androidx.compose.material3.MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
             androidx.compose.material3.Slider(v, { v = it }, valueRange = 0.05f..1f, onValueChangeFinished = { vm.setWallpaperAlpha(v) })
         }
+    }
+}
+
+
+/** How much room filex's temporary copies take, and a way to clear them. */
+@Composable
+private fun TempFilesSettings() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var tick by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val size by androidx.compose.runtime.produceState<Long?>(null, tick) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.util.TempFiles.size(ctx) }
+    }
+    com.filex.app.ui.common.FxCard("Temporary files") {
+        Text(size?.let { com.filex.app.util.Format.size(it) } ?: "Measuring…", style = MaterialTheme.typography.headlineSmall)
+        com.filex.app.ui.common.FxLabel("Copies filex makes to show files from places other apps can't read (Android/data, archives, TeleDrive), converted documents and previews. They are deleted automatically; nothing here is your own data.")
+        com.filex.app.ui.common.GridAction("Clear now", {
+            scope.launch { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.util.TempFiles.clear(ctx) }; tick++ }
+        }, Modifier.fillMaxWidth(), icon = Icons.Rounded.Close, enabled = (size ?: 0L) > 0L)
     }
 }

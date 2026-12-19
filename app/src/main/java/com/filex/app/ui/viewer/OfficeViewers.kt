@@ -111,6 +111,8 @@ private object DocCache {
         if (dir.exists()) dir.setLastModified(System.currentTimeMillis())
         root.listFiles()?.filter { it != dir }?.sortedByDescending { it.lastModified() }?.drop(KEEP - 1)
             ?.forEach { runCatching { it.deleteRecursively() } }
+        // Also by size: one unpacked book can be hundreds of MB.
+        com.filex.app.util.TempFiles.trim(root, 500L * 1024 * 1024, keep = dir)
         return dir
     }
 }

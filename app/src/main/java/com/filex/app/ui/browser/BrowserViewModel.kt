@@ -460,7 +460,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** Copies a file out of an archive / root-only folder into cache so viewers and other apps can read it. */
     private suspend fun cacheCopy(path: String): String? = try {
         withContext(Dispatchers.IO) {
-            val dir = File(getApplication<Application>().cacheDir, "open/${System.nanoTime()}").apply { mkdirs() }
+            // Copies made for earlier looks are dropped first (they only exist for viewing): a big video opened from
+            // Android/data used to stay in cache until filex was restarted.
+            val openRoot = File(getApplication<Application>().cacheDir, "open")
+            com.filex.app.util.TempFiles.dropOlderThan(openRoot, 10 * 60_000L)
+            com.filex.app.util.TempFiles.trim(openRoot, 800L * 1024 * 1024)
+            val dir = File(openRoot, System.nanoTime().toString()).apply { mkdirs() }
             val out = File(dir, PathUtils.name(path))
             fs.openRead(path).use { input -> out.outputStream().use { input.copyTo(it, 256 * 1024) } }
             out.path

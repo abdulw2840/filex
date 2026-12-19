@@ -195,7 +195,9 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
     fun fetchForViewing(f: DriveFile, onReady: (String) -> Unit): Long? {
         val dir = File(app.cacheDir, "teledrive-open/${f.messageId}")
         val out = File(dir, DrivePaths.cleanName(f.name))
-        if (out.isFile && out.length() == f.size) { onReady(out.path); return null }
+        if (out.isFile && out.length() == f.size) { dir.setLastModified(System.currentTimeMillis()); onReady(out.path); return null }
+        // Previews of TeleDrive files were never cleaned: keep at most 300 MB of them, oldest go first.
+        com.filex.app.util.TempFiles.trim(File(app.cacheDir, "teledrive-open"), 300L * 1024 * 1024, keep = dir)
         return ops.custom(OpKind.DOWNLOAD, f.name, null, origin = "teledrive") {
             setTotals(1, f.size)
             dir.mkdirs()
