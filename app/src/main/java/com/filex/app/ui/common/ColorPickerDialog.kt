@@ -56,7 +56,7 @@ import kotlin.math.sqrt
  * an optional transparency bar, and hex + R / G / B boxes for typing exact values.
  */
 @Composable
-fun ColorPickerDialog(initial: Int, showAlpha: Boolean = false, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+fun ColorPickerDialog(initial: Int, showAlpha: Boolean = false, presets: List<Int> = CLASSIC_COLORS, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
     val start = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial, it) } }
     var hue by remember { mutableFloatStateOf(start[0]) }
     var sat by remember { mutableFloatStateOf(start[1]) }
@@ -78,6 +78,21 @@ fun ColorPickerDialog(initial: Int, showAlpha: Boolean = false, onDismiss: () ->
         title = { Text("Colour") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (presets.isNotEmpty()) {
+                    // Two even rows; one tap picks and closes.
+                    BalancedGrid(columns = (presets.size + 1) / 2, gap = 6.dp) {
+                        presets.forEach { c ->
+                            val sel = (c and 0xFFFFFF) == (argb and 0xFFFFFF)
+                            Box(contentAlignment = Alignment.Center) {
+                                Box(
+                                    Modifier.size(28.dp).clip(CircleShape).background(Color(c))
+                                        .border(if (sel) 3.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                        .clickable { onPick(if (showAlpha) (c and 0xFFFFFF) or (argb and 0xFF000000.toInt()) else c) },
+                                )
+                            }
+                        }
+                    }
+                }
                 HueRingWithShade(hue, sat, value, { hue = it }) { s, v -> sat = s; value = v }
                 if (showAlpha) AlphaBar(rgb, alpha) { alpha = it }
                 ValueBoxes(argb, showAlpha, onRgb = { setRgb(it) }, onAlpha = { alpha = it })
@@ -88,20 +103,31 @@ fun ColorPickerDialog(initial: Int, showAlpha: Boolean = false, onDismiss: () ->
     )
 }
 
-/** Small round swatch that opens [ColorPickerDialog]: a rainbow ring so it reads as "any colour". */
+/** The classic quick colours offered at the top of the picker. */
+val CLASSIC_COLORS: List<Int> = listOf(
+    0xFF000000, 0xFF475569, 0xFF9E9E9E, 0xFFFFFFFF, 0xFFDC2626, 0xFFEA580C, 0xFFF59E0B, 0xFFFACC15,
+    0xFF16A34A, 0xFF0D9488, 0xFF0284C7, 0xFF1E3A8A, 0xFF4F46E5, 0xFF7C3AED, 0xFFDB2777, 0xFF881337,
+).map { it.toInt() }
+
+/**
+ * A button with a small preview of the chosen colour; tapping it opens [ColorPickerDialog].
+ * Tapping a preset there picks it and closes at once; the wheel needs "Use".
+ */
 @Composable
-fun CustomColorSwatch(current: Int, selected: Boolean, size: androidx.compose.ui.unit.Dp = 30.dp, showAlpha: Boolean = false, onPick: (Int) -> Unit) {
+fun ColorButton(label: String, color: Int, modifier: Modifier = Modifier, showAlpha: Boolean = false, presets: List<Int> = CLASSIC_COLORS, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Box(
-        Modifier.size(size).clip(CircleShape)
-            .background(Brush.sweepGradient(RAINBOW))
-            .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)
-            .clickable { open = true },
-        contentAlignment = Alignment.Center,
+    androidx.compose.material3.OutlinedButton(
+        onClick = { open = true }, modifier = modifier,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Box(Modifier.size(size * 0.5f).clip(CircleShape).background(if (selected) Color(current) else Color.White))
+        Box(
+            Modifier.size(22.dp).clip(CircleShape).background(Color(color))
+                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+        )
+        androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
+        Text(label, maxLines = 2, textAlign = TextAlign.Center)
     }
-    if (open) ColorPickerDialog(current, showAlpha, onDismiss = { open = false }) { open = false; onPick(it) }
+    if (open) ColorPickerDialog(color, showAlpha, presets, onDismiss = { open = false }) { open = false; onPick(it) }
 }
 
 private val RAINBOW = listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)

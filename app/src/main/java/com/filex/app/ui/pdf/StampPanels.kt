@@ -69,10 +69,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
-private val palette = listOf(
-    Color.Black, Color.DarkGray, Color.White, Color(0xFFD32F2F), Color(0xFF1976D2),
-    Color(0xFF10B981), Color(0xFF8B5CF6), Color(0xFFF59E0B), Color(0xFFEC4899),
-)
 
 /** State the watermark panel shares with the image picker in the host screen. */
 object StampPick { var image by mutableStateOf<File?>(null) }
@@ -92,7 +88,7 @@ fun WatermarkPanel(ws: PdfWorkspace, onPickImage: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var rotation by remember { mutableFloatStateOf(-45f) }
     var opacity by remember { mutableFloatStateOf(0.3f) }
-    var color by remember { mutableStateOf(palette[0]) }
+    var color by remember { mutableStateOf(Color.Black) }
     var tiled by remember { mutableStateOf(false) }
     var pages by remember { mutableStateOf("") }
     var page by remember(ws.preview) { mutableIntStateOf(0) }
@@ -148,21 +144,7 @@ fun WatermarkPanel(ws: PdfWorkspace, onPickImage: () -> Unit) {
             OutlinedButton(onClick = onPickImage) { Text(if (image == null) "Choose" else "Change") }
         } else {
             OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("Watermark text") }, modifier = Modifier.fillMaxWidth())
-            // Two even rows of colours (one long row ran off narrow screens).
-            com.filex.app.ui.common.BalancedGrid(columns = (palette.size + 2) / 2, gap = 4.dp) {
-                palette.forEach { c ->
-                    Box(contentAlignment = Alignment.Center) {
-                        Box(
-                            Modifier.size(30.dp).clip(CircleShape).background(c)
-                                .border(if (c == color) 3.dp else 1.dp, if (c == color) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
-                                .clickable { color = c },
-                        )
-                    }
-                }
-                Box(contentAlignment = Alignment.Center) {
-                    com.filex.app.ui.common.CustomColorSwatch(color.toArgb(), selected = color !in palette) { color = Color(it) }
-                }
-            }
+            com.filex.app.ui.common.ColorButton("Text colour", color.toArgb(), Modifier.fillMaxWidth()) { color = Color(it) }
         }
         Text("Quick positions", style = MaterialTheme.typography.labelMedium)
         com.filex.app.ui.common.BalancedGrid {
