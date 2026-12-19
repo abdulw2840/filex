@@ -418,13 +418,13 @@ private fun AppDetailsDialog(
                     InfoRow("Version", "${app.versionName} (${app.versionCode})", "Size", Format.size(app.apkSize))
                     InfoRow("Target SDK", "${app.targetSdk}", "APKs", "${app.apks.size}")
                     InfoRow("Installed", Format.date(app.installed), "Updated", Format.date(app.updated))
-                    // Data and cache sizes come from Android's storage stats (needs Usage access).
+                    // Data and cache sizes: root first, then Shizuku; only without both is "Usage access" asked for.
                     val ctx = androidx.compose.ui.platform.LocalContext.current
-                    val sizes by androidx.compose.runtime.produceState<com.filex.app.core.apps.AppStorage.Sizes?>(null, app.pkg) {
-                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.core.apps.AppStorage.sizes(ctx, app.pkg) }
+                    val loaded by androidx.compose.runtime.produceState<com.filex.app.core.apps.AppStorage.Result?>(null, app.pkg) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.core.apps.AppStorage.load(ctx, app.pkg) }
                     }
-                    sizes?.let { z -> InfoRow("Data", Format.size(z.data), "Cache", Format.size(z.cache)) }
-                        ?: if (!com.filex.app.core.apps.AppStorage.granted(ctx)) Text(
+                    loaded?.sizes?.let { z -> InfoRow("Data", Format.size(z.data), "Cache", Format.size(z.cache)) }
+                        ?: if (loaded?.needsUsageAccess == true) Text(
                             "Allow Usage access to see data and cache sizes",
                             style = MaterialTheme.typography.labelMedium, color = cs.primary,
                             modifier = Modifier.clickable {
