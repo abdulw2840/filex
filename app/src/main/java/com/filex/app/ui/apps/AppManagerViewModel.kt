@@ -41,6 +41,9 @@ data class AppListUi(
     /** Trackers per app (filled in the background after the list loads). */
     val trackers: Map<String, com.filex.app.core.apps.Trackers.Count> = emptyMap(),
     val trackersScanned: Boolean = false,
+    /** APK sizes of installed user / system apps, for the overview card. */
+    val userBytes: Long = 0,
+    val systemBytes: Long = 0,
 )
 
 class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
@@ -86,7 +89,9 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
                     AppSort.UPDATED -> compareByDescending<AppEntry> { it.updated }
                 },
             ).toList()
-        o.copy(apps = shown, counts = AppFilter.entries.associateWith { f -> list.count { matches(it, f) } }, trackers = counts, trackersScanned = tc != null)
+        o.copy(apps = shown, counts = AppFilter.entries.associateWith { f -> list.count { matches(it, f) } }, trackers = counts, trackersScanned = tc != null,
+            userBytes = list.sumOf { if (it.state == AppState.INSTALLED && !it.system) it.apkSize.coerceAtLeast(0) else 0L },
+            systemBytes = list.sumOf { if (it.state == AppState.INSTALLED && it.system) it.apkSize.coerceAtLeast(0) else 0L })
     }.flowOn(Dispatchers.Default) // filtering and sorting hundreds of apps on every keystroke stays off the UI thread
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppListUi())
 
