@@ -50,7 +50,15 @@ Rules for anyone (human or AI) working on filex. They come from real misses; fol
 - Cards: 24 dp corners, `surfaceContainerLow`; screens: 16 dp sides, 12 dp gaps.
 - Long work always shows progress or a loading indicator; Cancel must really stop it.
 
-## 5. Process
+## 5. Every action shows an honest result
+- Every button gives visible feedback where the user is looking: on the row or inside the dialog or panel that started it. A snackbar behind a bottom sheet is invisible: don't use one there.
+- Say what really happened, with numbers where it helps: "Freed 54.20 MB", "It wasn't running", "Deleted 3 of 5".
+- Never report success without checking. No `; true` that hides a failed command. Measure before and after, or verify the result (folder empty, file gone).
+- Count only what really happened (freed totals, "done" counts).
+- When nothing can open a link or screen, say so (`Intents.start`); never fail silently.
+- Labels must match reality: if a feature needs real root, say "Needs root", not "root or Shizuku".
+
+## 6. Process
 - Build through GitHub Actions (`testDebugUnitTest assembleRelease`); the APK artifact is `filex-apk`.
 - Never commit keystores, passwords or `keystore.properties`.
 - Report honestly what was tested and what wasn't.
