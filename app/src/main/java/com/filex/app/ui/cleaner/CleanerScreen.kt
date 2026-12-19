@@ -138,7 +138,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun updateSpace() {
         val f = File(StorageRoots.internal)
-        val root = withContext(Dispatchers.IO) { RootShell.available() }
+        val root = withContext(Dispatchers.IO) { RootShell.privileged() }
         _ui.value = _ui.value.copy(free = f.usableSpace, total = f.totalSpace, root = root)
     }
 
@@ -355,7 +355,7 @@ private fun IdleCleaner(ui: CleanerUi, modifier: Modifier, onScan: () -> Unit) {
                                         Icon(c.icon(), null, tint = cs.onSecondaryContainer)
                                     }
                                     Spacer(Modifier.weight(1f))
-                                    if (needsRoot) Text(if (off) "Needs root" else "Root", style = MaterialTheme.typography.labelSmall, color = if (off) cs.error else cs.primary)
+                                    if (needsRoot) Text(if (off) "Needs root or Shizuku" else "Root / Shizuku", style = MaterialTheme.typography.labelSmall, color = if (off) cs.error else cs.primary)
                                 }
                                 Column {
                                     Text(c.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)

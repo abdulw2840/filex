@@ -49,7 +49,10 @@ class RecycleBin(context: Context) {
     /** The volume [path] lives on, or null (system folders, archives…: not binnable). */
     fun volumeOf(path: String): String? = volumes().filter { PathUtils.isSameOrInside(path, it) && path != it }.maxByOrNull { it.length }
 
-    fun canBin(path: String) = enabled == true && volumeOf(path) != null && !path.contains("!/") &&
+    /** Android/data and Android/obb: apps can't rename things in there, so those are deleted for good (through root or Shizuku). */
+    private val protectedFolders = Regex("/Android/(data|obb)(/|$)")
+
+    fun canBin(path: String) = enabled == true && volumeOf(path) != null && !path.contains("!/") && !protectedFolders.containsMatchIn(path) &&
         !File(path).let { it.path.contains("/$DIR/") || it.name == DIR }
 
     // ------------------------------------------------------------------ index (one per volume)

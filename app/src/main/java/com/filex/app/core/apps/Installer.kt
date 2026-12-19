@@ -103,7 +103,8 @@ object Installer {
 
     private suspend fun installWithRoot(context: Context, bundle: ApkBundle, apks: List<BundlePart>, label: String, task: TaskContext) {
         // Stage parts where root's `pm` can read them, then stream them into a pm session.
-        val stage = File(context.cacheDir, "install_${System.nanoTime()}").apply { mkdirs() }
+        // Shizuku's shell user can't read filex's private cache, but it can read the app's folder on shared storage.
+        val stage = File(context.externalCacheDir ?: context.cacheDir, "install_${System.nanoTime()}").apply { mkdirs() }
         try {
             val files = apks.mapIndexed { i, part ->
                 task.status(part.name)

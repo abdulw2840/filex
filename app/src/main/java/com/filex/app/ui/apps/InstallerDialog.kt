@@ -79,7 +79,7 @@ fun InstallerDialog(path: String, onClose: () -> Unit) {
             withContext(Dispatchers.IO) {
                 val b = ApkBundle.read(File(path))
                 val m = b.readMeta(context) ?: throw IllegalStateException("Couldn't read the app inside this file")
-                val r = RootShell.available()
+                val r = RootShell.privileged()
                 bundle = b; meta = m; root = r
             }
             selected = bundle!!.defaultSelection()
@@ -127,7 +127,7 @@ fun InstallerDialog(path: String, onClose: () -> Unit) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("Install silently", style = MaterialTheme.typography.bodyMedium)
-                                    Text("Uses root, no system prompts", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Uses root or Shizuku, no system prompts", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Switch(useRoot, { useRoot = it })
                             }

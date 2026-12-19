@@ -1,5 +1,6 @@
 package com.filex.app.ui.permission
 
+import kotlinx.coroutines.launch
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -54,6 +55,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
         runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { fallback?.let { f -> runCatching { ctx.startActivity(f.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } }
     }
     val pkg = Uri.parse("package:" + ctx.packageName)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val perms = buildList {
         add(Perm(Icons.Rounded.FolderOpen, "All files access", "Browse, copy, move and delete your files. filex can't work without it.", true,
             { StoragePermission.granted(ctx) }) {
@@ -76,6 +78,28 @@ fun OnboardingScreen(onDone: () -> Unit) {
             open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg), Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         })
     }
+    /** Root or Shizuku grants it silently; without either, the usual Settings screen / system prompt. */
+    fun request(p: Perm) {
+        val key = com.filex.app.core.apps.AutoGrant.keyFor(p.title)
+        scope.launch {
+            val done = key != null && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.core.apps.AutoGrant.grant(ctx.packageName, key) } && p.granted()
+            if (!done) p.request()
+            tick++
+        }
+    }
+    // With root or Shizuku there's nothing to tap: everything but the microphone is allowed straight away.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val granted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            var any = false
+            if (com.filex.app.core.apps.RootShell.privileged()) for (p in perms) {
+                val k = com.filex.app.core.apps.AutoGrant.keyFor(p.title) ?: continue
+                if (k == com.filex.app.core.apps.AutoGrant.Key.MICROPHONE || p.granted()) continue
+                if (com.filex.app.core.apps.AutoGrant.grant(ctx.packageName, k)) any = true
+            }
+            any
+        }
+        if (granted) tick++
+    }
     var bin by remember { mutableStateOf(graph.recycleBin.enabled ?: true) }
     var hardened by remember { mutableStateOf(graph.vault.hardenedDefault) }
     val cs = MaterialTheme.colorScheme
@@ -93,7 +117,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 Section("Permissions")
                 perms.forEach { p ->
                     val ok = remember(tick) { p.granted() }
-                    Surface(shape = RoundedCornerShape(22.dp), color = if (ok) cs.surfaceContainerLow else cs.surfaceContainer, onClick = { if (!ok) p.request() }) {
+                    Surface(shape = RoundedCornerShape(22.dp), color = if (ok) cs.surfaceContainerLow else cs.surfaceContainer, onClick = { if (!ok) request(p) }) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(42.dp).clip(CircleShape).background(if (ok) cs.primary else cs.secondaryContainer), contentAlignment = Alignment.Center) {
                                 Icon(if (ok) Icons.Rounded.Check else p.icon, null, tint = if (ok) cs.onPrimary else cs.onSecondaryContainer)
@@ -108,7 +132,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                             }
                             Spacer(Modifier.width(8.dp))
                             if (ok) Text("Allowed", style = MaterialTheme.typography.labelMedium, color = cs.primary)
-                            else FilledTonalButton(onClick = p.request, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Allow") }
+                            else FilledTonalButton(onClick = { request(p) }, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Allow") }
                         }
                     }
                 }

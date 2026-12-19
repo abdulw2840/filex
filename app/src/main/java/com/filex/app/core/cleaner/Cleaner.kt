@@ -78,7 +78,8 @@ class Cleaner(private val context: Context) {
 
     suspend fun scan(onProgress: (String) -> Unit): Map<CleanCategory, List<CleanItem>> {
         val out = CleanCategory.entries.associateWith { ArrayList<CleanItem>() }
-        val root = RootShell.available()
+        // Root, or Shizuku (which can reach Android/data but not /data/data): the same commands work through both.
+        val root = RootShell.privileged()
         if (root) {
             onProgress("App caches")
             out.getValue(CleanCategory.APP_CACHE) += appCaches()
