@@ -8,7 +8,8 @@ import com.filex.app.core.apps.RootShell
 data class SavedWifi(val ssid: String, val password: String?, val security: String)
 
 /** A ready-made Private DNS server (Android 9+ "Private DNS", encrypted DNS-over-TLS). */
-data class DnsPreset(val name: String, val host: String?, val note: String)
+/** [ip]: a known address of the server, to test it even when DNS is currently broken. */
+data class DnsPreset(val name: String, val host: String?, val note: String, val ip: String? = null)
 
 /**
  * Saved Wi-Fi passwords (root only: Android keeps them in a system file no app or Shizuku can read) and
@@ -18,14 +19,14 @@ object WifiDns {
     val presets = listOf(
         DnsPreset("Off", null, "Your network's own DNS"),
         DnsPreset("Automatic", "", "Encrypted when the network supports it"),
-        DnsPreset("Google", "dns.google", "Fast and reliable"),
-        DnsPreset("Cloudflare", "one.one.one.one", "1.1.1.1, fast and private"),
-        DnsPreset("Cloudflare Security", "security.cloudflare-dns.com", "1.1.1.2, blocks malware"),
-        DnsPreset("Cloudflare Family", "family.cloudflare-dns.com", "1.1.1.3, blocks malware and adult sites"),
-        DnsPreset("Quad9", "dns.quad9.net", "9.9.9.9, blocks malware, privacy-focused"),
-        DnsPreset("AdGuard", "dns.adguard-dns.com", "Blocks ads and trackers"),
-        DnsPreset("AdGuard Family", "family.adguard-dns.com", "Blocks ads, trackers and adult sites"),
-        DnsPreset("Mullvad", "dns.mullvad.net", "No logging, privacy-focused"),
+        DnsPreset("Google", "dns.google", "Fast and reliable", "8.8.8.8"),
+        DnsPreset("Cloudflare", "one.one.one.one", "1.1.1.1, fast and private", "1.1.1.1"),
+        DnsPreset("Cloudflare Security", "security.cloudflare-dns.com", "1.1.1.2, blocks malware", "1.1.1.2"),
+        DnsPreset("Cloudflare Family", "family.cloudflare-dns.com", "1.1.1.3, blocks malware and adult sites", "1.1.1.3"),
+        DnsPreset("Quad9", "dns.quad9.net", "9.9.9.9, blocks malware, privacy-focused", "9.9.9.9"),
+        DnsPreset("AdGuard", "dns.adguard-dns.com", "Blocks ads and trackers", "94.140.14.14"),
+        DnsPreset("AdGuard Family", "family.adguard-dns.com", "Blocks ads, trackers and adult sites", "94.140.15.15"),
+        DnsPreset("Mullvad", "dns.mullvad.net", "No logging, privacy-focused", "194.242.2.2"),
     )
 
     /** "off", "opportunistic" (Automatic) or the hostname in use. Readable without any permission. */
@@ -38,6 +39,11 @@ object WifiDns {
     /** Applies [p] through root or Shizuku. Returns an error message, or null when it worked. Blocking. */
     fun applyDns(p: DnsPreset): String? {
         if (!RootShell.privileged()) return "Needs root or Shizuku"
+        // Test first: a server the network blocks (some carriers block port 853 or certain servers) would
+        // leave the whole phone without internet. Keep the current setting in that case.
+        if (!p.host.isNullOrEmpty() && !reachable(p)) {
+            return "${p.name} can't be reached from this network (it may be blocked here), so your current setting was kept"
+        }
         val cmd = when (p.host) {
             null -> "settings put global private_dns_mode off"
             "" -> "settings put global private_dns_mode opportunistic"
@@ -45,6 +51,17 @@ object WifiDns {
         }
         val r = RootShell.run(cmd)
         return if (r.ok) null else "Couldn't change it: ${r.message}"
+    }
+
+    /** Can the server's encrypted-DNS port (853) be reached? Uses the known address if the name can't be looked up. */
+    fun reachable(p: DnsPreset): Boolean {
+        val addrs = buildList {
+            p.ip?.let { add(it) }
+            runCatching { java.net.InetAddress.getAllByName(p.host).take(2).forEach { a -> add(a.hostAddress ?: return@forEach) } }
+        }.distinct()
+        return addrs.any { ip ->
+            runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress(ip, 853), 5000) }; true }.getOrDefault(false)
+        }
     }
 
     /** Every saved network, read from Android's Wi-Fi store (binary ABX on newer Android is converted). Root only. Blocking. */
