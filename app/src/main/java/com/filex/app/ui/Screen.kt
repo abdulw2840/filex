@@ -12,6 +12,7 @@ sealed interface Screen {
     data class Pdf(val path: String, val dir: String) : Screen
     data class PdfTools(val paths: List<String>, val dir: String) : Screen
     data object Qr : Screen
+    data object WifiDns : Screen
     data class Markdown(val path: String) : Screen
     data class Table(val path: String) : Screen
     /** Word / PowerPoint / Excel / EPUB built-in viewer. */

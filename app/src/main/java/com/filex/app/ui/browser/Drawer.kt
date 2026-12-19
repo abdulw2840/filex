@@ -1,5 +1,6 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.foundation.layout.widthIn
 import com.filex.app.ui.common.wallpaper
 import android.os.StatFs
@@ -90,6 +91,7 @@ fun BrowserDrawer(
     onAppManager: () -> Unit,
     onPdfTools: () -> Unit,
     onQr: () -> Unit,
+    onWifiDns: () -> Unit = {},
     onCleaner: () -> Unit,
     onMediaTools: () -> Unit = {},
     onRecycleBin: () -> Unit = {},
@@ -233,6 +235,7 @@ fun BrowserDrawer(
                 Tool("bin", Icons.Rounded.DeleteOutline, "Recycle bin", onRecycleBin),
                 Tool("pdf", Icons.Rounded.PictureAsPdf, "PDF tools", onPdfTools),
                 Tool("qr", Icons.Rounded.QrCode2, "QR generator", onQr),
+                Tool("wifidns", Icons.Rounded.Wifi, "Wi-Fi & DNS", onWifiDns),
             )
             var order by remember { mutableStateOf(prefs.getString("tools", "").orEmpty().split(',').filter { it.isNotBlank() }) }
             val tools = remember(order, all.map { it.id }) {

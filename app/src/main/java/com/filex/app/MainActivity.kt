@@ -235,6 +235,7 @@ class MainActivity : ComponentActivity() {
                     is Screen.Pdf -> key(top) { PdfViewerScreen(top.path, pop) { push(Screen.PdfTools(listOf(top.path), top.dir)) } }
                     is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) }, onOpen = openList, onLocate = locate) }
                     Screen.Qr -> QrScreen(pop)
+                    Screen.WifiDns -> com.filex.app.ui.net.WifiDnsScreen(pop)
                     is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     Screen.Cleaner -> CleanerScreen(onClose = { pop(); vm.refreshAll() }, onLocate = locate, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) })
