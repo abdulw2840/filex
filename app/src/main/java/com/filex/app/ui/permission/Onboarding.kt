@@ -66,7 +66,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
             { Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls() }) {
             if (Build.VERSION.SDK_INT >= 26) open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkg))
         })
-        add(Perm(Icons.Rounded.QueryStats, "Usage access", "Show how much data and cache each app uses in App manager.", false,
+        add(Perm(Icons.Rounded.QueryStats, "Usage access", "Only needed without root or Shizuku: shows how much data and cache each app uses in App manager.", false,
             { AppStorage.granted(ctx) }) { open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, pkg), Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
         add(Perm(Icons.Rounded.Mic, "Microphone", "Voice recorder.", false,
             { ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }) { runtime.launch(Manifest.permission.RECORD_AUDIO) })
