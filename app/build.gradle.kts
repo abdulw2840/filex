@@ -27,6 +27,10 @@ android {
         versionName = "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
 
+    // On CI a missing release key is an error, not a silent debug-signed APK (users couldn't update over it).
+    if (System.getenv("CI") != null && !keystorePropsFile.exists()) {
+        throw GradleException("keystore.properties is missing on CI: refusing to sign a release with the debug key")
+    }
     signingConfigs {
         if (keystorePropsFile.exists()) {
             create("release") {

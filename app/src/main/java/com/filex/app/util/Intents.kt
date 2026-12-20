@@ -27,6 +27,9 @@ object Intents {
         val roots = listOfNotNull(
             runCatching { context.dataDir.canonicalPath }.getOrNull(),
             "/data/data/${context.packageName}", "/data/user/0/${context.packageName}",
+            // Device-protected storage (readable before unlock) is private as well.
+            "/data/user_de/0/${context.packageName}",
+            runCatching { context.createDeviceProtectedStorageContext().dataDir.canonicalPath }.getOrNull(),
         )
         val cache = runCatching { context.cacheDir.canonicalPath }.getOrNull()
         val inData = roots.any { canon == it || canon.startsWith("$it/") }

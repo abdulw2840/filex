@@ -128,7 +128,12 @@ class RoutingFileSystem(
 
     override fun replace(from: String, to: String): Boolean {
         val h = special(from) ?: special(to)
-        if (h != null) return h.replace(real(h, from), real(h, to))
+        if (h != null) {
+            val ok = h.replace(real(h, from), real(h, to))
+            // Like rename / openWrite: the result belongs to the app that owns the folder, not to root.
+            if (ok && special(to) != null) owned(h, to)
+            return ok
+        }
         val a = pick(from)
         return if (a === pick(to)) a.replace(from, to) else false
     }

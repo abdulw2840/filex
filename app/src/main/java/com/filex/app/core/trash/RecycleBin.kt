@@ -69,7 +69,12 @@ class RecycleBin(context: Context) {
                 val o = arr.getJSONObject(i)
                 TrashEntry(o.getString("id"), o.getString("name"), o.getString("origin"), o.getLong("at"), o.optLong("size"), o.optBoolean("dir"), volume)
             }
-        }.getOrElse { ArrayList() }
+        }.getOrElse {
+            // Unreadable index: keep a copy instead of letting the next save overwrite it with one entry
+            // (that would leave every earlier file in the bin unlisted and unrestorable).
+            runCatching { f.copyTo(File(f.parentFile, ".index.json.broken-${System.currentTimeMillis()}"), overwrite = false) }
+            ArrayList()
+        }
     }
 
     @Synchronized
@@ -80,7 +85,16 @@ class RecycleBin(context: Context) {
         File(dir, ".nomedia").takeIf { !it.exists() }?.createNewFile()
         val tmp = File(dir, ".index.json.tmp")
         tmp.writeText(arr.toString())
-        if (!tmp.renameTo(indexFile(volume))) { indexFile(volume).delete(); tmp.renameTo(indexFile(volume)) }
+        val index = indexFile(volume)
+        if (tmp.renameTo(index)) return
+        // Old index set aside, not deleted, until the new one is in place; put back if that fails.
+        val old = File(dir, ".index.json.bak")
+        old.delete()
+        val asideOk = !index.exists() || index.renameTo(old)
+        if (asideOk && tmp.renameTo(index)) { old.delete(); return }
+        if (old.exists() && !index.exists()) old.renameTo(index)
+        tmp.delete()
+        throw java.io.IOException("Couldn't save the recycle bin list")
     }
 
     // ------------------------------------------------------------------ operations
@@ -124,10 +138,9 @@ class RecycleBin(context: Context) {
             }
             val failed = HashSet<String>()
             for ((src, e) in planned) {
-                val moved = src.renameTo(e.file) || runCatching {
-                    // Different disk (shouldn't happen inside one volume): copy, then remove.
-                    src.copyRecursively(e.file, overwrite = false) && com.filex.app.util.FileTrees.delete(src)
-                }.getOrDefault(false)
+                // The bin is on the same volume, so this is a rename. No copy fallback: copying would follow
+                // links inside folders (filling the bin with whatever they point to) before deleting the source.
+                val moved = src.renameTo(e.file)
                 if (moved) task.touched(src.parent ?: "/")
                 else {
                     failed += e.id

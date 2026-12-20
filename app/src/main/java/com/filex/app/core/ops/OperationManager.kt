@@ -426,7 +426,15 @@ class OperationManager(
                     // Same drive: moving is just a rename, no need to copy the bytes.
                     val renamed = move && !ArchivePaths.isInside(item.path) && fs.rename(item.path, tmp)
                     if (!renamed) copyFile(item, tmp)
-                    if (!fs.replace(tmp, swapInto)) {
+                    // Whatever goes wrong in the swap (false or an error), the moved file goes back where it was;
+                    // it must never be left behind as a hidden ".filex-part" in the destination.
+                    val swapped = try {
+                        fs.replace(tmp, swapInto)
+                    } catch (t: Throwable) {
+                        if (renamed) runCatching { fs.rename(tmp, item.path) } else runCatching { fs.deleteSingle(tmp) }
+                        throw t
+                    }
+                    if (!swapped) {
                         if (renamed) fs.rename(tmp, item.path) else runCatching { fs.deleteSingle(tmp) }
                         throw FsException("${item.name}: couldn't replace the existing file (it was left as it was)")
                     }

@@ -38,6 +38,9 @@ open class RootFileSystem : FileSystem {
         val res = sh(
             "( cd -- ${q(dir)} 2>/dev/null || { echo '__ERR__'; exit 0; }; " +
                 // %F type | %s size | %Y mtime | %n name  (globs matching nothing just error to /dev/null)
+                // find hands names to stat in batches: a folder with tens of thousands of entries no longer
+                // overflows the command line (which used to show it as empty). The glob is the fallback.
+                "find . -mindepth 1 -maxdepth 1 -exec stat -c '%F|%s|%Y|%n' -- {} + 2>/dev/null || " +
                 "stat -c '%F|%s|%Y|%n' -- * .[!.]* ..?* 2>/dev/null; " +
                 "echo '__LINKDIRS__'; " +
                 "for f in * .[!.]* ..?*; do [ -L \"\$f\" ] && [ -d \"\$f\" ] && echo \"\$f\"; done 2>/dev/null; true )",
@@ -46,13 +49,15 @@ open class RootFileSystem : FileSystem {
         if (out.firstOrNull() == "__ERR__") throw FsException("Folder does not exist or cannot be opened")
         val split = out.indexOf("__LINKDIRS__").let { if (it < 0) out.size else it }
         val linkDirs = out.subList((split + 1).coerceAtMost(out.size), out.size).toHashSet()
-        return out.subList(0, split).mapNotNull { line -> parse(line, base, linkDirs) }
+        // find prints "./name"; if it stopped partway the fallback lists some names again: keep each once.
+        return out.subList(0, split).mapNotNull { line -> parse(line, base, linkDirs) }.distinctBy { it.path }
     }
 
     private fun parse(line: String, base: String, linkDirs: Set<String>): FileItem? {
         val parts = line.split('|', limit = 4)
         if (parts.size < 4) return null
-        val (type, size, mtime, name) = parts
+        val (type, size, mtime, raw) = parts
+        val name = raw.removePrefix("./")
         if (name == "." || name == "..") return null
         val link = type == "symbolic link"
         val dir = type == "directory" || (link && name in linkDirs)
@@ -136,8 +141,9 @@ open class RootFileSystem : FileSystem {
         runCatching {
             sh(
                 "( p=${q(path)}; d=\$(dirname \"\$p\"); o=\$(stat -c '%u:%g' \"\$d\"); c=\$(stat -c '%C' \"\$d\" 2>/dev/null); " +
-                    "chown -h \"\$o\" \"\$p\" 2>/dev/null; [ -n \"\$c\" ] && [ \"\$c\" != '?' ] && chcon -h \"\$c\" \"\$p\" 2>/dev/null; " +
-                    "if [ -d \"\$p\" ]; then chmod \$(stat -c '%a' \"\$d\") \"\$p\"; else chmod 660 \"\$p\"; fi; true )",
+                    "chown -h -- \"\$o\" \"\$p\" 2>/dev/null; [ -n \"\$c\" ] && [ \"\$c\" != '?' ] && chcon -h -- \"\$c\" \"\$p\" 2>/dev/null; " +
+                    // chmod has no "don't follow links": a link is left alone so the folder it points to isn't changed.
+                    "if [ -L \"\$p\" ]; then :; elif [ -d \"\$p\" ]; then chmod -- \$(stat -c '%a' \"\$d\") \"\$p\"; else chmod -- 660 \"\$p\"; fi; true )",
             )
         }
     }
