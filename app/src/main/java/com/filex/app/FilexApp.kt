@@ -31,6 +31,7 @@ class FilexApp : Application(), SingletonImageLoader.Factory {
         ImageLoader.Builder(context)
             .components {
                 add(VideoFrameDecoder.Factory())
+                add(coil3.svg.SvgDecoder.Factory())
                 // Previews of files only root / Shizuku can read (Android/data, /data, SD card raw folders).
                 add(com.filex.app.ui.common.FsImageFetcherFactory { graph.fs }, com.filex.app.ui.common.FsImage::class)
                 add(com.filex.app.ui.common.FsImageKeyer, com.filex.app.ui.common.FsImage::class)

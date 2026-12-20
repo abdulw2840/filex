@@ -122,6 +122,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
+    implementation(libs.coil.svg) // draws .svg files (QR codes exported as SVG)
     implementation(libs.libsu.core)
     implementation(libs.libsu.io)
     implementation(libs.commons.compress)

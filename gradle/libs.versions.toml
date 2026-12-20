@@ -60,6 +60,7 @@ androidx-datastore-preferences = { group = "androidx.datastore", name = "datasto
 
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-video = { group = "io.coil-kt.coil3", name = "coil-video", version.ref = "coil" }
+coil-svg = { group = "io.coil-kt.coil3", name = "coil-svg", version.ref = "coil" }
 
 # Root access (Phase 2+: RootFileSystem). Declared now so the architecture has one place for it.
 libsu-core = { group = "com.github.topjohnwu.libsu", name = "core", version.ref = "libsu" }
