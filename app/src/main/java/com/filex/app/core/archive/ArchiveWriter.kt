@@ -100,8 +100,9 @@ object ArchiveWriter {
      * 7-Zip, WinRAR and filex open. Folder structure and AES password are kept.
      */
     suspend fun splitZip(sources: List<File>, dest: File, password: String?, level: ZipLevel, partBytes: Long, ctx: TaskContext) {
-        val files = sources.flatMap { s -> com.filex.app.util.FileTrees.walk(s).filter { it.isFile } }
-        ctx.setTotals(files.size, files.sumOf { it.length() })
+        // Files, plus folders with nothing in them (otherwise they vanish from the archive).
+        val files = sources.flatMap { s -> com.filex.app.util.FileTrees.walk(s).filter { it.isFile || (it.isDirectory && it.list()?.isEmpty() == true) } }
+        ctx.setTotals(files.count { it.isFile }, files.sumOf { if (it.isFile) it.length() else 0L })
         val common = sources.first().parentFile ?: File("/")
         val params = ZipParameters().apply {
             defaultFolderPath = common.path

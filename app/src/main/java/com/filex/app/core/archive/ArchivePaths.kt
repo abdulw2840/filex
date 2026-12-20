@@ -8,14 +8,14 @@ package com.filex.app.core.archive
  * and the parent of "/sdcard/a.zip!" is "/sdcard", so ".." leaves the archive.
  */
 object ArchivePaths {
-    enum class Format { ZIP, SEVEN_Z, RAR, TAR, TAR_GZ, TAR_BZ2, TAR_XZ, GZ, BZ2, XZ, PAYLOAD }
+    enum class Format { ZIP, SEVEN_Z, RAR, TAR, TAR_GZ, TAR_BZ2, TAR_XZ, TAR_LZ4, GZ, BZ2, XZ, PAYLOAD }
 
     private val zipLike = listOf(".zip", ".jar", ".apk", ".apks", ".apkm", ".xapk", ".aab")
 
     fun formatOf(name: String): Format? {
         val n = name.lowercase()
         // A bare dotfile like ".zip" has no base name: not an archive.
-        val exts = listOf(".tar.gz", ".tar.bz2", ".tar.xz") + zipLike + listOf(".7z", ".rar", ".tar", ".tgz", ".tbz2", ".tbz", ".txz", ".gz", ".bz2", ".xz", ".bin")
+        val exts = listOf(".tar.gz", ".tar.bz2", ".tar.xz", ".tar.lz4") + zipLike + listOf(".7z", ".rar", ".tar", ".tgz", ".tbz2", ".tbz", ".txz", ".gz", ".bz2", ".xz", ".bin")
         val ext = exts.firstOrNull { n.endsWith(it) } ?: return null
         if (n.length <= ext.length) return null
         return when {
@@ -26,6 +26,7 @@ object ArchivePaths {
             n.endsWith(".tar.gz") || n.endsWith(".tgz") -> Format.TAR_GZ
             n.endsWith(".tar.bz2") || n.endsWith(".tbz2") || n.endsWith(".tbz") -> Format.TAR_BZ2
             n.endsWith(".tar.xz") || n.endsWith(".txz") -> Format.TAR_XZ
+            n.endsWith(".tar.lz4") -> Format.TAR_LZ4
             n.endsWith(".gz") -> Format.GZ
             n.endsWith(".bz2") -> Format.BZ2
             n.endsWith(".xz") -> Format.XZ

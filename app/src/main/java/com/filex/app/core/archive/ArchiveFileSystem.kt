@@ -153,7 +153,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
                         raw += Entry(h.fileName.replace('\\', '/'), h.isDirectory, h.fullUnpackSize.coerceAtLeast(0), h.mTime?.time ?: 0)
                     }
                 }
-                Format.TAR, Format.TAR_GZ, Format.TAR_BZ2, Format.TAR_XZ -> tar(file, format).use { t ->
+                Format.TAR, Format.TAR_GZ, Format.TAR_BZ2, Format.TAR_XZ, Format.TAR_LZ4 -> tar(file, format).use { t ->
                     var order = -1
                     while (true) {
                         val e = t.nextEntry ?: break
@@ -220,6 +220,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
             Format.TAR_GZ, Format.GZ -> GzipCompressorInputStream(raw, true)
             Format.TAR_BZ2, Format.BZ2 -> BZip2CompressorInputStream(raw, true)
             Format.TAR_XZ, Format.XZ -> XZCompressorInputStream(raw, true)
+            Format.TAR_LZ4 -> org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorInputStream(raw, true)
             else -> raw
         }
     }
