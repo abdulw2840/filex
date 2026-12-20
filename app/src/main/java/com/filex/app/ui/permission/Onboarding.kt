@@ -292,6 +292,7 @@ private fun featurePages() = listOf(
         listOf(
             Icons.Rounded.ViewColumn to "Dual pane or single pane: switch with one tap, whenever you like",
             Icons.Rounded.FolderZip to "Browse ZIP, RAR, 7z and ROM payloads without extracting a byte",
+            Icons.Rounded.Terminal to "A built-in terminal with tabs, a root shell and the keys your keyboard lacks",
             Icons.Rounded.Security to "Root and Shizuku step in only when a task calls for them",
         ),
     ),
@@ -316,11 +317,22 @@ private fun featurePages() = listOf(
         ),
     ),
     FeaturePage(
+        "DOCUMENTS", "Open anything. Read anywhere.",
+        "A complete document reader built in. No office suite, no extra apps.",
+        Icons.Rounded.Description, listOf(Icons.Rounded.PictureAsPdf, Icons.Rounded.TableChart, Icons.Rounded.AutoStories, Icons.Rounded.Slideshow), TileToneLike.TERTIARY,
+        listOf(
+            Icons.Rounded.PictureAsPdf to "A smooth, fast PDF viewer",
+            Icons.Rounded.Description to "Word, Excel and PowerPoint (DOCX, XLSX, PPTX), OpenDocument and RTF",
+            Icons.Rounded.AutoStories to "EPUB books that remember where you stopped reading",
+            Icons.Rounded.TableChart to "Markdown, CSV tables and text, neatly formatted",
+        ),
+    ),
+    FeaturePage(
         "STUDIO", "One app. Every tool.",
         "Edit PDFs, polish photos and video, and share in seconds. Everything is processed on your phone; nothing is uploaded.",
         Icons.Rounded.AutoAwesome, listOf(Icons.Rounded.PictureAsPdf, Icons.Rounded.QrCode2, Icons.Rounded.Mic, Icons.Rounded.Movie), TileToneLike.PRIMARY,
         listOf(
-            Icons.Rounded.PictureAsPdf to "PDF studio: merge, split, sign and watermark",
+            Icons.Rounded.PictureAsPdf to "PDF studio: merge, split, sign and watermark your documents",
             Icons.Rounded.Movie to "Media studio: trim, compress, convert and strip photo metadata",
             Icons.Rounded.QrCode2 to "Voice recorder and QR studio, ready when you are",
         ),
@@ -333,6 +345,16 @@ private fun featurePages() = listOf(
             Icons.Rounded.Speed to "FileX Downloader: up to 16 connections per file, with pause and resume",
             Icons.Rounded.Language to "A built-in browser that hands every download straight to it",
             Icons.Rounded.Wifi to "LocalSend built in: share with phones and PCs running the official LocalSend app, over Wi-Fi",
+        ),
+    ),
+    FeaturePage(
+        "STORAGE", "See every gigabyte. Free it in one tap.",
+        "The Storage analyzer maps your space. The Cleaner clears what you don't need.",
+        Icons.Rounded.DonutLarge, listOf(Icons.Rounded.CleaningServices, Icons.Rounded.ContentCopy, Icons.Rounded.Storage, Icons.Rounded.DeleteSweep), TileToneLike.PRIMARY,
+        listOf(
+            Icons.Rounded.DonutLarge to "A visual map of what's taking up your storage",
+            Icons.Rounded.CleaningServices to "Clears app caches, junk files, empty folders and leftovers of removed apps",
+            Icons.Rounded.ContentCopy to "Finds duplicates and large files for you to review",
         ),
     ),
     FeaturePage(
