@@ -70,9 +70,14 @@ class RoutingFileSystem(
 
     private fun FileItem.shown() = copy(path = fromReal(path))
 
+    /** filex's own folders (its cache, downloaded previews): always readable the plain way. */
+    private val ownData = Regex("^/data/(?:user/\\d+|data)/" + Regex.escape(com.filex.app.BuildConfig.APPLICATION_ID) + "(?:/|$)")
+
     private fun pick(path: String): FileSystem = when {
         ArchivePaths.isInside(path) -> archive
-        !rootEnabled() || isShared(path) -> local
+        !rootEnabled() || isShared(path) || ownData.containsMatchIn(path) -> local
+        // "Root" is switched on in Settings but this phone has none (or it was denied): the plain way, not an error.
+        (root as? RootFileSystem)?.isAvailable() == false -> local
         else -> root
     }
 

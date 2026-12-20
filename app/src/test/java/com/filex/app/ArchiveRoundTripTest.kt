@@ -278,3 +278,24 @@ class ArchiveRoundTripTest {
         assertTrue("the second went to a new folder", File(root, "dest/out (1)/src/readme.txt").isFile)
     }
 }
+
+/** Root switched on in Settings but not available on the phone: nothing may fail with "Root access not granted". */
+class RootToggleWithoutRootTest {
+    private class NoRoot : com.filex.app.core.fs.RootFileSystem() {
+        override fun isAvailable() = false
+        override fun sh(vararg cmd: String): com.filex.app.core.fs.ShellOut = throw com.filex.app.core.fs.FsException("Root access not granted")
+    }
+
+    @org.junit.Test fun textFileOutsideSharedStorageReadsWithoutRoot() {
+        val dir = Files.createTempDirectory("filex-noroot").toFile()   // not under /storage: used to be sent to root
+        try {
+            val f = File(dir, "notes.txt").apply { writeText("hello\nworld") }
+            val csv = File(dir, "t.csv").apply { writeText("a,b\n1,2\n") }
+            val fs = RoutingFileSystem(LocalFileSystem(), NoRoot(), ArchiveFileSystem { dir }, rootEnabled = { true })
+            assertEquals("hello\nworld", fs.openRead(f.path).use { it.readBytes().decodeToString() })
+            assertEquals("a,b\n1,2\n", fs.openRead(csv.path).use { it.readBytes().decodeToString() })
+            assertTrue(fs.stat(f.path) != null)
+            assertTrue(fs.list(dir.path).any { it.name == "notes.txt" })
+        } finally { dir.deleteRecursively() }
+    }
+}
