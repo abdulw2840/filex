@@ -91,7 +91,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
         }
     }
     // With root or Shizuku there's nothing to tap: everything but the microphone is allowed straight away.
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    androidx.compose.runtime.LaunchedEffect(tick) {
         val granted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             var any = false
             if (com.filex.app.core.apps.RootShell.privileged()) for (p in perms) {
@@ -151,11 +151,12 @@ fun OnboardingScreen(onDone: () -> Unit) {
                                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Text("A few permissions", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                Text("Set up your access", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                                 Text(
-                                    "With root or Shizuku, filex allows these by itself. Everything can be changed later in Settings.",
+                                    "Connect root or Shizuku and filex grants the rest by itself. Everything can be changed later in Settings.",
                                     style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
                                 )
+                                AccessCard { tick++ }
                 Section("Permissions")
                 perms.forEach { p ->
                     val ok = remember(tick) { p.granted() }
@@ -285,53 +286,53 @@ private class FeaturePage(
 
 private fun featurePages() = listOf(
     FeaturePage(
-        "ROOT FILE MANAGER", "Opens what others can't",
-        "Android/data, /data, /system: every hidden folder, on internal storage, SD cards and USB.",
+        "DEEP ACCESS", "No folder off-limits.",
+        "Android/data, /data, /system: on internal storage, SD cards and USB drives. If it's on your phone, filex opens it.",
         Icons.Rounded.AdminPanelSettings, listOf(Icons.Rounded.Lock, Icons.Rounded.SdCard, Icons.Rounded.FolderZip, Icons.Rounded.Terminal), TileToneLike.PRIMARY,
         listOf(
-            Icons.Rounded.ViewColumn to "Two panes side by side: copy and move between them",
-            Icons.Rounded.FolderZip to "Look inside ZIP, RAR, 7z and ROM payload.bin without extracting",
-            Icons.Rounded.Security to "Root or Shizuku used only where it's needed, like MT Manager",
+            Icons.Rounded.ViewColumn to "A dual-pane workspace to copy, move and compare side by side",
+            Icons.Rounded.FolderZip to "Browse ZIP, RAR, 7z and ROM payloads without extracting a byte",
+            Icons.Rounded.Security to "Root and Shizuku step in only when a task calls for them",
         ),
     ),
     FeaturePage(
-        "TELEDRIVE", "Telegram becomes your cloud",
-        "Unlimited storage in your own Telegram account, with real folders, right inside filex.",
+        "TELEDRIVE", "Unlimited cloud. Already yours.",
+        "TeleDrive turns your Telegram account into a private cloud drive. No new account, no monthly plan.",
         Icons.Rounded.CloudUpload, listOf(Icons.Rounded.Cloud, Icons.Rounded.CreateNewFolder, Icons.Rounded.CloudDownload, Icons.Rounded.Share), TileToneLike.TERTIARY,
         listOf(
-            Icons.Rounded.CloudUpload to "Up to 2 GB per file, 4 GB with Telegram Premium",
-            Icons.Rounded.Folder to "Folders you can move and rename, like any drive",
-            Icons.Rounded.Share to "Share from any app straight into TeleDrive",
+            Icons.Rounded.CloudUpload to "Files up to 2 GB each, or 4 GB with Telegram Premium",
+            Icons.Rounded.Folder to "Real folders you can move, rename and organise",
+            Icons.Rounded.Share to "Send to TeleDrive from any app's share menu",
         ),
     ),
     FeaturePage(
-        "VAULT & RECYCLE BIN", "Private means private",
-        "An encrypted vault that isn't even in the menu, and a recycle bin that forgives mistakes.",
-        Icons.Rounded.Lock, listOf(Icons.Rounded.Key, Icons.Rounded.Shield, Icons.Rounded.VisibilityOff, Icons.Rounded.RestoreFromTrash), TileToneLike.SECONDARY,
+        "VAULT", "Locked. Encrypted. Invisible.",
+        "Your private files, sealed with AES-256 and kept out of sight. To open it, long-press \"filex\" in the side menu.",
+        Icons.Rounded.Lock, listOf(Icons.Rounded.Key, Icons.Rounded.Shield, Icons.Rounded.Memory, Icons.Rounded.VisibilityOff), TileToneLike.SECONDARY,
         listOf(
-            Icons.Rounded.Key to "Files encrypted with your PIN",
-            Icons.Rounded.VisibilityOff to "Hidden: long-press \"filex\" in the side menu to open it",
-            Icons.Rounded.RestoreFromTrash to "Deleted something by mistake? Restore it for 30 days",
+            Icons.Rounded.Key to "AES-256-GCM encryption. Even file and folder names are encrypted",
+            Icons.Rounded.Password to "Your PIN, strengthened with 210,000 rounds of PBKDF2-SHA256",
+            Icons.Rounded.Memory to "Optional Hardened mode locks the vault to this phone's security chip",
         ),
     ),
     FeaturePage(
-        "TOOLBOX", "Five apps' worth, built in",
-        "The tools you'd normally install separately, working right on your files.",
+        "STUDIO", "One app. Every tool.",
+        "Edit PDFs, polish photos and video, and share in seconds. Everything is processed on your phone; nothing is uploaded.",
         Icons.Rounded.AutoAwesome, listOf(Icons.Rounded.PictureAsPdf, Icons.Rounded.QrCode2, Icons.Rounded.Mic, Icons.Rounded.Download), TileToneLike.PRIMARY,
         listOf(
-            Icons.Rounded.PictureAsPdf to "PDF tools: merge, split, sign, watermark and more",
-            Icons.Rounded.Movie to "Media tools: trim, compress, convert, remove photo info",
-            Icons.Rounded.Download to "Downloader, LocalSend sharing, voice recorder, QR studio",
+            Icons.Rounded.PictureAsPdf to "PDF studio: merge, split, sign and watermark",
+            Icons.Rounded.Movie to "Media studio: trim, compress, convert and strip photo metadata",
+            Icons.Rounded.Download to "Downloader, LocalSend, voice recorder and QR studio",
         ),
     ),
     FeaturePage(
-        "APPS & PRIVACY", "Take back control",
-        "Manage apps like a pro, and switch off the trackers hiding inside them.",
+        "PRIVACY", "Your phone. Your rules.",
+        "See what your apps are really doing, and shut down the trackers built into them.",
         Icons.Rounded.PrivacyTip, listOf(Icons.Rounded.Apps, Icons.Rounded.Shield, Icons.Rounded.Dns, Icons.Rounded.Fingerprint), TileToneLike.TERTIARY,
         listOf(
+            Icons.Rounded.PrivacyTip to "Detect and block dozens of known tracker SDKs, undone in one tap",
             Icons.Rounded.Apps to "Freeze, hide, export or uninstall any app",
-            Icons.Rounded.PrivacyTip to "Find and block trackers safely, with one-tap undo",
-            Icons.Rounded.Dns to "Private DNS and saved Wi-Fi passwords in one place",
+            Icons.Rounded.Dns to "Encrypted DNS and saved Wi-Fi passwords, a tap away",
         ),
     ),
 )
@@ -368,17 +369,17 @@ private fun WelcomePage(offset: Float) {
                 Text("filex", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Every file. Every folder. Full control.", style = MaterialTheme.typography.titleMedium,
+                    "Total control over every file.", style = MaterialTheme.typography.titleMedium,
                     color = cs.primary, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "The root file manager that opens what others can't, with a cloud drive, a vault and a whole toolbox built in.",
+                    "A root-grade file manager with an encrypted vault, a cloud drive and a complete creative studio, all in one app.",
                     style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
                 Spacer(Modifier.height(20.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Root · Shizuku", "Dual pane", "Material You").forEach { c ->
+                    listOf("Root & Shizuku", "Dual-pane", "Material You").forEach { c ->
                         Surface(shape = RoundedCornerShape(50), color = cs.secondaryContainer) {
                             Text(c, style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer, maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                         }
@@ -469,5 +470,101 @@ private fun PagerDots(count: Int, current: Int) {
             val c by androidx.compose.animation.animateColorAsState(if (i == current) cs.primary else cs.outlineVariant, label = "dotc")
             Box(Modifier.size(w, 8.dp).clip(RoundedCornerShape(4.dp)).background(c))
         }
+    }
+}
+
+/**
+ * Root and Shizuku, checked live: what's connected, with a button to ask for it. [onChange] runs when
+ * either becomes available, so the permissions below get granted by themselves.
+ */
+@Composable
+private fun AccessCard(onChange: () -> Unit) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    var checks by remember { mutableIntStateOf(0) }
+    var root by remember { mutableStateOf<Boolean?>(null) }
+    var shizuku by remember { mutableStateOf<String?>(null) } // "on", "ask", "off", "missing"
+    var checkingRoot by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { checks++ }
+    LaunchedEffect(checks) {
+        val (r, z) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val rs = com.filex.app.core.apps.RootShell
+            val installed = runCatching { ctx.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0); true }.getOrDefault(false)
+            rs.available() to when {
+                rs.hasShizuku() -> "on"
+                rs.shizukuNeedsPermission() -> "ask"
+                installed -> "off"
+                else -> "missing"
+            }
+        }
+        val gained = (r && root != true) || (z == "on" && shizuku != "on")
+        root = r; shizuku = z
+        if (gained) onChange()
+    }
+    Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerHigh) {
+        Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            AccessRow(
+                Icons.Rounded.AdminPanelSettings, "Root",
+                when { checkingRoot -> "Waiting for your root manager…"; root == true -> "Connected: full access"; root == false -> "Not connected"; else -> "Checking…" },
+                ok = root == true,
+            ) {
+                if (root != true) TextButton(enabled = !checkingRoot, onClick = {
+                    scope.launch {
+                        checkingRoot = true
+                        // A shell opened before root was allowed stays without root: start a fresh one.
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { com.topjohnwu.superuser.Shell.getCachedShell()?.let { if (!it.isRoot) it.close() } }
+                            com.filex.app.core.apps.RootShell.available()
+                        }
+                        checkingRoot = false
+                        checks++
+                    }
+                }) { Text("Verify") }
+            }
+            AccessRow(
+                Icons.Rounded.Security, "Shizuku",
+                when (shizuku) {
+                    "on" -> "Connected"
+                    "ask" -> "Running: allow filex to use it"
+                    "off" -> "Installed, not running: start it in Shizuku"
+                    "missing" -> "Not installed (optional)"
+                    else -> "Checking…"
+                },
+                ok = shizuku == "on",
+            ) {
+                when (shizuku) {
+                    "ask" -> TextButton(onClick = {
+                        com.filex.app.core.apps.RootShell.requestShizuku()
+                        // The answer comes back without leaving filex: look again for a few seconds.
+                        scope.launch { repeat(12) { kotlinx.coroutines.delay(700); checks++ } }
+                    }) { Text("Allow") }
+                    "off" -> TextButton(onClick = {
+                        ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { com.filex.app.util.Intents.start(ctx, it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    }) { Text("Open") }
+                    else -> if (shizuku != "on") TextButton(onClick = { checks++ }) { Text("Verify") }
+                }
+            }
+            if (root == false && shizuku != "on") Text(
+                "Optional: without them filex still works, and Android asks you for each permission below.",
+                style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AccessRow(icon: ImageVector, title: String, status: String, ok: Boolean, action: @Composable () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainerHighest).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(if (ok) cs.primary else cs.secondaryContainer), contentAlignment = Alignment.Center) {
+            Icon(if (ok) Icons.Rounded.Check else icon, null, tint = if (ok) cs.onPrimary else cs.onSecondaryContainer)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(status, style = MaterialTheme.typography.bodySmall, color = if (ok) cs.primary else cs.onSurfaceVariant)
+        }
+        action()
     }
 }
