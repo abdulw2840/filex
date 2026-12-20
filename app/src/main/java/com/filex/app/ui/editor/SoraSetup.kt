@@ -30,7 +30,7 @@ object SoraSetup {
             GrammarRegistry.getInstance().loadGrammars("textmate/languages.json")
             for ((name, dark) in listOf("darcula" to true, "quietlight" to false)) {
                 val path = "textmate/$name.json"
-                val input = FileProviderRegistry.getInstance().tryGetInputStream(path) ?: continue
+                val input: java.io.InputStream = FileProviderRegistry.getInstance().tryGetInputStream(path) ?: continue
                 input.use {
                     ThemeRegistry.getInstance().loadTheme(
                         ThemeModel(IThemeSource.fromInputStream(it, path, null), name).apply { isDark = dark },
