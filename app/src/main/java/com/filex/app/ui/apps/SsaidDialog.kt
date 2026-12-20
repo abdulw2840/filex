@@ -125,7 +125,7 @@ fun SsaidDialog(pkg: String, label: String, onDismiss: () -> Unit) {
         confirmButton = { TextButton(onClick = { confirmApply = false; scope.launch {
             val ok = withContext(Dispatchers.IO) { Ssaid.applyNow() }
             if (!ok) error = "Couldn't restart Android's interface. The change stays saved and applies after a reboot."
-        } } }) { Text("Restart") } },
+        } }) { Text("Restart") } },
         dismissButton = { TextButton(onClick = { confirmApply = false }) { Text("Cancel") } },
     )
 }
