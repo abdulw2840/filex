@@ -47,7 +47,9 @@ class OoxmlPackage(file: File) : Closeable {
         fun resolve(baseDir: String, target: String): String {
             val raw = if (target.startsWith("/")) target.drop(1) else if (baseDir.isEmpty()) target else "$baseDir/$target"
             val out = ArrayList<String>()
-            for (seg in java.net.URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8").split('/')) when (seg) {
+            // A literal "%" (not an escape) makes the decoder throw: then the raw text is the name.
+            val decoded = runCatching { java.net.URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8") }.getOrDefault(raw)
+            for (seg in decoded.split('/')) when (seg) {
                 "", "." -> Unit
                 ".." -> if (out.isNotEmpty()) out.removeAt(out.lastIndex)
                 else -> out.add(seg)

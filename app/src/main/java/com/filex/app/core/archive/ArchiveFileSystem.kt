@@ -96,12 +96,15 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
                     drain(zf.getInputStream(h))
                 }
                 Format.SEVEN_Z -> sevenZ(file, password).use { sz ->
-                    var e = sz.nextEntry
-                    while (e != null && (e.isDirectory || !e.hasStream())) e = sz.nextEntry
-                    if (e != null) while (sz.read(sink) >= 0) Unit
+                    // An entry that is really encrypted (a plain one would accept any password).
+                    val all = sz.entries.filter { !it.isDirectory && it.hasStream() }
+                    val e = all.firstOrNull { en -> en.contentMethods?.any { it.method == org.apache.commons.compress.archivers.sevenz.SevenZMethod.AES256SHA256 } == true }
+                        ?: all.firstOrNull()
+                    if (e != null) drain(sz.getInputStream(e))
                 }
                 Format.RAR -> rar(file, password).use { arch ->
-                    val h = arch.fileHeaders.filter { !it.isDirectory }.minByOrNull { it.fullUnpackSize } ?: return true
+                    val h = arch.fileHeaders.filter { !it.isDirectory && it.isEncrypted }.ifEmpty { arch.fileHeaders.filter { !it.isDirectory } }
+                        .minByOrNull { it.fullUnpackSize } ?: return true
                     arch.extractFile(h, object : OutputStream() {
                         override fun write(b: Int) = Unit
                         override fun write(b: ByteArray, off: Int, len: Int) = Unit
@@ -263,6 +266,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         val offset = ZipFile(file).use { zf ->
             val h = zf.fileHeaders.firstOrNull { clean(it.fileName) == entry } ?: throw FsException("Entry not found")
             if (h.isEncrypted) throw FsException("This zip is password-protected: extract the update package first")
+            if (h.diskNumberStart != 0) throw FsException("This update package is stored across several parts of a split zip, so it can't be opened in place. Join the zip first.")
             if (h.compressionMethod != net.lingala.zip4j.model.enums.CompressionMethod.STORE) {
                 throw FsException("This update package is compressed inside the zip, so it can't be opened in place. Copy it out of the zip first.")
             }

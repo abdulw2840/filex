@@ -78,7 +78,12 @@ object QrRenderer {
         }
         if (captionH > 0) {
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = style.eye ?: style.fg; textSize = captionH * 0.55f; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
-            c.drawText(style.caption.take(48), sizePx / 2f, sizePx + captionH * 0.45f, p)
+            // Long captions shrink to fit the width instead of being cut off.
+            val text = style.caption.trim()
+            val avail = sizePx * 0.94f
+            val wide = p.measureText(text)
+            if (wide > avail) p.textSize = (p.textSize * avail / wide).coerceAtLeast(8f)
+            c.drawText(text, sizePx / 2f, sizePx + captionH * 0.45f, p)
         }
         return bmp
     }
@@ -107,9 +112,10 @@ object QrRenderer {
         fun hex(c: Int) = String.format("#%06X", 0xFFFFFF and c)
         val fill = hex(style.fg)
         val eyeFill = style.eye?.let(::hex) ?: fill
+        val capH = if (style.caption.isNotBlank()) total * 0.1 else 0.0
         return buildString {
-            append("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $total $total\" width=\"1024\" height=\"1024\">\n")
-            if (!style.transparentBg) append("<rect width=\"$total\" height=\"$total\" fill=\"${hex(style.bg)}\"/>\n")
+            append("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $total ${total + capH}\" width=\"1024\" height=\"${(1024 * (total + capH) / total).toInt()}\">\n")
+            if (!style.transparentBg) append("<rect width=\"$total\" height=\"${total + capH}\" fill=\"${hex(style.bg)}\"/>\n")
             append("<g fill=\"$fill\">\n")
             for (y in 0 until n) for (x in 0 until n) {
                 if (m.get(x, y).toInt() != 1 || inEye(x, y, n)) continue
@@ -129,6 +135,13 @@ object QrRenderer {
                 append("<rect x=\"$x\" y=\"$y\" width=\"7\" height=\"7\" rx=\"$r1\" fill=\"$eyeFill\"/>")
                 append("<rect x=\"${x + 1}\" y=\"${y + 1}\" width=\"5\" height=\"5\" rx=\"$r2\" fill=\"$bgFill\"/>")
                 append("<rect x=\"${x + 2}\" y=\"${y + 2}\" width=\"3\" height=\"3\" rx=\"$r3\" fill=\"$eyeFill\"/>\n")
+            }
+            if (capH > 0.0) {
+                val cap = style.caption.trim().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+                val fs = capH * 0.55
+                // Long captions are squeezed to fit the width.
+                val fit = if (style.caption.trim().length * fs * 0.6 > total * 0.94) " textLength=\"${total * 0.94}\" lengthAdjust=\"spacingAndGlyphs\"" else ""
+                append("<text x=\"${total / 2.0}\" y=\"${total + capH * 0.7}\" font-family=\"sans-serif\" font-weight=\"bold\" font-size=\"$fs\" text-anchor=\"middle\" fill=\"$eyeFill\"$fit>$cap</text>\n")
             }
             append("</svg>\n")
         }

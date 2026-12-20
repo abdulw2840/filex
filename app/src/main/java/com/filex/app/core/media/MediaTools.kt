@@ -37,6 +37,18 @@ import java.io.FileOutputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+/** Moves [tmp] over [dest] (replacing an existing file); never leaves the result missing. */
+internal fun swapFile(tmp: File, dest: File) {
+    try {
+        java.nio.file.Files.move(tmp.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    } catch (e: Exception) {
+        if (!tmp.renameTo(dest)) {
+            dest.delete()
+            if (!tmp.renameTo(dest)) throw java.io.IOException("Couldn't save ${dest.name}")
+        }
+    }
+}
+
 enum class ImageFormat(val ext: String, val label: String) { SAME("", "Same"), JPG("jpg", "JPG"), PNG("png", "PNG"), WEBP("webp", "WebP") }
 
 /** One image job, applied to every selected picture. */
@@ -49,12 +61,10 @@ data class ImageJob(
 )
 
 object ImageTools {
-    private val GPS_TAGS = listOf(
-        ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE, ExifInterface.TAG_GPS_LONGITUDE_REF,
-        ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF, ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP,
-        ExifInterface.TAG_GPS_PROCESSING_METHOD, ExifInterface.TAG_GPS_AREA_INFORMATION, ExifInterface.TAG_GPS_SPEED, ExifInterface.TAG_GPS_SPEED_REF,
-        ExifInterface.TAG_GPS_IMG_DIRECTION, ExifInterface.TAG_GPS_IMG_DIRECTION_REF, ExifInterface.TAG_GPS_DEST_LATITUDE, ExifInterface.TAG_GPS_DEST_LONGITUDE,
-    )
+    /** Every GPS tag ExifInterface knows (found by reflection, so none is missed). */
+    private val GPS_TAGS: List<String> = ExifInterface::class.java.fields
+        .filter { it.name.startsWith("TAG_GPS_") && it.type == String::class.java && java.lang.reflect.Modifier.isStatic(it.modifiers) }
+        .mapNotNull { runCatching { it.get(null) as String }.getOrNull() }.distinct()
     private val KEEP_TAGS = listOf(
         ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED, ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
         ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_F_NUMBER, ExifInterface.TAG_EXPOSURE_TIME,
@@ -80,10 +90,12 @@ object ImageTools {
                 if (!job.removeLocation) GPS_TAGS.forEach { t -> from.getAttribute(t)?.let { to.setAttribute(t, it) } }
                 to.saveAttributes()
             }
-            if (!tmp.renameTo(dest)) throw java.io.IOException("Couldn't save ${dest.name}")
+            swapFile(tmp, dest)
             dest.setLastModified(src.lastModified())
         } catch (e: Throwable) {
             tmp.delete(); throw e
+        } finally {
+            bmp.recycle()
         }
     }
 
@@ -130,6 +142,30 @@ object ImageTools {
         val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
         var note: String? = null
         try {
+            val ext = src.extension.lowercase()
+            val isJpeg = ext == "jpg" || ext == "jpeg"
+            if (mode == Strip.ALL_BUT_DATE && (isJpeg || ext == "png")) {
+                // Real strip: rewrite the file keeping only what's needed to show the picture (this drops the EXIF
+                // thumbnail, IPTC, XMP, comments, maker notes and text chunks), then put back only the date and orientation.
+                val keepTags = runCatching {
+                    val from = ExifInterface(src.path)
+                    DATE_TAGS.mapNotNull { t -> from.getAttribute(t)?.let { t to it } }
+                }.getOrDefault(emptyList())
+                if (isJpeg) stripJpegSegments(src, tmp) else stripPngChunks(src, tmp)
+                if (keepTags.isNotEmpty()) {
+                    try {
+                        val to = ExifInterface(tmp.path)
+                        keepTags.forEach { (t, v) -> to.setAttribute(t, v) }
+                        to.saveAttributes()
+                    } catch (e: Exception) {
+                        if (isJpeg) throw e
+                        note = "the date taken couldn't be kept in a PNG"
+                    }
+                }
+                swapFile(tmp, dest)
+                dest.setLastModified(src.lastModified())
+                return note
+            }
             if (canStripInPlace(src.name)) src.copyTo(tmp, overwrite = true)
             else {
                 val bmp = decode(src, 0)
@@ -148,11 +184,93 @@ object ImageTools {
                 Strip.ALL_BUT_DATE -> ALL_TAGS.filter { it !in DATE_TAGS }.forEach { t -> runCatching { exif.setAttribute(t, null) } }
             }
             exif.saveAttributes()
-            if (!tmp.renameTo(dest)) { dest.delete(); if (!tmp.renameTo(dest)) throw java.io.IOException("Couldn't save ${dest.name}") }
+            swapFile(tmp, dest)
             dest.setLastModified(src.lastModified())
             return note
         } catch (e: Throwable) {
             tmp.delete(); throw e
+        }
+    }
+
+    /** Copies a JPEG keeping only the segments needed to display it; drops EXIF/XMP (APP1), IPTC (APP13), other APPn and comments. */
+    private fun stripJpegSegments(src: File, out: File) {
+        src.inputStream().buffered(64 * 1024).use { i ->
+            out.outputStream().buffered(64 * 1024).use { o ->
+                fun readMarker(): Int {
+                    var c = i.read()
+                    while (c >= 0 && c != 0xFF) c = i.read()
+                    while (c == 0xFF) c = i.read()
+                    return c
+                }
+                if (i.read() != 0xFF || i.read() != 0xD8) throw java.io.IOException("${src.name} isn't a valid JPEG")
+                o.write(0xFF); o.write(0xD8)
+                var m = readMarker()
+                var sawScan = false
+                while (m >= 0) {
+                    if (m == 0xD9) { o.write(0xFF); o.write(0xD9); if (sawScan) return else break }
+                    if (m == 0x01 || m in 0xD0..0xD8) { o.write(0xFF); o.write(m); m = readMarker(); continue }
+                    val hi = i.read(); val lo = i.read()
+                    if (lo < 0) throw java.io.IOException("${src.name} is damaged")
+                    val len = (hi shl 8) or lo
+                    if (len < 2) throw java.io.IOException("${src.name} is damaged")
+                    val body = ByteArray(len - 2)
+                    var got = 0
+                    while (got < body.size) { val r = i.read(body, got, body.size - got); if (r < 0) throw java.io.IOException("${src.name} is damaged"); got += r }
+                    fun starts(tag: String) = body.size >= tag.length && String(body, 0, tag.length, Charsets.ISO_8859_1) == tag
+                    val keep = when (m) {
+                        0xE0 -> starts("JFIF\u0000")            // JFXX can hold a thumbnail
+                        0xE2 -> starts("ICC_PROFILE\u0000")     // colour profile only (not MPF)
+                        0xEE -> starts("Adobe")                // colour transform flag
+                        in 0xE1..0xEF, 0xFE -> false
+                        else -> true
+                    }
+                    if (keep) { o.write(0xFF); o.write(m); o.write(hi); o.write(lo); o.write(body) }
+                    if (m == 0xDA) {
+                        sawScan = true
+                        var next = -1
+                        while (true) {
+                            val c = i.read()
+                            if (c < 0) break
+                            if (c != 0xFF) { o.write(c); continue }
+                            var n = i.read()
+                            while (n == 0xFF) n = i.read()
+                            if (n < 0) break
+                            if (n == 0x00 || n in 0xD0..0xD7) { o.write(0xFF); o.write(n); continue }
+                            next = n; break
+                        }
+                        m = next
+                    } else m = readMarker()
+                }
+                if (!sawScan) throw java.io.IOException("${src.name} is damaged")
+            }
+        }
+    }
+
+    /** Copies a PNG without its text, EXIF and time chunks (everything else, including colour profile, stays). */
+    private fun stripPngChunks(src: File, out: File) {
+        val drop = setOf("tEXt", "iTXt", "zTXt", "eXIf", "tIME")
+        java.io.DataInputStream(src.inputStream().buffered(64 * 1024)).use { i ->
+            java.io.DataOutputStream(out.outputStream().buffered(64 * 1024)).use { o ->
+                val sig = ByteArray(8)
+                i.readFully(sig)
+                if (sig[0] != 0x89.toByte() || sig[1] != 'P'.code.toByte() || sig[2] != 'N'.code.toByte() || sig[3] != 'G'.code.toByte()) throw java.io.IOException("${src.name} isn't a valid PNG")
+                o.write(sig)
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val len = i.readInt()
+                    val tb = ByteArray(4); i.readFully(tb)
+                    val type = String(tb, Charsets.ISO_8859_1)
+                    if (len < 0) throw java.io.IOException("${src.name} is damaged")
+                    var left = len.toLong() + 4 // data + CRC
+                    if (type in drop) {
+                        while (left > 0) { val n = i.skipBytes(minOf(left, Int.MAX_VALUE.toLong()).toInt()); if (n <= 0) { i.readByte(); left-- } else left -= n }
+                    } else {
+                        o.writeInt(len); o.write(tb)
+                        while (left > 0) { val n = i.read(buf, 0, minOf(left, buf.size.toLong()).toInt()); if (n < 0) throw java.io.IOException("${src.name} is damaged"); o.write(buf, 0, n); left -= n }
+                        if (type == "IEND") return
+                    }
+                }
+            }
         }
     }
 
@@ -280,7 +398,7 @@ object VideoTools {
                     }
                 }
             }
-            withContext(Dispatchers.IO) { if (!tmp.renameTo(dest)) throw java.io.IOException("Couldn't save ${dest.name}") }
+            withContext(Dispatchers.IO) { swapFile(tmp, dest) }
             onProgress(1f)
         } catch (e: Throwable) {
             tmp.delete(); throw e
@@ -293,10 +411,16 @@ object VideoTools {
      */
     suspend fun audioToVideo(context: Context, audio: File, image: File?, dest: File, durationMs: Long, onProgress: (Float) -> Unit) {
         val pic = image ?: File(context.cacheDir, "black_1280x720.png").also { f ->
-            if (!f.exists()) {
+            if (!f.exists() || f.length() == 0L) {
                 val b = android.graphics.Bitmap.createBitmap(1280, 720, android.graphics.Bitmap.Config.ARGB_8888)
-                b.eraseColor(android.graphics.Color.BLACK)
-                FileOutputStream(f).use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                val part = File(f.parentFile, "${f.name}.part")
+                try {
+                    b.eraseColor(android.graphics.Color.BLACK)
+                    FileOutputStream(part).use { if (!b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)) throw java.io.IOException("Couldn't make the black picture") }
+                    swapFile(part, f)
+                } finally {
+                    b.recycle(); part.delete()
+                }
             }
         }
         val still = EditedMediaItem.Builder(
@@ -340,7 +464,7 @@ object VideoTools {
                     }
                 }
             }
-            withContext(Dispatchers.IO) { if (!tmp.renameTo(dest)) throw java.io.IOException("Couldn't save ${dest.name}") }
+            withContext(Dispatchers.IO) { swapFile(tmp, dest) }
             onProgress(1f)
         } catch (e: Throwable) {
             tmp.delete(); throw e
@@ -354,25 +478,27 @@ object VideoTools {
         startMs: Long = 0, endMs: Long = 0,
     ) {
         val ex = MediaExtractor()
-        ex.setDataSource(src.path)
-        val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
-            ?: run { ex.release(); throw java.io.IOException("${src.name} has no sound") }
-        ex.selectTrack(track)
-        val fmt = ex.getTrackFormat(track)
-        val fullUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
-        val startUs = startMs * 1000
-        val endUs = if (endMs > 0) endMs * 1000 else Long.MAX_VALUE
-        if (startUs > 0) ex.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-        val durationUs = (minOf(endUs, if (fullUs > 0) fullUs else endUs) - startUs).coerceAtLeast(1)
-        val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
-        codec.configure(fmt, null, null, 0)
-        codec.start()
-        var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-        var channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        var codecRef: MediaCodec? = null
         var enc: Mp3Encoder? = null
         val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
         val info = MediaCodec.BufferInfo()
         try {
+            ex.setDataSource(src.path)
+            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+                ?: throw java.io.IOException("${src.name} has no sound")
+            ex.selectTrack(track)
+            val fmt = ex.getTrackFormat(track)
+            val fullUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
+            val startUs = startMs * 1000
+            val endUs = if (endMs > 0) endMs * 1000 else Long.MAX_VALUE
+            if (startUs > 0) ex.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            val durationUs = (minOf(endUs, if (fullUs > 0) fullUs else endUs) - startUs).coerceAtLeast(1)
+            val codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
+            codecRef = codec
+            codec.configure(fmt, null, null, 0)
+            codec.start()
+            var rate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             BufferedOutputStream(FileOutputStream(tmp), 128 * 1024).use { out ->
                 var inputDone = false
                 var outputDone = false
@@ -415,14 +541,17 @@ object VideoTools {
                         }
                     }
                 }
+                if (enc == null) throw java.io.IOException("No sound could be read from ${src.name}")
                 enc?.let { e -> val tail = ByteArray(7200); val w = e.flush(tail); if (w > 0) out.write(tail, 0, w) }
             }
-            if (!tmp.renameTo(dest)) throw java.io.IOException("Couldn't save ${dest.name}")
+            if (tmp.length() == 0L) throw java.io.IOException("No sound could be read from ${src.name}")
+            swapFile(tmp, dest)
         } catch (e: Throwable) {
             tmp.delete(); throw e
         } finally {
             runCatching { enc?.close() }
-            runCatching { codec.stop() }; codec.release(); ex.release()
+            codecRef?.let { c -> runCatching { c.stop() }; c.release() }
+            ex.release()
         }
     }
 }

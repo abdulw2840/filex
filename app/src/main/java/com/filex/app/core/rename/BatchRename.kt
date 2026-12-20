@@ -76,26 +76,40 @@ object BatchRename {
         val fmt = runCatching { java.text.SimpleDateFormat(rule.datePattern.ifBlank { "yyyy-MM-dd_HH.mm.ss" }, java.util.Locale.US) }
             .getOrElse { java.text.SimpleDateFormat("yyyy-MM-dd_HH.mm.ss", java.util.Locale.US) }
         // Widest number any {zN} counter reaches, so every name gets the same number of digits.
-        val counterRe = Regex("\\{(z?)(\\d+)\\}")
+        // One pass over the template: text that was substituted is never scanned for tokens again.
+        val tokenRe = Regex("\\{(P|S|T|AN|AP|AV|AC|z?\\d+)\\}")
         val names = paths.mapIndexed { i, p ->
             val f = File(p)
             val isDir = p in snap.dirs
-            var ext = if (!isDir && f.name.contains('.') && !f.name.startsWith('.')) f.name.substringAfterLast('.') else ""
+            // A leading dot is not an extension separator (".bashrc"), but ".env.local" has the extension "local".
+            var ext = if (!isDir && f.name.lastIndexOf('.') > 0) f.name.substringAfterLast('.') else ""
             var base = if (ext.isEmpty()) f.name else f.name.substringBeforeLast('.')
             if (rule.template.isNotBlank()) {
                 val apk = if (rule.template.contains("{A")) snap.apk(p) else null
-                var full = rule.template
-                    .replace("{P}", base).replace("{S}", if (ext.isEmpty()) "" else ".$ext")
-                    .replace("{T}", fmt.format(java.util.Date(snap.modified[p] ?: f.lastModified())))
-                    .replace("{AN}", apk?.label ?: "").replace("{AP}", apk?.pkg ?: "")
-                    .replace("{AV}", apk?.versionName ?: "").replace("{AC}", apk?.versionCode?.toString() ?: "")
-                full = counterRe.replace(full) { m ->
-                    val start = m.groupValues[2].toLong()
-                    val n = start + i
-                    if (m.groupValues[1] == "z") n.toString().padStart((start + paths.size - 1).toString().length, '0') else n.toString()
+                val time = fmt.format(java.util.Date(snap.modified[p] ?: f.lastModified()))
+                val origExt = ext; val origBase = base
+                var full = tokenRe.replace(rule.template) { m ->
+                    when (val t = m.groupValues[1]) {
+                        "P" -> origBase
+                        "S" -> if (origExt.isEmpty()) "" else ".$origExt"
+                        "T" -> time
+                        "AN" -> apk?.label ?: ""
+                        "AP" -> apk?.pkg ?: ""
+                        "AV" -> apk?.versionName ?: ""
+                        "AC" -> apk?.versionCode?.toString() ?: ""
+                        else -> {
+                            val pad = t.startsWith("z")
+                            val digits = t.removePrefix("z")
+                            val start = if (digits.length in 1..9) digits.toLongOrNull() else null
+                            if (start == null) m.value else {
+                                val n = start + i
+                                if (pad) n.toString().padStart((start + paths.size - 1).toString().length, '0') else n.toString()
+                            }
+                        }
+                    }
                 }
                 full = full.replace(Regex("[/\\u0000]"), "_")
-                ext = if (!isDir && full.contains('.') && !full.startsWith('.')) full.substringAfterLast('.') else ""
+                ext = if (!isDir && full.lastIndexOf('.') > 0) full.substringAfterLast('.') else ""
                 base = if (ext.isEmpty()) full else full.substringBeforeLast('.')
             }
             if (rule.newName.isNotBlank()) base = rule.newName
@@ -116,20 +130,31 @@ object BatchRename {
                 base = if (rule.numberFirst) "$n${rule.separator}$base" else "$base${rule.separator}$n"
             }
             val newExt = if (isDir) "" else rule.extension?.trim()?.trimStart('.') ?: ext
-            if (newExt.isEmpty()) base else "$base.$newExt"
+            // Nothing before the extension: an error ("Empty name"), never a silent ".txt".
+            if (base.isEmpty()) "" else if (newExt.isEmpty()) base else "$base.$newExt"
         }
-        val counts = names.groupingBy { it.lowercase() }.eachCount()
-        val sources = paths.map { it.lowercase() }.toSet()
+        // Same name twice only matters inside one folder.
+        val counts = paths.indices.groupingBy { File(paths[it]).parent.orEmpty() + "/" + names[it].lowercase() }.eachCount()
+        fun basicError(i: Int): String? {
+            val to = names[i]
+            return when {
+                regexError -> "Invalid pattern"
+                to.isBlank() || to == "." || to == ".." -> "Empty name"
+                bad.containsMatchIn(to) -> "Can't contain /"
+                to.toByteArray(Charsets.UTF_8).size > 255 -> "Name too long"
+                else -> null
+            }
+        }
+        // Only items that will really be renamed free up their old name.
+        val sources = paths.indices.filter { names[it] != File(paths[it]).name && basicError(it) == null }
+            .map { paths[it].lowercase() }.toSet()
         return paths.mapIndexed { i, p ->
             val f = File(p)
             val to = names[i]
             val exists = snap.names[f.parent]?.contains(to.lowercase()) == true
             val error = when {
-                regexError -> "Invalid pattern"
-                to.isBlank() || to == "." || to == ".." -> "Empty name"
-                bad.containsMatchIn(to) -> "Can't contain /"
-                to.length > 255 -> "Name too long"
-                (counts[to.lowercase()] ?: 0) > 1 -> "Same name twice"
+                basicError(i) != null -> basicError(i)
+                (counts[f.parent.orEmpty() + "/" + to.lowercase()] ?: 0) > 1 -> "Same name twice"
                 to != f.name && exists && File(f.parentFile, to).path.lowercase() !in sources && !to.equals(f.name, ignoreCase = true) -> "Already exists"
                 else -> null
             }

@@ -353,11 +353,14 @@ class LocalSend(context: Context, private val ops: OperationManager) {
 
     class PinRequired : Exception("PIN required")
 
+    /** What a send really came to. [pin]: the receiver wants a PIN. [error]: nothing was sent, and why. */
+    data class SendResult(val sent: Int = 0, val failed: Int = 0, val skipped: Int = 0, val pin: Boolean = false, val error: String? = null)
+
     /**
      * Sends files to [p] as a task. [pin] if the receiver set one. [onPin] is called (on the task's
      * thread) when a PIN is needed or was wrong; it returns the PIN to try, or null to stop.
      */
-    fun send(p: Peer, files: List<File>, pin: String? = null, onDone: (String?) -> Unit = {}): Long {
+    fun send(p: Peer, files: List<File>, pin: String? = null, onDone: (SendResult) -> Unit = {}): Long {
         val list = files.flatMap { f ->
             if (f.isDirectory) com.filex.app.util.FileTrees.walk(f).filter { it.isFile }.map { it to "${f.name}/${it.relativeTo(f).path}" } else listOf(f to f.name)
         }
@@ -382,20 +385,21 @@ class LocalSend(context: Context, private val ops: OperationManager) {
             c.disconnect()
             when (code) {
                 200 -> Unit
-                204 -> { onDone(null); return@custom }
-                401 -> { onDone("PIN"); throw PinRequired() }
-                403 -> throw java.io.IOException("${p.alias} declined")
-                409 -> throw java.io.IOException("${p.alias} is busy with another transfer")
+                204 -> { onDone(SendResult(error = "The other device didn't accept the files")); return@custom }
+                401 -> { onDone(SendResult(pin = true)); throw PinRequired() }
+                403 -> { onDone(SendResult(error = "${p.alias} declined")); throw java.io.IOException("${p.alias} declined") }
+                409 -> { onDone(SendResult(error = "${p.alias} is busy with another transfer")); throw java.io.IOException("${p.alias} is busy with another transfer") }
                 429 -> throw java.io.IOException("Too many requests, try again shortly")
                 else -> throw java.io.IOException("${p.alias} answered $code")
             }
             val json = JSONObject(resp ?: "{}")
             val session = json.getString("sessionId")
             val tokens = json.getJSONObject("files")
+            var sent = 0; var failed = 0; var skipped = 0
             try {
                 list.forEachIndexed { i, (f, name) ->
                     currentCoroutineContext().ensureActive()
-                    val token = tokens.optString(ids[i]).ifEmpty { null } ?: run { step(name); return@forEachIndexed } // they skipped it
+                    val token = tokens.optString(ids[i]).ifEmpty { null } ?: run { skipped++; step(name); return@forEachIndexed } // they skipped it
                     status(name)
                     val u = connection(p, "/api/localsend/v2/upload?sessionId=$session&fileId=${ids[i]}&token=$token", 5000)
                     u.readTimeout = 60_000
@@ -414,11 +418,11 @@ class LocalSend(context: Context, private val ops: OperationManager) {
                     }
                     val uc = u.responseCode
                     u.disconnect()
-                    if (uc !in 200..299) warn("$name: ${p.alias} answered $uc")
-                    else addHistory(HistoryItem(name, f.path, f.length(), p.alias, false, System.currentTimeMillis()))
+                    if (uc !in 200..299) { failed++; warn("$name: ${p.alias} answered $uc") }
+                    else { sent++; addHistory(HistoryItem(name, f.path, f.length(), p.alias, false, System.currentTimeMillis())) }
                     step(name)
                 }
-                onDone(null)
+                onDone(SendResult(sent, failed, skipped))
             } catch (e: CancellationException) {
                 runCatching { connection(p, "/api/localsend/v2/cancel?sessionId=$session", 2000).apply { requestMethod = "POST"; responseCode; disconnect() } }
                 throw e

@@ -48,6 +48,9 @@ import com.filex.app.ui.browser.BrowserViewModel
 fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val s by vm.settings.collectAsState()
+    // The browser isn't on screen while Settings is open, so its messages (e.g. "Root access was not granted") would be lost.
+    val msgCtx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(vm) { vm.messages.collect { com.filex.app.util.Intents.toast(msgCtx, it) } }
     Scaffold(
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         topBar = {

@@ -43,15 +43,19 @@ fun InterruptedWorkDialog() {
     val graph = (ctx.applicationContext as FilexApp).graph
     var uploads by remember { mutableStateOf<List<PendingUploads.Item>>(emptyList()) }
     var downloads by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
+    // Uploads whose file still exists (checked once, off the main thread).
+    var retryable by remember { mutableStateOf<Set<PendingUploads.Item>>(emptySet()) }
     val picked = remember { mutableStateListOf<Any>() }
     var open by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
-            uploads = PendingUploads.leftOver(ctx)
+            val found = PendingUploads.leftOver(ctx)
+            retryable = found.filter { it.path != null && File(it.path).isFile }.toSet()
+            uploads = found
             val ids = runCatching { graph.downloads.interrupted() }.getOrDefault(emptyList())
             downloads = ids.mapNotNull { id -> graph.downloads.items.value.firstOrNull { it.id == id }?.let { id to it.name } }
         }
-        picked.addAll(uploads.filter { it.path != null })
+        picked.addAll(uploads.filter { it in retryable })
         picked.addAll(downloads.map { it.first })
         open = uploads.isNotEmpty() || downloads.isNotEmpty()
     }
@@ -69,7 +73,7 @@ fun InterruptedWorkDialog() {
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
                     if (uploads.isNotEmpty()) item { Header("Not uploaded to TeleDrive (${uploads.size})") }
                     items(uploads) { u ->
-                        val canRetry = u.path != null && File(u.path).isFile
+                        val canRetry = u in retryable
                         CheckRow(
                             u.name,
                             when {
@@ -90,8 +94,8 @@ fun InterruptedWorkDialog() {
             }
         },
         confirmButton = {
-            TextButton(enabled = picked.isNotEmpty(), onClick = {
-                val ups = picked.filterIsInstance<PendingUploads.Item>().filter { it.path != null && File(it.path).isFile }
+            TextButton(enabled = picked.any { (it is PendingUploads.Item && it in retryable) || it is Long }, onClick = {
+                val ups = picked.filterIsInstance<PendingUploads.Item>().filter { it in retryable }
                 if (ups.isNotEmpty()) graph.driveTasks.retry(ups)
                 picked.filterIsInstance<Long>().forEach { graph.downloads.resume(it) }
                 close()

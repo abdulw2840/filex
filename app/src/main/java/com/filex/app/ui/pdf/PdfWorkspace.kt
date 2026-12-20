@@ -101,14 +101,21 @@ class PdfWorkspace(val tool: PdfTool, initial: List<File>, private val fallbackD
         return PdfTools.unique(File(outDir), if (ext.isEmpty()) name else "$name.$ext")
     }
 
-    fun nameError(): String? = runCatching { PathUtils.validateName(outName.trim()); null }.getOrElse { it.message ?: "Invalid name" }
+    fun nameError(): String? = PathUtils.validateName(outName.trim())
 
     /** Reloads page info whenever the primary PDF or password changes. */
     @Composable
     fun Observe() {
         val f = primary
+        // Decrypted preview copies are temporary: remove the last one when the tool closes.
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            onDispose { preview?.takeIf { it.name.startsWith("filex_dec_") }?.delete() }
+        }
         LaunchedEffect(f, password) {
-            if (f == null || tool.imageInput) { info = null; infoError = null; preview = null; return@LaunchedEffect }
+            if (f == null || tool.imageInput) {
+                preview?.takeIf { it.name.startsWith("filex_dec_") }?.delete()
+                info = null; infoError = null; preview = null; return@LaunchedEffect
+            }
             loading = true
             val res = withContext(Dispatchers.IO) {
                 runCatching {
@@ -118,7 +125,7 @@ class PdfWorkspace(val tool: PdfTool, initial: List<File>, private val fallbackD
             }
             loading = false
             res.onSuccess { (i, p) -> info = i; infoError = null; preview?.takeIf { it != f && it != p }?.delete(); preview = p }
-                .onFailure { info = null; preview = null; infoError = it.message ?: "Can't read this PDF" }
+                .onFailure { preview?.takeIf { it.name.startsWith("filex_dec_") }?.delete(); info = null; preview = null; infoError = it.message ?: "Can't read this PDF" }
         }
     }
 }

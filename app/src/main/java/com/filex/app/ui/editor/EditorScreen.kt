@@ -101,6 +101,8 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
     var replacement by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var showSaveAs by remember { mutableStateOf(false) }
+    // What to do once "Save as" finishes (closing, when it was started from the unsaved-changes dialog).
+    var afterSaveAs by remember { mutableStateOf<(() -> Unit)?>(null) }
     var confirmExit by remember { mutableStateOf(false) }
 
     val editor = remember {
@@ -112,7 +114,7 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
             subscribeEvent(ContentChangeEvent::class.java) { _, _ -> if (!ignoreChanges) { modified = true; edits++ } }
         }
     }
-    DisposableEffect(Unit) { onDispose { editor.release() } }
+    DisposableEffect(Unit) { onDispose { runCatching { editor.searcher.stopSearch() }; editor.release() } }
     LaunchedEffect(dark) {
         SoraSetup.setTheme(dark)
         runCatching { editor.colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance()) }
@@ -137,7 +139,7 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
             ignoreChanges = false
             modified = false
         } catch (e: OutOfMemoryError) {
-            loadError = "Not enough memory to open this file as text"
+            loadError = "This file is too big to open here (not enough memory)"
         } catch (e: Exception) {
             loadError = e.message ?: "Cannot open file"
         }
@@ -146,7 +148,10 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
 
     fun save(target: String, force: Boolean = false, after: () -> Unit = {}) {
         if (saving) return // a second tap while saving would write the same temporary file twice
-        val text = editor.text.toString()
+        val text = try { editor.text.toString() } catch (e: OutOfMemoryError) {
+            scope.launch { snackbar.showSnackbar("Save failed: this file is too big to save here (not enough memory)") }
+            return
+        }
         val at = edits
         saving = true
         scope.launch {
@@ -163,14 +168,21 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
                 }
                 // Characters the file's old encoding can't hold would be saved as "?": switch to UTF-8 instead.
                 var note = ""
-                if (!charset.newEncoder().canEncode(text)) { charset = Charsets.UTF_8; bom = null; note = " (now UTF-8, so every character fits)" }
-                withContext(Dispatchers.IO) { TextFiles.write(fs, target, text, charset, bom) }
+                var useCharset = charset
+                var useBom = bom
+                if (!useCharset.newEncoder().canEncode(text)) { useCharset = Charsets.UTF_8; useBom = null; note = " (now UTF-8, so every character fits)" }
+                withContext(Dispatchers.IO) { TextFiles.write(fs, target, text, useCharset, useBom) }
+                // Only after the write really succeeded.
+                charset = useCharset; bom = useBom
                 stamp = withContext(Dispatchers.IO) { runCatching { fs.stat(target)?.lastModified }.getOrNull() ?: 0L }
                 path = target
                 modified = edits != at
                 saving = false
                 snackbar.showSnackbar("Saved ${PathUtils.name(target)}$note")
                 after()
+            } catch (e: OutOfMemoryError) {
+                saving = false
+                snackbar.showSnackbar("Save failed: this file is too big to save here (not enough memory)")
             } catch (e: Exception) {
                 saving = false
                 snackbar.showSnackbar("Save failed: ${e.message}")
@@ -265,8 +277,8 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
             fs = fs,
             initialName = path?.let { PathUtils.name(it) } ?: "untitled.txt",
             initialDir = path?.let { PathUtils.parent(it) } ?: defaultDir,
-            onDismiss = { showSaveAs = false },
-        ) { target -> showSaveAs = false; save(target) }
+            onDismiss = { showSaveAs = false; afterSaveAs = null },
+        ) { target -> showSaveAs = false; val next = afterSaveAs; afterSaveAs = null; save(target, after = next ?: {}) }
     }
     if (confirmExit) {
         AlertDialog(
@@ -276,7 +288,7 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
             confirmButton = {
                 TextButton(onClick = {
                     confirmExit = false
-                    path?.let { save(it, after = onClose) } ?: run { showSaveAs = true }
+                    path?.let { save(it, after = onClose) } ?: run { afterSaveAs = onClose; showSaveAs = true }
                 }) { Text("Save") }
             },
             dismissButton = {

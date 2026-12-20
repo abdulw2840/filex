@@ -66,9 +66,15 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
                 .sortedByDescending { it.lastModified() }
         }
     }
+    val msgScope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(state.saved, state.error) {
-        state.saved?.let { snackbar.showSnackbar("Saved ${PathUtils.name(it)}"); RecorderService.clearMessages() }
-        state.error?.let { snackbar.showSnackbar(it); RecorderService.clearMessages() }
+        // Take the messages and clear them first, so they can't replay after leaving the screen and coming back.
+        val saved = state.saved; val err = state.error
+        if (saved != null || err != null) {
+            RecorderService.clearMessages()
+            saved?.let { msgScope.launch { snackbar.showSnackbar("Saved ${PathUtils.name(it)}") } }
+            err?.let { msgScope.launch { snackbar.showSnackbar(it) } }
+        }
     }
 
     val start = {
@@ -209,7 +215,11 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
     renaming?.let { f ->
         NameDialog("Rename", f.nameWithoutExtension, "Rename", { renaming = null }) { name ->
             val dest = File(f.parentFile, if (name.contains('.')) name else "$name.${f.extension}")
-            if (!dest.exists() && f.renameTo(dest)) reload++
+            val why = PathUtils.validateName(dest.name)
+                ?: if (dest.exists() && dest.absolutePath != f.absolutePath) "A recording named \"${dest.name}\" already exists"
+                else if (dest.absolutePath != f.absolutePath && !f.renameTo(dest)) "Couldn't rename it"
+                else null
+            if (why == null) reload++ else msgScope.launch { snackbar.showSnackbar(why) }
             renaming = null
         }
     }

@@ -82,7 +82,8 @@ class Cleaner(private val context: Context) {
         val root = RootShell.privileged()
         if (root) {
             onProgress("App caches")
-            out.getValue(CleanCategory.APP_CACHE) += appCaches()
+            // /data/data needs real root; Shizuku (shell user) can only try Android/data.
+            out.getValue(CleanCategory.APP_CACHE) += appCaches(RootShell.available())
         }
         onProgress("Leftovers")
         out.getValue(CleanCategory.LEFTOVERS) += leftovers(root)
@@ -118,8 +119,8 @@ class Cleaner(private val context: Context) {
         pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString()
     }.getOrDefault(pkg)
 
-    private fun appCaches(): List<CleanItem> =
-        du("/data/data/*/cache /data/data/*/code_cache /sdcard/Android/data/*/cache")
+    private fun appCaches(realRoot: Boolean): List<CleanItem> =
+        du((if (realRoot) "/data/data/*/cache /data/data/*/code_cache " else "") + "/sdcard/Android/data/*/cache")
             .filter { it.first >= 64 * 1024 }
             .groupBy { pkgOf(it.second) }
             .map { (pkg, entries) ->
@@ -290,28 +291,48 @@ class Cleaner(private val context: Context) {
 
     companion object {
         /** Deletes the chosen items as a task. Root-only paths go through `rm -rf`. */
-        /** [onDone]: each item that really went (so the "freed" total only counts those). */
-        suspend fun clean(items: List<CleanItem>, task: TaskContext, bin: com.filex.app.core.trash.RecycleBin? = null, onDone: (CleanItem) -> Unit = {}) {
+        /**
+         * [onDone]: each item that really went (so the "freed" total only counts those). The second value is true
+         * when the item was only moved to the recycle bin (nothing freed yet). A partly cleaned app cache is
+         * reported with the size that really went.
+         */
+        suspend fun clean(items: List<CleanItem>, task: TaskContext, bin: com.filex.app.core.trash.RecycleBin? = null, onDone: (CleanItem, Boolean) -> Unit = { _, _ -> }) {
             task.setTotals(items.size, items.sumOf { it.size })
             for (item in items) {
                 currentCoroutineContext().ensureActive()
+                var movedToBin = false
+                var doneItem = item
                 val ok = when {
-                    // Done only if the folders really are empty afterwards (it used to always say done, even
-                    // when Shizuku wasn't allowed to delete there).
+                    // Measured before and after, and unreadable folders are not counted as empty.
                     item.category == CleanCategory.APP_CACHE -> {
                         val dirs = item.path.lines().filter { it.isNotBlank() }
-                        RootShell.run(
-                            "( " + dirs.joinToString("; ") { "rm -rf ${RootShell.q(it)}/* ${RootShell.q(it)}/.[!.]* ${RootShell.q(it)}/..?* 2>/dev/null" } +
-                                "; left=0; for d in ${dirs.joinToString(" ") { RootShell.q(it) }}; do [ -z \"\$(ls -A \"\$d\" 2>/dev/null)\" ] || left=1; done; exit \$left )",
-                        ).ok
+                        val q = dirs.joinToString(" ") { RootShell.q(it) }
+                        fun used(): Long = RootShell.run("du -sk $q 2>/dev/null").out.sumOf { line -> (line.substringBefore('\t').trim().toLongOrNull() ?: 0L) * 1024 }
+                        val before = used()
+                        RootShell.run("( " + dirs.joinToString("; ") { "rm -rf ${RootShell.q(it)}/* ${RootShell.q(it)}/.[!.]* ${RootShell.q(it)}/..?* 2>/dev/null" } + "; exit 0 )")
+                        // U: = folder couldn't be read, L: = something is still inside.
+                        val check = RootShell.run(
+                            "( for d in $q; do [ -d \"\$d\" ] || continue; l=\$(ls -A \"\$d\" 2>/dev/null); " +
+                                "if ! ls -A \"\$d\" >/dev/null 2>&1; then echo \"U:\$d\"; elif [ -n \"\$l\" ]; then echo \"L:\$d\"; fi; done; exit 0 )",
+                        ).out
+                        val unreadable = check.count { it.startsWith("U:") }
+                        val left = check.count { it.startsWith("L:") }
+                        val freed = (before - used()).coerceIn(0L, item.size)
+                        doneItem = item.copy(size = freed)
+                        when {
+                            unreadable > 0 -> { task.warn("${item.label}: couldn't read the cache folder"); false }
+                            left == 0 -> true
+                            freed > 0 -> { task.warn("${item.label}: partly cleaned (${com.filex.app.util.Format.size(freed)} removed, some files are in use)"); true }
+                            else -> false
+                        }
                     }
                     item.root -> RootShell.run("rm -rf ${RootShell.q(item.path)}").ok
                     // Your own files (duplicates, big files) go to the recycle bin when it's on.
                     bin != null && bin.enabled == true && (item.category == CleanCategory.DUPLICATES || item.category == CleanCategory.LARGE) &&
-                        bin.canBin(item.path) -> bin.moveOne(item.path)
+                        bin.canBin(item.path) -> bin.moveOne(item.path).also { movedToBin = it }
                     else -> com.filex.app.util.FileTrees.delete(File(item.path))
                 }
-                if (!ok) task.warn("${item.label}: could not delete") else onDone(item)
+                if (!ok) task.warn("${item.label}: could not delete") else onDone(doneItem, movedToBin)
                 task.progressBytes(item.size)
                 task.step(item.label)
                 item.path.lines().firstOrNull()?.let { File(it).parent?.let(task::touched) }

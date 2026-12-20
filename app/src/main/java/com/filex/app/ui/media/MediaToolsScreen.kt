@@ -403,9 +403,13 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         Button(
             enabled = file != null && info != null,
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            onClick = {
+            onClick = go@{
                 val src = File(file!!)
                 val i = info!!
+                if (action == VideoAction.TRIM && (range.endInclusive * i.durationMs).toLong() <= (range.start * i.durationMs).toLong()) {
+                    scope.launch { snackbar.showSnackbar("Choose an end that is after the start") }
+                    return@go
+                }
                 val folder = File(outDir ?: src.parent ?: StorageRoots.internal)
                 val (suffix, ext) = when (action) {
                     VideoAction.TRIM -> "_trim" to "mp4"
@@ -554,9 +558,13 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         Button(
             enabled = file != null && info != null,
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            onClick = {
+            onClick = go@{
                 val src = File(file!!)
                 val i = info!!
+                if (action == AudioAction.TRIM && (range.endInclusive * i.durationMs).toLong() <= (range.start * i.durationMs).toLong()) {
+                    scope.launch { snackbar.showSnackbar("Choose an end that is after the start") }
+                    return@go
+                }
                 val folder = File(outDir ?: src.parent ?: StorageRoots.internal)
                 val a = action; val r = range; val toMp3 = mp3; val rate = kbps; val pic = picture?.let(::File)
                 val ext = if (a == AudioAction.VIDEO) "mp4" else if (toMp3) "mp3" else "m4a"

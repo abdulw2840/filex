@@ -52,8 +52,13 @@ object Termux {
      * starts in Termux's home). [root]: runs through su, which can read storage anyway.
      */
     fun run(ctx: Context, dir: String, script: String?, root: Boolean = false) {
-        val storageOk = canReadStorage(ctx) || !dir.startsWith("/storage") && !dir.startsWith("/sdcard")
+        fun inStorage(p: String) = p.startsWith("/storage") || p.startsWith("/sdcard") || p.startsWith("/data/")
+        val canRead = canReadStorage(ctx)
+        val dirOk = canRead || !inStorage(dir)
+        // Termux can only run the script file itself if it can read where the script lives.
+        val storageOk = canRead || script == null || !inStorage(script)
         val args: Array<String>? = when {
+            script == null && root -> arrayOf("-c", "su -c " + q("cd ${q(dir)} && exec sh -i") + "; echo; echo '[finished]'; read -n 1 -s -r -p 'Press a key to close'")
             script == null -> null
             root -> arrayOf("-c", "su -c " + q("cd ${q(dir)} && sh ${q(script)}") + "; echo; echo '[finished]'; read -n 1 -s -r -p 'Press a key to close'")
             storageOk -> arrayOf(script)
@@ -65,7 +70,7 @@ object Termux {
         }
         val i = Intent("com.termux.RUN_COMMAND").setClassName(PKG, "com.termux.app.RunCommandService")
             .putExtra("com.termux.RUN_COMMAND_PATH", "$BIN/bash")
-            .putExtra("com.termux.RUN_COMMAND_WORKDIR", if (storageOk || root) dir else HOME)
+            .putExtra("com.termux.RUN_COMMAND_WORKDIR", if (dirOk || root) dir else HOME)
             .putExtra("com.termux.RUN_COMMAND_BACKGROUND", false)
             .putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
         if (args != null) i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", args)

@@ -119,6 +119,12 @@ private object DocCache {
 
 // ---------------------------------------------------------------------- WebView
 
+/** True when [f] (already canonical) is [root] or lies inside it (the separator stops "/a/book" matching "/a/book2"). */
+private fun inside(root: File, f: File): Boolean {
+    val r = root.canonicalPath
+    return f.path == r || f.path.startsWith(r + File.separator)
+}
+
 /** Script-free, offline WebView for rendered documents. Links: in-document anchors stay, web links open outside. */
 @SuppressLint("SetJavaScriptEnabled")
 private fun docWebView(context: Context, root: File, background: Int, onLocalLink: ((File, String?) -> Boolean)? = null) =
@@ -142,11 +148,27 @@ private fun docWebView(context: Context, root: File, background: Int, onLocalLin
             loadWithOverviewMode = true
         }
         webViewClient = object : WebViewClient() {
+            // Files are only served from the unpacked book folder: a chapter can't pull in /data, other books, etc.
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                val u = request.url
+                if (u.scheme == "file") {
+                    val allowed = runCatching { inside(root, File(u.path ?: "").canonicalFile) }.getOrDefault(false)
+                    if (!allowed) return android.webkit.WebResourceResponse(
+                        "text/plain", "UTF-8", 403, "Blocked", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)),
+                    )
+                } else if (u.scheme != "data" && u.scheme != "about" && u.scheme != "blob") {
+                    return android.webkit.WebResourceResponse(
+                        "text/plain", "UTF-8", 403, "Blocked", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)),
+                    )
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
                 if (url.scheme == "file") {
                     val f = File(url.path ?: return true).canonicalFile
-                    if (!f.path.startsWith(root.canonicalPath)) return true
+                    if (!inside(root, f)) return true
                     return onLocalLink?.invoke(f, url.fragment) ?: false
                 }
                 if (url.scheme in setOf("http", "https", "mailto")) {
@@ -244,7 +266,7 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
     }
     var theme by remember { mutableStateOf(runCatching { ReaderTheme.valueOf(prefs.getString("theme", "LIGHT")!!) }.getOrDefault(ReaderTheme.LIGHT)) }
     var zoom by remember { mutableIntStateOf(prefs.getInt("zoom", 100)) }
-    var chapter by remember { mutableIntStateOf(0) }
+    var chapter by remember { mutableIntStateOf(prefs.getInt(bookKey, 0).coerceAtLeast(0)) }
     var fragment by remember { mutableStateOf<String?>(null) }
     var showToc by remember { mutableStateOf(false) }
     var showLook by remember { mutableStateOf(false) }
@@ -359,7 +381,11 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
 
 /** Writes ".filex_<name>" beside [chapter] with reader CSS injected into <head>. */
 private fun themedCopy(chapter: File, theme: ReaderTheme): File {
-    val src = chapter.readText()
+    val bytes = chapter.readBytes()
+    // Honour a declared encoding (<?xml … encoding="…"?>); UTF-8 otherwise.
+    val charset = Regex("encoding\\s*=\\s*[\"']([A-Za-z0-9._-]+)[\"']").find(String(bytes, 0, minOf(bytes.size, 200), Charsets.ISO_8859_1))
+        ?.groupValues?.get(1)?.let { runCatching { java.nio.charset.Charset.forName(it) }.getOrNull() } ?: Charsets.UTF_8
+    val src = String(bytes, charset)
     val css = "<style id=\"filex-reader\">html,body{background:${hex(theme.bg)} !important;color:${hex(theme.fg)} !important}" +
         "body{margin:0 auto !important;padding:18px 18px 40px !important;max-width:720px;line-height:1.6;overflow-wrap:break-word;-webkit-text-size-adjust:100%}" +
         "img,svg,video{max-width:100% !important;height:auto !important}a{color:${hex(theme.link)} !important}" +
@@ -373,8 +399,10 @@ private fun themedCopy(chapter: File, theme: ReaderTheme): File {
         "</style><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes\"/>"
     val i = Regex("</head\\s*>", RegexOption.IGNORE_CASE).find(src)?.range?.first
     val out = if (i != null) src.substring(0, i) + css + src.substring(i)
-    else Regex("<body[^>]*>", RegexOption.IGNORE_CASE).find(src)?.range?.last?.let { b -> src.substring(0, b + 1) + css + src.substring(b + 1) } ?: (css + src)
-    return File(chapter.parentFile, ".filex_" + chapter.name).also { it.writeText(out) }
+    else Regex("<body[^>]*>", RegexOption.IGNORE_CASE).find(src)?.range?.last?.let { b -> src.substring(0, b + 1) + css + src.substring(b + 1) }
+        // No <head> or <body>: go after the XML declaration / doctype, never in front of them.
+        ?: Regex("\\A\\s*(<\\?xml[^>]*\\?>)?\\s*(<!DOCTYPE[^>]*>)?", RegexOption.IGNORE_CASE).find(src)!!.range.last.let { e -> src.substring(0, e + 1) + css + src.substring(e + 1) }
+    return File(chapter.parentFile, ".filex_" + chapter.name).also { it.writeBytes(out.toByteArray(charset)) }
 }
 
 // ---------------------------------------------------------------------- other

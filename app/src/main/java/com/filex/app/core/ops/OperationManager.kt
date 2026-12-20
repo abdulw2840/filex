@@ -143,6 +143,9 @@ class OperationManager(
                 run.finish(TaskStatus.Done)
             } catch (e: CancellationException) {
                 run.finish(TaskStatus.Cancelled)
+            } catch (e: InterruptedException) {
+                // A blocking tool stopped by a cancel is a cancel, not a failure.
+                run.finish(if (!(coroutineContext[Job]?.isActive ?: true)) TaskStatus.Cancelled else TaskStatus.Failed(e.message ?: "Interrupted"))
             } catch (e: Throwable) {
                 run.finish(TaskStatus.Failed(e.message ?: e.javaClass.simpleName))
             } finally {

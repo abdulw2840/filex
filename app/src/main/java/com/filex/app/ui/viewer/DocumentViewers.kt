@@ -116,8 +116,10 @@ fun MarkdownViewerScreen(path: String, onClose: () -> Unit, onEdit: () -> Unit) 
     }) { m ->
         Status(m, res) { text ->
             if (source) {
-                val lines = remember(text) { text.lines() }
-                SelectionContainer(m) {
+                val linesOrNull by produceState<List<String>?>(null, text) { value = withContext(Dispatchers.Default) { text.lines() } }
+                val lines = linesOrNull
+                if (lines == null) Box(m, contentAlignment = Alignment.Center) { LoadingIndicator() }
+                else SelectionContainer(m) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
                         items(lines.size) { i -> Text(lines[i], fontFamily = FontFamily.Monospace, fontSize = 13.sp) }
                     }

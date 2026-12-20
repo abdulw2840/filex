@@ -39,6 +39,7 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     val dl = graph.downloads
+    val deleteScope = androidx.compose.runtime.rememberCoroutineScope()
     val items by dl.items.collectAsState()
     val tasks by graph.operations.tasks.collectAsState()
     var adding by remember { mutableStateOf(initialUrl) }
@@ -168,8 +169,20 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
                                 DropdownMenuItem(text = { Text("Delete file") }, leadingIcon = { Icon(Icons.Rounded.Delete, null) }, onClick = {
                                     menuFor = null
                                     val bin = graph.recycleBin
-                                    path?.let { p -> if (bin.canBin(p)) bin.moveOne(p) else File(p).delete() }
-                                    dl.remove(d.id, false)
+                                    if (path == null) dl.remove(d.id, false)
+                                    else deleteScope.launch {
+                                        // File work off the main thread; the entry only goes once the file is really gone.
+                                        val gone = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            val f = File(path)
+                                            if (!f.exists() && java.nio.file.Files.notExists(f.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) true
+                                            else {
+                                                if (bin.canBin(path)) bin.moveOne(path) else f.delete()
+                                                !f.exists()
+                                            }
+                                        }
+                                        if (gone) dl.remove(d.id, false)
+                                        else Intents.toast(context, "Couldn't delete ${File(path).name}")
+                                    }
                                 })
                             }
                         }

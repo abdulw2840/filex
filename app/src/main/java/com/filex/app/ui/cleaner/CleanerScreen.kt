@@ -124,7 +124,8 @@ data class CleanerUi(
     val done: CleanResult? = null,
 )
 
-data class CleanResult(val freed: Long, val count: Int, val usedBefore: Long, val usedAfter: Long, val total: Long)
+/** [count]/[freed]: really deleted. [binned]: only moved to the recycle bin (nothing freed yet). */
+data class CleanResult(val freed: Long, val count: Int, val usedBefore: Long, val usedAfter: Long, val total: Long, val binned: Int = 0)
 
 class CleanerViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = (app as FilexApp).graph
@@ -170,6 +171,13 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
         _ui.value = _ui.value.copy(selected = if (on) s + items else s - _ui.value.results?.get(cat).orEmpty().map { it.path }.toSet())
     }
 
+    /** Which items go to the recycle bin instead of being deleted (same rule as [Cleaner.clean]). */
+    fun willGoToBin(): (CleanItem) -> Boolean {
+        val bin = graph.recycleBin
+        return { it.category != CleanCategory.APP_CACHE && !it.root && bin.enabled == true &&
+            (it.category == CleanCategory.DUPLICATES || it.category == CleanCategory.LARGE) && bin.canBin(it.path) }
+    }
+
     fun selectedItems(): List<CleanItem> = _ui.value.results.orEmpty().values.flatten().filter { it.path in _ui.value.selected }
 
     fun clean() {
@@ -179,7 +187,10 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
         // Counted as they really go: checking afterwards whether a path still exists got app caches (the folder
         // stays, only its contents go) and root-only folders (filex can't see them) wrong.
         val gone = java.util.Collections.synchronizedList(ArrayList<CleanItem>())
-        val id = graph.operations.custom(OpKind.CLEAN, "${items.size} items", null, origin = "analyzer") { Cleaner.clean(items, this, graph.recycleBin) { gone += it } }
+        val binned = java.util.concurrent.atomic.AtomicInteger(0)
+        val id = graph.operations.custom(OpKind.CLEAN, "${items.size} items", null, origin = "analyzer") {
+            Cleaner.clean(items, this, graph.recycleBin) { item, toBin -> if (toBin) binned.incrementAndGet() else gone += item }
+        }
         _ui.value = _ui.value.copy(results = null, selected = emptySet(), cleaning = true, done = null)
         viewModelScope.launch {
             graph.operations.tasks.first { list -> list.none { it.id == id && it.isActive } }
@@ -187,7 +198,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
             val u = _ui.value
             _ui.value = u.copy(
                 cleaning = false,
-                done = CleanResult(synchronized(gone) { gone.sumOf { it.size } }, gone.size, usedBefore, (u.total - u.free).coerceAtMost(usedBefore), u.total),
+                done = CleanResult(synchronized(gone) { gone.sumOf { it.size } }, gone.size, usedBefore, (u.total - u.free).coerceAtMost(usedBefore), u.total, binned.get()),
             )
         }
     }
@@ -278,7 +289,20 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Delete ${items.size} items?") },
-            text = { Text("Frees about ${Format.size(items.sumOf { it.size })}. Deleted files can't be recovered.") },
+            text = {
+                val bin = vm.willGoToBin()
+                val toBin = items.filter { bin(it) }
+                val rest = items.filterNot { bin(it) }
+                Text(
+                    buildString {
+                        if (rest.isNotEmpty()) append("Frees about ${Format.size(rest.sumOf { it.size })}. Deleted files can't be recovered.")
+                        if (toBin.isNotEmpty()) {
+                            if (isNotEmpty()) append("\n\n")
+                            append("${toBin.size} item${if (toBin.size == 1) "" else "s"} (${Format.size(toBin.sumOf { it.size })}) will be moved to the recycle bin: empty it to free the space.")
+                        }
+                    },
+                )
+            },
             confirmButton = { TextButton(onClick = { confirm = false; vm.clean() }) { Text("Clean", color = cs.error) } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
         )
@@ -437,8 +461,16 @@ private fun CleanDone(r: CleanResult, modifier: Modifier, onScan: () -> Unit, on
             }
         }
         Text(
-            if (r.count == 0) "Nothing could be deleted" else "Cleaned ${r.count} item${if (r.count == 1) "" else "s"}",
+            when {
+                r.count == 0 && r.binned == 0 -> "Nothing could be deleted"
+                r.count == 0 -> "Nothing deleted"
+                else -> "Cleaned ${r.count} item${if (r.count == 1) "" else "s"}"
+            },
             style = MaterialTheme.typography.titleMedium,
+        )
+        if (r.binned > 0) Text(
+            "${r.binned} item${if (r.binned == 1) "" else "s"} moved to the recycle bin. Empty it to free the space.",
+            style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
         )
         Text(
             "${Format.size(r.total - r.usedAfter)} free of ${Format.size(r.total)}",
@@ -469,8 +501,14 @@ private fun CleanUpList(
             val list = res[cat].orEmpty()
             if (list.isEmpty()) continue
             item(key = cat.name) {
-        val selCount = list.count { it.path in ui.selected }
-        val state = when (selCount) { 0 -> ToggleableState.Off; list.size -> ToggleableState.On; else -> ToggleableState.Indeterminate }
+        // Kept copies stay unticked, so "all ticked" means every copy that can be ticked.
+        val selectable = list.filter { !it.keep }
+        val selCount = selectable.count { it.path in ui.selected }
+        val state = when {
+            selCount == 0 && list.none { it.path in ui.selected } -> ToggleableState.Off
+            selectable.isNotEmpty() && selCount == selectable.size -> ToggleableState.On
+            else -> ToggleableState.Indeterminate
+        }
         val open = cat in expanded
         Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow) {
             Column {

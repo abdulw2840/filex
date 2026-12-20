@@ -37,6 +37,8 @@ data class AppListUi(
     val query: String = "",
     val selection: Set<String> = emptySet(),
     val root: Boolean = false,
+    /** Real root (or Shizuku started with root): needed to block trackers. */
+    val canBlock: Boolean = false,
     val counts: Map<AppFilter, Int> = emptyMap(),
     /** Trackers per app (filled in the background after the list loads). */
     val trackers: Map<String, com.filex.app.core.apps.Trackers.Count> = emptyMap(),
@@ -113,12 +115,12 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     /** Root first; without it, Shizuku (asking for its permission once if it's running). */
     fun refreshAccess(askShizuku: Boolean) {
         viewModelScope.launch {
-            val mode = withContext(Dispatchers.IO) {
+            val (mode, canBlock) = withContext(Dispatchers.IO) {
                 if (askShizuku && !RootShell.available() && RootShell.shizukuNeedsPermission()) RootShell.requestShizuku()
-                RootShell.mode()
+                RootShell.mode() to com.filex.app.core.apps.Trackers.canBlock()
             }
             _access.value = when (mode) { RootShell.Mode.ROOT -> "root"; RootShell.Mode.SHIZUKU -> "Shizuku"; RootShell.Mode.NONE -> "" }
-            opts.value = opts.value.copy(root = mode != RootShell.Mode.NONE)
+            opts.value = opts.value.copy(root = mode != RootShell.Mode.NONE, canBlock = canBlock)
         }
     }
 

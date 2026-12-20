@@ -146,13 +146,42 @@ object PdfTools {
      */
     fun run(job: PdfJob, task: TaskContext): List<File> {
         val existing = splitOutputs(job)
+        // Single-file outputs are written beside the target and swapped in only on success, so an existing
+        // file survives a failed or cancelled run.
+        val finalOut = outputOf(job)
+        val tmp = finalOut?.let { File(it.absoluteFile.parentFile, ".${it.name}.filex_tmp${System.nanoTime()}") }
+        val effective = if (finalOut != null && tmp != null) withOut(job, tmp) else job
         return try {
-            runJob(job, task)
+            val res = runJob(effective, task)
+            if (finalOut != null && tmp != null) {
+                swapIn(tmp, finalOut)
+                res.map { if (it == tmp) finalOut else it }
+            } else res
         } catch (e: Throwable) {
-            outputOf(job)?.delete()
+            tmp?.delete()
             // Folder outputs: remove only the files this run created.
             splitOutputs(job)?.let { now -> (now - (existing ?: emptySet())).forEach { it.deleteRecursively() } }
             throw e
+        }
+    }
+
+    private fun withOut(job: PdfJob, out: File): PdfJob = when (job) {
+        is PdfJob.Merge -> job.copy(out = out); is PdfJob.Extract -> job.copy(out = out); is PdfJob.Organize -> job.copy(out = out)
+        is PdfJob.Sign -> job.copy(out = out); is PdfJob.Watermark -> job.copy(out = out); is PdfJob.PageNumbers -> job.copy(out = out)
+        is PdfJob.Rasterize -> job.copy(out = out); is PdfJob.Protect -> job.copy(out = out); is PdfJob.Unlock -> job.copy(out = out)
+        is PdfJob.Metadata -> job.copy(out = out); is PdfJob.FromImages -> job.copy(out = out); is PdfJob.ToText -> job.copy(out = out)
+        else -> job
+    }
+
+    private fun swapIn(tmp: File, dest: File) {
+        try {
+            java.nio.file.Files.move(tmp.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: Exception) {
+            if (!tmp.renameTo(dest)) {
+                // Last resort: copy over the target (it already exists, so it is never left missing).
+                tmp.inputStream().use { i -> dest.outputStream().use { o -> i.copyTo(o) } }
+                tmp.delete()
+            }
         }
     }
 
@@ -187,7 +216,8 @@ object PdfTools {
         is PdfJob.Protect -> listOf(protect(job, task))
         is PdfJob.Unlock -> listOf(simpleResave(job.input, job.password, job.out, task) { it.isAllSecurityToBeRemoved = true })
         is PdfJob.Metadata -> listOf(simpleResave(job.input, job.password, job.out, task) { d ->
-            d.isAllSecurityToBeRemoved = true
+            // Saving would silently drop the password protection: refuse instead.
+            if (d.isEncrypted) throw IllegalArgumentException("This PDF is password-protected. Unlock it first, then edit its info")
             val i = d.documentInformation
             i.title = job.title.ifBlank { null }; i.author = job.author.ifBlank { null }
             i.subject = job.subject.ifBlank { null }; i.keywords = job.keywords.ifBlank { null }
@@ -204,10 +234,23 @@ object PdfTools {
         if (j.inputs.size < 2) throw IllegalArgumentException("Choose at least 2 PDFs")
         task.setTotals(j.inputs.size + 1, 0)
         val merger = PDFMergerUtility()
-        j.inputs.forEach { merger.addSource(it); task.tick(it.name) }
-        merger.destinationFileName = j.out.path
-        task.status("Writing ${j.out.name}")
-        merger.mergeDocuments(MemoryUsageSetting.setupTempFileOnly())
+        val temps = ArrayList<File>()
+        try {
+            j.inputs.forEachIndexed { i, f ->
+                // The password given belongs to the first input: work from a decrypted copy of it.
+                val src = if (i == 0 && !j.password.isNullOrEmpty()) decryptedCopySlow(f, j.password).also { if (it != f) temps += it } else f
+                merger.addSource(src); task.tick(f.name)
+            }
+            merger.destinationFileName = j.out.path
+            task.status("Writing ${j.out.name}")
+            try {
+                merger.mergeDocuments(MemoryUsageSetting.setupTempFileOnly())
+            } catch (e: InvalidPasswordException) {
+                throw IllegalArgumentException("A PDF in the list is password-protected: unlock it first, then merge")
+            }
+        } finally {
+            temps.forEach { it.delete() }
+        }
         task.tick(j.out.name)
         return j.out
     }
@@ -215,7 +258,7 @@ object PdfTools {
     private fun extract(j: PdfJob.Extract, task: TaskContext): File = load(j.input, j.password).use { src ->
         src.isAllSecurityToBeRemoved = true
         val pages = parsePages(j.pages, src.numberOfPages)
-        PDDocument().use { dst ->
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dst ->
             task.setTotals(pages.size, 0)
             pages.forEach { i -> dst.importPage(src.getPage(i)); task.tick("Page ${i + 1}") }
             dst.save(j.out)
@@ -232,7 +275,7 @@ object PdfTools {
             task.setTotals(chunks.size, 0)
             chunks.forEachIndexed { idx, chunk ->
                 val f = unique(j.outDir, "${j.baseName}_part${idx + 1}.pdf")
-                PDDocument().use { dst -> chunk.forEach { dst.importPage(src.getPage(it)) }; dst.save(f) }
+                PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dst -> chunk.forEach { dst.importPage(src.getPage(it)) }; dst.save(f) }
                 outs += f
                 task.tick(f.name)
             }
@@ -243,7 +286,7 @@ object PdfTools {
     private fun organize(j: PdfJob.Organize, task: TaskContext): File = load(j.input, j.password).use { src ->
         if (j.order.isEmpty()) throw IllegalArgumentException("At least one page must remain")
         src.isAllSecurityToBeRemoved = true
-        PDDocument().use { dst ->
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dst ->
             task.setTotals(j.order.size, 0)
             for (i in j.order) {
                 val page = dst.importPage(src.getPage(i))
@@ -260,14 +303,17 @@ object PdfTools {
         task.setTotals(1, 0)
         doc.isAllSecurityToBeRemoved = true
         val page = doc.getPage(j.page.coerceIn(0, doc.numberOfPages - 1))
-        val box = page.mediaBox
+        val box = page.cropBox
         val img = LosslessFactory.createFromImage(doc, j.signature)
-        val w = (box.width * 0.3f * j.scale).coerceIn(60f, box.width * 0.9f)
-        val h = w * j.signature.height / j.signature.width.coerceAtLeast(1)
+        val maxW = (box.width - 24f).coerceAtLeast(1f)
+        val maxH = (box.height - 24f).coerceAtLeast(1f)
+        var w = (box.width * 0.3f * j.scale).coerceAtLeast(60f).coerceAtMost(box.width * 0.9f).coerceAtMost(maxW)
+        var h = w * j.signature.height / j.signature.width.coerceAtLeast(1)
+        if (h > maxH) { w = w * maxH / h; h = maxH }
         val cx = box.lowerLeftX + box.width * j.anchor.nx
         val cy = box.lowerLeftY + box.height * (1f - j.anchor.ny)
-        val x = (cx - w / 2).coerceIn(box.lowerLeftX + 12f, box.upperRightX - w - 12f)
-        val y = (cy - h / 2).coerceIn(box.lowerLeftY + 12f, box.upperRightY - h - 12f)
+        val x = clampIn(cx - w / 2, box.lowerLeftX + 12f, box.upperRightX - w - 12f)
+        val y = clampIn(cy - h / 2, box.lowerLeftY + 12f, box.upperRightY - h - 12f)
         PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { it.drawImage(img, x, y, w, h) }
         doc.save(j.out)
         task.tick(j.out.name)
@@ -285,11 +331,14 @@ object PdfTools {
             val bmp = decodeSampled(f, 1600) ?: throw IllegalArgumentException("Can't read ${f.name}")
             LosslessFactory.createFromImage(doc, bmp).also { bmp.recycle() }
         }
-        val textStamp: PDImageXObject? = if (stamp == null && !canEncode(s.text)) LosslessFactory.createFromImage(doc, textBitmap(s.text, s.color, 96f)) else null
+        val textStamp: PDImageXObject? = if (stamp == null && !canEncode(s.text)) {
+            val tb = textBitmap(s.text, s.color, 96f)
+            LosslessFactory.createFromImage(doc, tb).also { tb.recycle() }
+        } else null
         val font = PDType1Font.HELVETICA_BOLD
         for (idx in targets) {
             val page = doc.getPage(idx)
-            val box = page.mediaBox
+            val box = page.cropBox
             val anchors = if (s.tiled) listOf(0.2f, 0.5f, 0.8f).flatMap { x -> listOf(0.2f, 0.5f, 0.8f).map { y -> x to y } } else listOf(s.nx to s.ny)
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                 cs.setGraphicsStateParameters(gs)
@@ -332,12 +381,12 @@ object PdfTools {
             if (j.skipFirst && idx == 0) { task.tick("Page 1"); return@forEachIndexed }
             val label = j.format.replace("{n}", "${idx + 1}").replace("{total}", "$total")
             val safe = label.filter { canEncode(it.toString()) }
-            val box = page.mediaBox
+            val box = page.cropBox
             val tw = font.getStringWidth(safe) / 1000f * j.fontSize
             val cx = box.lowerLeftX + box.width * j.anchor.nx
             val baseY = box.lowerLeftY + box.height * (1f - j.anchor.ny)
-            val x = (cx - tw / 2).coerceIn(box.lowerLeftX + 18f, box.upperRightX - tw - 18f)
-            val y = baseY.coerceIn(box.lowerLeftY + 18f, box.upperRightY - j.fontSize - 12f)
+            val x = clampIn(cx - tw / 2, box.lowerLeftX + 18f, box.upperRightX - tw - 18f)
+            val y = clampIn(baseY, box.lowerLeftY + 18f, box.upperRightY - j.fontSize - 12f)
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                 cs.beginText(); cs.setFont(font, j.fontSize); cs.setNonStrokingColor(70, 70, 70)
                 cs.newLineAtOffset(x, y); cs.showText(safe); cs.endText()
@@ -533,13 +582,34 @@ object PdfTools {
         return out
     }
 
+    /** coerceIn that never throws when the box is too small (hi < lo): sticks to the lower edge. */
+    private fun clampIn(v: Float, lo: Float, hi: Float): Float = if (hi < lo) lo else v.coerceIn(lo, hi)
+
     fun decodeSampled(f: File, maxSide: Int): Bitmap? {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(f.path, o)
         if (o.outWidth <= 0) return null
         var s = 1
         while (o.outWidth / s > maxSide || o.outHeight / s > maxSide) s *= 2
-        return BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })
+        val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s }) ?: return null
+        val orientation = runCatching {
+            androidx.exifinterface.media.ExifInterface(f.path).getAttributeInt(
+                androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION, androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(1)
+        val m = android.graphics.Matrix()
+        when (orientation) {
+            2 -> m.postScale(-1f, 1f)
+            3 -> m.postRotate(180f)
+            4 -> m.postScale(1f, -1f)
+            5 -> { m.postRotate(90f); m.postScale(-1f, 1f) }
+            6 -> m.postRotate(90f)
+            7 -> { m.postRotate(270f); m.postScale(-1f, 1f) }
+            8 -> m.postRotate(270f)
+            else -> return bmp
+        }
+        val fixed = runCatching { Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true) }.getOrNull() ?: return bmp
+        if (fixed !== bmp) bmp.recycle()
+        return fixed
     }
 
     private fun canEncode(s: String) = runCatching { PDType1Font.HELVETICA_BOLD.encode(s); true }.getOrDefault(false)

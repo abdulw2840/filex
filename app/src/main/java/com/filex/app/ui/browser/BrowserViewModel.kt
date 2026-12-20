@@ -622,12 +622,42 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val dest = File(PathUtils.join(dir, name))
             show(operations.custom(com.filex.app.core.ops.OpKind.COMPRESS, name, dir) {
                 if (dest.exists()) throw FsException("\"$name\" already exists")
+                requireReadable(paths.map(::File))
                 com.filex.app.core.archive.SevenZipWriter.write(paths.map(::File), dest, level, this)
             })
             return
         }
         val name = if (zipName.endsWith(".zip", true)) zipName else "$zipName.zip"
         show(operations.compress(paths, PathUtils.join(dir, name), password, level, storeCompressed))
+    }
+
+    /**
+     * The 7z / tar / split-zip writers walk plain java.io files and silently skip what they can't read
+     * (root-only or Android/data folders). Refuse up front, so nothing is half-archived and the originals are kept.
+     */
+    private fun requireReadable(sources: List<File>) {
+        var bad = 0
+        var first: String? = null
+        fun note(p: String) { bad++; if (first == null) first = p }
+        for (src in sources) {
+            if (!src.exists()) { note(src.path); continue }
+            runCatching {
+                java.nio.file.Files.walkFileTree(src.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                    override fun preVisitDirectory(dir: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                        if (!dir.toFile().canRead()) { note(dir.toString()); return java.nio.file.FileVisitResult.SKIP_SUBTREE }
+                        return java.nio.file.FileVisitResult.CONTINUE
+                    }
+                    override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                        if (attrs.isRegularFile && !file.toFile().canRead()) note(file.toString())
+                        return java.nio.file.FileVisitResult.CONTINUE
+                    }
+                    override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException): java.nio.file.FileVisitResult {
+                        note(file.toString()); return java.nio.file.FileVisitResult.CONTINUE
+                    }
+                })
+            }.onFailure { note(src.path) }
+        }
+        if (bad > 0) throw FsException("$bad item${if (bad == 1) "" else "s"} can't be read here (for example $first), so nothing was compressed and the originals were kept. Use ZIP for these, or copy them out first.")
     }
 
     /** Runs the Compress dialog's choices: any format, split, one per item, delete afterwards. */
@@ -648,6 +678,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 else -> operations.custom(com.filex.app.core.ops.OpKind.COMPRESS, name, dir) {
                     if (dest.exists()) throw FsException("\"$name\" already exists")
                     val files = sources.map(::File)
+                    requireReadable(files)
                     when (o.format) {
                         com.filex.app.core.archive.ArchiveFormat.ZIP ->
                             com.filex.app.core.archive.ArchiveWriter.splitZip(files, dest, o.password, o.level, o.splitBytes, this)
@@ -880,9 +911,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun undoRename(done: List<Pair<String, String>>) {
         viewModelScope.launch {
             val back = done.map { (now, before) -> com.filex.app.core.rename.RenamePreview(now, java.io.File(before).name, null) }
-            withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(back) }
+            val (restored, errors) = withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(back) }
             panes.forEach { it.refresh() }
-            _messages.tryEmit("Names restored")
+            _messages.tryEmit(
+                if (errors.isEmpty()) "Names restored (${restored.size})"
+                else "Restored ${restored.size} of ${done.size}, ${errors.size} failed: ${errors.first()}"
+            )
         }
     }
 

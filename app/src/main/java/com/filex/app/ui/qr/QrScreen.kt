@@ -145,6 +145,7 @@ fun QrScreen(onClose: () -> Unit) {
     var picker by remember { mutableStateOf<Picker?>(null) }
 
     val payload = QrPayload.build(type, f)
+    val problem = QrPayload.problem(type, f)
     val logoBmp by produceState<Bitmap?>(null, logo) { value = logo?.let { withContext(Dispatchers.IO) { PdfTools.decodeSampled(it, 512) } } }
     val effectiveStyle = style
     val preview by produceState<Result<Bitmap>?>(null, payload, effectiveStyle, logoBmp) {
@@ -162,7 +163,7 @@ fun QrScreen(onClose: () -> Unit) {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val name = outName.trim().removeSuffix(".png").removeSuffix(".svg").ifEmpty { "qr_code" }
-                    PathUtils.validateName(name)
+                    PathUtils.validateName(name)?.let { throw IllegalArgumentException(it) }
                     val dir = if (share) File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } } else File(outDir)
                     if (!dir.isDirectory) throw IllegalArgumentException("Folder doesn't exist: $outDir")
                     val file = if (share) File(dir, "$name.${if (svg) "svg" else "png"}") else PdfTools.unique(dir, "$name.${if (svg) "svg" else "png"}")
@@ -203,7 +204,7 @@ fun QrScreen(onClose: () -> Unit) {
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            PreviewCard(preview, payload, style, type, onSave = { svg -> export(svg = svg, share = false) }, onShare = { export(svg = false, share = true) })
+            PreviewCard(preview, payload, style, type, problem, onSave = { svg -> export(svg = svg, share = false) }, onShare = { export(svg = false, share = true) })
             Card("What it holds") {
                 // Nine kinds as an even 3 × 3 of tiles.
                 com.filex.app.ui.common.ActionTiles(QrType.entries.map { t -> com.filex.app.ui.common.TileOption(t, t.icon(), t.label) }, type, columns = 3) { type = it }
@@ -276,6 +277,7 @@ fun QrScreen(onClose: () -> Unit) {
                 OutlinedButton(enabled = payload != null, onClick = { export(svg = false, share = true) }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Rounded.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Share image", maxLines = 1)
                 }
+                Text("SVG leaves out the centre logo and draws Liquid and Leaf shapes as dots and rounded corners. Use PNG for the exact look.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -291,7 +293,7 @@ fun QrScreen(onClose: () -> Unit) {
 }
 
 @Composable
-private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrStyle, type: QrType, onSave: (Boolean) -> Unit, onShare: () -> Unit) {
+private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrStyle, type: QrType, problem: String?, onSave: (Boolean) -> Unit, onShare: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     // Hero: the code on its own card, what kind it is, and the save buttons right under it.
     Surface(shape = RoundedCornerShape(32.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = Modifier.fillMaxWidth()) {
@@ -303,7 +305,7 @@ private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrSty
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(type.label, style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                Text(if (payload == null) "Fill in the details below" else "Ready · ${payload.length} characters", style = MaterialTheme.typography.labelLarge, color = cs.onPrimaryContainer.copy(alpha = 0.8f))
+                Text(if (payload == null) (problem ?: "Fill in the details below") else "Ready · ${payload.length} characters", style = MaterialTheme.typography.labelLarge, color = cs.onPrimaryContainer.copy(alpha = 0.8f))
             }
         }
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -318,7 +320,7 @@ private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrSty
                     preview?.isFailure == true -> Text("Too much content for a QR code", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
                     else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Rounded.QrCode2, null, Modifier.size(72.dp), tint = Color(0xFF9CA3AF))
-                        Text(if (payload == null) "Fill in the fields below" else "Drawing…", color = Color(0xFF6B7280))
+                        Text(if (payload == null) (problem ?: "Fill in the fields below") else "Drawing…", color = Color(0xFF6B7280))
                     }
                 }
             }

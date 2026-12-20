@@ -29,7 +29,7 @@ object TextFiles {
         return try {
             decode(fs.openRead(path).use { it.readBytes() })
         } catch (e: OutOfMemoryError) {
-            throw FsException("Not enough memory to open this file as text")
+            throw FsException("This file is too big to open here (not enough memory)")
         }
     }
 
@@ -75,15 +75,29 @@ object TextFiles {
     /** Writes to a temp file next to [path], then swaps it in, so a failed save never truncates the original. */
     fun write(fs: FileSystem, path: String, text: String, charset: Charset = Charsets.UTF_8, bom: ByteArray? = null) {
         // Saving through a link edits the file it points to (swapping would turn the link into a plain file).
-        val target = if (fs.stat(path)?.isSymlink == true) runCatching { java.io.File(path).canonicalPath }.getOrDefault(path) else path
+        val target = if (fs.stat(path)?.isSymlink == true) {
+            val real = runCatching { java.io.File(path).canonicalPath }.getOrDefault(path)
+            // Can't be resolved here (a root-only link): replacing it would turn the link into a plain file.
+            if (real == path) throw FsException("This file is a link filex can't follow here, so it wasn't saved. Open the file it points to instead.")
+            real
+        } else path
         val dir = PathUtils.parent(target) ?: throw FsException("Invalid path")
         val tmp = PathUtils.join(dir, ".${PathUtils.name(target)}.filex-save")
-        fs.openWrite(tmp).use { out ->
-            bom?.let { out.write(it) }
-            out.write(text.toByteArray(charset))
-            out.flush()
-            // On the disk before the swap: otherwise a crash right after saving can leave an empty file.
-            (out as? java.io.FileOutputStream)?.let { runCatching { it.fd.sync() } }
+        var written = false
+        try {
+            fs.openWrite(tmp).use { out ->
+                bom?.let { out.write(it) }
+                out.write(text.toByteArray(charset))
+                out.flush()
+                // On the disk before the swap: otherwise a crash right after saving can leave an empty file.
+                (out as? java.io.FileOutputStream)?.let { runCatching { it.fd.sync() } }
+            }
+            written = true
+        } catch (e: OutOfMemoryError) {
+            throw FsException("Not enough memory to save this file")
+        } finally {
+            // A failed write leaves no half-written ".filex-save" file behind.
+            if (!written) runCatching { fs.deleteSingle(tmp) }
         }
         // The original used to be deleted first: a crash or failed rename in between lost the file.
         if (!fs.replace(tmp, target)) {

@@ -24,14 +24,35 @@ object QrPayload {
     /** Escapes the characters MECARD / Wi-Fi strings treat specially. */
     private fun esc(s: String) = buildString { s.forEach { c -> if (c in "\\;,:\"") append('\\'); append(c) } }
     /** vCard text escaping. */
-    private fun vc(s: String) = s.replace("\\", "\\\\").replace("\n", "\\n").replace(",", "\\,").replace(";", "\\;")
+    private fun vc(s: String) = s.replace("\r", "").replace("\\", "\\\\").replace("\n", "\\n").replace(",", "\\,").replace(";", "\\;")
 
-    /** Null when the required fields are empty. */
-    fun build(type: QrType, f: QrFields): String? = when (type) {
+    /** One-line value: line breaks would let a field inject extra vCard / URL lines. */
+    private fun line(s: String) = s.trim().replace(Regex("[\\r\\n]+"), " ")
+
+    /** Why [build] refuses these fields (null when they are fine, or simply empty). */
+    fun problem(type: QrType, f: QrFields): String? = when (type) {
+        QrType.WIFI ->
+            if (f.ssid.isNotEmpty() && f.wifiSecurity != "nopass" && f.wifiPassword.isEmpty()) "Enter the Wi-Fi password, or choose \"No password\""
+            else null
+        QrType.EVENT -> if (f.eventTitle.isBlank()) null else {
+            val s = f.eventStart.isNotBlank(); val e = f.eventEnd.isNotBlank()
+            val sd = icsDate(f.eventStart); val ed = icsDate(f.eventEnd)
+            when {
+                s && sd == null -> "Start date isn't valid. Use 2026-12-31 or 2026-12-31 18:30"
+                e && ed == null -> "End date isn't valid. Use 2026-12-31 or 2026-12-31 18:30"
+                sd != null && ed != null && sd.length == ed.length && ed < sd -> "The end is before the start"
+                else -> null
+            }
+        }
+        else -> null
+    }
+
+    /** Null when the required fields are empty or invalid (see [problem]). */
+    fun build(type: QrType, f: QrFields): String? = if (problem(type, f) != null) null else when (type) {
         QrType.TEXT -> f.text.ifEmpty { null }
-        QrType.URL -> f.url.trim().ifEmpty { null }?.let { if ("://" in it || it.startsWith("mailto:")) it else "https://$it" }
+        QrType.URL -> line(f.url).ifEmpty { null }?.let { if ("://" in it || it.startsWith("mailto:")) it else "https://$it" }
         QrType.WIFI -> f.ssid.ifEmpty { null }?.let {
-            val sec = if (f.wifiSecurity == "nopass" || f.wifiPassword.isEmpty()) "nopass" else f.wifiSecurity
+            val sec = if (f.wifiSecurity == "nopass") "nopass" else f.wifiSecurity
             "WIFI:T:$sec;S:${esc(it)};" + (if (sec != "nopass") "P:${esc(f.wifiPassword)};" else "") + (if (f.wifiHidden) "H:true;" else "") + ";"
         }
         QrType.CONTACT -> if (f.name.isBlank() && f.phone.isBlank() && f.email.isBlank()) null else buildString {
@@ -43,22 +64,22 @@ object QrPayload {
             }
             if (f.org.isNotBlank()) append("ORG:${vc(f.org)}\n")
             if (f.title.isNotBlank()) append("TITLE:${vc(f.title)}\n")
-            if (f.phone.isNotBlank()) append("TEL;TYPE=CELL:${f.phone.trim()}\n")
-            if (f.email.isNotBlank()) append("EMAIL:${f.email.trim()}\n")
-            if (f.website.isNotBlank()) append("URL:${f.website.trim()}\n")
+            if (f.phone.isNotBlank()) append("TEL;TYPE=CELL:${line(f.phone)}\n")
+            if (f.email.isNotBlank()) append("EMAIL:${line(f.email)}\n")
+            if (f.website.isNotBlank()) append("URL:${line(f.website)}\n")
             if (f.address.isNotBlank()) append("ADR:;;${vc(f.address)};;;;\n")
             if (f.note.isNotBlank()) append("NOTE:${vc(f.note)}\n")
             append("END:VCARD")
         }
-        QrType.EMAIL -> f.email.trim().ifEmpty { null }?.let {
+        QrType.EMAIL -> line(f.email).ifEmpty { null }?.let {
             val q = listOfNotNull(
                 f.subject.takeIf { s -> s.isNotEmpty() }?.let { s -> "subject=${Uri.encode(s)}" },
                 f.body.takeIf { s -> s.isNotEmpty() }?.let { s -> "body=${Uri.encode(s)}" },
             )
             "mailto:$it" + if (q.isEmpty()) "" else "?" + q.joinToString("&")
         }
-        QrType.PHONE -> f.phone.trim().ifEmpty { null }?.let { "tel:$it" }
-        QrType.SMS -> f.phone.trim().ifEmpty { null }?.let { "SMSTO:$it:${f.body}" }
+        QrType.PHONE -> line(f.phone).ifEmpty { null }?.let { "tel:$it" }
+        QrType.SMS -> line(f.phone).ifEmpty { null }?.let { "SMSTO:$it:${f.body}" }
         QrType.LOCATION -> {
             val lat = f.lat.trim().toDoubleOrNull(); val lon = f.lon.trim().toDoubleOrNull()
             if (lat == null || lon == null || lat !in -90.0..90.0 || lon !in -180.0..180.0) null
@@ -79,6 +100,11 @@ object QrPayload {
     fun icsDate(s: String): String? {
         val m = Regex("""^\s*(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?\s*$""").find(s) ?: return null
         val (y, mo, d, h, mi) = m.destructured
+        val yi = y.toInt(); val moi = mo.toInt(); val di = d.toInt()
+        if (moi !in 1..12) return null
+        val maxDay = java.util.GregorianCalendar(yi, moi - 1, 1).getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+        if (di !in 1..maxDay) return null
+        if (h.isNotEmpty() && (h.toInt() !in 0..23 || mi.toInt() !in 0..59)) return null
         val date = y + mo.padStart(2, '0') + d.padStart(2, '0')
         return if (h.isEmpty()) date else date + "T" + h.padStart(2, '0') + mi + "00"
     }

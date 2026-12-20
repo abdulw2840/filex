@@ -177,7 +177,8 @@ fun WifiDnsScreen(onClose: () -> Unit) {
                         activeName,
                     ) { name ->
                         val p = WifiDns.presets.first { it.name == name }
-                        if (switching != null) return@ActionTiles
+                        // Still checking for root/Shizuku: ignore taps instead of sending the user to Settings by mistake.
+        if (switching != null || privileged == null) return@ActionTiles
                         if (privileged == true) scope.launch {
                             switching = p.name; dnsMessage = null
                             dnsMessage = withContext(Dispatchers.IO) { WifiDns.applyDns(p) }

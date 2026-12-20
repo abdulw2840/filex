@@ -102,7 +102,14 @@ class PayloadFile private constructor(
         }
         private var idx = 0
         private var cursor = 0L
-        private val readers = HashMap<Op, OpReader>()
+        // Only a few readers stay open (file handle + buffers + decoder each); the least recently used is closed.
+        private val readers = object : LinkedHashMap<Op, OpReader>(8, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Op, OpReader>): Boolean {
+                if (size <= MAX_READERS) return false
+                eldest.value.close()
+                return true
+            }
+        }
         private val md: MessageDigest? = p.sha256?.takeIf { it.size == 32 }?.let { MessageDigest.getInstance("SHA-256") }
         private var checked = false
 
@@ -198,8 +205,9 @@ class PayloadFile private constructor(
         fun tag() = varint().toInt()
         /** The next length-delimited field as its own reader. */
         fun sub(): Pb {
-            val n = varint().toInt()
-            if (n < 0 || pos + n > end) throw IOException("Damaged update package")
+            val len = varint()
+            if (len < 0 || len > (end - pos).toLong()) throw IOException("Damaged update package")
+            val n = len.toInt()
             return Pb(b, pos, pos + n).also { pos += n }
         }
         fun bytes() = sub().let { b.copyOfRange(it.pos, it.end) }
@@ -216,6 +224,7 @@ class PayloadFile private constructor(
     }
 
     companion object {
+        private const val MAX_READERS = 4
         private const val TYPE_REPLACE = 0
         private const val TYPE_REPLACE_BZ = 1
         private const val TYPE_ZERO = 6
@@ -291,7 +300,13 @@ class PayloadFile private constructor(
             }
             // No size given: the end of the last block written.
             if (size == 0L) size = ops.flatMap { it.extents }.maxOfOrNull { (it[0] + it[1]) * block } ?: 0L
-            return Partition(name.ifEmpty { "partition" }, size, hash, ops)
+            return Partition(safeName(name), size, hash, ops)
+        }
+
+        /** A partition name is used in file paths: no separators, no "." / "..", no control characters. */
+        private fun safeName(raw: String): String {
+            val n = raw.map { if (it == '/' || it == '\\' || it.isISOControl()) '_' else it }.joinToString("").trim()
+            return if (n.isEmpty() || n.all { it == '.' }) "partition" else n
         }
 
         private fun op(r: Pb): Op {

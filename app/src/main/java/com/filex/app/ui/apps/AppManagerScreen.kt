@@ -369,14 +369,18 @@ fun AppManagerScreen(onClose: () -> Unit) {
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (c.apps.any { it.system }) Text("System apps are removed for your user only — restore them any time from \"Hidden\".")
-                        if (!ui.root) Text("Without root, Android asks to confirm each app.")
-                        Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { keep = !keep }, verticalAlignment = Alignment.CenterVertically) {
+                        if (!ui.root) Text("Without root or Shizuku, Android asks to confirm each app.")
+                        if (!ui.root && c.apps.any { it.system }) Text(
+                            if (c.apps.all { it.system }) "System apps can't be removed without root or Shizuku." else "System apps are skipped: they need root or Shizuku.",
+                            color = cs.error,
+                        )
+                        if (ui.root) Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { keep = !keep }, verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(keep, { keep = it }); Text("Keep app data")
                         }
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(enabled = ui.root || c.apps.any { !it.system }, onClick = {
                         confirm = null
                         if (ui.root) vm.uninstall(c.apps, keep) else c.apps.filter { !it.system }.forEach(::uninstallNoRoot)
                         details = null
@@ -924,10 +928,14 @@ private fun TrackersHeader(ui: AppListUi, onBlockSafe: () -> Unit, onRestore: ()
                 "\"Block safe ones\" covers your own apps (not system apps) and skips anything that could break notifications, logins or app start-up. Open an app to choose yourself.",
                 style = MaterialTheme.typography.labelSmall, color = cs.onTertiaryContainer.copy(alpha = 0.85f),
             )
+            if (!ui.canBlock) Text(
+                "Needs root (Shizuku started through adb can't change app components).",
+                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = cs.onTertiaryContainer,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRestore, modifier = Modifier.weight(1f)) { Text("Restore all", maxLines = 1) }
+                OutlinedButton(onClick = onRestore, enabled = ui.canBlock, modifier = Modifier.weight(1f)) { Text("Restore all", maxLines = 1) }
                 Button(
-                    onClick = onBlockSafe, enabled = ui.trackersScanned && ui.root, modifier = Modifier.weight(1f),
+                    onClick = onBlockSafe, enabled = ui.trackersScanned && ui.canBlock, modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = cs.tertiary, contentColor = cs.onTertiary),
                 ) { Text("Block safe ones", maxLines = 1) }
             }

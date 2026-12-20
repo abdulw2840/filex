@@ -65,7 +65,6 @@ object ArchiveWriter {
                                 f.inputStream().use { i ->
                                     while (true) {
                                         val n = i.read(buf); if (n < 0) break
-                                        tar.write(buf, 0, n); ctx.progressBytes(n.toLong())
                                         currentCoroutineContext().ensureActive()
                                     }
                                 }
@@ -126,8 +125,16 @@ object ArchiveWriter {
             if (pm.result == ProgressMonitor.Result.ERROR) throw java.io.IOException(pm.exception?.message ?: "Couldn't create the ZIP")
             if (pm.result == ProgressMonitor.Result.CANCELLED) throw kotlinx.coroutines.CancellationException()
         } catch (e: Throwable) {
-            // Remove the partial volumes.
-            dest.parentFile?.listFiles { f -> f.name.startsWith(dest.nameWithoutExtension + ".z") || f == dest }?.forEach { it.delete() }
+            // Let zip4j's background thread stop first, or it keeps writing the volumes being removed.
+            runCatching {
+                val pm = zip.progressMonitor
+                pm.isCancelAllTasks = true
+                var waited = 0
+                while (pm.state == ProgressMonitor.State.BUSY && waited < 100) { Thread.sleep(100); waited++ }
+            }
+            // Remove the partial volumes: exactly name.zip, name.z01, name.z02 …
+            val partName = Regex(Regex.escape(dest.nameWithoutExtension) + "\\.z\\d{2,}")
+            dest.parentFile?.listFiles { f -> f == dest || partName.matches(f.name) }?.forEach { it.delete() }
             throw e
         } finally {
             runCatching { zip.close() }
@@ -138,25 +145,32 @@ object ArchiveWriter {
     suspend fun splitFile(file: File, partBytes: Long, ctx: TaskContext): List<File> {
         val parts = ArrayList<File>()
         ctx.status("Splitting into parts")
-        file.inputStream().use { input ->
-            val buf = ByteArray(256 * 1024)
-            var index = 1
-            var eof = false
-            while (!eof) {
-                currentCoroutineContext().ensureActive()
-                val part = File(file.parentFile, "${file.name}.%03d".format(index++))
-                var written = 0L
-                FileOutputStream(part).use { o ->
-                    while (written < partBytes) {
-                        val n = input.read(buf, 0, minOf(buf.size.toLong(), partBytes - written).toInt())
-                        if (n < 0) { eof = true; break }
-                        o.write(buf, 0, n); written += n
+        try {
+            file.inputStream().use { input ->
+                val buf = ByteArray(256 * 1024)
+                var index = 1
+                var eof = false
+                while (!eof) {
+                    currentCoroutineContext().ensureActive()
+                    val part = File(file.parentFile, "${file.name}.%03d".format(index++))
+                    parts += part
+                    var written = 0L
+                    FileOutputStream(part).use { o ->
+                        while (written < partBytes) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buf, 0, minOf(buf.size.toLong(), partBytes - written).toInt())
+                            if (n < 0) { eof = true; break }
+                            o.write(buf, 0, n); written += n
+                        }
                     }
+                    if (written == 0L) { part.delete(); parts.remove(part) }
                 }
-                if (written == 0L) part.delete() else parts += part
             }
+            if (!file.delete()) throw java.io.IOException("The archive was split, but the original couldn't be removed")
+        } catch (e: Throwable) {
+            parts.forEach { it.delete() }
+            throw e
         }
-        file.delete()
         return parts
     }
 }

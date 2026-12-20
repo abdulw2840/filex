@@ -92,8 +92,9 @@ fun ToolPanel(ws: PdfWorkspace, onPickMore: () -> Unit) {
         PdfTool.GRAYSCALE -> RasterizePanel(ws, grayscale = true)
         PdfTool.PROTECT -> ProtectPanel(ws)
         PdfTool.UNLOCK -> SimplePanel(ws, "Enter the PDF's current password above; the saved copy opens without one.") { o, _, _ ->
+            val src = req(ws) // throws "Still reading…" until the PDF's info is loaded
             if (ws.password.isEmpty() && ws.info?.encrypted != true) throw IllegalArgumentException("This PDF isn't password-protected")
-            PdfJob.Unlock(req(ws), o, ws.password.ifEmpty { null })
+            PdfJob.Unlock(src, o, ws.password.ifEmpty { null })
         }
         PdfTool.METADATA -> MetadataPanel(ws)
         PdfTool.PDF_TO_IMAGES -> ToImagesPanel(ws)

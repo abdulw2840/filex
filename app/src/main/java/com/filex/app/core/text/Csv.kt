@@ -4,12 +4,13 @@ package com.filex.app.core.text
 object Csv {
     fun detectDelimiter(text: String, ext: String): Char {
         if (ext == "tsv" || ext == "tab") return '\t'
-        val sample = text.lineSequence().take(20).toList()
-        return listOf(',', ';', '\t', '|').maxByOrNull { d ->
+        val sample = text.take(64 * 1024).split("\r\n", "\n", "\r").take(20)
+        return listOf(',', ';', '\t', '|').mapNotNull { d ->
             val counts = sample.map { line -> line.count { it == d } }.filter { it > 0 }
-            // Prefer a delimiter that appears consistently on every line.
-            if (counts.isEmpty()) -1 else counts.size * 100 - (counts.max() - counts.min())
-        } ?: ','
+            // A delimiter that never occurs can't win, whatever the scores of the others are.
+            // Prefer one that appears consistently on every line.
+            if (counts.isEmpty()) null else d to (counts.size * 100 - (counts.max() - counts.min()))
+        }.maxByOrNull { it.second }?.first ?: ','
     }
 
     fun parse(text: String, delimiter: Char): List<List<String>> {
@@ -29,7 +30,11 @@ object Csv {
             } else when (c) {
                 '"' -> if (field.isEmpty()) quoted = true else field.append(c)
                 delimiter -> { row.add(field.toString()); field.setLength(0) }
-                '\r' -> {}
+                '\r' -> {
+                    // "\r\n" is one line ending; a lone "\r" ends the line too.
+                    if (i + 1 < n && text[i + 1] == '\n') i++
+                    row.add(field.toString()); field.setLength(0); rows.add(row); row = ArrayList()
+                }
                 '\n' -> { row.add(field.toString()); field.setLength(0); rows.add(row); row = ArrayList() }
                 else -> field.append(c)
             }

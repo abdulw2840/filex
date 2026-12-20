@@ -99,10 +99,22 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     fun save(s: com.filex.app.core.localsend.Settings) { settings = s; ls.settings = s }
     fun sendTo(p: Peer, pin: String? = null) {
         if (files.isEmpty()) { scope.launch { snackbar.showSnackbar("Pick files to send first") }; return }
-        ls.send(p, files.map(::File), pin) { result ->
-            if (result == "PIN") pinFor = p else scope.launch { snackbar.showSnackbar("Sent to ${p.alias}") }
-        }
         scope.launch { snackbar.showSnackbar("Waiting for ${p.alias} to accept…") }
+        ls.send(p, files.map(::File), pin) { r ->
+            // The result replaces the "Waiting…" message instead of queueing behind it.
+            scope.launch {
+                snackbar.currentSnackbarData?.dismiss()
+                if (r.pin) { pinFor = p; return@launch }
+                val total = r.sent + r.failed + r.skipped
+                snackbar.showSnackbar(when {
+                    r.error != null -> "Not sent: ${r.error}"
+                    r.sent == 0 && r.failed == 0 -> "Not sent: ${p.alias} didn't accept the files"
+                    r.sent == 0 -> "Not sent: ${p.alias} refused the upload (${r.failed} failed)"
+                    r.failed > 0 || r.skipped > 0 -> "Sent ${r.sent} of $total to ${p.alias}" + if (r.failed > 0) " (${r.failed} failed)" else " (the rest was skipped)"
+                    else -> "Sent to ${p.alias}"
+                })
+            }
+        }
     }
 
     Scaffold(

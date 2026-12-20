@@ -145,7 +145,8 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
 
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             val u = request.url
-                            if (u.host == WebViewAssetLoader.DEFAULT_DOMAIN) return false
+                            // On the app's own domain only the viewer itself may be (re)loaded.
+                            if (u.host == WebViewAssetLoader.DEFAULT_DOMAIN) return u.path?.startsWith("/assets/viewer/") != true
                             if (u.scheme in setOf("http", "https", "mailto", "tel")) {
                                 com.filex.app.util.Intents.start(ctx, Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             }

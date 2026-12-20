@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -73,6 +75,11 @@ class RecorderService : Service() {
     private var audio: AudioRecord? = null
     private var encodeJob: Job? = null
     private var tickJob: Job? = null
+    private var notifJob: Job? = null
+    /** Set while stop() is saving, so a second stop or onDestroy doesn't clobber it. */
+    @Volatile private var stopping = false
+    /** Why an MP3 recording had to end by itself (shown instead of "empty"). */
+    @Volatile private var failure: String? = null
     @Volatile private var mp3Running = false
     @Volatile private var mp3Paused = false
     @Volatile private var mp3Level = 0
@@ -113,7 +120,12 @@ class RecorderService : Service() {
             stopSelf(); return
         }
         val dir = recordingsDir().apply { mkdirs() }
-        val name = "filex.rec ${SimpleDateFormat("yyyy-MM-dd h.mm.ss a", Locale.US).format(Date())}.${f.ext}"
+        val stamp = "filex.rec ${SimpleDateFormat("yyyy-MM-dd h.mm.ss a", Locale.US).format(Date())}"
+        var name = "$stamp.${f.ext}"
+        var copy = 1
+        while (File(dir, name).exists() || File(dir, ".$name.part").exists()) name = "$stamp (${copy++}).${f.ext}"
+        stopping = false
+        failure = null
         target = File(dir, name)
         part = File(dir, ".$name.part").also { it.delete() }
         format = f
@@ -130,6 +142,7 @@ class RecorderService : Service() {
         startedAt = System.currentTimeMillis()
         _state.value = RecorderState(recording = true, file = target?.path)
         notifyNow()
+        tickJob?.cancel(); notifJob?.cancel()
         tickJob = scope.launch {
             while (isActive) {
                 val s = _state.value
@@ -141,7 +154,7 @@ class RecorderService : Service() {
                 delay(80)
             }
         }
-        scope.launch { while (isActive) { delay(1000); if (_state.value.recording) notifyNow() } }
+        notifJob = scope.launch { while (isActive) { delay(1000); if (_state.value.recording) notifyNow() } }
     }
 
     @SuppressLint("MissingPermission")
@@ -181,9 +194,16 @@ class RecorderService : Service() {
                     val pcm = ShortArray(4096 * channels)
                     val mp3 = ByteArray((1.25 * pcm.size + 7200).toInt())
                     BufferedOutputStream(FileOutputStream(out), 64 * 1024).use { o ->
+                        var bad = 0
                         while (mp3Running) {
                             val n = ar.read(pcm, 0, pcm.size)
-                            if (n <= 0) continue
+                            if (n < 0) {
+                                // Error code from the microphone: give up after a few in a row instead of spinning.
+                                if (++bad >= 5 && mp3Running) throw java.io.IOException("the microphone stopped working (code $n)")
+                                delay(20); continue
+                            }
+                            bad = 0
+                            if (n == 0) continue
                             if (mp3Paused) continue
                             var peak = 0
                             for (i in 0 until n) { val a = abs(pcm[i].toInt()); if (a > peak) peak = a }
@@ -196,7 +216,11 @@ class RecorderService : Service() {
                     }
                 }
             } catch (e: Exception) {
-                _state.value = _state.value.copy(error = "Recording stopped: ${e.message}")
+                // Write/encode failed: stop everything cleanly (microphone, wake lock, notification) and keep what was saved.
+                if (mp3Running) {
+                    failure = "Recording stopped: ${e.message}"
+                    scope.launch { stop(keep = true) }
+                }
             }
         }
         return true
@@ -221,7 +245,9 @@ class RecorderService : Service() {
     }
 
     private fun stop(keep: Boolean) {
-        tickJob?.cancel()
+        if (stopping) return
+        stopping = true
+        tickJob?.cancel(); notifJob?.cancel()
         mp3Running = false
         val mr = media; media = null
         val ar = audio; audio = null
@@ -242,7 +268,9 @@ class RecorderService : Service() {
             }
             runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
             wakeLock = null
-            _state.value = RecorderState(saved = saved, error = if (keep && saved == null && p != null) "The recording was empty" else null)
+            _state.value = RecorderState(saved = saved, error = failure ?: if (keep && saved == null && p != null) "The recording was empty" else null)
+            failure = null
+            stopping = false
             ServiceCompat.stopForeground(this@RecorderService, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -250,10 +278,14 @@ class RecorderService : Service() {
 
     override fun onDestroy() {
         // Process going away mid-recording: finish the file properly rather than lose it.
-        if (_state.value.recording) {
+        if (_state.value.recording && !stopping) {
             mp3Running = false
             runCatching { media?.stop() }; runCatching { media?.release() }
-            runCatching { audio?.stop() }; runCatching { audio?.release() }
+            runCatching { audio?.stop() }
+            // Let the encoder write its last frames before the file is renamed (else the MP3 is cut short).
+            val job = encodeJob
+            if (job != null) runBlocking { withTimeoutOrNull(3000) { job.join() } }
+            runCatching { audio?.release() }
             val p = part; val t = target
             if (p != null && t != null && p.length() > 0) p.renameTo(t)
             _state.value = RecorderState(saved = t?.path)

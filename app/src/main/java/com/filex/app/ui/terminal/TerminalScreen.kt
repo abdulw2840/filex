@@ -100,11 +100,11 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
                                 onClick = { newMenu = false; current = terms.open(cwd, true) })
                             DropdownMenuItem(text = { Text(if (script != null) "Run in Termux instead" else "Open in Termux") }, leadingIcon = { Icon(Icons.Rounded.OpenInNew, null) }, onClick = {
                                 newMenu = false
-                                termux(current?.session?.cwd ?: cwd ?: com.filex.app.core.fs.StorageRoots.internal, script, root)
+                                termux(current?.session?.cwd ?: cwd ?: com.filex.app.core.fs.StorageRoots.internal, script, current?.root ?: root)
                             })
                             DropdownMenuItem(text = { Text("Paste") }, leadingIcon = { Icon(Icons.Rounded.ContentPaste, null) }, onClick = {
                                 newMenu = false
-                                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.let { current?.session?.emulator?.paste(it) }
+                                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.let { current?.session?.emulator?.paste(it) }
                             })
                             DropdownMenuItem(text = { Text("Bigger text") }, leadingIcon = { Icon(Icons.Rounded.ZoomIn, null) }, onClick = { newMenu = false; fontPx = (fontPx + 4).coerceAtMost(80); view?.setTextSize(fontPx) })
                             DropdownMenuItem(text = { Text("Smaller text") }, leadingIcon = { Icon(Icons.Rounded.ZoomOut, null) }, onClick = { newMenu = false; fontPx = (fontPx - 4).coerceAtLeast(14); view?.setTextSize(fontPx) })
@@ -202,7 +202,7 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
                                 (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("terminal", text ?: ""))
                             }
                             override fun onPasteTextFromClipboard(session: TerminalSession?) {
-                                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.let { session?.emulator?.paste(it) }
+                                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.let { session?.emulator?.paste(it) }
                             }
                             override fun onBell(session: TerminalSession) {}
                             override fun onColorsChanged(session: TerminalSession) { tv.invalidate() }
