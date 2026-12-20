@@ -19,6 +19,8 @@ import type { Options } from "docx-preview";
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const SAFE_HREF = /^(?:https?:|mailto:|tel:|#)/i;
+/** A resource URL that would load over the network (http:, https:, //). */
+const EXTERNAL_RESOURCE = /(?:^|,)\s*(?:https?:)?\/\/|^\s*https?:/i;
 const WRAPPER_PREFIX = /^\.docx-wrapper(?=$|[\s>.:[])/;
 const FORBIDDEN_DOCX_ELEMENTS =
 	"iframe, frame, object, embed, script, meta, base, form, input, textarea, select, button, link, audio, video, source, track, svg, math, area, map";
@@ -374,6 +376,17 @@ export function sanitizeDocx(root: ParentNode): void {
 		for (const attr of Array.from(el.attributes)) {
 			const name = attr.name.toLowerCase();
 			if (name.startsWith("on") || name === "srcdoc" || name === "formaction") {
+				el.removeAttribute(attr.name);
+			} else if (
+				(name === "src" ||
+					name === "srcset" ||
+					name === "background" ||
+					name === "poster" ||
+					((name === "href" || name === "xlink:href") &&
+						el.localName !== "a")) &&
+				EXTERNAL_RESOURCE.test(attr.value)
+			) {
+				// No network fetches from a document: data:/blob: stay.
 				el.removeAttribute(attr.name);
 			}
 		}

@@ -159,16 +159,20 @@ class LocalSend(context: Context, private val ops: OperationManager) {
     fun start() {
         if (_running.value) return
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        tls = tls ?: runCatching { tlsContext() }.getOrNull()
         val wifi = app.getSystemService(Context.WIFI_SERVICE) as WifiManager
         lock = wifi.createMulticastLock("filex-localsend").apply { setReferenceCounted(false); acquire() }
         _running.value = true
-        scope.launch { serve() }
-        scope.launch { listenMulticast() }
         scope.launch {
-            // Announce now, again shortly, then every 20 s so devices that join later find us.
-            announce(); kotlinx.coroutines.delay(1500); announce()
-            while (currentCoroutineContext().isActive) { kotlinx.coroutines.delay(20_000); announce() }
+            // Keystore RSA key generation on first run must stay off the main thread.
+            if (tls == null) tls = runCatching { tlsContext() }.getOrNull()
+            if (!isActive || !_running.value) return@launch
+            launch { serve() }
+            launch { listenMulticast() }
+            launch {
+                // Announce now, again shortly, then every 20 s so devices that join later find us.
+                announce(); kotlinx.coroutines.delay(1500); announce()
+                while (currentCoroutineContext().isActive) { kotlinx.coroutines.delay(20_000); announce() }
+            }
         }
     }
 

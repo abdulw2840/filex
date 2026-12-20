@@ -42,7 +42,14 @@ class LocalSendService : Service() {
             ServiceCompat.startForeground(this, 1301, n, if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
         }.onFailure { stopSelf(); return START_NOT_STICKY }
         ls.start()
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    // Android 15 limits dataSync foreground services to 6 hours per day; stop cleanly instead of crashing.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        runCatching { (application as FilexApp).graph.localSend.stop() }
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        stopSelf()
     }
 
     companion object {

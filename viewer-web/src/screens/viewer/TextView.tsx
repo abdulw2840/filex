@@ -105,6 +105,14 @@ const FORBID_MD_TAGS = [
 
 function sanitizeMarkdownHtml(raw: string): string {
 	DOMPurify.addHook("uponSanitizeAttribute", (_node, data) => {
+		if (
+			/^(?:src|srcset|background|poster|xlink:href)$/.test(data.attrName) ||
+			(data.attrName === "href" && _node.nodeName.toLowerCase() !== "a")
+		) {
+			if (/(?:^|,)\s*(?:https?:)?\/\/|^\s*https?:/i.test(data.attrValue))
+				data.keepAttr = false;
+			return;
+		}
 		if (data.attrName !== "class") return;
 		const kept = data.attrValue
 			.split(/\s+/)
@@ -249,7 +257,7 @@ export default function TextView({
 		const root = article.current;
 		setHeadings(html !== null && root ? readHeadings(root) : []);
 		if (html === null || !root) return;
-		highlightBlocks(root);
+		Promise.resolve(highlightBlocks(root)).catch(() => {});
 		drawMaths(root).catch(() => {});
 	}, [html]);
 	// Pages turned sideways: text that flows, all of it on the page (a

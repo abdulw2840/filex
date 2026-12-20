@@ -49,16 +49,15 @@ export interface ZipLimits {
 }
 
 const MB = 1024 * 1024;
-const GB = 1024 * MB;
 
-/** Room for any real book or workbook: an unpacked archive far past a
- * gigabyte is not a document, it is an attack. Deflate itself cannot
+/** Room for any real phone-sized document: an unpacked archive far past
+ * ~200 MB would run a WebView out of memory. Deflate itself cannot
  * expand past about 1032 times, so `maxRatio` sits just above that:
  * a blank picture or a repetitive stylesheet honestly comes close. */
 export const ZIP_LIMITS: ZipLimits = {
 	maxEntries: 8192,
-	maxBytes: 1 * GB,
-	maxEntryBytes: 512 * MB,
+	maxBytes: 192 * MB,
+	maxEntryBytes: 64 * MB,
 	maxRatio: 1100,
 };
 

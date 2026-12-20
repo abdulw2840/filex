@@ -56,6 +56,14 @@ class OperationService : LifecycleService() {
         super.onDestroy()
     }
 
+    // Android 15 limits dataSync foreground services to 6 hours per day; drop foreground mode cleanly instead of crashing.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopped = true
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        runCatching { clearProgressNotification(applicationContext) }
+        stopSelf()
+    }
+
     override fun onCreate() {
         super.onCreate()
         wakeLock = runCatching {

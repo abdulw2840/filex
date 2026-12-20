@@ -106,7 +106,6 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
     var confirmExit by remember { mutableStateOf(false) }
 
     val editor = remember {
-        SoraSetup.init(context)
         CodeEditor(context).apply {
             typefaceText = Typeface.MONOSPACE
             setTextSize(14f)
@@ -116,10 +115,12 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
     }
     DisposableEffect(Unit) { onDispose { runCatching { editor.searcher.stopSearch() }; editor.release() } }
     LaunchedEffect(dark) {
+        withContext(Dispatchers.IO) { runCatching { SoraSetup.init(context) } }
         SoraSetup.setTheme(dark)
         runCatching { editor.colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance()) }
     }
     LaunchedEffect(path) {
+        withContext(Dispatchers.IO) { runCatching { SoraSetup.init(context) } }
         if (editor.text.length <= 1_500_000) editor.setEditorLanguage(SoraSetup.languageFor(path?.let { PathUtils.name(it) } ?: ""))
     }
     LaunchedEffect(initialPath) {

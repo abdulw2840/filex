@@ -358,6 +358,9 @@ function Viewer({
 	useEffect(() => {
 		if (!allowed) return;
 		let alive = true;
+		setFailure(null);
+		setLocked(null);
+		setLoaded(null);
 		const open = async () => {
 			if (mayStream(request)) {
 				// Any trouble reading it in pieces, and it is read whole, which

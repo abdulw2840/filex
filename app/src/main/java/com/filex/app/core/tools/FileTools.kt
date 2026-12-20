@@ -125,8 +125,19 @@ object FileTools {
                 ctx.status("Preparing key")
                 val k = key(password, salt)
                 try {
-                    FileOutputStream(out).use { o -> aead(k).newDecryptingStream(raw, MAGIC).use { pump(it, o, ctx) } }
+                    FileOutputStream(out).use { o ->
+                        // Tell write failures (disk full, no permission) apart from decrypt failures.
+                        val w = object : java.io.FilterOutputStream(o) {
+                            override fun write(b: Int) { try { o.write(b) } catch (e: java.io.IOException) { throw WriteFailure(e) } }
+                            override fun write(b: ByteArray, off: Int, len: Int) { try { o.write(b, off, len) } catch (e: java.io.IOException) { throw WriteFailure(e) } }
+                        }
+                        aead(k).newDecryptingStream(raw, MAGIC).use { pump(it, w, ctx) }
+                    }
+                } catch (e: WriteFailure) {
+                    throw IllegalStateException("Couldn't write \"${out.name}\": ${e.cause?.message ?: "write error"}")
                 } catch (e: java.io.IOException) {
+                    throw IllegalStateException("Wrong password or damaged file")
+                } catch (e: java.security.GeneralSecurityException) {
                     throw IllegalStateException("Wrong password or damaged file")
                 }
             }
@@ -134,6 +145,8 @@ object FileTools {
         ctx.step(out.name)
         return out
     }
+
+    private class WriteFailure(cause: java.io.IOException) : RuntimeException(cause)
 
     private fun InputStream.readNBytesCompat(b: ByteArray) {
         var off = 0
@@ -151,6 +164,7 @@ object FileTools {
     /** Creates a symbolic link "[name]" in [dir] pointing at [target]. Shared storage (FUSE) usually refuses; root is the fallback. */
     fun symlink(target: File, dir: File, name: String, root: Boolean): File {
         val link = File(dir, name)
+        if (java.nio.file.Files.isSymbolicLink(link.toPath())) throw IllegalStateException("A link with that name already exists")
         if (link.exists()) throw IllegalStateException("\"$name\" already exists")
         val ok = runCatching { android.system.Os.symlink(target.path, link.path) }.isSuccess
         if (!ok) {

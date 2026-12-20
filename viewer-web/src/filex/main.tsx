@@ -6,6 +6,7 @@
 import "@/lib/compat";
 import "@/styles/global.css";
 import { requestForBytes } from "@/lib/backend";
+import { isLargeFile } from "@/lib/formats";
 import type { OpenRequest } from "@/lib/types";
 import ViewerScreen from "@/screens/viewer/ViewerScreen";
 import { NavigationProvider } from "@/state/navigation";
@@ -41,9 +42,19 @@ function Host() {
 	const [error, setError] = useState<string | null>(null);
 	useEffect(() => {
 		let gone = false;
+		// Only this app's own document path: same-origin, no scheme, no "//", no "..".
+		if (!/^\/doc\/[^?#]*$/.test(src) || src.includes("//") || src.includes("..")) {
+			const msg = "Couldn't read the file";
+			setError(msg);
+			window.filexHost?.failed(msg);
+			return;
+		}
 		fetch(src)
 			.then((r) => {
 				if (!r.ok) throw new Error(`Couldn't read the file (${r.status})`);
+				const len = Number(r.headers.get("Content-Length"));
+				if (len > 0 && isLargeFile(name, len))
+					throw new Error("This file is too large to open here");
 				return r.arrayBuffer();
 			})
 			.then((buf) => {

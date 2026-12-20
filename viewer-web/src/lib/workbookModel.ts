@@ -640,10 +640,10 @@ export function parseWorkbook(
 			if (key.startsWith("!")) continue;
 			const addr = XLSX.utils.decode_cell(key);
 			if (addr.r > rowLimit || addr.c > colLimit) continue;
-			if (mergeCovered.has(addr.r * 1024 + addr.c)) continue;
 			const vr = rowIndexOf.get(addr.r);
 			const vc = colIndexOf.get(addr.c);
 			if (vr === undefined || vc === undefined) continue;
+			if (mergeCovered.has(vr * 1024 + vc)) continue;
 			const cell = ws[key] as CellObject | undefined;
 			if (!cell) continue;
 			const { value, noCachedResult } = cellValue(cell);
@@ -688,10 +688,10 @@ export function parseWorkbook(
 				if (!styles[index]?.fill || ws[key]) continue;
 				const addr = XLSX.utils.decode_cell(key);
 				if (addr.r > rowLimit || addr.c > colLimit) continue;
-				if (mergeCovered.has(addr.r * 1024 + addr.c)) continue;
 				const vr = rowIndexOf.get(addr.r);
 				const vc = colIndexOf.get(addr.c);
 				if (vr === undefined || vc === undefined) continue;
+				if (mergeCovered.has(vr * 1024 + vc)) continue;
 				cells.push([vr, vc, { value: "", style: index }]);
 			}
 		}

@@ -83,7 +83,7 @@ sealed interface BrowserDialog {
 fun NewItemDialog(onDismiss: () -> Unit, onFolder: (String) -> Unit, onFile: (String) -> Unit) {
     var folder by remember { mutableStateOf(true) }
     var value by remember { mutableStateOf(TextFieldValue("")) }
-    val error = PathUtils.validateName(value.text)
+    val error = PathUtils.validateName(value.text.trim())
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val submit = { if (error == null) (if (folder) onFolder else onFile)(value.text.trim()) }
@@ -122,7 +122,7 @@ fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () ->
     // Pre-select the base name (without extension), like every desktop file manager.
     val dot = initial.lastIndexOf('.').takeIf { it > 0 } ?: initial.length
     var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, dot))) }
-    val error = PathUtils.validateName(value.text)
+    val error = PathUtils.validateName(value.text.trim())
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val submit = { if (error == null) onConfirm(value.text.trim()) }
@@ -234,9 +234,10 @@ private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Uni
 
 @Composable
 fun PropertiesDialog(fs: FileSystem, items: List<FileItem>, onDismiss: () -> Unit) {
-    var stats by remember { mutableStateOf<TreeStats?>(null) }
-    var done by remember { mutableStateOf(false) }
+    var stats by remember(items) { mutableStateOf<TreeStats?>(null) }
+    var done by remember(items) { mutableStateOf(false) }
     LaunchedEffect(items) {
+        stats = null; done = false
         TreeMeasure.measure(fs, items) { stats = it }
         done = true
     }
@@ -253,7 +254,7 @@ fun PropertiesDialog(fs: FileSystem, items: List<FileItem>, onDismiss: () -> Uni
                         Prop("Modified", Format.fullDate(single.lastModified))
                         com.filex.app.ui.browser.PermissionsProp(single)
                     } else {
-                        Prop("Location", PathUtils.parent(items.first().path) ?: "/")
+                        Prop("Location", PathUtils.parent(items.firstOrNull()?.path ?: "") ?: "/")
                     }
                     val s = stats
                     val sizeText = if (s == null) "Calculating…" else
@@ -310,7 +311,7 @@ fun CompressDialog(
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("zip", android.content.Context.MODE_PRIVATE)
     val cs = MaterialTheme.colorScheme
     val baseDefault = items.singleOrNull()?.let { if (it.isDirectory) it.name else it.name.substringBeforeLast('.').ifEmpty { it.name } }
-        ?: PathUtils.name(PathUtils.parent(items.first().path) ?: "archive").ifEmpty { "archive" }
+        ?: PathUtils.name(PathUtils.parent(items.firstOrNull()?.path ?: "") ?: "archive").ifEmpty { "archive" }
     var base by remember { mutableStateOf(baseDefault) }
     var format by remember { mutableStateOf(runCatching { com.filex.app.core.archive.ArchiveFormat.valueOf(prefs.getString("format", "ZIP")!!) }.getOrDefault(com.filex.app.core.archive.ArchiveFormat.ZIP)) }
     var level by remember { mutableStateOf(com.filex.app.core.archive.ZipLevel.fromSaved(prefs.getString("level", null))) }
@@ -448,10 +449,10 @@ fun PasswordDialog(archive: String, error: String?, checking: Boolean, onDismiss
 @Composable
 fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val file = remember { java.io.File(path) }
-    var done by remember { mutableStateOf(0L) }
-    var results by remember { mutableStateOf<Map<String, String>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val file = remember(path) { java.io.File(path) }
+    var done by remember(path) { mutableStateOf(0L) }
+    var results by remember(path) { mutableStateOf<Map<String, String>?>(null) }
+    var error by remember(path) { mutableStateOf<String?>(null) }
     var compare by remember {
         // Pre-fill from the clipboard when it holds something that looks like a checksum.
         val clip = runCatching {
@@ -461,6 +462,7 @@ fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
         mutableStateOf(clip?.takeIf { it.length in 8..128 && it.all { c -> c.isLetterOrDigit() } }.orEmpty())
     }
     LaunchedEffect(path) {
+        results = null; error = null; done = 0L
         try {
             results = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 kotlinx.coroutines.runInterruptible { com.filex.app.core.util.Checksums.compute(file, { done = it }) }
@@ -482,7 +484,7 @@ fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
                 when {
                     error != null -> Text(error!!, color = cs.error)
                     r == null -> {
-                        val p = if (file.length() > 0) done.toFloat() / file.length() else 0f
+                        val p = if (file.length() > 0) (done.toFloat() / file.length()).coerceIn(0f, 1f) else 0f
                         androidx.compose.material3.LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
                         Text("Reading… ${Format.size(done)}", style = MaterialTheme.typography.labelSmall)
                     }

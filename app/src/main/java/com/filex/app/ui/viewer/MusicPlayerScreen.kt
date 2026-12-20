@@ -124,6 +124,7 @@ fun MusicPlayerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
                         } else if (c.currentMediaItemIndex != idx) {
                             c.seekTo(idx, 0L)
                         }
+                        if (c.playbackState == Player.STATE_IDLE) c.prepare()
                         c.play()
                     }
                 }
@@ -223,7 +224,7 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text("Stop and close") }, leadingIcon = { Icon(Icons.Rounded.Close, null) },
-                        onClick = { menu = false; c.stop(); c.clearMediaItems(); onClose() },
+                        onClick = { menu = false; PlaybackService.sleepAt.value = null; PlaybackService.stopAfterTrack.value = false; c.stop(); c.clearMediaItems(); onClose() },
                     )
                 }
             }
@@ -302,7 +303,7 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
                     Icon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(36.dp))
                 }
                 FilledIconButton(
-                    onClick = { if (playing) c.pause() else { if (c.playbackState == Player.STATE_ENDED) c.seekTo(0); c.play() } },
+                    onClick = { if (playing) c.pause() else { if (c.playbackState == Player.STATE_ENDED) c.seekTo(0); if (c.playbackState == Player.STATE_IDLE) c.prepare(); c.play() } },
                     modifier = Modifier.size(80.dp),
                     shape = if (playing) RoundedCornerShape(24.dp) else CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = cs.primaryContainer, contentColor = cs.onPrimaryContainer),

@@ -53,7 +53,19 @@ class PlaybackService : MediaSessionService() {
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, player).setSessionActivity(open).build()
+        session = MediaSession.Builder(this, player).setSessionActivity(open)
+            .setCallback(object : MediaSession.Callback {
+                // Only filex itself and trusted system controllers (media notification, Bluetooth, Android Auto)
+                // may connect; any other app is refused.
+                override fun onConnect(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                ): MediaSession.ConnectionResult =
+                    if (controller.packageName == packageName || controller.isTrusted)
+                        MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+                    else MediaSession.ConnectionResult.reject()
+            })
+            .build()
         // Show the file name in the notification when the file has no title tag.
         setMediaNotificationProvider(object : DefaultMediaNotificationProvider(this) {
             override fun getNotificationContentTitle(metadata: MediaMetadata): CharSequence? =

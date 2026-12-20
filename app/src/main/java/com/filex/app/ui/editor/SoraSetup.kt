@@ -17,19 +17,25 @@ import org.eclipse.tm4e.core.registry.IThemeSource
  */
 object SoraSetup {
     @Volatile private var ready = false
+    private var providerAdded = false
 
     fun init(context: Context) {
         if (ready) return
         synchronized(this) {
             if (ready) return
-            FileProviderRegistry.getInstance().addFileProvider(AssetsFileResolver(context.applicationContext.assets))
+            if (!providerAdded) {
+                FileProviderRegistry.getInstance().addFileProvider(AssetsFileResolver(context.applicationContext.assets))
+                providerAdded = true
+            }
             GrammarRegistry.getInstance().loadGrammars("textmate/languages.json")
             for ((name, dark) in listOf("darcula" to true, "quietlight" to false)) {
                 val path = "textmate/$name.json"
                 val input = FileProviderRegistry.getInstance().tryGetInputStream(path) ?: continue
-                ThemeRegistry.getInstance().loadTheme(
-                    ThemeModel(IThemeSource.fromInputStream(input, path, null), name).apply { isDark = dark },
-                )
+                input.use {
+                    ThemeRegistry.getInstance().loadTheme(
+                        ThemeModel(IThemeSource.fromInputStream(it, path, null), name).apply { isDark = dark },
+                    )
+                }
             }
             ready = true
         }

@@ -127,10 +127,13 @@ private fun FileList(
     val parent = PathUtils.parent(path)
     // "Show in folder": bring the highlighted item to about a third of the way down.
     val target = state.highlight
+    var scrolledTo by remember(path) { mutableStateOf<String?>(null) }
     LaunchedEffect(target, state.items) {
-        if (target == null) return@LaunchedEffect
+        if (target == null) { scrolledTo = null; return@LaunchedEffect }
+        if (scrolledTo == target) return@LaunchedEffect  // already scrolled once for this target
         val i = state.items.indexOfFirst { it.path == target }
         if (i >= 0) {
+            scrolledTo = target
             val row = i + (if (parent != null) 1 else 0)
             listState.scrollToItem((row - 3).coerceAtLeast(0))
         }

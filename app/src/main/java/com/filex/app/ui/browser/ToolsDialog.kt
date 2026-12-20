@@ -53,7 +53,7 @@ private enum class FxTool { SPLIT, MERGE, ENCRYPT, DECRYPT, SWAP, LINK, SHORTCUT
 @Composable
 fun ToolsDialog(items: List<FileItem>, vm: BrowserViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    var step by remember { mutableStateOf<FxTool?>(null) }
+    var step by remember(items) { mutableStateOf<FxTool?>(null) }
     val files = items.filter { !it.isDirectory }
     val allFiles = items.isNotEmpty() && files.size == items.size
     when (step) {
@@ -97,13 +97,15 @@ fun ToolsDialog(items: List<FileItem>, vm: BrowserViewModel, onDismiss: () -> Un
             confirmButton = {},
             dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
         )
-        FxTool.SPLIT -> SplitDialog(files.first(), onDismiss) { bytes -> onDismiss(); vm.splitFile(files.first().path, bytes) }
+        FxTool.SPLIT -> files.firstOrNull()?.let { f -> SplitDialog(f, onDismiss) { bytes -> onDismiss(); vm.splitFile(f.path, bytes) } } ?: Unit
         FxTool.ENCRYPT, FxTool.DECRYPT -> PasswordToolDialog(step == FxTool.DECRYPT, files.size, onDismiss) { pw ->
             onDismiss(); vm.encryptFiles(files.map { it.path }, pw, step == FxTool.DECRYPT)
         }
-        FxTool.LINK -> NameDialog("Create soft link", items.first().name + " link", "Create", onDismiss) { name ->
-            onDismiss(); vm.createSymlink(items.first().path, name)
-        }
+        FxTool.LINK -> items.firstOrNull()?.let { first ->
+            NameDialog("Create soft link", first.name + " link", "Create", onDismiss) { name ->
+                onDismiss(); vm.createSymlink(first.path, name)
+            }
+        } ?: Unit
         else -> Unit
     }
 }
@@ -154,8 +156,10 @@ private fun PasswordToolDialog(decrypt: Boolean, count: Int, onDismiss: () -> Un
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedTextField(pw, { pw = it }, singleLine = true, label = { Text("Password") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                 if (!decrypt) OutlinedTextField(again, { again = it }, singleLine = true, label = { Text("Repeat password") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
                     isError = again.isNotEmpty() && again != pw, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
             }
         },
