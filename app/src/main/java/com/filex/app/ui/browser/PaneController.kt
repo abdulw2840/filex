@@ -92,8 +92,12 @@ class PaneController(
 
     fun refresh() = load(keepSelection = true)
 
-    /** Opens [folder] and highlights [item] in it for a few seconds. */
-    fun locate(folder: String, item: String) {
+    /** Items to select once the folder shown by [locate] has loaded (several shared files found in one folder). */
+    private var pendingSelect: Set<String> = emptySet()
+
+    /** Opens [folder], highlights [item] for a few seconds, and (if given) selects [alsoSelect] so several files stay marked. */
+    fun locate(folder: String, item: String, alsoSelect: Set<String> = emptySet()) {
+        pendingSelect = alsoSelect
         if (folder != path) {
             _state.update { it.copy(path = folder, selection = emptySet(), filter = "", items = emptyList(), error = null, highlight = item) }
             raw = emptyList()
@@ -153,7 +157,8 @@ class PaneController(
                     raw = list.map { if (it.isDirectory && it.childCount < 0) known[it.path]?.takeIf { c -> c >= 0 }?.let { c -> it.copy(childCount = c) } ?: it else it }
                     _state.update { s ->
                         val paths = list.mapTo(HashSet()) { it.path }
-                        val sel = if (keepSelection) s.selection.filterTo(HashSet()) { it in paths } else emptySet()
+                        val sel = if (pendingSelect.isNotEmpty()) pendingSelect.filterTo(HashSet()) { it in paths }.also { pendingSelect = emptySet() }
+                            else if (keepSelection) s.selection.filterTo(HashSet()) { it in paths } else emptySet()
                         rebuild(s.copy(loading = false, error = null, free = free, total = total, selection = sel, passwordFor = null))
                     }
                     countChildren(target)

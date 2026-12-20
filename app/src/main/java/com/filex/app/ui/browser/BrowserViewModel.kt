@@ -187,6 +187,27 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         openFile(FileItem(path, f.name, false, f.length(), f.lastModified()))
     }
 
+    /**
+     * Several files shared to "Locate": the folder of the first opens with every one of them in it selected
+     * (a highlight alone fades after 5 s and can be off screen among many pictures). Files that live in other
+     * folders, or that couldn't be found at all, are counted in a message.
+     */
+    private fun locateMany(paths: List<String>, total: Int) {
+        val ctx = getApplication<Application>()
+        val folder = PathUtils.parent(paths.first())
+        if (folder == null) { locate(paths.first()); return }
+        val here = paths.filter { PathUtils.parent(it) == folder }
+        if (paths.size == 1 && total == 1) { locate(paths.first()); return }
+        activePane.locate(folder, here.first(), alsoSelect = here.toSet())
+        val notHere = paths.size - here.size
+        val missing = total - paths.size
+        Intents.toast(ctx, buildString {
+            append("${here.size} of $total selected in this folder")
+            if (notHere > 0) append("; $notHere more are in other folders")
+            if (missing > 0) append("; $missing couldn't be found (the sending app didn't say where they are)")
+        })
+    }
+
     /** "Show in folder": the active pane goes to the file's folder and highlights it for a few seconds. */
     fun locate(path: String) {
         val parent = PathUtils.parent(path) ?: return
@@ -295,6 +316,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         for (r in roots) {
             r.walkTopDown().maxDepth(4).firstOrNull { it.name == n && ok(it) }?.let { return it.path }
         }
+        // Last resort: look through the rest of phone storage for that name and exact size (stops after a few seconds).
+        if (size > 0) {
+            val deadline = System.currentTimeMillis() + 5_000
+            val top = java.io.File(StorageRoots.internal)
+            val found = top.walkTopDown().maxDepth(8)
+                .onEnter { d -> System.currentTimeMillis() < deadline && !(d.parentFile == top && (d.name == "Android" || d.name.startsWith("."))) }
+                .firstOrNull { it.name == n && ok(it) }
+            if (found != null) return found.path
+        }
         return null
     }
 
@@ -312,12 +342,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     .mapNotNull { u -> realPath(ctx, u) ?: if (mode == SharedMode.LOCATE) null else copyIncoming(ctx, u) }
             }
             if (paths.isEmpty()) {
-                Intents.toast(ctx, if (mode == SharedMode.LOCATE) "That app didn't share where the file is stored" else "Couldn't read the shared file")
+                Intents.toast(ctx, if (mode == SharedMode.LOCATE) "filex couldn't find that file on your storage: the app didn't say where it is, and nothing with that name and size turned up. It may only exist inside the app; save it to your phone first, then try again" else "Couldn't read the shared file")
                 return@launch
             }
             _home.trySend(Unit)
             when (mode) {
-                SharedMode.LOCATE -> locate(paths.first())
+                SharedMode.LOCATE -> locateMany(paths, total = uris.size)
                 SharedMode.LOCALSEND -> _nav.send(Screen.LocalSend(paths))
                 SharedMode.MEDIA -> _nav.send(Screen.MediaTools(paths))
                 SharedMode.PDF -> {
