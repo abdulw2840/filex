@@ -316,7 +316,8 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
     }.getOrNull()
 
     companion object {
-        fun freeName(dir: File, name: String): File {
+        fun freeName(dir: File, rawName: String): File {
+            val name = DrivePaths.cleanName(rawName).ifEmpty { "file" }
             var f = File(dir, name)
             if (!f.exists()) return f
             val base = name.substringBeforeLast('.', name)

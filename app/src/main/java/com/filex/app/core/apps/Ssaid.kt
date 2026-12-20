@@ -30,7 +30,8 @@ object Ssaid {
      */
     private val APPLY = "P=$PENDING; S=$STORE; B=$BASE; " +
         "if [ -s \"\$P\" ] && [ -f \"\$S\" ]; then " +
-        "if [ \"\$(md5sum \"\$S\" | cut -d' ' -f1)\" = \"\$(cat \"\$B\" 2>/dev/null)\" ]; then cat \"\$P\" > \"\$S\" && rm -f \"\$P\" \"\$B\" $STALE; " +
+        "if [ \"\$(md5sum \"\$S\" | cut -d' ' -f1)\" = \"\$(cat \"\$B\" 2>/dev/null)\" ]; then T=\"\$S.filex-tmp\"; cat \"\$P\" > \"\$T\" && chown \$(stat -c %u:%g \"\$S\") \"\$T\" && chmod \$(stat -c %a \"\$S\") \"\$T\" && " +
+        "{ chcon \$(stat -c %C \"\$S\") \"\$T\" 2>/dev/null; true; } && mv -f \"\$T\" \"\$S\" && rm -f \"\$P\" \"\$B\" $STALE || rm -f \"\$T\"; " +
         "else touch $STALE; fi; fi"
 
     data class State(val current: String?, val pending: String?, val original: String?, val hasPending: Boolean, val stale: Boolean = false)
@@ -87,6 +88,8 @@ object Ssaid {
 
     /** Puts back the ID the app had before filex changed anything. Blocking. */
     fun restore(ctx: Context, pkg: String, uid: Int) {
+        // Without filex's backup there is nothing to go back to; deleting the entry would hand the app a new random ID.
+        if (xml(ctx, ORIGINAL) == null) throw SsaidException("filex hasn't changed this app's Android ID, so there is nothing to restore")
         val orig = valueFor(xml(ctx, ORIGINAL), uid)
         stage(ctx) { xml ->
             if (orig != null) withValue(xml, pkg, uid, orig)
@@ -95,6 +98,7 @@ object Ssaid {
     }
 
     private fun withValue(xml: String, pkg: String, uid: Int, id: String): String {
+        if (!pkg.matches(Regex("[A-Za-z0-9_.]+"))) throw SsaidException("Odd package name")
         var found = false
         val out = settingRx.replace(xml) { m ->
             val el = m.value

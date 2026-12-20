@@ -27,7 +27,7 @@ object AppStorage {
 
     /** Exact sizes from the disk: the app's data folder, its folder in Android/data, and the cache folders in both. */
     private fun rootSizes(pkg: String): Sizes? {
-        if (pkg.any { !(it.isLetterOrDigit() || it == '.' || it == '_') }) return null
+        if (pkg.isEmpty() || pkg.startsWith(".") || pkg.any { !(it.isLetterOrDigit() || it == '.' || it == '_') }) return null
         val u = runCatching { Process.myUserHandle().hashCode() }.getOrDefault(0)
         val internal = "/data/user/$u/$pkg"
         val external = "/data/media/$u/Android/data/$pkg"

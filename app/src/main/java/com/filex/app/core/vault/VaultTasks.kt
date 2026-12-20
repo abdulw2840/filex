@@ -109,7 +109,10 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
 
     /** Decrypts one item into app-private cache for viewing; wiped when the vault locks. */
     fun open(item: VaultItem, onReady: (String) -> Unit): Long? {
-        val out = File(vault.viewDir(), "${item.id}/${item.name}")
+        // The name comes from the vault's index: never let it name another folder.
+        val safeName = item.name.replace(Regex("[/\\\\\u0000]"), "_").let { if (it == "." || it == ".." || it.isBlank()) "file" else it }
+        val safeId = item.id.replace(Regex("[^A-Za-z0-9_.-]"), "_").let { if (it == "." || it == ".." || it.isBlank()) "item" else it }
+        val out = File(vault.viewDir(), "$safeId/$safeName")
         if (out.isFile && out.length() == item.size) { onReady(out.path); return null }
         return ops.custom(OpKind.VAULT_OUT, item.name, null, origin = "vault") {
             setTotals(1, item.size)

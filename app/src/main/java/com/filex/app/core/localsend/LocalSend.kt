@@ -566,7 +566,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
             path == "/api/localsend/v2/upload" && r.method == "POST" -> upload(r, out)
             path == "/api/localsend/v2/cancel" && r.method == "POST" -> {
                 active?.let { a ->
-                    if (r.query["sessionId"] == null || r.query["sessionId"] == a.id) { a.cancelled = true; a.finished.complete(Unit); active = null }
+                    if (r.query["sessionId"] == a.id) { a.cancelled = true; a.finished.complete(Unit); active = null }
                 }
                 respond(out, 200)
             }

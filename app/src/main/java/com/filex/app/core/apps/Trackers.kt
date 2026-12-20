@@ -250,7 +250,8 @@ object Trackers {
     /** Parts listed in filex's rule file for [pkg]; null when it can't be read. */
     private fun readIfw(pkg: String): Set<String>? {
         checkPkg(pkg)
-        val r = RootShell.run("( cat ${ifwFile(pkg)} 2>/dev/null; true )")
+        // No file = nothing blocked (an empty answer); a file that can't be read is an error, not "nothing blocked".
+        val r = RootShell.run("( [ ! -e ${ifwFile(pkg)} ] || cat ${ifwFile(pkg)} )")
         if (!r.ok) return null
         val text = r.out.joinToString("\n")
         return Regex("""name="([^"]+)"""").findAll(text).map { it.groupValues[1] }
@@ -292,12 +293,13 @@ object Trackers {
                 val b64 = android.util.Base64.encodeToString(ifwXml(pkg, ifwParts).toByteArray(), android.util.Base64.NO_WRAP)
                 // Written beside it then renamed in: Android re-reads the folder on the rename, never a half file.
                 // (Only names ending in .xml are read, so the temporary name is ignored.)
-                append("( umask 022; tmp=$IFW_DIR/.filex_$pkg.tmp; echo '$b64' | base64 -d > \$tmp && chmod 644 \$tmp && mv -f \$tmp $file || { rm -f \$tmp; exit 1; }; restorecon $file 2>/dev/null; true )\n")
+                append("( umask 022; tmp=$IFW_DIR/.filex_$pkg.tmp; echo '$b64' | base64 -d > \$tmp && chmod 644 \$tmp && chown 1000:1000 \$tmp 2>/dev/null; restorecon \$tmp 2>/dev/null; mv -f \$tmp $file || { rm -f \$tmp; exit 1; } )\n")
             }
             for (cls in pmParts - prev.pm) append("pm disable --user $u ${RootShell.q("$pkg/$cls")} >/dev/null\n")
             for (cls in prev.pm - pmParts) append("pm default-state --user $u ${RootShell.q("$pkg/$cls")} >/dev/null\n")
         }
-        val r = RootShell.run(script)
+        // Any failing step stops the rest and fails the whole call, so the saved record never claims more than was done.
+        val r = RootShell.run("( set -e\n$script)")
         if (!r.ok) return "Couldn't change: ${r.message}"
         saveRecord(context, pkg, Rec(ifwParts.mapTo(HashSet()) { it.cls }, pmParts))
         val n = chosen.map { it.tracker }.distinct().size

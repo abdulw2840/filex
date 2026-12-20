@@ -57,7 +57,11 @@ object DrivePaths {
     }
 
     /** A name Telegram and every file system accept. */
-    fun cleanName(raw: String): String = raw.trim().replace(Regex("[/\\\\\\n\\r]"), "_")
+    fun cleanName(raw: String): String {
+        // Separators and control characters out; "." and ".." would mean the folder itself or its parent.
+        val n = raw.trim().replace(Regex("[/\\\\\u0000-\u001f]"), "_")
+        return if (n == "." || n == "..") "_" else n
+    }
 
     data class Caption(val folder: String, val name: String?, val note: String?)
 

@@ -75,7 +75,10 @@ class FilexDocumentsProvider : DocumentsProvider() {
         val writing = mode.contains('w') || mode.contains('a')
         // Plain files: handed over directly (fast, seekable). Only when the real location is still inside a
         // storage root (a link can't lead the other app somewhere else).
-        val canonicalOk = runCatching { insideRoot(file.canonicalPath) && !hidden(file.canonicalPath) }.getOrDefault(false)
+        val canon = runCatching { file.canonicalPath }.getOrNull()
+        // A link that leads out of storage or into filex's own data is never followed, not even through root.
+        if (canon != null && (!insideRoot(canon) || hidden(canon))) throw SecurityException("Not available")
+        val canonicalOk = canon != null
         if (canonicalOk && (if (writing) file.canWrite() || (!file.exists() && file.parentFile?.canWrite() == true) else file.canRead())) {
             return ParcelFileDescriptor.open(file, pfdMode)
         }
@@ -103,7 +106,11 @@ class FilexDocumentsProvider : DocumentsProvider() {
             val parent = PathUtils.parent(path) ?: "/"
             val tmp = PathUtils.join(parent, ".${PathUtils.name(path)}.filex-save")
             try {
-                ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { input -> fs.openWrite(tmp).use { input.copyTo(it, 256 * 1024) } }
+                ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { input ->
+                    fs.openWrite(tmp).use { input.copyTo(it, 256 * 1024) }
+                    // The other app crashed or gave up: the pipe says so, and the original must stay as it was.
+                    readEnd.checkError()
+                }
                 if (!fs.replace(tmp, path)) throw java.io.IOException("Couldn't put the saved file in place")
             } catch (e: Exception) {
                 runCatching { fs.deleteSingle(tmp) }
@@ -116,6 +123,8 @@ class FilexDocumentsProvider : DocumentsProvider() {
     override fun openDocumentThumbnail(documentId: String, sizeHint: Point, signal: CancellationSignal?): android.content.res.AssetFileDescriptor? {
         val path = guard(documentId)
         val f = File(path)
+        val canon = runCatching { f.canonicalPath }.getOrNull() ?: return null
+        if (!insideRoot(canon) || hidden(canon)) return null
         if (!f.canRead() || !FileTypes.mimeOf(f.extension.lowercase()).startsWith("image/")) return null
         val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
         return android.content.res.AssetFileDescriptor(pfd, 0, android.content.res.AssetFileDescriptor.UNKNOWN_LENGTH)
@@ -161,7 +170,8 @@ class FilexDocumentsProvider : DocumentsProvider() {
     }
 
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean =
-        documentId.startsWith(parentDocumentId.trimEnd('/') + "/")
+        runCatching { guard(parentDocumentId); guard(documentId); true }.getOrDefault(false) &&
+            documentId.startsWith(parentDocumentId.trimEnd('/') + "/")
 
     override fun getDocumentType(documentId: String): String {
         val path = guard(documentId)
@@ -214,7 +224,10 @@ class FilexDocumentsProvider : DocumentsProvider() {
         if (path.split('/').any { it in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS }) return true
         // filex's own folders in Android/data (TeleDrive files, caches): not another app's business.
         val pkg = ctx.packageName
-        return path.contains("/Android/data/$pkg") || path.contains("/Android/obb/$pkg") || path.contains("/Android/media/$pkg")
+        // Case doesn't matter on phone storage ("/Android/DATA/..." is the same folder).
+        val lower = path.lowercase()
+        val me = pkg.lowercase()
+        return lower.contains("/android/data/$me") || lower.contains("/android/obb/$me") || lower.contains("/android/media/$me")
     }
 
     companion object {

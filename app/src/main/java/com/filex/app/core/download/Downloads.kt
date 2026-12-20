@@ -382,7 +382,9 @@ class Downloads(context: Context, private val ops: OperationManager, private val
     /** Opens a connection, following redirects across http/https (HttpURLConnection won't). */
     private fun open(url: String, range: String?, headers: Map<String, String> = emptyMap()): HttpURLConnection {
         var u = URL(url)
-        val origin = u.host
+        if (u.protocol != "http" && u.protocol != "https") throw IOException("Only http and https links can be downloaded")
+        val origin = u
+        fun portOf(x: URL) = if (x.port >= 0) x.port else x.defaultPort
         repeat(10) {
             val c = u.openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
@@ -393,7 +395,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             c.setRequestProperty("Accept-Encoding", "identity")
             range?.let { c.setRequestProperty("Range", it) }
             // Login cookies and passwords only go to the site they belong to, never to a redirect elsewhere.
-            val sameSite = u.host.equals(origin, true)
+            val sameSite = u.protocol == origin.protocol && u.host.equals(origin.host, true) && portOf(u) == portOf(origin)
             headers.forEach { (k, v) ->
                 if (sameSite || k.lowercase() !in setOf("cookie", "authorization", "proxy-authorization")) c.setRequestProperty(k, v)
             }
@@ -401,7 +403,9 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             if (code in 300..399) {
                 val loc = c.getHeaderField("Location") ?: throw IOException("Redirect without a target")
                 c.disconnect()
-                u = URL(u, loc)
+                val next = URL(u, loc)
+                if (next.protocol != "http" && next.protocol != "https") throw IOException("The link redirected to an address that can't be downloaded")
+                u = next
             } else return c
         }
         throw IOException("Too many redirects")

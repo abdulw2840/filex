@@ -47,7 +47,11 @@ object Intents {
             uri.authority == context.packageName + ".fileprovider" -> uri.path?.let { p -> if (p.startsWith("/root/")) p.removePrefix("/root") else null }
             else -> null
         } ?: return false
-        return isPrivate(context, path)
+        if (isPrivate(context, path)) return true
+        // Decrypted copies of vault files (while it's unlocked) are filex's own business too.
+        val canon = runCatching { File(path).canonicalPath }.getOrDefault(path)
+        val view = runCatching { File(context.cacheDir, "vault-view").canonicalPath }.getOrNull()
+        return view != null && (canon == view || canon.startsWith("$view/"))
     }
 
     fun open(context: Context, path: String, forceChooser: Boolean = false, mimeOverride: String? = null) {
