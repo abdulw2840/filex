@@ -5,6 +5,10 @@
 The first root file manager with Telegram cloud built in.</p>
 
 <p align="center">
+  <a href="https://rookieenough.github.io/Orion-Data/app/?id=filex"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" alt="Get it on Orion Store" height="64"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/abdulw2840/filex/releases/latest"><b>⬇ Download the latest APK</b></a> ·
   <a href="https://t.me/AGitLord">Updates & support on Telegram</a>
 </p>
