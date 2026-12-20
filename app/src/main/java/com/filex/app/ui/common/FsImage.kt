@@ -38,6 +38,14 @@ data class FsImage(val path: String, val modified: Long, val size: Long)
 
 private val appFolderRx = Regex("/Android/(data|obb)(/|$)")
 
+/**
+ * A picture inside a ZIP: entries can be read directly, so it gets a preview. Other archive types (tar.gz, 7z, rar)
+ * have to be decompressed from the start for every picture, so they stay without previews.
+ */
+fun isZipEntry(path: String): Boolean =
+    com.filex.app.core.archive.ArchivePaths.split(path)?.first
+        ?.let { com.filex.app.core.archive.ArchivePaths.formatOf(it.substringAfterLast('/')) == com.filex.app.core.archive.ArchivePaths.Format.ZIP } == true
+
 /** True for paths where the preview may need root or Shizuku (a plain string check, cheap while scrolling). */
 fun needsHelper(path: String): Boolean {
     if (path.contains('!')) return false // inside an archive
@@ -66,7 +74,8 @@ class FsImageFetcherFactory(private val fs: () -> FileSystem) : Fetcher.Factory<
         }
 
         fun image(d: FsImage, name: String, fs: FileSystem): FetchResult? {
-            if (d.size > 40L * 1024 * 1024) return null // reading all of it just for a small preview isn't worth it
+            // Reading all of it just for a small preview isn't worth it (less for a picture that has to be unpacked first).
+            if (d.size > (if (d.path.contains('!')) 12L else 40L) * 1024 * 1024) return null
             val f = File(d.path)
             val input = if (f.canRead()) FileInputStream(f) else fs.openRead(d.path)
             val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())

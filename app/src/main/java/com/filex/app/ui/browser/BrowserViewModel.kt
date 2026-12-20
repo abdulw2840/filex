@@ -434,7 +434,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 FileKind.APK -> openInstaller(item.path)
                 FileKind.ARCHIVE -> when {
                     ApkBundle.isBundleName(item.name) -> openInstaller(item.path)
-                    ArchivePaths.isArchive(item.name) && !ArchivePaths.isInside(item.path) -> activePane.navigate(ArchivePaths.root(item.path))
+                    ArchivePaths.isArchive(item.name) && !ArchivePaths.isInside(item.path) -> {
+                        // Opened from the vault, downloads, LocalSend…: show the browser, or "nothing happens".
+                        _home.trySend(Unit)
+                        activePane.navigate(ArchivePaths.root(item.path))
+                    }
                     else -> external(item.path)
                 }
                 FileKind.TEXT, FileKind.CODE -> when (item.extension) {
