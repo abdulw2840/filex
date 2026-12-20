@@ -287,10 +287,10 @@ private class FeaturePage(
 private fun featurePages() = listOf(
     FeaturePage(
         "DEEP ACCESS", "No folder off-limits.",
-        "Android/data, /data, /system: on internal storage, SD cards and USB drives. If it's on your phone, filex opens it.",
+        "Access any restricted folder.",
         Icons.Rounded.AdminPanelSettings, listOf(Icons.Rounded.Lock, Icons.Rounded.SdCard, Icons.Rounded.FolderZip, Icons.Rounded.Terminal), TileToneLike.PRIMARY,
         listOf(
-            Icons.Rounded.ViewColumn to "A dual-pane workspace to copy, move and compare side by side",
+            Icons.Rounded.ViewColumn to "Dual pane or single pane: switch with one tap, whenever you like",
             Icons.Rounded.FolderZip to "Browse ZIP, RAR, 7z and ROM payloads without extracting a byte",
             Icons.Rounded.Security to "Root and Shizuku step in only when a task calls for them",
         ),
@@ -318,11 +318,21 @@ private fun featurePages() = listOf(
     FeaturePage(
         "STUDIO", "One app. Every tool.",
         "Edit PDFs, polish photos and video, and share in seconds. Everything is processed on your phone; nothing is uploaded.",
-        Icons.Rounded.AutoAwesome, listOf(Icons.Rounded.PictureAsPdf, Icons.Rounded.QrCode2, Icons.Rounded.Mic, Icons.Rounded.Download), TileToneLike.PRIMARY,
+        Icons.Rounded.AutoAwesome, listOf(Icons.Rounded.PictureAsPdf, Icons.Rounded.QrCode2, Icons.Rounded.Mic, Icons.Rounded.Movie), TileToneLike.PRIMARY,
         listOf(
             Icons.Rounded.PictureAsPdf to "PDF studio: merge, split, sign and watermark",
             Icons.Rounded.Movie to "Media studio: trim, compress, convert and strip photo metadata",
-            Icons.Rounded.Download to "Downloader, LocalSend, voice recorder and QR studio",
+            Icons.Rounded.QrCode2 to "Voice recorder and QR studio, ready when you are",
+        ),
+    ),
+    FeaturePage(
+        "TRANSFER", "Faster downloads. Instant sharing.",
+        "The FileX Downloader and LocalSend are built right in. No extra apps, no cables.",
+        Icons.Rounded.Download, listOf(Icons.Rounded.Speed, Icons.Rounded.Wifi, Icons.Rounded.Language, Icons.Rounded.PhoneAndroid), TileToneLike.SECONDARY,
+        listOf(
+            Icons.Rounded.Speed to "FileX Downloader: up to 16 connections per file, with pause and resume",
+            Icons.Rounded.Language to "A built-in browser that hands every download straight to it",
+            Icons.Rounded.Wifi to "LocalSend built in: share with phones and PCs running the official LocalSend app, over Wi-Fi",
         ),
     ),
     FeaturePage(
@@ -356,8 +366,9 @@ private fun WelcomePage(offset: Float) {
                     .background(androidx.compose.ui.graphics.Brush.sweepGradient(listOf(cs.primary, cs.tertiary, cs.secondary, cs.primary))),
             )
             Box(Modifier.size(176.dp).clip(CircleShape).background(cs.surface))
+            // The app's own icon in its Material You (themed) form, coloured from the wallpaper.
             Box(Modifier.size(120.dp).clip(RoundedCornerShape(40.dp)).background(cs.primaryContainer), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Folder, null, Modifier.size(64.dp), tint = cs.onPrimaryContainer)
+                Icon(androidx.compose.ui.res.painterResource(com.filex.app.R.drawable.ic_launcher_monochrome), null, Modifier.size(150.dp), tint = cs.onPrimaryContainer)
             }
         }
         Spacer(Modifier.height(36.dp))
@@ -379,7 +390,7 @@ private fun WelcomePage(offset: Float) {
                 )
                 Spacer(Modifier.height(20.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Root & Shizuku", "Dual-pane", "Material You").forEach { c ->
+                    listOf("Root & Shizuku", "Single & dual pane", "Material You").forEach { c ->
                         Surface(shape = RoundedCornerShape(50), color = cs.secondaryContainer) {
                             Text(c, style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer, maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                         }
