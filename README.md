@@ -1,7 +1,8 @@
 <p align="center"><img src="docs/screenshots/github-banner.png" width="100%"></p>
 
 <h1 align="center">filex</h1>
-<p align="center"><b>Total control over every file.</b></p>
+<p align="center"><b>Total control over every file.</b><br>
+The first root file manager with Telegram cloud built in.</p>
 
 <p align="center">
   <a href="https://github.com/abdulw2840/filex/releases/latest"><b>⬇ Download the latest APK</b></a> ·
@@ -11,6 +12,8 @@
 ## About
 
 filex is a file manager for people who want their whole phone within reach. With root or Shizuku it opens every folder Android hides; without them it is still a fast, modern single- or dual-pane file manager.
+
+It is the first root file manager with **Telegram cloud built in**: TeleDrive turns your own Telegram account into an unlimited private drive, with real folders, right next to your local files. No new account, no monthly plan.
 
 Around that core it brings the tools you would normally install separately: an encrypted vault, a cloud drive built on your own Telegram account, a document reader, PDF and media studios, a multi-connection downloader, LocalSend sharing, a storage cleaner and an app manager that can switch off the trackers inside your apps. Everything runs on your phone; nothing is uploaded anywhere unless you send it.
 
@@ -57,7 +60,8 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - Browse ZIP, RAR and 7z without extracting
 - Open Android ROM `payload.bin`, even inside a ROM zip, and copy out partition images
 
-### ☁ TeleDrive
+### ☁ TeleDrive: Telegram cloud, built in
+- The first root file manager with Telegram cloud built in
 - Your Telegram account becomes a private cloud drive
 - Real folders you can move and rename
 - Files up to 2 GB each (4 GB with Telegram Premium)
@@ -96,6 +100,15 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - App manager: freeze, hide, export, uninstall, clear cache or data, change an app's Android ID
 - Detects and blocks tracker SDKs inside apps, with one-tap restore
 - Private DNS presets (Cloudflare, Quad9, AdGuard, Mullvad…) and saved Wi-Fi passwords
+
+## Credits
+
+- **[MeowDump (Mona)](https://github.com/MeowDump)**: the Android ID (SSAID) changer in the App manager is based on her module
+- **[MP Manager](https://github.com/AbdurazaaqMohammed/MP-Manager)** by AbdurazaaqMohammed: the reference for reading restricted folders through root and for the Wi-Fi & DNS tools
+- **[AB Download Manager](https://github.com/amir1376/ab-download-manager)** by amir1376: the reference for the FileX Downloader's multi-connection engine
+- **[LocalSend](https://github.com/localsend/localsend)**: the open protocol behind filex's LocalSend sharing
+- **[Exodus Privacy](https://exodus-privacy.eu.org)**: the idea of finding trackers by their code signatures
+- Built on open-source libraries: [TDLib](https://github.com/tdlib/td), [libsu](https://github.com/topjohnwu/libsu), [Shizuku](https://github.com/RikkaApps/Shizuku), [Tink](https://github.com/tink-crypto/tink-java), [zip4j](https://github.com/srikanth-lingala/zip4j), [Apache Commons Compress](https://commons.apache.org/proper/commons-compress/), [junrar](https://github.com/junrar/junrar), [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android), [Termux terminal view](https://github.com/termux/termux-app), [Media3](https://github.com/androidx/media), [Coil](https://github.com/coil-kt/coil), [MaterialKolor](https://github.com/jordond/MaterialKolor)
 
 ## Requirements
 
