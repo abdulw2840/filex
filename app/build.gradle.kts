@@ -72,6 +72,16 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+
+    testOptions {
+        unitTests.all {
+            // A failing test prints its real message (what was expected, what came back) in the CI log.
+            it.testLogging {
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                events("failed")
+            }
+        }
+    }
 }
 
 tasks.withType<KotlinCompile>().configureEach {
