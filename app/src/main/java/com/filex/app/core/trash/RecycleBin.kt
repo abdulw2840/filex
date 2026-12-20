@@ -9,7 +9,15 @@ import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.UUID
+
+/** Exists, even as a link pointing nowhere (File.exists() says false for those). */
+private fun File.present(): Boolean = Files.exists(toPath(), LinkOption.NOFOLLOW_LINKS)
+
+/** A folder itself, not a link to one. */
+private fun File.isRealDir(): Boolean = Files.isDirectory(toPath(), LinkOption.NOFOLLOW_LINKS)
 
 data class TrashEntry(
     val id: String,
@@ -46,35 +54,74 @@ class RecycleBin(context: Context) {
 
     private fun volumes(): List<String> = StorageRoots.list(app).map { it.path }
 
+    /** "/sdcard/x/" → "/storage/emulated/0/x": one spelling for the checks below. */
+    private fun normalize(path: String): String {
+        var p = path.trimEnd('/').ifEmpty { "/" }
+        if (p == "/sdcard" || p.startsWith("/sdcard/")) p = "/storage/emulated/0" + p.removePrefix("/sdcard")
+        if (p == "/storage/self/primary" || p.startsWith("/storage/self/primary/")) p = "/storage/emulated/0" + p.removePrefix("/storage/self/primary")
+        Regex("^/data/media/(\\d+)(/|$)").find(p)?.let { m ->
+            p = "/storage/emulated/${m.groupValues[1]}" + p.substring(m.value.length).let { if (it.isEmpty()) "" else "/$it" }
+        }
+        return p
+    }
+
     /** The volume [path] lives on, or null (system folders, archives…: not binnable). */
-    fun volumeOf(path: String): String? = volumes().filter { PathUtils.isSameOrInside(path, it) && path != it }.maxByOrNull { it.length }
+    fun volumeOf(path: String): String? {
+        val p = normalize(path)
+        return volumes().filter { PathUtils.isSameOrInside(p, it.trimEnd('/')) && p != it.trimEnd('/') }.maxByOrNull { it.length }
+    }
 
-    /** Android/data and Android/obb: apps can't rename things in there, so those are deleted for good (through root or Shizuku). */
-    private val protectedFolders = Regex("/Android/(data|obb)(/|$)")
+    /**
+     * Android/data and Android/obb (right below a volume root): apps can't rename things in there, so those are
+     * deleted for good (through root or Shizuku). The volume's own Android folder is never binned either.
+     */
+    private val protectedFolders = Regex("^Android(/(data|obb)(/.*)?)?$", RegexOption.IGNORE_CASE)
 
-    fun canBin(path: String) = enabled == true && volumeOf(path) != null && !path.contains("!/") && !protectedFolders.containsMatchIn(path) &&
-        !File(path).let { it.path.contains("/$DIR/") || it.name == DIR }
+    fun canBin(path: String): Boolean {
+        if (enabled != true || path.contains("!/")) return false
+        val p = normalize(path)
+        val vol = volumeOf(p) ?: return false
+        val rel = p.removePrefix(vol.trimEnd('/')).trimStart('/')
+        if (rel.isEmpty() || protectedFolders.matches(rel)) return false
+        return !rel.split('/').contains(DIR)
+    }
 
     // ------------------------------------------------------------------ index (one per volume)
 
     private fun indexFile(volume: String) = File(binDir(volume), ".index.json")
 
+    private fun parse(f: File, volume: String): MutableList<TrashEntry>? = if (!f.isFile) null else runCatching {
+        val arr = JSONArray(f.readText())
+        MutableList(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            TrashEntry(o.getString("id"), o.getString("name"), o.getString("origin"), o.getLong("at"), o.optLong("size"), o.optBoolean("dir"), volume)
+        }
+    }.getOrNull()
+
     @Synchronized
     private fun read(volume: String): MutableList<TrashEntry> {
         val f = indexFile(volume)
-        if (!f.isFile) return ArrayList()
-        return runCatching {
-            val arr = JSONArray(f.readText())
-            MutableList(arr.length()) { i ->
-                val o = arr.getJSONObject(i)
-                TrashEntry(o.getString("id"), o.getString("name"), o.getString("origin"), o.getLong("at"), o.optLong("size"), o.optBoolean("dir"), volume)
-            }
-        }.getOrElse {
-            // Unreadable index: keep a copy instead of letting the next save overwrite it with one entry
-            // (that would leave every earlier file in the bin unlisted and unrestorable).
-            runCatching { f.copyTo(File(f.parentFile, ".index.json.broken-${System.currentTimeMillis()}"), overwrite = false) }
-            ArrayList()
+        parse(f, volume)?.let { return it }
+        val dir = binDir(volume)
+        // Killed between the two renames in write(): the previous list is still in the .bak.
+        val bak = parse(File(dir, ".index.json.bak"), volume)
+        val orphans = dir.listFiles()?.filter { !it.name.startsWith(".") } ?: emptyList()
+        if (bak == null && !f.exists() && orphans.isEmpty()) return ArrayList()
+        // Unreadable (or missing) list with files in the bin: keep the broken copy, and list every file actually in
+        // the bin, so the next save can't overwrite the list with a short one and leave files unlisted for good.
+        if (f.exists()) runCatching { f.copyTo(File(dir, ".index.json.broken-${System.currentTimeMillis()}"), overwrite = false) }
+        val list = bak ?: ArrayList()
+        val known = list.mapTo(HashSet()) { it.id }
+        val now = System.currentTimeMillis()
+        for (o in orphans) if (o.name !in known) {
+            // Where it came from is lost: it goes back to "Restored from recycle bin" on its volume. Dated now,
+            // so the retention clock starts again rather than deleting it at once.
+            val realDir = java.nio.file.Files.isDirectory(o.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            list += TrashEntry(o.name, o.name, File(File(volume, "Restored from recycle bin"), o.name).path, now,
+                if (realDir) 0L else o.length(), realDir, volume)
         }
+        runCatching { write(volume, list) }
+        return list
     }
 
     @Synchronized
@@ -82,9 +129,14 @@ class RecycleBin(context: Context) {
         val arr = JSONArray()
         list.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("origin", it.origin).put("at", it.deletedAt).put("size", it.size).put("dir", it.isDir)) }
         val dir = binDir(volume).apply { mkdirs() }
-        File(dir, ".nomedia").takeIf { !it.exists() }?.createNewFile()
+        runCatching { File(dir, ".nomedia").takeIf { !it.exists() }?.createNewFile() }
         val tmp = File(dir, ".index.json.tmp")
-        tmp.writeText(arr.toString())
+        // On the disk before it replaces the old list: a power cut can't leave an empty index.
+        java.io.FileOutputStream(tmp).use { out ->
+            out.write(arr.toString().toByteArray(Charsets.UTF_8))
+            out.flush()
+            runCatching { out.fd.sync() }
+        }
         val index = indexFile(volume)
         if (tmp.renameTo(index)) return
         // Old index set aside, not deleted, until the new one is in place; put back if that fails.
@@ -104,7 +156,7 @@ class RecycleBin(context: Context) {
         val src = File(p)
         val vol = volumeOf(p) ?: return false
         val size = com.filex.app.util.FileTrees.size(src)
-        val e = TrashEntry(UUID.randomUUID().toString(), src.name, src.path, System.currentTimeMillis(), size, src.isDirectory, vol)
+        val e = TrashEntry(UUID.randomUUID().toString(), src.name, src.path, System.currentTimeMillis(), size, src.isRealDir(), vol)
         binDir(vol).mkdirs()
         // Listed first, then moved (see moveIn): a crash in between can't leave an unlisted file in the bin.
         synchronized(this) { write(vol, read(vol).apply { add(e) }) }
@@ -129,7 +181,7 @@ class RecycleBin(context: Context) {
                 val vol = volumeOf(p)
                 if (vol == null) { task.warn("${src.name}: not on phone storage, can't go to the recycle bin"); task.step(src.name); continue }
                 planned += src to TrashEntry(UUID.randomUUID().toString(), src.name, src.path, System.currentTimeMillis(),
-                    com.filex.app.util.FileTrees.size(src), src.isDirectory, vol)
+                    com.filex.app.util.FileTrees.size(src), src.isRealDir(), vol)
             }
             val byVol = planned.groupBy { it.second.volume }
             for ((vol, items) in byVol) {
@@ -160,14 +212,19 @@ class RecycleBin(context: Context) {
         val out = ArrayList<TrashEntry>()
         for (v in volumes()) {
             if (!binDir(v).isDirectory) continue
-            // Read-prune-write as one step: a move into the bin running at the same time can't be lost.
             val (expired, alive) = synchronized(this) {
                 // A missing file is only dropped after a while: entries are written just before their file moves in.
-                read(v).partition { (keepMs > 0 && now - it.deletedAt > keepMs) || (now - it.deletedAt > 10 * 60_000L && !it.file.exists()) }
-                    .also { (gone, keep) -> if (gone.isNotEmpty()) write(v, keep) }
+                read(v).partition { (keepMs > 0 && now - it.deletedAt > keepMs) || (now - it.deletedAt > 10 * 60_000L && !it.file.present()) }
             }
-            expired.forEach { runCatching { com.filex.app.util.FileTrees.delete(it.file) } }
-            out += alive.filter { it.file.exists() }
+            // An entry leaves the list only once its file is really gone.
+            val gone = HashSet<String>()
+            for (e in expired) {
+                if (!e.file.present() || runCatching { com.filex.app.util.FileTrees.delete(e.file) }.getOrDefault(false)) gone += e.id
+                else out += e
+            }
+            // Read-prune-write as one step: a move into the bin running at the same time can't be lost.
+            if (gone.isNotEmpty()) synchronized(this) { runCatching { write(v, read(v).filterNot { it.id in gone }) } }
+            out += alive.filter { it.file.present() }
         }
         return out.sortedByDescending { it.deletedAt }
     }
@@ -180,12 +237,20 @@ class RecycleBin(context: Context) {
             for (e in entries) {
                 currentCoroutineContext().ensureActive()
                 val orig = File(e.origin)
-                orig.parentFile?.mkdirs()
+                val parent = orig.parentFile
+                if (parent != null && !parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+                    task.warn("${e.name}: couldn't restore, can't create the folder ${parent.path}")
+                    task.step(e.name)
+                    continue
+                }
                 var target = orig
                 var i = 1
-                val base = orig.name.substringBeforeLast('.', orig.name)
-                val ext = if (!e.isDir && orig.name.contains('.')) "." + orig.name.substringAfterLast('.') else ""
-                while (target.exists()) target = File(orig.parentFile, "$base (${i++})$ext")
+                // ".bashrc" has no extension: its copy is ".bashrc (1)", not " (1).bashrc".
+                val dot = if (e.isDir) -1 else orig.name.lastIndexOf('.')
+                val base = if (dot > 0) orig.name.substring(0, dot) else orig.name
+                val ext = if (dot > 0) orig.name.substring(dot) else ""
+                // A link pointing nowhere still occupies the name: rename would silently replace it.
+                while (target.present()) target = File(parent, "$base (${i++})$ext")
                 if (e.file.renameTo(target)) {
                     restored.getOrPut(e.volume) { HashSet() } += e.id
                     task.touched(target.parent ?: "/")
@@ -202,12 +267,16 @@ class RecycleBin(context: Context) {
         task.setTotals(entries.size, 0)
         for ((vol, group) in entries.groupBy { it.volume }) {
             val ids = HashSet<String>()
-            for (e in group) {
-                currentCoroutineContext().ensureActive()
-                if (com.filex.app.util.FileTrees.delete(e.file)) ids += e.id else task.warn("${e.name}: couldn't delete")
-                task.step(e.name)
+            try {
+                for (e in group) {
+                    currentCoroutineContext().ensureActive()
+                    if (com.filex.app.util.FileTrees.delete(e.file)) ids += e.id else task.warn("${e.name}: couldn't delete")
+                    task.step(e.name)
+                }
+            } finally {
+                // Also on cancel: what was deleted leaves the list.
+                if (ids.isNotEmpty()) synchronized(this) { write(vol, read(vol).filterNot { it.id in ids }) }
             }
-            synchronized(this) { write(vol, read(vol).filterNot { it.id in ids }) }
         }
     }
 

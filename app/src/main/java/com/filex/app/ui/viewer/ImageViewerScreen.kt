@@ -47,8 +47,14 @@ fun ImageViewerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
     var chrome by remember { mutableStateOf(true) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(state = pager, beyondViewportPageCount = 1, modifier = Modifier.fillMaxSize()) { page ->
+            val path = paths[page]
+            // An SVG is drawn at its own declared size unless told otherwise: a crafted one could ask for a huge
+            // bitmap. Cap it (Coil's SVG decoder renders to the request size).
+            val model: Any = remember(path) {
+                if (com.filex.app.ui.common.isSvg(path)) coil3.request.ImageRequest.Builder(context).data(File(path)).size(4096).build() else File(path)
+            }
             ZoomableAsyncImage(
-                model = File(paths[page]),
+                model = model,
                 contentDescription = PathUtils.name(paths[page]),
                 modifier = Modifier.fillMaxSize(),
                 onClick = { chrome = !chrome },

@@ -13,6 +13,8 @@ import com.filex.app.core.fs.PathUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -85,13 +87,22 @@ class OperationManager(
     fun extract(archiveRoot: String, destDir: String, newFolder: String?) =
         start(OpKind.EXTRACT, listOf(archiveRoot), destDir) {
             var target = destDir
+            var made: String? = null
             if (newFolder != null) {
-                val name = if (!fs.exists(PathUtils.join(destDir, newFolder))) newFolder
-                else PathUtils.uniqueName(destDir, newFolder, true) { fs.exists(it) }
+                val restricts = !ArchivePaths.isInside(destDir) && VolumeInfo.of(destDir).restrictsNames
+                val wanted = if (restricts) VolumeInfo.safeName(newFolder) else newFolder
+                val name = if (!fs.exists(PathUtils.join(destDir, wanted))) wanted
+                else PathUtils.uniqueName(destDir, wanted, true) { fs.exists(it) }
                 target = PathUtils.join(destDir, name)
                 fs.mkdirs(target)
+                made = target
             }
-            transfer(fs.list(archiveRoot).map { it.path }, target, move = false)
+            try {
+                transfer(fs.list(archiveRoot).map { it.path }, target, move = false)
+            } finally {
+                // Wrong password / unreadable archive: don't leave behind the empty folder made for it.
+                made?.let { m -> runCatching { if (fs.list(m).isEmpty()) fs.deleteSingle(m) } }
+            }
         }
 
     /** Creates a ZIP (AES-256 when [password] is set) at [destZip] from [sources]. */
@@ -136,7 +147,8 @@ class OperationManager(
         }
         _tasks.update { it + TaskState(id, kind, title, dest, origin = origin) }
         onTaskStarted()
-        val job = scope.launch(Dispatchers.IO) {
+        // Registered before it can run: a cancel/pause right after starting must find the job.
+        val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             val run = Run(id)
             try {
                 run.body()
@@ -155,6 +167,19 @@ class OperationManager(
             }
         }
         jobs[id] = job
+        job.invokeOnCompletion { _ ->
+            jobs.remove(id, job)
+            pauseHandlers.remove(id)
+            conflicts.remove(id)
+            // Cancelled before its body ever ran: it must not stay "Preparing" forever.
+            val stuck = _tasks.value.firstOrNull { it.id == id && it.isActive }
+            if (stuck != null) {
+                val ended = stuck.copy(status = TaskStatus.Cancelled, currentName = "")
+                _tasks.update { list -> list.map { if (it.id == id) ended else it } }
+                _finished.tryEmit(ended)
+            }
+        }
+        job.start()
         return id
     }
 
@@ -162,9 +187,17 @@ class OperationManager(
     private inner class Run(val id: Long) : TaskContext {
         var state: TaskState = _tasks.value.first { it.id == id }
         private var lastPublish = 0L
-        private var applyToAll: ConflictChoice? = null
-        private val errors = ArrayList<String>()
-        private val touched = HashSet<String>()
+        /** "Apply to all" answers, kept per conflict shape (file-file, folder-folder, file-folder). */
+        private val applyToAll = HashMap<String, ConflictChoice>()
+        /** Folders this task created, so a walk never descends into its own output. */
+        private val madeDirs = HashSet<String>()
+        /** Names already reported as renamed for FAT/exFAT. */
+        private val warnedNames = HashSet<String>()
+        // Custom task bodies may report from several threads.
+        private val errors = java.util.Collections.synchronizedList(ArrayList<String>())
+        private val touched = java.util.Collections.synchronizedSet(HashSet<String>())
+        private fun errorsNow(): List<String> = synchronized(errors) { errors.toList() }
+        private fun touchedNow(): Set<String> = synchronized(touched) { touched.toSet() }
 
         fun publish(force: Boolean = false) {
             val now = System.currentTimeMillis()
@@ -177,22 +210,22 @@ class OperationManager(
                 speedAt = now; speedBytes = state.doneBytes
             }
             lastPublish = now
-            val snapshot = state.copy(errors = errors.toList(), touchedDirs = touched.toSet(), speed = speed.coerceAtLeast(0), pausable = pauseHandler != null)
+            val snapshot = state.copy(errors = errorsNow(), touchedDirs = touchedNow(), speed = speed.coerceAtLeast(0), pausable = pauseHandler != null)
             _tasks.update { list -> list.map { if (it.id == id) snapshot else it } }
         }
 
         fun finish(status: TaskStatus) {
             state = state.copy(status = status, currentName = "")
             publish(force = true)
-            _finished.tryEmit(state.copy(errors = errors.toList(), touchedDirs = touched.toSet()))
+            _finished.tryEmit(state.copy(errors = errorsNow(), touchedDirs = touchedNow()))
         }
 
         private fun error(msg: String) {
-            if (errors.size < 200) errors += msg
+            synchronized(errors) { if (errors.size < 200) errors += msg }
         }
 
         override fun setTotals(items: Int, bytes: Long) {
-            state = state.copy(status = TaskStatus.Running, totalItems = items, totalBytes = bytes)
+            state = state.copy(status = TaskStatus.Running, totalItems = items.coerceAtLeast(0), totalBytes = bytes)
             publish(force = true)
         }
         override fun progressBytes(n: Long) = addBytes(n)
@@ -242,7 +275,7 @@ class OperationManager(
             val items = paths.mapNotNull { fs.stat(it) }
             val acc = LongArray(2)
             items.forEach { count(it, followDirs = false, acc = acc) }
-            state = state.copy(status = TaskStatus.Running, totalItems = acc[0].toInt())
+            state = state.copy(status = TaskStatus.Running, totalItems = acc[0].toIntCapped())
             publish(force = true)
             for (item in items) {
                 deleteTree(item)
@@ -276,15 +309,15 @@ class OperationManager(
 
         // ---------------------------------------------------------------- copy / move
 
-        suspend fun transfer(sources: List<String>, destDir: String, move: Boolean) {
+        suspend fun transfer(sources: List<String>, destDirIn: String, move: Boolean) {
+            // "/a/b/" and "/a/b" are the same folder (the same-parent checks below compare strings).
+            val destDir = if (destDirIn.length > 1) destDirIn.trimEnd('/').ifEmpty { "/" } else destDirIn
             val destStat = fs.stat(destDir)
             if (destStat == null || !destStat.isDirectory) throw FsException("Destination folder does not exist")
             for (src in sources) {
-                // Also catches the same folder written two ways (/sdcard/… vs /storage/emulated/0/…).
-                val canonInside = !ArchivePaths.isInside(src) && !ArchivePaths.isInside(destDir) && runCatching {
-                    PathUtils.isSameOrInside(java.io.File(destDir).canonicalPath, java.io.File(src).canonicalPath)
-                }.getOrDefault(false)
-                if (PathUtils.isSameOrInside(destDir, src) || canonInside) {
+                // Also catches the same folder written two ways (/sdcard/… vs /storage/emulated/0/…, /data/media/0,
+                // letter case on shared storage). Fails closed: a path that can't be resolved is compared as written.
+                if (SamePlace.inside(destDir, src)) {
                     throw FsException("Cannot ${if (move) "move" else "copy"} \"${PathUtils.name(src)}\" into itself")
                 }
             }
@@ -319,7 +352,7 @@ class OperationManager(
                 sizes[item.path] = acc
                 total[0] += acc[0]; total[1] += acc[1]
             }
-            state = state.copy(status = TaskStatus.Running, totalItems = total[0].toInt() + renamed, doneItems = renamed, totalBytes = total[1])
+            state = state.copy(status = TaskStatus.Running, totalItems = (total[0] + renamed).toIntCapped(), doneItems = renamed, totalBytes = total[1])
             publish(force = true)
             touched += destDir
 
@@ -358,7 +391,7 @@ class OperationManager(
         }
 
         private fun skipProgress(acc: LongArray) {
-            state = state.copy(doneItems = state.doneItems + acc[0].toInt(), doneBytes = state.doneBytes + acc[1])
+            state = state.copy(doneItems = (state.doneItems + acc[0]).toIntCapped(), doneBytes = state.doneBytes + acc[1])
             publish()
         }
 
@@ -398,16 +431,15 @@ class OperationManager(
                         dest = PathUtils.join(parent, PathUtils.uniqueName(parent, item.name, item.isDirectory) { fs.exists(it) })
                     }
                     ConflictChoice.OVERWRITE -> {
-                        val merge = item.isDirectory && existing.isDirectory
-                        if (!item.isDirectory && !existing.isDirectory) {
+                        // A link to a folder is not a folder to merge into: it is replaced like a file.
+                        val existingIsDir = existing.isDirectory && !existing.isSymlink
+                        if (!item.isDirectory && !existingIsDir) {
                             // The old file used to be deleted before copying: a copy that then failed
                             // (drive unplugged, source unreadable, cancel) lost both versions.
                             swapInto = target
-                        } else if (!merge && !removeForOverwrite(existing)) {
-                            val acc = LongArray(2)
-                            count(item, false, acc)
-                            skipProgress(acc)
-                            return false
+                        } else if (item.isDirectory != existingIsDir) {
+                            // File over folder or folder over file: copy first, remove the old one only after.
+                            return replaceShape(item, existing, target, move)
                         }
                     }
                 }
@@ -415,30 +447,42 @@ class OperationManager(
 
             return try {
                 if (item.isDirectory) {
-                    fs.mkdirs(dest)
-                    itemDone(item.name)
+                    // Listed before the copy's folder exists, and our own new folders are never walked:
+                    // a copy into itself that slipped past the checks can't recurse until the disk is full.
                     val children = fs.list(item.path)
+                    fs.mkdirs(dest)
+                    madeDirs += SamePlace.normalize(dest)
+                    itemDone(item.name)
                     var allOk = true
                     for (c in children) {
+                        if (SamePlace.normalize(c.path) in madeDirs) continue
                         if (!transferItem(c, PathUtils.join(dest, targetName(c.name)), move)) allOk = false
                     }
                     if (move && allOk) fs.deleteSingle(item.path)
                     allOk
                 } else if (swapInto != null) {
-                    val tmp = PathUtils.join(PathUtils.parent(swapInto) ?: "/", ".${PathUtils.name(swapInto)}.filex-part")
+                    val swapDir = PathUtils.parent(swapInto) ?: "/"
+                    // A fresh name each time: never a user's own file, nor another copy's temp file.
+                    val tmp = PathUtils.join(swapDir, tempName(swapDir, PathUtils.name(swapInto), "filex-part"))
                     // Same drive: moving is just a rename, no need to copy the bytes.
                     val renamed = move && !ArchivePaths.isInside(item.path) && fs.rename(item.path, tmp)
                     if (!renamed) copyFile(item, tmp)
                     // Whatever goes wrong in the swap (false or an error), the moved file goes back where it was;
-                    // it must never be left behind as a hidden ".filex-part" in the destination.
+                    // if even that fails, say exactly where it is.
+                    val stranded = "${item.name}: couldn't put it back; it is now \"${PathUtils.name(tmp)}\" in $swapDir"
                     val swapped = try {
                         fs.replace(tmp, swapInto)
                     } catch (t: Throwable) {
-                        if (renamed) runCatching { fs.rename(tmp, item.path) } else runCatching { fs.deleteSingle(tmp) }
+                        if (renamed) { if (!runCatching { fs.rename(tmp, item.path) }.getOrDefault(false)) error(stranded) }
+                        else runCatching { fs.deleteSingle(tmp) }
                         throw t
                     }
                     if (!swapped) {
-                        if (renamed) fs.rename(tmp, item.path) else runCatching { fs.deleteSingle(tmp) }
+                        if (renamed) {
+                            if (!runCatching { fs.rename(tmp, item.path) }.getOrDefault(false)) {
+                                throw FsException("${item.name}: couldn't replace the existing file (it was left as it was), and couldn't put the moved file back; it is now \"${PathUtils.name(tmp)}\" in $swapDir")
+                            }
+                        } else runCatching { fs.deleteSingle(tmp) }
                         throw FsException("${item.name}: couldn't replace the existing file (it was left as it was)")
                     }
                     if (renamed) { addBytes(item.size); itemDone(item.name); touch(item.path) }
@@ -460,18 +504,78 @@ class OperationManager(
             }
         }
 
-        private suspend fun removeForOverwrite(existing: FileItem): Boolean {
-            return if (existing.isDirectory && !existing.isSymlink) {
-                // Replacing a folder with a file: remove the folder tree first (no progress accounting).
-                val saved = state
-                val ok = deleteTree(existing)
-                state = state.copy(doneItems = saved.doneItems, doneBytes = saved.doneBytes)
-                ok
-            } else try {
-                fs.deleteSingle(existing.path); true
+        /**
+         * File over folder or folder over file (or over a link). The new item is first copied completely under a
+         * hidden temporary name beside the old one; only then is the old one set aside, the new one renamed into
+         * place, and the old one deleted. Any failure or cancel before that leaves the old item untouched.
+         */
+        private suspend fun replaceShape(item: FileItem, existing: FileItem, target: String, move: Boolean): Boolean {
+            val parent = PathUtils.parent(target) ?: "/"
+            val name = PathUtils.name(target)
+            val tmp = PathUtils.join(parent, tempName(parent, name, "filex-part"))
+            val kept = "${item.name}: \"$name\" in $parent was kept as it was"
+            val copied = try {
+                if (item.isDirectory) transferItem(item, tmp, move = false) else { copyFile(item, tmp); true }
+            } catch (e: CancellationException) {
+                removeQuietly(tmp)
+                throw e
             } catch (e: FsException) {
-                error(e.message ?: existing.name); false
+                error(e.message ?: item.name); false
+            } catch (e: IOException) {
+                error("${item.name}: ${e.message}"); false
             }
+            if (!copied) {
+                removeQuietly(tmp)
+                error(kept)
+                return false
+            }
+            val aside = PathUtils.join(parent, tempName(parent, name, "filex-old"))
+            if (!runCatching { fs.rename(target, aside) }.getOrDefault(false)) {
+                removeQuietly(tmp)
+                error("${item.name}: couldn't replace \"$name\" (it was left as it was)")
+                return false
+            }
+            if (!runCatching { fs.rename(tmp, target) }.getOrDefault(false)) {
+                val back = runCatching { fs.rename(aside, target) }.getOrDefault(false)
+                removeQuietly(tmp)
+                error(if (back) "${item.name}: couldn't replace \"$name\" (it was left as it was)"
+                    else "${item.name}: couldn't replace \"$name\"; the old one is now \"${PathUtils.name(aside)}\" in $parent")
+                return false
+            }
+            // The new item is in place; now the old one goes.
+            if (!removeQuietly(aside)) error("${existing.name}: the replaced item couldn't be fully deleted; what's left is \"${PathUtils.name(aside)}\" in $parent")
+            if (move) {
+                val src = fs.stat(item.path)
+                if (src != null && !deleteSilently(src)) error("${item.name}: copied, but the original couldn't be fully removed")
+                else touch(item.path)
+            }
+            return true
+        }
+
+        /** Deletes [item]'s tree (never following links) without counting it as progress. */
+        private suspend fun deleteSilently(item: FileItem): Boolean {
+            val saved = state
+            val ok = deleteTree(item)
+            state = state.copy(doneItems = saved.doneItems, doneBytes = saved.doneBytes)
+            return ok
+        }
+
+        /** Removes a temporary item even while the task is being cancelled. True when nothing is left. */
+        private suspend fun removeQuietly(path: String): Boolean = withContext(NonCancellable) {
+            val found = runCatching { fs.stat(path) }.getOrNull() ?: return@withContext true
+            deleteSilently(found)
+        }
+
+        /** ".name.<random>.suffix", short enough for any filesystem and not taken in [dir]. */
+        private fun tempName(dir: String, name: String, suffix: String): String {
+            var short = name.take(40)
+            if (short.isNotEmpty() && short.last().isHighSurrogate()) short = short.dropLast(1)
+            repeat(20) {
+                val nonce = java.lang.Long.toHexString(kotlin.random.Random.nextLong() ushr 16)
+                val candidate = ".$short.$nonce.$suffix"
+                if (!fs.exists(PathUtils.join(dir, candidate))) return candidate
+            }
+            throw FsException("$name: couldn't find a free temporary name in $dir")
         }
 
         /** Destination filesystem of the running transfer (null = archive / unknown). */
@@ -481,7 +585,7 @@ class OperationManager(
         private fun targetName(name: String): String {
             if (destVolume?.restrictsNames != true) return name
             val safe = VolumeInfo.safeName(name)
-            if (safe != name) error("\"$name\" was saved as \"$safe\" (characters not allowed on this drive)")
+            if (safe != name && warnedNames.add(name)) error("\"$name\" was saved as \"$safe\" (characters not allowed on this drive)")
             return safe
         }
 
@@ -512,10 +616,13 @@ class OperationManager(
             while (true) {
                 attempt++
                 var written = 0L
+                // Only a file this attempt opened for writing may be deleted on failure: if opening the
+                // source failed, whatever is at [dest] isn't ours.
+                var created = false
                 try {
                     if (direct && attempt == 1) {
                         java.io.FileInputStream(item.path).channel.use { inCh ->
-                            java.io.FileOutputStream(dest).use { fos ->
+                            java.io.FileOutputStream(dest).also { created = true }.use { fos ->
                                 val outCh = fos.channel
                                 val size = inCh.size()
                                 var sinceSync = 0L
@@ -532,7 +639,7 @@ class OperationManager(
                             }
                         }
                     } else fs.openRead(item.path).use { input ->
-                        fs.openWrite(dest).use { out ->
+                        fs.openWrite(dest).also { created = true }.use { out ->
                             var sinceSync = 0L
                             while (true) {
                                 currentCoroutineContext().ensureActive()
@@ -555,7 +662,7 @@ class OperationManager(
                     break
                 } catch (e: Throwable) {
                     // Never leave a truncated file behind.
-                    runCatching { fs.deleteSingle(dest) }
+                    if (created) runCatching { fs.deleteSingle(dest) }
                     state = state.copy(doneBytes = state.doneBytes - written)
                     publish()
                     val retry = e is IOException && e !is FsException && attempt < 3 && !isFatal(e)
@@ -572,7 +679,7 @@ class OperationManager(
         /** Out of space / read-only / permission problems won't fix themselves: don't retry those. */
         private fun isFatal(e: Throwable): Boolean {
             val m = (e.message ?: "").lowercase()
-            return listOf("enospc", "no space", "erofs", "read-only", "eacces", "permission", "efbig", "too large", "enametoolong").any { it in m }
+            return listOf("enospc", "no space", "erofs", "read-only", "eacces", "permission", "efbig", "too large", "enametoolong", "enoent", "no such file").any { it in m }
         }
 
         private fun forceToDisk(out: java.io.OutputStream, full: Boolean) {
@@ -586,28 +693,38 @@ class OperationManager(
         var zipStoreCompressed = true
 
         suspend fun compress(sources: List<String>, destZip: String, password: String?) {
+            // A zip inside a folder being zipped would be read while it grows, until the disk is full.
+            for (src in sources) if (SamePlace.inside(destZip, src)) {
+                throw FsException("Can't save \"${PathUtils.name(destZip)}\" inside \"${PathUtils.name(src)}\", which is being compressed. Choose another folder.")
+            }
             if (fs.exists(destZip)) throw FsException("\"${PathUtils.name(destZip)}\" already exists")
             val items = sources.mapNotNull { fs.stat(it) }
             val total = LongArray(2)
             items.forEach { count(it, followDirs = false, acc = total) }
-            state = state.copy(status = TaskStatus.Running, totalItems = total[0].toInt(), totalBytes = total[1])
+            state = state.copy(status = TaskStatus.Running, totalItems = total[0].toIntCapped(), totalBytes = total[1])
             publish(force = true)
             touch(destZip)
             var ok = false
+            var created = false
             try {
-                val out = fs.openWrite(destZip)
-                val zos = if (password == null) ZipOutputStream(out) else ZipOutputStream(out, password.toCharArray())
+                val out = fs.openWrite(destZip).also { created = true }
+                val zos = try {
+                    if (password == null) ZipOutputStream(out) else ZipOutputStream(out, password.toCharArray())
+                } catch (t: Throwable) {
+                    runCatching { out.close() }
+                    throw t
+                }
                 zos.use { z -> for (item in items) zipItem(z, item, item.name, password != null) }
                 ok = true
             } finally {
-                if (!ok) runCatching { fs.deleteSingle(destZip) }
+                if (!ok && created) runCatching { fs.deleteSingle(destZip) }
             }
         }
 
         private suspend fun zipItem(z: ZipOutputStream, item: FileItem, name: String, encrypt: Boolean) {
             currentCoroutineContext().ensureActive()
             if (item.isDirectory) {
-                if (item.isSymlink) { error("${item.name}: folder shortcuts (symlinks) are skipped"); return }
+                if (item.isSymlink) { error("${item.name}: folder shortcuts (symlinks) are skipped"); itemDone(item.name); return }
                 z.putNextEntry(zipParams("$name/", item, encrypt = false))
                 z.closeEntry()
                 itemDone(item.name)
@@ -654,14 +771,21 @@ class OperationManager(
         }
 
         private suspend fun askConflict(src: FileItem, existing: FileItem, targetDir: String): ConflictChoice {
-            applyToAll?.let { return it }
+            val existingIsDir = existing.isDirectory && !existing.isSymlink
+            // "Overwrite all" for files must never silently wipe a folder later on: each shape asks once.
+            val shape = when {
+                src.isDirectory && existingIsDir -> "dir"
+                !src.isDirectory && !existingIsDir -> "file"
+                else -> "mixed"
+            }
+            applyToAll[shape]?.let { return it }
             val deferred = CompletableDeferred<Pair<ConflictChoice, Boolean>>()
             conflicts[id] = deferred
             val request = ConflictRequest(
                 name = src.name,
                 targetDir = targetDir,
                 sourceIsDir = src.isDirectory,
-                targetIsDir = existing.isDirectory,
+                targetIsDir = existingIsDir,
                 sourceSize = src.size,
                 targetSize = existing.size,
                 sourceModified = src.lastModified,
@@ -670,7 +794,7 @@ class OperationManager(
             state = state.copy(status = TaskStatus.Conflict(request))
             publish(force = true)
             val (choice, all) = withContext(Dispatchers.Default) { deferred.await() }
-            if (all) applyToAll = choice
+            if (all) applyToAll[shape] = choice
             state = state.copy(status = TaskStatus.Running)
             publish(force = true)
             return choice
@@ -679,3 +803,45 @@ class OperationManager(
 }
 
 internal fun humanSize(b: Long): String = com.filex.app.util.Format.size(b)
+
+private fun Long.toIntCapped(): Int = coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+
+/**
+ * Compares locations the way Android storage really works, for "is this inside that?" safety checks.
+ * /sdcard, /storage/self/primary and /data/media/<n> are /storage/emulated/<n>; /mnt/media_rw/<id> is
+ * /storage/<id>; shared storage ignores letter case.
+ */
+internal object SamePlace {
+    fun normalize(path: String): String {
+        val parts = ArrayList<String>()
+        for (seg in path.split('/')) when (seg) {
+            "", "." -> {}
+            ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.size - 1)
+            else -> parts += seg
+        }
+        var p = "/" + parts.joinToString("/")
+        fun alias(from: String, to: String) {
+            if (p == from || p.startsWith("$from/")) p = to + p.substring(from.length)
+        }
+        alias("/sdcard", "/storage/emulated/0")
+        alias("/mnt/sdcard", "/storage/emulated/0")
+        alias("/storage/self/primary", "/storage/emulated/0")
+        Regex("^/data/media/(\\d+)(?=/|$)").find(p)?.let { m -> p = "/storage/emulated/" + m.groupValues[1] + p.substring(m.value.length) }
+        Regex("^/mnt/media_rw/([^/]+)(?=/|$)").find(p)?.let { m -> p = "/storage/" + m.groupValues[1] + p.substring(m.value.length) }
+        if (p.startsWith("/storage/")) p = p.lowercase()
+        return p
+    }
+
+    /** True when [child] is [ancestor] or inside it, by spelling or after resolving links. Errs on "inside". */
+    fun inside(child: String, ancestor: String): Boolean {
+        if (PathUtils.isSameOrInside(normalize(child), normalize(ancestor))) return true
+        // The ancestor's own last part isn't resolved: a link being copied is not the folder it points to.
+        val c = runCatching { java.io.File(child).canonicalPath }.getOrNull() ?: return false
+        val a = runCatching {
+            val f = java.io.File(ancestor)
+            val parent = f.parentFile ?: return@runCatching f.canonicalPath
+            PathUtils.join(parent.canonicalPath, f.name)
+        }.getOrNull() ?: return false
+        return PathUtils.isSameOrInside(normalize(c), normalize(a))
+    }
+}

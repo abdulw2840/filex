@@ -49,7 +49,7 @@ object ArchiveWriter {
     suspend fun tar(sources: List<File>, dest: File, format: ArchiveFormat, level: ZipLevel, ctx: TaskContext) {
         val list = entries(sources)
         ctx.setTotals(list.count { it.first.isFile }, list.filter { it.first.isFile }.sumOf { it.first.length() })
-        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        val tmp = File(dest.parentFile, ".filex-${java.util.UUID.randomUUID().toString().take(8)}.tar-part")
         try {
             BufferedOutputStream(FileOutputStream(tmp), 256 * 1024).use { raw ->
                 compressor(raw, format, level).use { comp ->
@@ -100,10 +100,22 @@ object ArchiveWriter {
      * 7-Zip, WinRAR and filex open. Folder structure and AES password are kept.
      */
     suspend fun splitZip(sources: List<File>, dest: File, password: String?, level: ZipLevel, partBytes: Long, ctx: TaskContext) {
-        // Files, plus folders with nothing in them (otherwise they vanish from the archive).
-        val files = sources.flatMap { s -> com.filex.app.util.FileTrees.walk(s).filter { it.isFile || (it.isDirectory && it.list()?.isEmpty() == true) } }
+        // name.zip and its volumes name.z01, name.z02 …: never write over (or later delete) files that were already there.
+        val dir = dest.parentFile
+        val partName = Regex(Regex.escape(dest.nameWithoutExtension) + "\\.z\\d{2,}")
+        if (dest.exists()) throw java.io.IOException("\"${dest.name}\" already exists")
+        val existing = dir?.listFiles { f -> partName.matches(f.name) }.orEmpty()
+        if (existing.isNotEmpty()) {
+            throw java.io.IOException("\"${existing.first().name}\" already exists in this folder, so the parts of ${dest.name} would mix with it. Choose another name.")
+        }
+        // Files, plus folders with no file inside (otherwise they vanish from the archive; links are left out by
+        // the walk, so a folder holding only links counts as empty).
+        val walked = sources.flatMap { s -> com.filex.app.util.FileTrees.walk(s) }
+        val withFiles = HashSet<String>()
+        for (f in walked) if (f.isFile) { var p = f.parentFile; while (p != null && withFiles.add(p.path)) p = p.parentFile }
+        val files = walked.filter { it.isFile || (it.isDirectory && it.path !in withFiles) }
         ctx.setTotals(files.count { it.isFile }, files.sumOf { if (it.isFile) it.length() else 0L })
-        val common = sources.first().parentFile ?: File("/")
+        val common = commonParent(sources)
         val params = ZipParameters().apply {
             defaultFolderPath = common.path
             val deflate = level.deflate
@@ -128,25 +140,45 @@ object ArchiveWriter {
             if (pm.result == ProgressMonitor.Result.CANCELLED) throw kotlinx.coroutines.CancellationException()
         } catch (e: Throwable) {
             // Let zip4j's background thread stop first, or it keeps writing the volumes being removed.
+            // It checks the cancel flag between buffers, so this is normally quick; the limit is only a safety net.
             runCatching {
                 val pm = zip.progressMonitor
                 pm.isCancelAllTasks = true
                 var waited = 0
-                while (pm.state == ProgressMonitor.State.BUSY && waited < 100) { Thread.sleep(100); waited++ }
+                while (pm.state == ProgressMonitor.State.BUSY && waited < 600) { Thread.sleep(100); waited++ }
             }
-            // Remove the partial volumes: exactly name.zip, name.z01, name.z02 …
-            val partName = Regex(Regex.escape(dest.nameWithoutExtension) + "\\.z\\d{2,}")
-            dest.parentFile?.listFiles { f -> f == dest || partName.matches(f.name) }?.forEach { it.delete() }
+            // Remove the partial volumes this run made: name.zip, name.z01, name.z02 … (none existed before: checked above).
+            dir?.listFiles { f -> f == dest || partName.matches(f.name) }?.forEach { it.delete() }
             throw e
         } finally {
             runCatching { zip.close() }
         }
     }
 
-    /** Splits a finished archive into name.001, name.002 … (7-Zip's volume format), deleting the original. */
+    /** The deepest folder holding all [sources] (zip entry names are made relative to it). */
+    private fun commonParent(sources: List<File>): File {
+        var c = sources.first().parentFile ?: return File("/")
+        for (s in sources.drop(1)) {
+            val p = s.parentFile ?: return File("/")
+            while (p.path != c.path && !p.path.startsWith(c.path.trimEnd('/') + "/")) c = c.parentFile ?: return File("/")
+        }
+        return c
+    }
+
+    /**
+     * Splits a finished archive into name.001, name.002 … (7-Zip's volume format), deleting the original.
+     * Existing files are never overwritten; on failure only the parts made here are removed.
+     */
     suspend fun splitFile(file: File, partBytes: Long, ctx: TaskContext): List<File> {
+        if (partBytes < 65_536) throw java.io.IOException("Parts must be at least 64 KB")
+        val length = file.length()
+        val count = ((length + partBytes - 1) / partBytes).coerceAtLeast(1)
+        (1..count).map { File(file.parentFile, "${file.name}.%03d".format(it)) }.firstOrNull { it.exists() }?.let {
+            throw java.io.IOException("\"${it.name}\" already exists in this folder, so ${file.name} wasn't split. Move or rename it first.")
+        }
         val parts = ArrayList<File>()
         ctx.status("Splitting into parts")
+        var total = 0L
         try {
             file.inputStream().use { input ->
                 val buf = ByteArray(256 * 1024)
@@ -154,7 +186,11 @@ object ArchiveWriter {
                 var eof = false
                 while (!eof) {
                     currentCoroutineContext().ensureActive()
+                    // Exactly filled the last part: don't start (and then drop) an extra one.
+                    if (parts.isNotEmpty() && total == length) break
                     val part = File(file.parentFile, "${file.name}.%03d".format(index++))
+                    // createNewFile is atomic: a file that appeared meanwhile is never overwritten (nor deleted below).
+                    if (!part.createNewFile()) throw java.io.IOException("\"${part.name}\" already exists in this folder, so ${file.name} wasn't split")
                     parts += part
                     var written = 0L
                     FileOutputStream(part).use { o ->
@@ -165,14 +201,17 @@ object ArchiveWriter {
                             o.write(buf, 0, n); written += n
                         }
                     }
+                    total += written
                     if (written == 0L) { part.delete(); parts.remove(part) }
                 }
             }
-            if (!file.delete()) throw java.io.IOException("The archive was split, but the original couldn't be removed")
+            if (total != file.length() || parts.sumOf { it.length() } != total) throw java.io.IOException("The parts don't add up to ${file.name}: nothing was split")
         } catch (e: Throwable) {
             parts.forEach { it.delete() }
             throw e
         }
+        // The parts are complete: if the original can't be removed, both are kept (never delete good parts).
+        if (!file.delete()) ctx.warn("Parts created, but the original ${file.name} couldn't be removed, so it was kept")
         return parts
     }
 }

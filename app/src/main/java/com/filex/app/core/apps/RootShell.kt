@@ -95,12 +95,21 @@ object RootShell {
     /** Runs a script through Shizuku; success = exit code 0 (file names in the output can't fake a failure). */
     fun shizukuExec(script: String): com.filex.app.core.fs.ShellOut {
         val p = shizukuProcess(script) ?: return com.filex.app.core.fs.ShellOut(false, emptyList(), listOf("Shizuku isn't available"))
-        val err = ArrayList<String>()
-        val errReader = Thread { runCatching { p.errorStream.bufferedReader().forEachLine { err += it } } }.apply { start() }
-        val out = runCatching { p.inputStream.bufferedReader().readLines() }.getOrDefault(emptyList())
-        val code = runCatching { p.waitFor() }.getOrDefault(1)
-        errReader.join(2000)
-        return com.filex.app.core.fs.ShellOut(code == 0, out, err)
+        // stderr is read on its own thread; the list is shared with it, so it's synchronized and copied at the end.
+        val err = java.util.Collections.synchronizedList(ArrayList<String>())
+        try {
+            runCatching { p.outputStream.close() } // nothing is sent on stdin
+            val errReader = Thread { runCatching { p.errorStream.bufferedReader().forEachLine { err += it } } }.apply { isDaemon = true; start() }
+            val out = runCatching { p.inputStream.bufferedReader().readLines() }.getOrDefault(emptyList())
+            val code = runCatching { p.waitFor() }.getOrDefault(1)
+            runCatching { errReader.join(2000) }
+            val errLines = synchronized(err) { ArrayList(err) }
+            return com.filex.app.core.fs.ShellOut(code == 0, out, errLines, code)
+        } finally {
+            runCatching { p.inputStream.close() }
+            runCatching { p.errorStream.close() }
+            runCatching { p.destroy() }
+        }
     }
 
     const val SHIZUKU_REQUEST = 4711

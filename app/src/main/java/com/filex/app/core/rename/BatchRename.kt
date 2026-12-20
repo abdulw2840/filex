@@ -54,18 +54,38 @@ object BatchRename {
 
     private val bad = Regex("[/\\u0000]")
 
+    /** Thrown when a pattern takes too long (catastrophic backtracking): the preview must never hang. */
+    private class TooSlow : RuntimeException()
+
+    /** Text that stops a regex search once [until] (System.nanoTime) has passed. */
+    private class Deadline(private val s: CharSequence, private val until: Long) : CharSequence {
+        override val length: Int get() = s.length
+        override fun get(index: Int): Char {
+            if (System.nanoTime() > until) throw TooSlow()
+            return s[index]
+        }
+        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = Deadline(s.subSequence(startIndex, endIndex), until)
+        override fun toString(): String = s.toString()
+    }
+
     /**
      * Facts read from disk once when the dialog opens: which items are folders and which names each
      * folder already has. The preview is rebuilt on every keystroke; it used to stat every file each time.
      */
     class Snapshot(paths: List<String>, private val apkReader: ((String) -> ApkMeta?)? = null) {
-        val dirs: Set<String> = paths.filterTo(HashSet()) { File(it).isDirectory }
+        val dirs: Set<String> = paths.filterTo(HashSet()) {
+            java.nio.file.Files.isDirectory(File(it).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        }
         val modified: Map<String, Long> = paths.associateWith { File(it).lastModified() }
         private val apks = HashMap<String, ApkMeta?>()
         /** Read once per APK, only when a template asks for it. */
         fun apk(path: String): ApkMeta? = synchronized(apks) { apks.getOrPut(path) { apkReader?.invoke(path) } }
         val names: Map<String, Set<String>> = paths.mapNotNull { File(it).parent }.distinct()
             .associateWith { d -> File(d).list()?.mapTo(HashSet()) { it.lowercase() } ?: emptySet() }
+        /** Folders on FAT/exFAT/NTFS drives, which refuse  \ : * ? " < > |  in names. */
+        val restricted: Set<String> = names.keys.filterTo(HashSet()) {
+            runCatching { com.filex.app.core.fs.VolumeInfo.of(it).restrictsNames }.getOrDefault(false)
+        }
     }
 
     fun apply(paths: List<String>, rule: RenameRule, snap: Snapshot = Snapshot(paths)): List<RenamePreview> {
@@ -78,6 +98,8 @@ object BatchRename {
         // Widest number any {zN} counter reaches, so every name gets the same number of digits.
         // One pass over the template: text that was substituted is never scanned for tokens again.
         val tokenRe = Regex("\\{(P|S|T|AN|AP|AV|AC|z?\\d+)\\}")
+        // Per item: why its find/replace failed ("Invalid replacement", "Pattern too slow"), or null.
+        val replaceErrors = arrayOfNulls<String>(paths.size)
         val names = paths.mapIndexed { i, p ->
             val f = File(p)
             val isDir = p in snap.dirs
@@ -88,8 +110,16 @@ object BatchRename {
                 val apk = if (rule.template.contains("{A")) snap.apk(p) else null
                 val time = fmt.format(java.util.Date(snap.modified[p] ?: f.lastModified()))
                 val origExt = ext; val origBase = base
-                var full = tokenRe.replace(rule.template) { m ->
-                    when (val t = m.groupValues[1]) {
+                // Dots that come from the name, a date or a version ({P} {T} {AN} {AP} {AV} {AC}) never start the
+                // extension; only {S} or a dot typed in the template does.
+                val sb = StringBuilder()
+                val opaque = ArrayList<IntRange>()
+                var last = 0
+                for (m in tokenRe.findAll(rule.template)) {
+                    sb.append(rule.template, last, m.range.first)
+                    last = m.range.last + 1
+                    val t = m.groupValues[1]
+                    val value = when (t) {
                         "P" -> origBase
                         "S" -> if (origExt.isEmpty()) "" else ".$origExt"
                         "T" -> time
@@ -103,18 +133,34 @@ object BatchRename {
                             val start = if (digits.length in 1..9) digits.toLongOrNull() else null
                             if (start == null) m.value else {
                                 val n = start + i
-                                if (pad) n.toString().padStart((start + paths.size - 1).toString().length, '0') else n.toString()
+                                // {z001} asks for at least three digits; wider numbers still line up.
+                                if (pad) n.toString().padStart(maxOf(digits.length, (start + paths.size - 1).toString().length), '0') else n.toString()
                             }
                         }
                     }
+                    val from = sb.length
+                    sb.append(value)
+                    if (t != "S" && value.isNotEmpty()) opaque += from until sb.length
                 }
-                full = full.replace(Regex("[/\\u0000]"), "_")
-                ext = if (!isDir && full.lastIndexOf('.') > 0) full.substringAfterLast('.') else ""
-                base = if (ext.isEmpty()) full else full.substringBeforeLast('.')
+                sb.append(rule.template, last, rule.template.length)
+                val full = sb.toString().replace(Regex("[/\\u0000]"), "_")
+                var dot = full.length - 1
+                while (dot > 0 && (full[dot] != '.' || opaque.any { dot in it })) dot--
+                ext = if (!isDir && dot > 0) full.substring(dot + 1) else ""
+                base = if (!isDir && dot > 0) full.substring(0, dot) else full
             }
             if (rule.newName.isNotBlank()) base = rule.newName
             if (rule.find.isNotEmpty()) base = when {
-                regex != null -> runCatching { base.replace(regex, rule.replace) }.getOrDefault(base)
+                regex != null -> try {
+                    regex.replace(Deadline(base, System.nanoTime() + 200_000_000L), rule.replace)
+                } catch (e: TooSlow) {
+                    replaceErrors[i] = "Pattern too slow"; base
+                } catch (e: StackOverflowError) {
+                    replaceErrors[i] = "Pattern too complex"; base
+                } catch (e: Exception) {
+                    // "$9" with fewer groups, a lone "$", a trailing "\\": say so instead of silently keeping the name.
+                    replaceErrors[i] = "Invalid replacement"; base
+                }
                 rule.regex -> base
                 else -> base.replace(rule.find, rule.replace, rule.ignoreCase)
             }
@@ -139,9 +185,12 @@ object BatchRename {
             val to = names[i]
             return when {
                 regexError -> "Invalid pattern"
+                replaceErrors[i] != null -> replaceErrors[i]
                 to.isBlank() || to == "." || to == ".." -> "Empty name"
                 bad.containsMatchIn(to) -> "Can't contain /"
                 to.toByteArray(Charsets.UTF_8).size > 255 -> "Name too long"
+                (File(paths[i]).parent ?: "") in snap.restricted && com.filex.app.core.fs.VolumeInfo.safeName(to) != to ->
+                    "Not allowed on this drive (\\ : * ? \" < > | or a trailing dot)"
                 else -> null
             }
         }
@@ -172,12 +221,17 @@ object BatchRename {
         val temp = ArrayList<Triple<File, File, File>>() // original, temp, final
         for ((i, it) in todo.withIndex()) {
             val src = File(it.from)
-            val tmp = File(src.parentFile, ".filex_rename_${System.nanoTime()}_$i")
+            var tmp = File(src.parentFile, ".filex_rename_${System.nanoTime()}_$i")
+            while (java.nio.file.Files.exists(tmp.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                tmp = File(src.parentFile, ".filex_rename_${System.nanoTime()}_${i}_${java.util.UUID.randomUUID().toString().take(4)}")
+            }
             if (src.renameTo(tmp)) temp += Triple(src, tmp, File(src.parentFile, it.to)) else errors += "${src.name}: couldn't rename"
         }
         val done = ArrayList<Pair<String, String>>()
         for ((src, tmp, dest) in temp) {
-            if (!dest.exists() && tmp.renameTo(dest)) { done += dest.path to src.path; onStep(dest.name) }
+            // A link pointing nowhere still holds the name (File.exists() says no; rename would replace it).
+            val taken = java.nio.file.Files.exists(dest.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            if (!taken && tmp.renameTo(dest)) { done += dest.path to src.path; onStep(dest.name) }
             else if (tmp.renameTo(src)) errors += "${src.name}: couldn't rename to ${dest.name}"
             // Couldn't even put the old name back: say where it is, it's hidden under the temporary name.
             else errors += "${src.name}: couldn't rename; it is now \"${tmp.name}\" in the same folder"

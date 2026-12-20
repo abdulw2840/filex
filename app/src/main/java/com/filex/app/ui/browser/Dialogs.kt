@@ -147,22 +147,36 @@ fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () ->
 }
 
 @Composable
-fun DeleteDialog(items: List<FileItem>, toBin: Boolean, onDismiss: () -> Unit, onConfirm: (permanent: Boolean) -> Unit) {
+fun DeleteDialog(items: List<FileItem>, toBin: Boolean, canBin: (String) -> Boolean, onDismiss: () -> Unit, onConfirm: (permanent: Boolean) -> Unit) {
     var permanent by remember { mutableStateOf(!toBin) }
+    // How many can't go to the bin (Android/data, system or root folders): those are deleted for good even with the bin on.
+    // null while checking (it reads the storage list, so off the main thread).
+    val notBinnable by androidx.compose.runtime.produceState<Int?>(if (toBin) null else items.size, items, toBin) {
+        value = if (!toBin) items.size else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { items.count { !canBin(it.path) } }
+    }
+    val forGood = notBinnable
+    val allPermanent = permanent || forGood == items.size
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Delete ${if (items.size == 1) "\"${items[0].name}\"" else "${items.size} items"}?", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    if (permanent) "Deleted for good, including everything inside folders. This can't be undone."
-                    else "Moved to the recycle bin. You can restore them from there.",
+                    when {
+                        allPermanent -> "Deleted for good, including everything inside folders. This can't be undone." +
+                            if (!permanent && toBin) " (Android/data, system or root folders can't go to the recycle bin.)" else ""
+                        forGood == null -> "Checking…"
+                        forGood > 0 -> "$forGood of ${items.size} will be deleted permanently (Android/data, system or root folders can't go to the recycle bin). The rest are moved to the recycle bin."
+                        else -> "Moved to the recycle bin. You can restore them from there."
+                    },
                 )
-                if (toBin) CheckRow("Delete permanently instead", permanent) { permanent = it }
+                if (toBin && forGood != items.size) CheckRow("Delete permanently instead", permanent) { permanent = it }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(permanent) }) { Text(if (permanent) "Delete" else "Move to bin", color = MaterialTheme.colorScheme.error) }
+            TextButton(onClick = { onConfirm(permanent) }, enabled = permanent || forGood != null) {
+                Text(if (allPermanent || (forGood ?: 0) > 0) "Delete" else "Move to bin", color = MaterialTheme.colorScheme.error)
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
@@ -311,7 +325,7 @@ fun CompressDialog(
     val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("zip", android.content.Context.MODE_PRIVATE)
     val cs = MaterialTheme.colorScheme
     val baseDefault = items.singleOrNull()?.let { if (it.isDirectory) it.name else it.name.substringBeforeLast('.').ifEmpty { it.name } }
-        ?: PathUtils.name(PathUtils.parent(items.firstOrNull()?.path ?: "") ?: "archive").ifEmpty { "archive" }
+        ?: PathUtils.name(PathUtils.parent(items.firstOrNull()?.path ?: "") ?: "archive").takeIf { it.isNotBlank() && it != "/" } ?: "archive"
     var base by remember { mutableStateOf(baseDefault) }
     var format by remember { mutableStateOf(runCatching { com.filex.app.core.archive.ArchiveFormat.valueOf(prefs.getString("format", "ZIP")!!) }.getOrDefault(com.filex.app.core.archive.ArchiveFormat.ZIP)) }
     var level by remember { mutableStateOf(com.filex.app.core.archive.ZipLevel.fromSaved(prefs.getString("level", null))) }
@@ -453,6 +467,10 @@ fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
     var done by remember(path) { mutableStateOf(0L) }
     var results by remember(path) { mutableStateOf<Map<String, String>?>(null) }
     var error by remember(path) { mutableStateOf<String?>(null) }
+    // Size read once, off the main thread (was File.length() on every recomposition).
+    val fileSize by androidx.compose.runtime.produceState(0L, path) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { file.length() }.getOrDefault(0L) }
+    }
     var compare by remember {
         // Pre-fill from the clipboard when it holds something that looks like a checksum.
         val clip = runCatching {
@@ -479,12 +497,12 @@ fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
         title = { Text("Checksum") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${file.name} · ${Format.size(file.length())}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Text("${file.name} · ${Format.size(fileSize)}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 val r = results
                 when {
                     error != null -> Text(error!!, color = cs.error)
                     r == null -> {
-                        val p = if (file.length() > 0) (done.toFloat() / file.length()).coerceIn(0f, 1f) else 0f
+                        val p = if (fileSize > 0) (done.toFloat() / fileSize).coerceIn(0f, 1f) else 0f
                         androidx.compose.material3.LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
                         Text("Reading… ${Format.size(done)}", style = MaterialTheme.typography.labelSmall)
                     }

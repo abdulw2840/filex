@@ -52,16 +52,41 @@ class LocalFileSystem : FileSystem {
     override fun rename(from: String, to: String): Boolean {
         val src = File(from)
         val dst = File(to)
-        if (dst.exists()) return false
+        // "a.txt" -> "A.txt" on storage that ignores case: both names are one file, so two steps via a temporary name.
+        if (from != to && from.equals(to, ignoreCase = true) && dst.exists() &&
+            runCatching { Files.isSameFile(src.toPath(), dst.toPath()) }.getOrDefault(false)
+        ) {
+            val x = File(dst.parentFile, ".fx-" + java.util.UUID.randomUUID().toString().take(8) + ".ren")
+            if (x.exists() || !src.renameTo(x)) return false
+            if (x.renameTo(dst)) return true
+            x.renameTo(src)
+            return false
+        }
+        // A broken link doesn't "exist" for File.exists(), yet rename(2) would silently replace it.
+        if (dst.exists() || Files.exists(dst.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
         return src.renameTo(dst)
     }
 
-    /** rename(2) swaps the new file in atomically: the old one is never missing or half-written. */
-    override fun replace(from: String, to: String): Boolean = try {
-        Files.move(File(from).toPath(), File(to).toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-        true
-    } catch (e: Exception) {
-        super.replace(from, to)
+    /**
+     * rename(2) swaps the new file in atomically: the old one is never missing or half-written.
+     * A folder is never replaced (it would be lost or hidden); the slower fallback only runs where the
+     * atomic rename isn't supported at all.
+     */
+    override fun replace(from: String, to: String): Boolean {
+        val dst = File(to).toPath()
+        if (Files.isDirectory(dst, LinkOption.NOFOLLOW_LINKS)) return false
+        if (Files.isDirectory(File(from).toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        return try {
+            Files.move(
+                File(from).toPath(), dst,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            )
+            true
+        } catch (e: java.nio.file.AtomicMoveNotSupportedException) {
+            super.replace(from, to)
+        } catch (e: Exception) {
+            false
+        }
     }
 
     override fun readRange(path: String, offset: Long, length: Int): ByteArray? = runCatching {

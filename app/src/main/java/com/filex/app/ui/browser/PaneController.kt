@@ -77,12 +77,15 @@ class PaneController(
     fun setOptions(o: ViewOptions) {
         if (o == options) return
         options = o
-        _state.update { rebuild(it) }
+        // Subfolder results are re-collected with the new sort / hidden setting (rebuild leaves them alone).
+        if (_state.value.deep) runDeepSearch(clear = false) else _state.update { rebuild(it) }
     }
 
     fun navigate(path: String) {
         if (path != this.path) {
-            deepJob?.cancel()
+            deepJob?.cancel(); countJob?.cancel()
+            // Items a "Locate" wanted selected belong to the folder it opened, not this one.
+            pendingSelect = emptySet()
             _state.update { it.copy(path = path, selection = emptySet(), filter = "", items = emptyList(), error = null, highlight = null, deep = false, deepRunning = false) }
             raw = emptyList(); sortedCache = null
             onPathChanged(path)
@@ -98,12 +101,14 @@ class PaneController(
     /** Opens [folder], highlights [item] for a few seconds, and (if given) selects [alsoSelect] so several files stay marked. */
     fun locate(folder: String, item: String, alsoSelect: Set<String> = emptySet()) {
         pendingSelect = alsoSelect
+        // A subfolder search still running would otherwise overwrite this folder's list with stale results.
+        deepJob?.cancel(); countJob?.cancel()
         if (folder != path) {
-            _state.update { it.copy(path = folder, selection = emptySet(), filter = "", items = emptyList(), error = null, highlight = item) }
-            raw = emptyList()
+            _state.update { it.copy(path = folder, selection = emptySet(), filter = "", items = emptyList(), error = null, highlight = item, deep = false, deepRunning = false) }
+            raw = emptyList(); sortedCache = null
             onPathChanged(folder)
         } else {
-            _state.update { it.copy(selection = emptySet(), filter = "", highlight = item) }
+            _state.update { it.copy(selection = emptySet(), filter = "", highlight = item, deep = false, deepRunning = false) }
         }
         load(keepSelection = false)
         highlightJob?.cancel()
@@ -155,16 +160,24 @@ class PaneController(
                     // Folder item counts we already know (refresh) are kept, so rows don't flicker.
                     val known = raw.associate { it.path to it.childCount }
                     raw = list.map { if (it.isDirectory && it.childCount < 0) known[it.path]?.takeIf { c -> c >= 0 }?.let { c -> it.copy(childCount = c) } ?: it else it }
+                    // Taken once, outside update {} (which may run its block again).
+                    val toSelect = pendingSelect
+                    pendingSelect = emptySet()
                     _state.update { s ->
                         val paths = list.mapTo(HashSet()) { it.path }
-                        val sel = if (pendingSelect.isNotEmpty()) pendingSelect.filterTo(HashSet()) { it in paths }.also { pendingSelect = emptySet() }
+                        val sel = if (toSelect.isNotEmpty()) toSelect.filterTo(HashSet()) { it in paths }
+                            // Subfolder results: selections below this folder are kept (the search re-run prunes the gone ones).
+                            else if (s.deep) (if (keepSelection) s.selection else emptySet())
                             else if (keepSelection) s.selection.filterTo(HashSet()) { it in paths } else emptySet()
                         rebuild(s.copy(loading = false, error = null, free = free, total = total, selection = sel, passwordFor = null))
                     }
                     countChildren(target)
+                    // Results from subfolders may have changed (deleted, moved): search again instead of showing stale rows.
+                    if (_state.value.deep) runDeepSearch(clear = false)
                 },
                 onFailure = { e ->
                     raw = emptyList()
+                    pendingSelect = emptySet()
                     val pw = (e as? ArchivePasswordException)?.archive
                     _state.update { rebuild(it.copy(loading = false, error = e.message ?: "Cannot open folder", selection = emptySet(), passwordFor = pw)) }
                 },
@@ -182,7 +195,8 @@ class PaneController(
         countJob = scope.launch {
             dirs.chunked(64).forEach { batch ->
                 val counts = withContext(Dispatchers.IO) {
-                    batch.map { p -> async { p to fs.childCount(p) } }.awaitAll().toMap()
+                    // At most 8 folders counted at once (64 parallel listings swamped slow storage and the root shell).
+                    batch.chunked(8).flatMap { part -> part.map { p -> async { p to fs.childCount(p) } }.awaitAll() }.toMap()
                 }
                 if (target != path) return@launch
                 val fill: (FileItem) -> FileItem = { f -> counts[f.path]?.let { c -> f.copy(childCount = c) } ?: f }
@@ -213,34 +227,48 @@ class PaneController(
      * Walks every folder below the current one and lists matching names (* and ? work as wildcards).
      * Results stream in while it runs; capped so a search for "a" on the whole storage stays usable.
      */
-    private fun runDeepSearch() {
+    private fun runDeepSearch(clear: Boolean = true) {
         deepJob?.cancel()
         val q = _state.value.filter.trim()
         val root = path
-        if (q.isEmpty()) { _state.update { it.copy(items = emptyList(), deepRunning = false, folderCount = 0, fileCount = 0) }; return }
+        if (q.isEmpty()) { _state.update { it.copy(items = emptyList(), deepRunning = false, folderCount = 0, fileCount = 0, selection = emptySet()) }; return }
         val match = nameMatcher(q)
         val showHidden = options.showHidden
-        _state.update { it.copy(deepRunning = true, items = emptyList()) }
+        _state.update { if (clear) it.copy(deepRunning = true, items = emptyList()) else it.copy(deepRunning = true) }
         deepJob = scope.launch {
             kotlinx.coroutines.delay(250) // wait for typing to pause
             val found = ArrayList<FileItem>()
+            val foundPaths = HashSet<String>()
             var lastPush = 0L
             fun push(done: Boolean) {
-                val list = found.toList().sortedWith(comparator(options.sort))
+                val list = synchronized(found) { found.toList() }.sortedWith(comparator(options.sort))
                 val folders = list.count { it.isDirectory }
-                _state.update { it.copy(items = list, folderCount = folders, fileCount = list.size - folders, deepRunning = !done) }
+                // When finished, selections of results that are gone (or no longer match) are dropped: actions only touch what's shown.
+                _state.update { s ->
+                    val sel = if (done) list.mapTo(HashSet()) { it.path }.let { shown -> s.selection.filterTo(HashSet()) { it in shown } } else s.selection
+                    s.copy(items = list, folderCount = folders, fileCount = list.size - folders, deepRunning = !done, selection = sel)
+                }
             }
             withContext(Dispatchers.IO) {
                 val queue = ArrayDeque<String>().apply { add(root) }
+                // Bind mounts and links can make the same folder show up under several paths: each real folder is walked once.
+                val visited = HashSet<String>()
                 while (queue.isNotEmpty() && found.size < 5000) {
                     currentCoroutineContext().ensureActive()
                     val dir = queue.removeFirst()
+                    // Same device + inode = same folder (catches bind mounts); else the resolved path.
+                    val key = runCatching {
+                        java.nio.file.Files.readAttributes(java.io.File(dir).toPath(), java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS).fileKey()?.toString()
+                    }.getOrNull() ?: runCatching { java.io.File(dir).canonicalPath }.getOrDefault(dir)
+                    if (!visited.add(key)) continue
                     val children = try { fs.list(dir) } catch (e: Exception) { continue }
                     for (c in children) {
+                        if (found.size >= 5000) break
                         if (!showHidden && c.isHidden) continue
                         if (c.name in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS) continue
-                        if (match(c.name)) synchronized(found) { found += c }
-                        if (c.isDirectory && !c.isSymlink) queue.add(c.path)
+                        if (match(c.name) && foundPaths.add(c.path)) synchronized(found) { found += c }
+                        // Kernel / device pseudo folders are endless or huge: never walked.
+                        if (c.isDirectory && !c.isSymlink && c.path !in pseudoDirs) queue.add(c.path)
                     }
                     val now = System.currentTimeMillis()
                     if (now - lastPush > 400) { lastPush = now; withContext(Dispatchers.Main) { push(false) } }
@@ -249,6 +277,8 @@ class PaneController(
             push(true)
         }
     }
+
+    private val pseudoDirs = setOf("/proc", "/sys", "/dev", "/acct", "/d", "/config")
 
     private fun nameMatcher(q: String): (String) -> Boolean =
         if ('*' in q || '?' in q) {
@@ -280,7 +310,9 @@ class PaneController(
                 .toList().also { sortedCache = key to it }
         val visible = if (q.isEmpty()) sorted else nameMatcher(q).let { m -> sorted.filter { m(it.name) } }
         val folders = visible.count { it.isDirectory }
-        return s.copy(items = visible, folderCount = folders, fileCount = visible.size - folders)
+        // Selection follows what's shown: items hidden by the filter or the hidden-files setting are never acted on.
+        val sel = if (s.selection.isEmpty()) s.selection else visible.mapTo(HashSet()) { it.path }.let { shown -> s.selection.filterTo(HashSet()) { it in shown } }
+        return s.copy(items = visible, folderCount = folders, fileCount = visible.size - folders, selection = sel)
     }
 
     private fun comparator(o: SortOptions): Comparator<FileItem> {

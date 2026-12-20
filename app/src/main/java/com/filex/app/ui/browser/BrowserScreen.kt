@@ -107,7 +107,10 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     var dialog by remember { mutableStateOf<BrowserDialog?>(null) }
     var showTasks by remember { mutableStateOf(false) }
-    var searching by remember { mutableStateOf(false) }
+    // Search bar open, per pane: in dual-pane mode each pane keeps (and clears) its own filter.
+    var searchingPanes by remember { mutableStateOf(emptySet<Int>()) }
+    val searching = activeIndex in searchingPanes
+    fun closeSearch() { searchingPanes = searchingPanes - activeIndex; vm.activePane.setFilter(""); vm.activePane.setDeep(false) }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(Unit) {
@@ -122,7 +125,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     BackHandler(enabled = active.selectionMode || searching || !atRoot) {
         when {
             active.selectionMode -> vm.activePane.clearSelection()
-            searching -> { searching = false; vm.activePane.setFilter(""); vm.activePane.setDeep(false) }
+            searching -> closeSearch()
             else -> vm.activePane.up()
         }
     }
@@ -185,7 +188,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         bookmarked = active.path in settings.bookmarks,
                         onMenu = { scope.launch { drawer.open() } },
                         onJump = { vm.jumpTo(it) },
-                        onSearch = { searching = !searching; if (!searching) { vm.activePane.setFilter(""); vm.activePane.setDeep(false) } },
+                        onSearch = { if (searching) closeSearch() else searchingPanes = searchingPanes + activeIndex },
                         onToggleDual = { vm.setDualPane(!dual) },
                         onTasks = { showTasks = true },
                         onSort = { dialog = BrowserDialog.Sort },
@@ -207,15 +210,15 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             count = active.selection.size,
                             dual = dual,
                             isSingleDir = active.selectedItems.singleOrNull()?.isDirectory == true,
-                            onCopy = { if (dual) dialog = BrowserDialog.Transfer(false, active.selection.size, vm.otherPane.path) else vm.clipSelection(false) },
-                            onMove = { if (dual) dialog = BrowserDialog.Transfer(true, active.selection.size, vm.otherPane.path) else vm.clipSelection(true) },
+                            onCopy = { if (dual) dialog = BrowserDialog.Transfer(false, active.selectedItems.size, vm.otherPane.path) else vm.clipSelection(false) },
+                            onMove = { if (dual) dialog = BrowserDialog.Transfer(true, active.selectedItems.size, vm.otherPane.path) else vm.clipSelection(true) },
                             onDelete = {
                                 val items = active.selectedItems
                                 if (settings.confirmDelete) dialog = BrowserDialog.Delete(items) else vm.delete(items.map { it.path })
                             },
                             onRename = {
                                 val sel = active.selectedItems
-                                dialog = if (sel.size == 1) BrowserDialog.Rename(sel[0]) else BrowserDialog.BatchRename(sel)
+                                if (sel.isNotEmpty()) dialog = if (sel.size == 1) BrowserDialog.Rename(sel[0]) else BrowserDialog.BatchRename(sel)
                             },
                             onMediaTools = { val p = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.MediaTools(p)) },
                             mediaCapable = active.selectedItems.isNotEmpty() && active.selectedItems.all {
@@ -224,12 +227,17 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             },
                             onShare = {
                                 val chosen = active.selectedItems.filter { !it.isDirectory }
-                                val ok = chosen.filter { !it.path.contains("!/") && java.io.File(it.path).canRead() }.map { it.path }
-                                when {
-                                    ok.isEmpty() -> android.widget.Toast.makeText(context, if (chosen.isEmpty()) "Folders can't be shared. Select files." else "These files can't be shared directly (inside an archive or only readable with root). Copy them to normal storage first.", android.widget.Toast.LENGTH_LONG).show()
-                                    else -> {
-                                        if (ok.size < chosen.size) android.widget.Toast.makeText(context, "Sharing ${ok.size} of ${chosen.size} files; the others can't be shared directly.", android.widget.Toast.LENGTH_LONG).show()
-                                        Intents.share(context, ok)
+                                scope.launch {
+                                    // Checking files can block on slow storage: off the main thread.
+                                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        chosen.filter { !it.path.contains("!/") && java.io.File(it.path).canRead() }.map { it.path }
+                                    }
+                                    when {
+                                        ok.isEmpty() -> android.widget.Toast.makeText(context, if (chosen.isEmpty()) "Folders can't be shared. Select files." else "These files can't be shared directly (inside an archive or only readable with root). Copy them to normal storage first.", android.widget.Toast.LENGTH_LONG).show()
+                                        else -> {
+                                            if (ok.size < chosen.size) android.widget.Toast.makeText(context, "Sharing ${ok.size} of ${chosen.size} files; the others can't be shared directly.", android.widget.Toast.LENGTH_LONG).show()
+                                            Intents.share(context, ok)
+                                        }
                                     }
                                 }
                             },
@@ -240,8 +248,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             archiveItem = active.selectedItems.singleOrNull()
                                 ?.takeIf { !it.isDirectory && ArchivePaths.isArchive(it.name) && !ArchivePaths.isInside(it.path) && (it.extension != "bin" || it.name.equals("payload.bin", true)) },
                             onArchive = { action ->
-                                val item = active.selectedItems.single()
-                                when (action) {
+                                val item = active.selectedItems.firstOrNull()
+                                if (item != null) when (action) {
                                     ArchiveAction.OPEN -> { vm.activePane.clearSelection(); vm.openAsArchive(item) }
                                     ArchiveAction.EXTRACT_HERE -> vm.extract(item, toOtherPane = false, intoFolder = false)
                                     ArchiveAction.EXTRACT_FOLDER -> vm.extract(item, toOtherPane = false, intoFolder = true)
@@ -355,12 +363,12 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         is BrowserDialog.Rename -> NameDialog("Rename", d.item.name, "Rename", { dialog = null }) {
             vm.rename(d.item, it); vm.activePane.clearSelection(); dialog = null
         }
-        is BrowserDialog.Delete -> DeleteDialog(d.items, toBin = vm.recycleBinEnabled == true, { dialog = null }) { permanent ->
+        is BrowserDialog.Delete -> DeleteDialog(d.items, toBin = vm.recycleBinEnabled == true, canBin = vm::canBin, { dialog = null }) { permanent ->
             vm.delete(d.items.map { it.path }, permanent); dialog = null
         }
         is BrowserDialog.Transfer -> TransferDialog(
             d, onDismiss = { dialog = null },
-            onConfirm = { vm.transferToOther(d.move); dialog = null },
+            onConfirm = { vm.transferTo(d.move, d.dest); dialog = null },
             onClipboard = { vm.clipSelection(d.move); dialog = null },
         )
         is BrowserDialog.Properties -> PropertiesDialog((context.applicationContext as FilexApp).graph.fs, d.items) { dialog = null }
@@ -390,7 +398,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         var asRoot by remember(path) { mutableStateOf(false) }
         // Checking for root can block (su prompt): never on the main thread.
         val rootOk by androidx.compose.runtime.produceState(false) {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.core.apps.RootShell.available() }
+            // Only when root is turned on in settings: otherwise asking would pop up the root manager.
+            value = settings.rootEnabled && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.core.apps.RootShell.available() }
         }
         AlertDialog(
             onDismissRequest = vm::dismissScript,

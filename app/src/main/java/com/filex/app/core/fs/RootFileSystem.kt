@@ -17,7 +17,7 @@ import java.util.Locale
  * Streams go through libsu's SuFileInputStream/SuFileOutputStream.
  */
 /** Output of one shell command (root or Shizuku). */
-data class ShellOut(val isSuccess: Boolean, val out: List<String>, val err: List<String>)
+data class ShellOut(val isSuccess: Boolean, val out: List<String>, val err: List<String>, val code: Int = if (isSuccess) 0 else 1)
 
 open class RootFileSystem : FileSystem {
 
@@ -29,25 +29,30 @@ open class RootFileSystem : FileSystem {
     protected open fun sh(vararg cmd: String): ShellOut {
         if (!isAvailable()) throw FsException("Root access not granted")
         val r = Shell.cmd(*cmd).exec()
-        return ShellOut(r.isSuccess, r.out, r.err)
+        return ShellOut(r.isSuccess, r.out, r.err, r.code)
     }
 
     override fun list(dir: String): List<FileItem> {
         val base = dir.trimEnd('/')
+        // Markers unique to this call: a file name (with a line break in it) can't fake them.
+        val tag = java.util.UUID.randomUUID().toString().replace("-", "")
+        val errMark = "__ERR_${tag}__"
+        val linkMark = "__LINKDIRS_${tag}__"
         // Runs in a subshell: `cd`/`exit` must never touch libsu's persistent shell.
         val res = sh(
-            "( cd -- ${q(dir)} 2>/dev/null || { echo '__ERR__'; exit 0; }; " +
+            "( cd -- ${q(dir)} 2>/dev/null || { echo '$errMark'; exit 0; }; " +
                 // %F type | %s size | %Y mtime | %n name  (globs matching nothing just error to /dev/null)
                 // find hands names to stat in batches: a folder with tens of thousands of entries no longer
                 // overflows the command line (which used to show it as empty). The glob is the fallback.
                 "find . -mindepth 1 -maxdepth 1 -exec stat -c '%F|%s|%Y|%n' -- {} + 2>/dev/null || " +
                 "stat -c '%F|%s|%Y|%n' -- * .[!.]* ..?* 2>/dev/null; " +
-                "echo '__LINKDIRS__'; " +
-                "for f in * .[!.]* ..?*; do [ -L \"\$f\" ] && [ -d \"\$f\" ] && echo \"\$f\"; done 2>/dev/null; true )",
+                "echo '$linkMark'; " +
+                // printf, not echo: a name like "-n" or one with backslashes must come out exactly as it is.
+                "for f in * .[!.]* ..?*; do [ -L \"\$f\" ] && [ -d \"\$f\" ] && printf '%s\\n' \"\$f\"; done 2>/dev/null; true )",
         )
         val out = res.out
-        if (out.firstOrNull() == "__ERR__") throw FsException("Folder does not exist or cannot be opened")
-        val split = out.indexOf("__LINKDIRS__").let { if (it < 0) out.size else it }
+        if (out.firstOrNull() == errMark) throw FsException("Folder does not exist or cannot be opened")
+        val split = out.indexOf(linkMark).let { if (it < 0) out.size else it }
         val linkDirs = out.subList((split + 1).coerceAtMost(out.size), out.size).toHashSet()
         // find prints "./name"; if it stopped partway the fallback lists some names again: keep each once.
         return out.subList(0, split).mapNotNull { line -> parse(line, base, linkDirs) }.distinctBy { it.path }
@@ -92,7 +97,8 @@ open class RootFileSystem : FileSystem {
 
     override fun createFile(path: String) {
         if (exists(path)) throw FsException("\"${PathUtils.name(path)}\" already exists")
-        ok(sh("touch -- ${q(path)}"), "Cannot create \"${PathUtils.name(path)}\"")
+        // Checked and created in one step: never truncates a file (or follows a link) that appeared meanwhile.
+        ok(sh("( p=${q(path)}; if [ -e \"\$p\" ] || [ -L \"\$p\" ]; then exit 1; fi; set -C; : > \"\$p\" )"), "Cannot create \"${PathUtils.name(path)}\"")
     }
 
     override fun deleteSingle(path: String) = ok(
@@ -100,8 +106,31 @@ open class RootFileSystem : FileSystem {
         "Cannot delete \"${PathUtils.name(path)}\"",
     )
 
-    override fun rename(from: String, to: String): Boolean =
-        sh("( if [ -e ${q(to)} ] || [ -L ${q(to)} ]; then exit 1; fi; mv -- ${q(from)} ${q(to)} )").isSuccess
+    /**
+     * Same-disk only: across disks mv would quietly copy (slow, can't be cancelled, half-done on failure), so
+     * false is returned and the caller copies instead. Disks are told apart by the device number (stat %d).
+     */
+    override fun rename(from: String, to: String): Boolean {
+        // "a.txt" -> "A.txt" on storage that ignores case: the "new" name is the same file, so it goes in two
+        // steps through a temporary name (only when both names really are one file).
+        if (from != to && from.equals(to, ignoreCase = true)) {
+            val x = PathUtils.join(PathUtils.parent(to) ?: "/", ".fx-" + java.util.UUID.randomUUID().toString().take(8) + ".ren")
+            return sh(
+                "( f=${q(from)}; t=${q(to)}; x=${q(x)}; " +
+                    // Case-sensitive disk and no such name yet: a plain rename in the same folder.
+                    "if [ ! -e \"\$t\" ] && [ ! -L \"\$t\" ]; then mv -- \"\$f\" \"\$t\"; exit \$?; fi; " +
+                    "[ \"\$f\" -ef \"\$t\" ] || exit 1; " +
+                    "if [ -e \"\$x\" ] || [ -L \"\$x\" ]; then exit 1; fi; mv -- \"\$f\" \"\$x\" || exit 1; " +
+                    "mv -- \"\$x\" \"\$t\" || { mv -- \"\$x\" \"\$f\"; exit 1; } )",
+            ).isSuccess
+        }
+        return sh(
+            "( f=${q(from)}; t=${q(to)}; if [ -e \"\$t\" ] || [ -L \"\$t\" ]; then exit 1; fi; " +
+                "d=\"\${t%/*}\"; [ -n \"\$d\" ] || d=/; " +
+                "a=\$(stat -c '%d' -- \"\$f\") || exit 1; b=\$(stat -c '%d' -- \"\$d\") || exit 1; " +
+                "[ -n \"\$a\" ] && [ \"\$a\" = \"\$b\" ] || exit 1; mv -- \"\$f\" \"\$t\" )",
+        ).isSuccess
+    }
 
     /**
      * Atomic rename over the old file, then its owner, permissions and SELinux label are put back: a
@@ -109,12 +138,26 @@ open class RootFileSystem : FileSystem {
      */
     override fun replace(from: String, to: String): Boolean {
         if (!exists(to)) return rename(from, to)
-        return sh(
-            "( m=\$(stat -c '%a' -- ${q(to)}); o=\$(stat -c '%u:%g' -- ${q(to)}); c=\$(stat -c '%C' -- ${q(to)} 2>/dev/null); " +
-                "mv -f -- ${q(from)} ${q(to)} || exit 1; " +
-                "[ -n \"\$m\" ] && chmod \"\$m\" ${q(to)}; [ -n \"\$o\" ] && chown \"\$o\" ${q(to)}; " +
-                "[ -n \"\$c\" ] && [ \"\$c\" != '?' ] && chcon \"\$c\" ${q(to)} 2>/dev/null; exit 0 )",
-        ).isSuccess
+        val r = sh(
+            "( f=${q(from)}; t=${q(to)}; " +
+                // Never onto a folder (or a link to one): mv would move the file INTO it instead.
+                "if [ -d \"\$t\" ]; then exit 2; fi; if [ -d \"\$f\" ] && [ ! -L \"\$f\" ]; then exit 2; fi; " +
+                // Owner, mode and label are taken only from a real file, never through a link.
+                "m=; o=; c=; if [ -f \"\$t\" ] && [ ! -L \"\$t\" ]; then " +
+                "m=\$(stat -c '%a' -- \"\$t\"); o=\$(stat -c '%u:%g' -- \"\$t\"); c=\$(stat -c '%C' -- \"\$t\" 2>/dev/null); fi; " +
+                "mv -f -- \"\$f\" \"\$t\" || exit 1; " +
+                // chown before chmod (chown clears setuid/setgid); nothing is changed through a link.
+                "if [ ! -L \"\$t\" ]; then " +
+                "[ -n \"\$o\" ] && chown -h -- \"\$o\" \"\$t\" 2>/dev/null; [ -n \"\$m\" ] && chmod -- \"\$m\" \"\$t\" 2>/dev/null; " +
+                "[ -n \"\$c\" ] && [ \"\$c\" != '?' ] && chcon -h -- \"\$c\" \"\$t\" 2>/dev/null; " +
+                // Checked, not assumed (FAT drives refuse chown but already show the same owner, so they pass).
+                "[ -z \"\$o\" ] || [ \"\$(stat -c '%u:%g' -- \"\$t\")\" = \"\$o\" ] || exit 3; " +
+                "[ -z \"\$m\" ] || [ \"\$(stat -c '%a' -- \"\$t\")\" = \"\$m\" ] || exit 3; fi; exit 0 )",
+        )
+        if (r.isSuccess) return true
+        // Exit 3: the new file is in place (nothing lost) but couldn't get the old one's owner or permissions back.
+        if (r.code == 3) throw FsException("\"${PathUtils.name(to)}\" was replaced, but its owner or permissions couldn't be restored")
+        return false
     }
 
     /**
@@ -126,7 +169,9 @@ open class RootFileSystem : FileSystem {
         val block = 65536L
         val first = offset / block
         val count = (offset + length + block - 1) / block - first
-        val r = sh("dd if=${q(path)} bs=$block skip=$first count=$count 2>/dev/null | base64")
+        // dd's own failure is reported on stderr (the pipe's exit code is base64's): no garbage is shown as the file.
+        val r = sh("{ dd if=${q(path)} bs=$block skip=$first count=$count 2>/dev/null || echo FX_DD_FAILED >&2; } | base64")
+        if (!r.isSuccess || r.err.any { it.contains("FX_DD_FAILED") }) return@runCatching null
         val all = android.util.Base64.decode(r.out.joinToString(""), android.util.Base64.DEFAULT)
         val skip = (offset - first * block).toInt()
         if (skip >= all.size) ByteArray(0) else all.copyOfRange(skip, minOf(all.size, skip + length))
@@ -161,10 +206,23 @@ open class RootFileSystem : FileSystem {
     }
 
     override fun setLastModified(path: String, time: Long) {
-        val stamp = SimpleDateFormat("yyyyMMddHHmm.ss", Locale.US).format(Date(time))
-        runCatching { sh("touch -m -t $stamp -- ${q(path)}") }
+        val stamp = SimpleDateFormat("yyyyMMddHHmm.ss", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(Date(time))
+        // -c: never creates a file that isn't there.
+        runCatching { sh("TZ=UTC touch -c -m -t $stamp -- ${q(path)}") }
     }
 
-    override fun freeSpace(path: String): Long = runCatching { StatFs(path).availableBytes }.getOrDefault(0L)
-    override fun totalSpace(path: String): Long = runCatching { StatFs(path).totalBytes }.getOrDefault(0L)
+    override fun freeSpace(path: String): Long =
+        runCatching { StatFs(path).availableBytes }.getOrNull()?.takeIf { it > 0L } ?: dfSpace(path, available = true)
+    override fun totalSpace(path: String): Long =
+        runCatching { StatFs(path).totalBytes }.getOrNull()?.takeIf { it > 0L } ?: dfSpace(path, available = false)
+
+    private fun dfSpace(path: String, available: Boolean): Long = runCatching {
+        val r = sh("df -k -- ${q(path)} 2>/dev/null | tail -n 1")
+        if (!r.isSuccess) return@runCatching 0L
+        val cols = r.out.lastOrNull()?.trim()?.split(Regex("\\s+")) ?: return@runCatching 0L
+        val idx = if (available) 3 else 1
+        (cols.getOrNull(idx)?.toLongOrNull() ?: 0L) * 1024L
+    }.getOrDefault(0L)
 }

@@ -24,8 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import okio.buffer
-import okio.source
 import java.io.File
 import java.io.FileInputStream
 
@@ -46,6 +44,9 @@ fun isZipEntry(path: String): Boolean =
     com.filex.app.core.archive.ArchivePaths.split(path)?.first
         ?.let { com.filex.app.core.archive.ArchivePaths.formatOf(it.substringAfterLast('/')) == com.filex.app.core.archive.ArchivePaths.Format.ZIP } == true
 
+/** SVG drawings: shown when opened, but never rendered automatically for a thumbnail. */
+fun isSvg(name: String): Boolean = name.endsWith(".svg", true) || name.endsWith(".svgz", true)
+
 /** True for paths where the preview may need root or Shizuku (a plain string check, cheap while scrolling). */
 fun needsHelper(path: String): Boolean {
     if (path.contains('!')) return false // inside an archive
@@ -54,7 +55,7 @@ fun needsHelper(path: String): Boolean {
 }
 
 object FsImageKeyer : Keyer<FsImage> {
-    override fun key(data: FsImage, options: Options): String = "fs:${data.path}:${data.modified}"
+    override fun key(data: FsImage, options: Options): String = "fs:${data.path}:${data.modified}:${data.size}"
 }
 
 class FsImageFetcherFactory(private val fs: () -> FileSystem) : Fetcher.Factory<FsImage> {
@@ -74,12 +75,29 @@ class FsImageFetcherFactory(private val fs: () -> FileSystem) : Fetcher.Factory<
         }
 
         fun image(d: FsImage, name: String, fs: FileSystem): FetchResult? {
+            // No automatic previews of SVG: a crafted drawing can take huge time / memory to render while scrolling.
+            if (isSvg(name)) return null
             // Reading all of it just for a small preview isn't worth it (less for a picture that has to be unpacked first).
-            if (d.size > (if (d.path.contains('!')) 12L else 40L) * 1024 * 1024) return null
+            val cap = (if (d.path.contains('!')) 12L else 40L) * 1024 * 1024
+            if (d.size > cap) return null
             val f = File(d.path)
-            val input = if (f.canRead()) FileInputStream(f) else fs.openRead(d.path)
+            // Read here, while holding the permit, and never more than the cap whatever the size claims to be
+            // (a zip entry's stated size can be faked while it inflates to gigabytes).
+            val bytes = (if (f.canRead()) FileInputStream(f) else fs.openRead(d.path)).use { input ->
+                val out = java.io.ByteArrayOutputStream(d.size.coerceIn(0L, cap).toInt().coerceAtLeast(8192))
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > cap) return null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
             val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
-            return SourceFetchResult(ImageSource(input.source().buffer(), okio.FileSystem.SYSTEM), mime, DataSource.DISK)
+            return SourceFetchResult(ImageSource(okio.Buffer().write(bytes), okio.FileSystem.SYSTEM), mime, DataSource.DISK)
         }
 
         /** First picture of the video; a big file is never copied: only the pieces the decoder asks for are read. */
@@ -113,12 +131,14 @@ private class RangeSource(private val path: String, private val total: Long, pri
     private val cache = LruCache<Long, ByteArray>(8)
 
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (position < 0 || offset < 0 || size < 0 || offset > buffer.size || size > buffer.size - offset) return -1
+        if (size == 0) return 0
         if (total in 1..position) return -1
         var done = 0
         var pos = position
         while (done < size && (total <= 0 || pos < total)) {
             val idx = pos / chunk
-            val block = cache.get(idx) ?: fs.readRange(path, idx * chunk, chunk)?.also { cache.put(idx, it) } ?: break
+            val block = cache.get(idx) ?: fs.readRange(path, idx * chunk, chunk)?.takeIf { it.isNotEmpty() }?.also { cache.put(idx, it) } ?: break
             val inBlock = (pos - idx * chunk).toInt()
             if (inBlock >= block.size) break
             val n = minOf(size - done, block.size - inBlock)

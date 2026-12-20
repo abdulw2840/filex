@@ -158,8 +158,10 @@ fun FileIcon(item: FileItem, size: Dp, thumbnails: Boolean) {
                 androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize().background(cs.surfaceContainerLowest))
             }
         }
-        val zipPicture = kind == FileKind.IMAGE && item.path.contains('!') && item.size in 1..(12L * 1024 * 1024) && com.filex.app.ui.common.isZipEntry(item.path)
-        if (thumbnails && (((kind == FileKind.IMAGE || kind == FileKind.VIDEO) && !item.path.contains('!')) || zipPicture)) {
+        // SVG drawings are never rendered just for a thumbnail (a crafted one can hang or exhaust memory while scrolling).
+        val svg = kind == FileKind.IMAGE && com.filex.app.ui.common.isSvg(item.name)
+        val zipPicture = kind == FileKind.IMAGE && !svg && item.path.contains('!') && item.size in 1..(12L * 1024 * 1024) && com.filex.app.ui.common.isZipEntry(item.path)
+        if (thumbnails && !svg && (((kind == FileKind.IMAGE || kind == FileKind.VIDEO) && !item.path.contains('!')) || zipPicture)) {
             val ctx = LocalContext.current
             // Built once per file (and rebuilt when the file changes, so edited pictures refresh).
             val request = androidx.compose.runtime.remember(item.path, item.lastModified, item.size) {

@@ -27,6 +27,8 @@ class OperationService : LifecycleService() {
     /** Set once the service is shutting down: no progress notification may be posted after that. */
     @Volatile private var stopped = false
     private var lastNotify = 0L
+    /** Newest start request; stopping uses it so a start that arrived meanwhile isn't thrown away. */
+    private var lastStartId = 0
 
     private fun postResult(t: TaskState) {
         val (title, text) = when (val s = t.status) {
@@ -46,7 +48,7 @@ class OperationService : LifecycleService() {
             .setAutoCancel(true)
             .setContentIntent(openTask(t.id, t.origin))
             .build()
-        runCatching { getSystemService(NotificationManager::class.java)?.notify(RESULT_BASE + (t.id % 500).toInt(), n) }
+        runCatching { getSystemService(NotificationManager::class.java)?.notify(RESULT_BASE + (t.id % 100_000).toInt(), n) }
     }
 
     override fun onDestroy() {
@@ -61,6 +63,7 @@ class OperationService : LifecycleService() {
         stopped = true
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         runCatching { clearProgressNotification(applicationContext) }
+        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
         stopSelf()
     }
 
@@ -82,27 +85,24 @@ class OperationService : LifecycleService() {
             return
         }
         val manager = (application as FilexApp).graph.operations
+        // Each ended task, exactly once (the conflated task list can skip a task that fails fast).
+        lifecycleScope.launch { manager.finished.collect { postResult(it) } }
         lifecycleScope.launch {
-            var watching = emptySet<Long>()
             manager.tasks.collect { tasks ->
-                // Tasks that just ended get their own short result notification.
-                tasks.filter { it.id in watching && !it.isActive }.forEach { postResult(it) }
                 val active = tasks.filter { it.isActive }
-                watching = active.mapTo(HashSet()) { it.id }
                 if (active.isEmpty()) {
-                    stopped = true
-                    ServiceCompat.stopForeground(this@OperationService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                    clearProgressNotification(applicationContext)
-                    stopSelf()
+                    stopIfIdle()
                     return@collect
                 }
                 if (stopped) return@collect
                 // Android drops notification updates sent too fast, and a late one can land after
                 // the "remove": keep updates to two per second.
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastNotify < 500) return@collect
+                // A task waiting for an answer is shown at once, never dropped by the throttle.
+                val asking = active.firstOrNull { it.status is TaskStatus.Conflict }
+                if (asking == null && now - lastNotify < 500) return@collect
                 lastNotify = now
-                val t = active.first()
+                val t = asking ?: active.first()
                 val title = "${t.kind.ing} ${t.title}"
                 val text = buildString {
                     if (t.totalBytes > 0 && t.kind != OpKind.DELETE) {
@@ -130,15 +130,41 @@ class OperationService : LifecycleService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_PAUSE) {
-            val id = intent.getLongExtra(EXTRA_TASK, -1)
-            if (id >= 0) (application as FilexApp).graph.operations.pause(id)
+        super.onStartCommand(intent, flags, startId)
+        lastStartId = startId
+        val action = intent?.action
+        // Task ids restart at 1 in a new process: a button from an older notification must not hit a new task.
+        val current = intent?.getStringExtra(EXTRA_SESSION) == SESSION
+        if (action == ACTION_PAUSE) {
+            val id = intent?.getLongExtra(EXTRA_TASK, -1) ?: -1
+            if (id >= 0 && current) (application as FilexApp).graph.operations.pause(id)
+        } else if (action == ACTION_CANCEL) {
+            val id = intent?.getLongExtra(EXTRA_TASK, -1) ?: -1
+            if (id >= 0 && current) (application as FilexApp).graph.operations.cancel(id)
+        } else {
+            // A new task while this service was winding down: back to the foreground (startForegroundService
+            // requires it) and notifications are allowed again.
+            stopped = false
+            runCatching {
+                ServiceCompat.startForeground(
+                    this, NOTIF_ID, build("filex", "Preparing…", null, null),
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
+                )
+            }
         }
-        if (intent?.action == ACTION_CANCEL) {
-            val id = intent.getLongExtra(EXTRA_TASK, -1)
-            if (id >= 0) (application as FilexApp).graph.operations.cancel(id)
-        }
-        return super.onStartCommand(intent, flags, startId)
+        stopIfIdle()
+        // Nothing to resume after the process dies: don't let Android restart an empty service.
+        return START_NOT_STICKY
+    }
+
+    /** Stops the service when nothing runs; a start request newer than [lastStartId] keeps it alive. */
+    private fun stopIfIdle() {
+        val busy = (application as FilexApp).graph.operations.tasks.value.any { it.isActive }
+        if (busy) return
+        stopped = true
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        runCatching { clearProgressNotification(applicationContext) }
+        stopSelfResult(lastStartId)
     }
 
     /** Tapping a task notification opens the screen that owns it (or the task's progress dialog). */
@@ -159,7 +185,7 @@ class OperationService : LifecycleService() {
                     0, "Pause",
                     PendingIntent.getService(
                         this@OperationService, taskId.toInt() + 100_000,
-                        Intent(this@OperationService, OperationService::class.java).setAction(ACTION_PAUSE).putExtra(EXTRA_TASK, taskId),
+                        Intent(this@OperationService, OperationService::class.java).setAction(ACTION_PAUSE).putExtra(EXTRA_TASK, taskId).putExtra(EXTRA_SESSION, SESSION),
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                     ),
                 )
@@ -167,7 +193,7 @@ class OperationService : LifecycleService() {
                     0, "Cancel",
                     PendingIntent.getService(
                         this@OperationService, taskId.toInt(),
-                        Intent(this@OperationService, OperationService::class.java).setAction(ACTION_CANCEL).putExtra(EXTRA_TASK, taskId),
+                        Intent(this@OperationService, OperationService::class.java).setAction(ACTION_CANCEL).putExtra(EXTRA_TASK, taskId).putExtra(EXTRA_SESSION, SESSION),
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                     ),
                 )
@@ -189,6 +215,9 @@ class OperationService : LifecycleService() {
         const val EXTRA_OPEN_TASK = "filex.openTask"
         const val EXTRA_ORIGIN = "filex.origin"
         private const val EXTRA_TASK = "task"
+        private const val EXTRA_SESSION = "session"
+        /** Different in every process, so notification buttons from a previous run are ignored. */
+        private val SESSION = java.util.UUID.randomUUID().toString()
 
         /** Removes the progress notification now and again shortly after (in case a late update lands). */
         fun clearProgressNotification(context: Context) {

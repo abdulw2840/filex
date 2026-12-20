@@ -80,15 +80,27 @@ class FilexDocumentsProvider : DocumentsProvider() {
         // The app can't resolve links under Android/data of other apps: ask root / Shizuku instead, and refuse
         // when it can't be resolved at all (never stream an unchecked path).
         if (canon == null) {
-            if (!RootShell.privileged()) throw SecurityException("Not available")
+            // Root only when the user switched it on in Settings (no surprise su prompt); otherwise Shizuku.
+            val rootOn = (context!!.applicationContext as FilexApp).graph.rootEnabled
+            val cmd = "readlink -f -- ${RootShell.q(path)}"
             canon = runCatching {
-                val r = RootShell.run("readlink -f -- ${RootShell.q(path)}")
-                if (r.ok) r.out.firstOrNull()?.trim()?.takeIf { it.startsWith("/") } else null
+                val (ok, out) = when {
+                    rootOn && RootShell.available() -> RootShell.run(cmd).let { it.ok to it.out }
+                    RootShell.hasShizuku() -> RootShell.shizukuExec(cmd).let { it.isSuccess to it.out }
+                    else -> false to emptyList<String>()
+                }
+                // The whole answer must be one absolute path: a line break means something odd, refused.
+                val whole = out.joinToString("\n").trim()
+                if (ok && whole.startsWith("/") && !whole.contains('\n')) whole else null
             }.getOrNull() ?: throw SecurityException("Not available")
         }
         // A link that leads out of storage or into filex's own data is never followed, not even through root.
         val canonPath: String = canon ?: throw SecurityException("Not available")
         if (!insideRoot(canonPath) || hidden(canonPath)) throw SecurityException("Not available")
+        // A folder is never opened as a file (a write would try to swap a file in its place).
+        if (runCatching { fs.stat(path) }.getOrNull()?.let { it.isDirectory && !it.isSymlink } == true) {
+            throw FileNotFoundException("That's a folder")
+        }
         val canonicalOk = runCatching { file.canonicalPath }.getOrNull() != null
         if (canonicalOk && (if (writing) file.canWrite() || (!file.exists() && file.parentFile?.canWrite() == true) else file.canRead())) {
             return ParcelFileDescriptor.open(file, pfdMode)
@@ -97,11 +109,15 @@ class FilexDocumentsProvider : DocumentsProvider() {
         val (readEnd, writeEnd) = ParcelFileDescriptor.createReliablePipe()
         if (!writing) {
             Thread {
-                try {
-                    fs.openRead(path).use { input -> ParcelFileDescriptor.AutoCloseOutputStream(writeEnd).use { input.copyTo(it, 256 * 1024) } }
+                // writeEnd is closed exactly once: cleanly after the whole file, or WITH the error, so the reading
+                // app sees a failure instead of a normal (but cut-short) end of file.
+                val failure = try {
+                    fs.openRead(path).use { input -> input.copyTo(java.io.FileOutputStream(writeEnd.fileDescriptor), 256 * 1024) }
+                    null
                 } catch (e: Exception) {
-                    runCatching { writeEnd.closeWithError(e.message ?: "read failed") }
+                    e.message ?: "read failed"
                 }
+                if (failure == null) runCatching { writeEnd.close() } else runCatching { writeEnd.closeWithError(failure) }
             }.apply { isDaemon = true }.start()
             return readEnd
         }
@@ -115,17 +131,26 @@ class FilexDocumentsProvider : DocumentsProvider() {
         // a cancelled or failed save leaves the original untouched.
         Thread {
             val parent = PathUtils.parent(path) ?: "/"
-            val tmp = PathUtils.join(parent, ".${PathUtils.name(path)}.filex-save")
+            // Short and unique: two saves at once never share a temp file, and a long name can't pass 255 bytes.
+            val tmp = PathUtils.join(parent, ".filex-" + java.util.UUID.randomUUID().toString().take(8) + ".save")
+            var readClosed = false
+            var swapping = false
             try {
-                ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { input ->
-                    fs.openWrite(tmp).use { input.copyTo(it, 256 * 1024) }
-                    // The other app crashed or gave up: the pipe says so, and the original must stay as it was.
-                    readEnd.checkError()
-                }
-                if (!fs.replace(tmp, path)) throw java.io.IOException("Couldn't put the saved file in place")
+                fs.openWrite(tmp).use { java.io.FileInputStream(readEnd.fileDescriptor).copyTo(it, 256 * 1024) }
+                // The other app crashed or gave up: the pipe says so, and the original must stay as it was.
+                readEnd.checkError()
+                swapping = true
+                val swapped = fs.replace(tmp, path)
+                swapping = false
+                if (!swapped) throw java.io.IOException("Couldn't put the saved file in place")
+                runCatching { readEnd.close() }
+                readClosed = true
             } catch (e: Exception) {
-                runCatching { fs.deleteSingle(tmp) }
-                runCatching { readEnd.closeWithError(e.message ?: "write failed") }
+                android.util.Log.w("FilexDocuments", "Save into ${PathUtils.name(path)} failed: ${e.message}")
+                // The temp file is removed unless the swap itself broke halfway (then it may be the only new copy).
+                if (!swapping) runCatching { fs.deleteSingle(tmp) }
+                // Still open: the writing app gets the error on its next write or close.
+                if (!readClosed) runCatching { readEnd.closeWithError(e.message ?: "write failed") }
             }
         }.apply { isDaemon = true }.start()
         return writeEnd
@@ -149,8 +174,10 @@ class FilexDocumentsProvider : DocumentsProvider() {
         if (!isDir && !name.contains('.')) {
             MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)?.let { name = "$name.$it" }
         }
-        val base = name.substringBeforeLast('.', name)
-        val ext = if (!isDir && name.contains('.')) "." + name.substringAfterLast('.') else ""
+        // ".hidden" has no extension: its whole name is the base (a dot at the start isn't one).
+        val dot = if (isDir) -1 else name.lastIndexOf('.').takeIf { it > 0 } ?: -1
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
         var target = PathUtils.join(dir, name)
         var i = 1
         while (runCatching { fs.exists(target) }.getOrDefault(false)) target = PathUtils.join(dir, "$base (${i++})$ext")
@@ -180,9 +207,12 @@ class FilexDocumentsProvider : DocumentsProvider() {
         PathUtils.parent(path)?.let { notifyChange(it) }
     }
 
-    override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean =
-        runCatching { guard(parentDocumentId); guard(documentId); true }.getOrDefault(false) &&
-            documentId.startsWith(parentDocumentId.trimEnd('/') + "/")
+    override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean = runCatching {
+        // Compared after the same clean-up guard() does ("//" collapsed, trailing "/" dropped).
+        val parent = guard(parentDocumentId)
+        val doc = guard(documentId)
+        doc.startsWith(parent.trimEnd('/') + "/")
+    }.getOrDefault(false)
 
     override fun getDocumentType(documentId: String): String {
         val path = guard(documentId)
@@ -233,12 +263,9 @@ class FilexDocumentsProvider : DocumentsProvider() {
         if (com.filex.app.util.Intents.isPrivate(ctx, path)) return true
         // The vault and the recycle bin, like in filex's own browser.
         if (path.split('/').any { it in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS }) return true
-        // filex's own folders in Android/data (TeleDrive files, caches): not another app's business.
-        val pkg = ctx.packageName
-        // Case doesn't matter on phone storage ("/Android/DATA/..." is the same folder).
-        val lower = path.lowercase()
-        val me = pkg.lowercase()
-        return lower.contains("/android/data/$me") || lower.contains("/android/obb/$me") || lower.contains("/android/media/$me")
+        // filex's own folders in Android/data (TeleDrive files, caches): not another app's business. Case doesn't
+        // matter on phone storage; the package folder must match exactly (not "<package>.backup").
+        return com.filex.app.util.Intents.isOwnAppFolder(ctx, path)
     }
 
     companion object {

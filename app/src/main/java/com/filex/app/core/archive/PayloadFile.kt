@@ -48,14 +48,22 @@ class PayloadFile private constructor(
         private fun open() {
             close()
             val fis = FileInputStream(file)
-            fis.channel.position(base + dataStart + op.dataOffset)
-            src = fis
-            val raw = BufferedInputStream(Bounded(fis, op.dataLength), 256 * 1024)
-            stream = when (op.type) {
-                TYPE_REPLACE -> raw
-                TYPE_REPLACE_BZ -> BZip2CompressorInputStream(raw)
-                TYPE_REPLACE_XZ -> XZCompressorInputStream(raw)
-                else -> throw IOException(UNSUPPORTED)
+            try {
+                fis.channel.position(base + dataStart + op.dataOffset)
+                src = fis
+                val raw = BufferedInputStream(Bounded(fis, op.dataLength), 256 * 1024)
+                stream = when (op.type) {
+                    TYPE_REPLACE -> raw
+                    TYPE_REPLACE_BZ -> BZip2CompressorInputStream(raw)
+                    // A memory limit, so a crafted header can't ask the decoder for gigabytes.
+                    TYPE_REPLACE_XZ -> XZCompressorInputStream(raw, false, XZ_MEMORY_LIMIT_KB)
+                    else -> throw IOException(UNSUPPORTED)
+                }
+            } catch (e: Throwable) {
+                // Don't leak the file handle when the decoder can't start.
+                runCatching { fis.close() }
+                src = null; stream = null
+                throw e
             }
             pos = 0
         }
@@ -225,6 +233,13 @@ class PayloadFile private constructor(
 
     companion object {
         private const val MAX_READERS = 4
+        /** Biggest manifest accepted (real ones are a few MB at most). */
+        private const val MAX_MANIFEST = 64L * 1024 * 1024
+        /** Largest partition image / extent end accepted (1 TiB): keeps every block calculation far from overflow. */
+        private const val MAX_IMAGE = 1L shl 40
+        /** Memory the xz decoder may use, in KiB (256 MB). */
+        const val XZ_MEMORY_LIMIT_KB = 256 * 1024
+        private const val DAMAGED = "Damaged update package"
         private const val TYPE_REPLACE = 0
         private const val TYPE_REPLACE_BZ = 1
         private const val TYPE_ZERO = 6
@@ -240,6 +255,9 @@ class PayloadFile private constructor(
 
         /** [base]: where the package begins in [file] (non-zero when it is stored, uncompressed, inside a zip). */
         fun open(file: File, base: Long = 0): PayloadFile {
+            val total = file.length()
+            if (base < 0 || base > total) throw IOException("Not an Android update package (payload.bin)")
+            val available = total - base
             FileInputStream(file).use { input ->
                 input.channel.position(base)
                 val head = ByteArray(24)
@@ -251,12 +269,23 @@ class PayloadFile private constructor(
                 if (version != 2L) throw IOException("Unsupported update package version $version")
                 val manifestSize = u64(12)
                 val sigSize = ((head[20].toLong() and 0xff) shl 24) or ((head[21].toLong() and 0xff) shl 16) or ((head[22].toLong() and 0xff) shl 8) or (head[23].toLong() and 0xff)
-                if (manifestSize <= 0 || manifestSize > 256L * 1024 * 1024) throw IOException("Damaged update package")
+                // Checked against the real file length before anything is allocated: a tiny crafted file must not
+                // make filex reserve hundreds of MB (OutOfMemoryError).
+                if (manifestSize <= 0 || manifestSize > MAX_MANIFEST) throw IOException("$DAMAGED (its table of contents has an impossible size)")
+                val dataStart = 24 + manifestSize + sigSize
+                if (dataStart > available) throw IOException("The update package is cut short or damaged: its header describes more data than the file holds")
                 val manifest = ByteArray(manifestSize.toInt())
                 var got = 0
                 while (got < manifest.size) { val k = input.read(manifest, got, manifest.size - got); if (k < 0) throw IOException("The update package is cut short"); got += k }
                 val (block, parts) = parse(manifest)
-                return PayloadFile(file, base, block, 24 + manifestSize + sigSize, parts)
+                // Every operation's data must lie inside the file.
+                val dataAvailable = available - dataStart
+                for (p in parts) for (op in p.ops) {
+                    if (op.dataOffset < 0 || op.dataLength < 0 || op.dataOffset > dataAvailable || op.dataLength > dataAvailable - op.dataOffset) {
+                        throw IOException("The update package is cut short or damaged: ${p.name} points past the end of the file")
+                    }
+                }
+                return PayloadFile(file, base, block, dataStart, parts)
             }
         }
 
@@ -267,7 +296,11 @@ class PayloadFile private constructor(
             while (r.more()) {
                 val t = r.tag(); val f = t ushr 3; val w = t and 7
                 when {
-                    f == 3 && w == 0 -> block = r.varint().toInt().coerceAtLeast(512)
+                    f == 3 && w == 0 -> {
+                        val v = r.varint()
+                        if (v < 512 || v > 1024 * 1024) throw IOException("$DAMAGED (block size $v)")
+                        block = v.toInt()
+                    }
                     f == 13 && w == 2 -> parts += partition(r.sub(), block)
                     else -> r.skip(w)
                 }
@@ -297,6 +330,12 @@ class PayloadFile private constructor(
                     f == 8 && w == 2 -> ops += op(r.sub())
                     else -> r.skip(w)
                 }
+            }
+            // Sizes and positions are checked so block maths (Long) can't overflow or go negative.
+            if (size < 0 || size > MAX_IMAGE) throw IOException("$DAMAGED (partition size)")
+            val maxBlocks = MAX_IMAGE / block
+            for (o in ops) for (e in o.extents) {
+                if (e[0] < 0 || e[1] < 0 || e[0] > maxBlocks || e[1] > maxBlocks) throw IOException("$DAMAGED (block range)")
             }
             // No size given: the end of the last block written.
             if (size == 0L) size = ops.flatMap { it.extents }.maxOfOrNull { (it[0] + it[1]) * block } ?: 0L

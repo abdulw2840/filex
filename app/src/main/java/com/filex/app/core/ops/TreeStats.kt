@@ -8,15 +8,19 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 
 data class TreeStats(val files: Int = 0, val folders: Int = 0, val bytes: Long = 0)
 
 object TreeMeasure {
+    /** Android/data and Android/obb: only root/Shizuku (through [FileSystem]) see their real contents. */
+    private val appFolder = Regex("/Android/(data|obb)(/|$)")
+
     /** Walks [items] (not following folder symlinks). [onProgress] gets running totals. */
     suspend fun measure(fs: FileSystem, items: List<FileItem>, onProgress: (TreeStats) -> Unit): TreeStats =
         withContext(Dispatchers.IO) {
-            if (items.isNotEmpty() && items.all { !it.path.contains("!/") && java.io.File(it.path).let { f -> f.canRead() && (!f.isDirectory || f.list() != null) } }) {
+            if (items.isNotEmpty() && items.all { !it.path.contains("!/") && !appFolder.containsMatchIn(it.path) && java.io.File(it.path).let { f -> f.canRead() && (!f.isDirectory || f.list() != null) } }) {
                 return@withContext fastMeasure(items, onProgress)
             }
             var files = 0; var folders = 0; var bytes = 0L
@@ -79,7 +83,8 @@ object TreeMeasure {
             while (true) { onProgress(TreeStats(files.get(), folders.get(), bytes.get())); kotlinx.coroutines.delay(150) }
         }
         roots.map { r -> async(Dispatchers.IO) { runCatching { walk(r) } } }.forEach { it.await() }
-        ticker.cancel()
+        // Joined, so a late tick can't overwrite the final totals below.
+        ticker.cancelAndJoin()
         currentCoroutineContext().ensureActive()
         TreeStats(files.get(), folders.get(), bytes.get()).also(onProgress)
     }

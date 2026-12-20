@@ -57,7 +57,8 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
     /** archive path -> (password, file stamp). A password is forgotten as soon as the file changes. */
     private val passwords = ConcurrentHashMap<String, Pair<String, Long>>()
 
-    private fun stampOf(file: File) = file.lastModified() xor file.length()
+    // Not a plain XOR: a change in both time and size could cancel out and leave a stale index / password in use.
+    private fun stampOf(file: File) = file.lastModified() * 1_000_003L + file.length()
 
     private fun passwordFor(archive: String, stamp: Long): String? {
         val p = passwords[archive] ?: return null
@@ -87,7 +88,11 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
     fun checkPassword(archive: String, password: String): Boolean {
         val file = File(archive)
         val sink = ByteArray(64 * 1024)
-        fun drain(input: InputStream) = input.use { while (it.read(sink) >= 0) Unit }
+        // Bounded: a crafted (or just huge) entry mustn't be unpacked for minutes just to test a password.
+        fun drain(input: InputStream) = input.use {
+            var read = 0L
+            while (read < 64L * 1024 * 1024) { val n = it.read(sink); if (n < 0) break; read += n }
+        }
         return try {
             when (ArchivePaths.formatOf(file.name)) {
                 Format.ZIP -> ZipFile(file, password.toCharArray()).use { zf ->
@@ -216,12 +221,18 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
 
     private fun decompress(file: File, format: Format): InputStream {
         val raw = BufferedInputStream(FileInputStream(file), 64 * 1024)
-        return when (format) {
-            Format.TAR_GZ, Format.GZ -> GzipCompressorInputStream(raw, true)
-            Format.TAR_BZ2, Format.BZ2 -> BZip2CompressorInputStream(raw, true)
-            Format.TAR_XZ, Format.XZ -> XZCompressorInputStream(raw, true)
-            Format.TAR_LZ4 -> org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorInputStream(raw, true)
-            else -> raw
+        return try {
+            when (format) {
+                Format.TAR_GZ, Format.GZ -> GzipCompressorInputStream(raw, true)
+                Format.TAR_BZ2, Format.BZ2 -> BZip2CompressorInputStream(raw, true)
+                // A memory limit, so a crafted header can't ask the decoder for gigabytes.
+                Format.TAR_XZ, Format.XZ -> XZCompressorInputStream(raw, true, PayloadFile.XZ_MEMORY_LIMIT_KB)
+                Format.TAR_LZ4 -> org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorInputStream(raw, true)
+                else -> raw
+            }
+        } catch (e: Throwable) {
+            runCatching { raw.close() }
+            throw e
         }
     }
 
@@ -267,7 +278,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         val offset = ZipFile(file).use { zf ->
             val h = zf.fileHeaders.firstOrNull { clean(it.fileName) == entry } ?: throw FsException("Entry not found")
             if (h.isEncrypted) throw FsException("This zip is password-protected: extract the update package first")
-            if (h.diskNumberStart != 0) throw FsException("This update package is stored across several parts of a split zip, so it can't be opened in place. Join the zip first.")
+            if (zf.isSplitArchive || h.diskNumberStart != 0) throw FsException("This update package is stored across several parts of a split zip, so it can't be opened in place. Join the zip first.")
             if (h.compressionMethod != net.lingala.zip4j.model.enums.CompressionMethod.STORE) {
                 throw FsException("This update package is compressed inside the zip, so it can't be opened in place. Copy it out of the zip first.")
             }

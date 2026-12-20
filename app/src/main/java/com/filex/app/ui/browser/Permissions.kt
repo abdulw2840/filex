@@ -25,25 +25,52 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Unix permissions: reads the mode with stat (follows links, like chmod; or root), changes it with chmod (or root chmod). */
+/**
+ * Unix permissions: reads the mode with stat (follows links, like chmod; or root), changes it with chmod (or root chmod).
+ * Root is used only when it is switched on in Settings ([useRoot]); otherwise Shizuku, if it is running.
+ */
 object Perms {
-    fun read(path: String): Int? =
-        runCatching { android.system.Os.stat(path).st_mode and 0xFFF }.getOrNull()
-            ?: runCatching {
-                if (!RootShell.privileged()) null
-                else RootShell.run("stat -L -c %a ${RootShell.q(path)}").out.firstOrNull()?.trim()?.toInt(8)
-            }.getOrNull()
+    /** Android/data and Android/obb on internal storage, SD cards and USB drives. */
+    private val appFolders = Regex("^(?:/storage/emulated/\\d+|/sdcard|/storage/(?!emulated/|self/)[^/]+)/Android/(?:data|obb)(?:/|$)")
+
+    /** Root sees Android/data and Android/obb only at their real place; Shizuku goes through /storage as is. */
+    private fun realForRoot(p: String): String {
+        if (!appFolders.containsMatchIn(p)) return p
+        Regex("^/storage/emulated/(\\d+)/").find(p)?.let { m -> return "/data/media/${m.groupValues[1]}/" + p.substring(m.value.length) }
+        if (p.startsWith("/sdcard/")) return "/data/media/0/" + p.removePrefix("/sdcard/")
+        Regex("^/storage/(?!emulated/|self/)([^/]+)/").find(p)?.let { m -> return "/mnt/media_rw/${m.groupValues[1]}/" + p.substring(m.value.length) }
+        return p
+    }
+
+    /** Runs [script] (built for the given path spelling) as root when allowed, else through Shizuku; null = neither. */
+    private fun shell(path: String, useRoot: Boolean, script: (String) -> String): Pair<Boolean, List<String>>? = when {
+        useRoot && RootShell.available() -> RootShell.run(script(realForRoot(path))).let { it.ok to (it.out + it.err) }
+        RootShell.hasShizuku() -> RootShell.shizukuExec(script(path)).let { it.isSuccess to (it.out + it.err) }
+        else -> null
+    }
+
+    fun read(path: String, useRoot: Boolean = false): Int? {
+        fun viaShell() = runCatching {
+            val r = shell(path, useRoot) { p -> "stat -L -c %a -- ${RootShell.q(p)}" }
+            if (r == null || !r.first) null else r.second.firstOrNull()?.trim()?.toInt(8)
+        }.getOrNull()
+        // In Android/data the storage layer shows made-up modes: with root, read the real file.
+        if (useRoot && appFolders.containsMatchIn(path)) viaShell()?.let { return it }
+        return runCatching { android.system.Os.stat(path).st_mode and 0xFFF }.getOrNull() ?: viaShell()
+    }
 
     /** Returns null on success, or a message. Shared storage (/sdcard) ignores permissions, so it is checked afterwards. */
-    fun write(path: String, mode: Int): String? {
+    fun write(path: String, mode: Int, useRoot: Boolean = false): String? {
         val direct = runCatching { android.system.Os.chmod(path, mode) }.isSuccess
-        if (!(direct && read(path) == mode)) {
-            if (RootShell.privileged()) {
-                val r = RootShell.run("chmod ${Integer.toOctalString(mode)} ${RootShell.q(path)}")
-                if (!r.ok) return r.err.firstOrNull() ?: "chmod failed"
-            } else if (!direct) return "Not allowed here. This needs root or Shizuku."
+        if (!(direct && read(path, useRoot) == mode)) {
+            val r = shell(path, useRoot) { p -> "chmod ${Integer.toOctalString(mode)} -- ${RootShell.q(p)}" }
+            if (r == null) {
+                if (!direct) return if (useRoot) "Not allowed here. This needs root or Shizuku."
+                    else "Not allowed here. This needs root (turn it on in Settings) or Shizuku."
+            } else if (!r.first) return r.second.firstOrNull { it.isNotBlank() } ?: "chmod failed"
         }
-        return if (read(path) == mode) null
+        val now = read(path, useRoot) ?: return "Couldn't read the permissions back to check them"
+        return if (now == mode) null
         else "This storage doesn't keep permissions (internal storage and SD cards always use their own)."
     }
 
@@ -51,7 +78,15 @@ object Perms {
         val sb = StringBuilder()
         for (shift in intArrayOf(6, 3, 0)) {
             val b = (mode shr shift) and 7
-            sb.append(if (b and 4 != 0) 'r' else '-').append(if (b and 2 != 0) 'w' else '-').append(if (b and 1 != 0) 'x' else '-')
+            // setuid / setgid / sticky show in the run column: s/S (owner, group), t/T (others).
+            val special = when (shift) { 6 -> mode and 0x800 != 0; 3 -> mode and 0x400 != 0; else -> mode and 0x200 != 0 }
+            val x = b and 1 != 0
+            val run = when {
+                !special -> if (x) 'x' else '-'
+                shift == 0 -> if (x) 't' else 'T'
+                else -> if (x) 's' else 'S'
+            }
+            sb.append(if (b and 4 != 0) 'r' else '-').append(if (b and 2 != 0) 'w' else '-').append(run)
         }
         return sb.toString() + "  (" + Integer.toOctalString(mode).padStart(3, '0') + ")"
     }
@@ -59,9 +94,10 @@ object Perms {
 
 @Composable
 fun PermissionsProp(item: FileItem) {
-    var mode by remember { mutableStateOf<Int?>(null) }
-    var editing by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(item.path) { mode = withContext(Dispatchers.IO) { Perms.read(item.path) } }
+    var mode by remember(item.path) { mutableStateOf<Int?>(null) }
+    var editing by remember(item.path) { mutableStateOf(false) }
+    val useRoot = rootSetting()
+    androidx.compose.runtime.LaunchedEffect(item.path) { mode = withContext(Dispatchers.IO) { Perms.read(item.path, useRoot) } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Permissions", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -73,12 +109,20 @@ fun PermissionsProp(item: FileItem) {
     if (editing) mode?.let { m -> PermissionsDialog(item, m, { editing = false }) { mode = it; editing = false } }
 }
 
+/** The "Root access" setting (root is never used when it is off). */
+@Composable
+private fun rootSetting(): Boolean {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as? com.filex.app.FilexApp
+    return runCatching { app?.graph?.rootEnabled }.getOrNull() ?: false
+}
+
 @Composable
 private fun PermissionsDialog(item: FileItem, start: Int, onDismiss: () -> Unit, onDone: (Int) -> Unit) {
     var mode by remember { mutableIntStateOf(start) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val useRoot = rootSetting()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Permissions") },
@@ -107,7 +151,7 @@ private fun PermissionsDialog(item: FileItem, start: Int, onDismiss: () -> Unit,
             TextButton(enabled = !busy && mode != start, onClick = {
                 busy = true
                 scope.launch {
-                    val e = withContext(Dispatchers.IO) { Perms.write(item.path, mode) }
+                    val e = withContext(Dispatchers.IO) { Perms.write(item.path, mode, useRoot) }
                     busy = false
                     if (e == null) onDone(mode) else error = e
                 }

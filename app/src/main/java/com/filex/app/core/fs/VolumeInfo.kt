@@ -19,6 +19,7 @@ data class VolumeInfo(val root: String, val type: String?) {
         /** Volume root: /storage/emulated/0, /storage/XXXX-XXXX, /mnt/media_rw/XXXX, or "/". */
         fun rootOf(path: String): String {
             val p = path.removeSuffix("/")
+            if (p == "/storage/self/primary" || p.startsWith("/storage/self/primary/")) return "/storage/emulated/0"
             Regex("^(/storage/emulated/\\d+|/storage/[^/]+|/mnt/media_rw/[^/]+)").find(p)?.let { return it.value }
             if (p == "/sdcard" || p.startsWith("/sdcard/")) return "/storage/emulated/0"
             return "/"

@@ -28,14 +28,29 @@ interface FileSystem {
     /**
      * Puts the finished file [from] in place of the existing [to] (same folder). Backends do it in one
      * step where they can; this fallback moves the old file aside and only deletes it once the new one
-     * is in place (it's put back if that fails). False = nothing changed.
+     * is in place (it's put back if that fails). False = nothing changed. A folder is never replaced.
+     * Throws [FsException] when the swap happened (or half happened) but the old file couldn't be cleaned up
+     * or put back: nothing is lost, the message says where the old file is.
      */
     fun replace(from: String, to: String): Boolean {
-        if (!exists(to)) return rename(from, to)
-        val aside = PathUtils.join(PathUtils.parent(to) ?: "/", ".${PathUtils.name(to)}.filex-old")
+        val target = stat(to) ?: return rename(from, to)
+        // A folder in the way: moving it aside and then failing to delete it would hide the whole folder.
+        if (target.isDirectory && !target.isSymlink) return false
+        val dir = PathUtils.parent(to) ?: "/"
+        // Short and unique: a name built from the file's own name could pass 255 bytes or meet an old leftover.
+        var aside = ""
+        for (i in 0 until 5) {
+            val c = PathUtils.join(dir, ".fx-" + java.util.UUID.randomUUID().toString().take(8) + ".old")
+            if (!exists(c)) { aside = c; break }
+        }
+        if (aside.isEmpty()) return false
         if (!rename(to, aside)) return false
-        if (rename(from, to)) { runCatching { deleteSingle(aside) }; return true }
-        rename(aside, to)
+        if (rename(from, to)) {
+            val gone = runCatching { deleteSingle(aside) }.isSuccess && !exists(aside)
+            if (!gone) throw FsException("\"${PathUtils.name(to)}\" was replaced, but its old version couldn't be removed: it's still at ${PathUtils.name(aside)}")
+            return true
+        }
+        if (!rename(aside, to)) throw FsException("Couldn't replace \"${PathUtils.name(to)}\"; the original is safe at ${PathUtils.name(aside)}")
         return false
     }
 

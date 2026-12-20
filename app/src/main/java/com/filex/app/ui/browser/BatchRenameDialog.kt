@@ -28,8 +28,24 @@ fun BatchRenameDialog(paths: List<String>, onDismiss: () -> Unit, onApply: (List
     var rule by remember { mutableStateOf(RenameRule()) }
     var changeExt by remember { mutableStateOf(false) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val snap = remember(paths) { BatchRename.Snapshot(paths, BatchRename.apkReader(ctx.applicationContext)) }
-    val preview = remember(rule, changeExt) { BatchRename.apply(paths, if (changeExt) rule else rule.copy(extension = null), snap) }
+    // Reading every file's date / folder flag (and APK labels) touches storage: built off the main thread.
+    val snap by produceState<BatchRename.Snapshot?>(null, paths) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BatchRename.Snapshot(paths, BatchRename.apkReader(ctx.applicationContext)) }
+    }
+    val effective = if (changeExt) rule else rule.copy(extension = null)
+    // The preview (regex, APK lookups) runs in the background after typing pauses; it's tagged with the rule it was made for.
+    val computed by produceState<Pair<RenameRule, List<RenamePreview>>?>(null, effective, snap) {
+        val s = snap ?: return@produceState
+        kotlinx.coroutines.delay(200)
+        value = effective to kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            // One at a time: a run still going for an older rule shares the snapshot's APK cache.
+            synchronized(s) { BatchRename.apply(paths, effective, s) }
+        }
+    }
+    val current = computed
+    val preview = current?.second.orEmpty()
+    // Rename only applies a preview made for exactly what's on screen now.
+    val upToDate = current != null && current.first == effective
     val changed = preview.count { it.changed && it.error == null }
     val errors = preview.count { it.error != null }
     val cs = MaterialTheme.colorScheme
@@ -71,9 +87,9 @@ fun BatchRenameDialog(paths: List<String>, onDismiss: () -> Unit, onApply: (List
                     }
                     if (rule.numbering) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(rule.start.toString(), { v -> v.filter(Char::isDigit).take(6).toIntOrNull()?.let { rule = rule.copy(start = it) } },
+                            OutlinedTextField(rule.start.toString(), { v -> rule = rule.copy(start = v.filter(Char::isDigit).take(6).toIntOrNull() ?: 0) },
                                 label = { Text("Start at") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                            OutlinedTextField(rule.digits.toString(), { v -> v.filter(Char::isDigit).take(1).toIntOrNull()?.let { rule = rule.copy(digits = it.coerceIn(1, 6)) } },
+                            OutlinedTextField(rule.digits.toString(), { v -> v.filter(Char::isDigit).takeLast(1).toIntOrNull()?.let { rule = rule.copy(digits = it.coerceIn(1, 6)) } },
                                 label = { Text("Digits") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
                             OutlinedTextField(rule.separator, { rule = rule.copy(separator = it.take(3)) }, label = { Text("Between") }, singleLine = true, modifier = Modifier.weight(1f))
                         }
@@ -88,8 +104,9 @@ fun BatchRenameDialog(paths: List<String>, onDismiss: () -> Unit, onApply: (List
                             placeholder = { Text("jpg") }, modifier = Modifier.width(110.dp))
                     }
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    Text(
-                        "Preview · $changed will change" + if (errors > 0) " · $errors problem${if (errors == 1) "" else "s"}" else "",
+                    if (current == null) Text(if (snap == null) "Reading the files…" else "Making the preview…", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                    else Text(
+                        "Preview · $changed will change" + (if (errors > 0) " · $errors problem${if (errors == 1) "" else "s"}" else "") + if (!upToDate) " · updating…" else "",
                         style = MaterialTheme.typography.labelLarge, color = if (errors > 0) cs.error else cs.primary,
                     )
                     preview.take(200).forEach { p ->
@@ -108,7 +125,7 @@ fun BatchRenameDialog(paths: List<String>, onDismiss: () -> Unit, onApply: (List
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("Cancel") }
-                    Button(onClick = { onApply(preview) }, enabled = changed > 0) { Text("Rename $changed") }
+                    Button(onClick = { onApply(preview) }, enabled = upToDate && changed > 0) { Text("Rename $changed") }
                 }
             }
         }

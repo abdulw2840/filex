@@ -83,7 +83,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val s = graph.settings.settings.first()
             graph.rootEnabled = s.rootEnabled
             val initial = (if (s.rememberFolders) listOf(s.leftPath, s.rightPath) else listOf(null, null)).map { p ->
-                p?.takeIf { !ArchivePaths.isInside(it) && withContext(Dispatchers.IO) { File(it).isDirectory } } ?: StorageRoots.internal
+                // Through the file layer: Android/data or root folders stay when root (if on) or Shizuku can open them.
+                p?.takeIf { !ArchivePaths.isInside(it) && withContext(Dispatchers.IO) { runCatching { fs.stat(it)?.isDirectory == true }.getOrDefault(false) } } ?: StorageRoots.internal
             }
             panes.forEachIndexed { i, pane -> pane.navigate(initial[i]) }
             restored.complete(Unit)
@@ -192,8 +193,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
      * (a highlight alone fades after 5 s and can be off screen among many pictures). Files that live in other
      * folders, or that couldn't be found at all, are counted in a message.
      */
-    private fun locateMany(paths: List<String>, total: Int) {
+    private fun locateMany(rawPaths: List<String>, total: Int) {
         val ctx = getApplication<Application>()
+        // "/sdcard/x" and "/storage/emulated/0/x" are the same folder.
+        val paths = rawPaths.map { if (it == "/sdcard" || it.startsWith("/sdcard/")) StorageRoots.internal + it.removePrefix("/sdcard") else it }.distinct()
         val folder = PathUtils.parent(paths.first())
         if (folder == null) { locate(paths.first()); return }
         val here = paths.filter { PathUtils.parent(it) == folder }
@@ -233,8 +236,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A file shared/opened from another app ("Open with filex"): copied in, then shown in the right viewer. */
-    /** The file behind a content:// link, when the sending app exposes it and filex can read it. */
-    private fun realPath(ctx: Application, uri: android.net.Uri): String? = runCatching {
+    /**
+     * The file behind a content:// link, when the sending app exposes it and filex can read it.
+     * [search]: when the link hides the path, look for a file with the same name and size (only for "Locate":
+     * opening, editing or sending a look-alike would act on a different file than the one shared).
+     */
+    private fun realPath(ctx: Application, uri: android.net.Uri, search: Boolean = false): String? = runCatching {
         val candidates = ArrayList<String>()
         if (android.provider.DocumentsContract.isDocumentUri(ctx, uri)) {
             val id = android.provider.DocumentsContract.getDocumentId(uri)
@@ -279,16 +286,26 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val name = runCatching {
             ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
         }.getOrNull()
-        // A link's own "_data" or path can name anything, including filex's private files: never those.
-        val distinct = candidates.distinct().filterNot { Intents.isPrivate(ctx, it) }
+        // A link's own "_data" or path can name anything, including filex's private files (cache, its own Android/data): never those.
+        val distinct = candidates.distinct().filterNot { isPrivateIncoming(ctx, it) }
         distinct.firstOrNull { val f = java.io.File(it); f.isFile && f.canRead() }
-            // App-private folders (Android/data) can't be checked without root, but the link names them exactly.
+            // App-private folders (Android/data): only when root (if turned on in settings) or Shizuku can confirm the file is there.
             ?: distinct.firstOrNull { p ->
-                p.contains("/Android/data/") && (name == null || p.endsWith("/$name")) &&
-                    (!com.filex.app.core.apps.RootShell.privileged() || com.filex.app.core.apps.RootShell.run("test -f ${com.filex.app.core.apps.RootShell.q(p)}").ok)
+                p.contains("/Android/data/") && (name == null || p.endsWith("/$name")) && helperAvailable() &&
+                    runCatching { fs.stat(p) }.getOrNull()?.let { !it.isDirectory } == true
             }
-            ?: findByNameAndSize(ctx, uri)
+            ?: if (search) findByNameAndSize(ctx, uri) else null
     }.getOrNull()
+
+    /** Root (only when turned on in settings) or Shizuku can look inside Android/data. */
+    private fun helperAvailable(): Boolean =
+        (graph.rootEnabled && com.filex.app.core.apps.RootShell.available()) || com.filex.app.core.apps.RootShell.hasShizuku()
+
+    /**
+     * A path named by another app's link that filex must never open on its behalf: filex's private data, its whole
+     * cache (shared copies, vault views) and its own Android/data|obb|media folders on any storage.
+     */
+    private fun isPrivateIncoming(ctx: Application, path: String): Boolean = Intents.isPrivateIncoming(ctx, path)
 
     /**
      * Apps like WhatsApp share through their own link that hides the path. The file itself is
@@ -302,30 +319,55 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             if (c.moveToFirst()) { name = c.getString(0); if (!c.isNull(1)) size = c.getLong(1) }
         }
         val n = name ?: return null
-        val ok = { f: java.io.File -> f.isFile && f.canRead() && (size < 0 || f.length() == size) }
+        // Without a size, a name alone could match any file.
+        if (size < 0) return null
+        val hiddenDirs = com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS
+        val isLink = { f: java.io.File -> java.nio.file.Files.isSymbolicLink(f.toPath()) }
+        val ok = { f: java.io.File ->
+            f.isFile && !isLink(f) && f.canRead() && f.length() == size &&
+                f.path.split('/').none { it in hiddenDirs } && !isPrivateIncoming(ctx, f.path) &&
+                sameStart(ctx, uri, f) != false
+        }
         runCatching {
             ctx.contentResolver.query(
                 android.provider.MediaStore.Files.getContentUri("external"),
                 arrayOf("_data"), "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ?", arrayOf(n), null,
             )?.use { c -> while (c.moveToNext()) c.getString(0)?.let { p -> if (ok(java.io.File(p))) return p } }
         }
+        // One time limit for the whole search, checked at every file (not only when entering a folder).
+        val deadline = System.currentTimeMillis() + 6_000
+        val inTime = { _: java.io.File -> System.currentTimeMillis() < deadline }
         val roots = listOf(
             "Android/media/com.whatsapp/WhatsApp/Media", "Android/media/com.whatsapp.w4b/WhatsApp Business/Media",
             "WhatsApp/Media", "Telegram", "Android/media/org.telegram.messenger", "Download", "Documents",
-        ).map { java.io.File(StorageRoots.internal, it) }.filter { it.isDirectory }
+        ).map { java.io.File(StorageRoots.internal, it) }.filter { it.isDirectory && !isLink(it) }
         for (r in roots) {
-            r.walkTopDown().maxDepth(4).firstOrNull { it.name == n && ok(it) }?.let { return it.path }
+            r.walkTopDown().maxDepth(4).onEnter { d -> !isLink(d) && d.name !in hiddenDirs }
+                .takeWhile(inTime).firstOrNull { it.name == n && ok(it) }?.let { return it.path }
         }
         // Last resort: look through the rest of phone storage for that name and exact size (stops after a few seconds).
         if (size > 0) {
-            val deadline = System.currentTimeMillis() + 5_000
             val top = java.io.File(StorageRoots.internal)
             val found = top.walkTopDown().maxDepth(8)
-                .onEnter { d -> System.currentTimeMillis() < deadline && !(d.parentFile == top && (d.name == "Android" || d.name.startsWith("."))) }
+                .onEnter { d -> !isLink(d) && d.name !in hiddenDirs && !(d.parentFile == top && (d.name == "Android" || d.name.startsWith("."))) }
+                .takeWhile(inTime)
                 .firstOrNull { it.name == n && ok(it) }
             if (found != null) return found.path
         }
         return null
+    }
+
+    /** Whether [f] starts with the same 64 KB the link gives; null when the link can't be read to compare. */
+    private fun sameStart(ctx: Application, uri: android.net.Uri, f: java.io.File): Boolean? {
+        fun head(i: java.io.InputStream): ByteArray {
+            val buf = ByteArray(64 * 1024)
+            var n = 0
+            while (n < buf.size) { val r = i.read(buf, n, buf.size - n); if (r < 0) break; n += r }
+            return buf.copyOf(n)
+        }
+        val shared = runCatching { ctx.contentResolver.openInputStream(uri)?.use { head(it) } }.getOrNull() ?: return null
+        val local = runCatching { f.inputStream().use { head(it) } }.getOrNull() ?: return false
+        return shared.contentEquals(local)
     }
 
     private val _home = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
@@ -339,7 +381,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             kotlinx.coroutines.withTimeoutOrNull(15_000) { restored.await() }
             val paths = withContext(Dispatchers.IO) {
                 uris.filterNot { Intents.pointsToPrivate(ctx, it) }
-                    .mapNotNull { u -> realPath(ctx, u) ?: if (mode == SharedMode.LOCATE) null else copyIncoming(ctx, u) }
+                    .mapNotNull { u ->
+                        if (mode == SharedMode.LOCATE) {
+                            // A plain file:// link already says where the file is.
+                            u.takeIf { it.scheme == "file" }?.path?.takeIf { !isPrivateIncoming(ctx, it) && File(it).exists() }
+                                ?: realPath(ctx, u, search = true)
+                        } else realPath(ctx, u) ?: copyIncoming(ctx, u)
+                    }
             }
             if (paths.isEmpty()) {
                 Intents.toast(ctx, if (mode == SharedMode.LOCATE) "filex couldn't find that file on your storage: the app didn't say where it is, and nothing with that name and size turned up. It may only exist inside the app; save it to your phone first, then try again" else "Couldn't read the shared file")
@@ -403,10 +451,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             if (Intents.pointsToPrivate(ctx, uri)) { Intents.toast(ctx, "Couldn't open that file"); return@launch }
             _home.trySend(Unit)
             if (mode == IncomingMode.LOCATE) {
-                val real = withContext(Dispatchers.IO) { realPath(ctx, uri) ?: uri.takeIf { it.scheme == "file" }?.path }
+                val real = withContext(Dispatchers.IO) { realPath(ctx, uri, search = true) ?: uri.takeIf { it.scheme == "file" }?.path }
                 if (real != null) { _home.trySend(Unit); locate(real); return@launch }
                 Intents.toast(ctx, "That app didn't share where the file is stored — opening it instead")
             }
+            var failure: String? = null
             val path = withContext(Dispatchers.IO) {
                 runCatching {
                     if (uri.scheme == "file") return@runCatching uri.path
@@ -426,18 +475,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         if (ext != null) "$name.$ext" else name
                     }
-                    val dir = java.io.File(ctx.cacheDir, "incoming/" + System.currentTimeMillis()).apply { mkdirs() }
+                    val dir = java.io.File(ctx.cacheDir, "incoming/" + System.nanoTime()).apply { mkdirs() }
                     val out = java.io.File(dir, named)
                     copyLimited(ctx, uri, out)
                     // Keep the incoming folder small: drop copies from earlier sessions.
                     java.io.File(ctx.cacheDir, "incoming").listFiles()?.filter { it != dir && System.currentTimeMillis() - it.lastModified() > 86_400_000 }
                         ?.forEach { it.deleteRecursively() }
                     out.path
-                }.getOrNull()
+                }.onFailure { failure = it.message }.getOrNull()
             }
             val item = path?.let { withContext(Dispatchers.IO) { fs.stat(it) } }
             when {
-                item == null -> Intents.toast(ctx, "Couldn't open that file")
+                item == null -> Intents.toast(ctx, "Couldn't open that file" + (failure?.let { ": $it" } ?: ""))
                 mode == IncomingMode.EDIT -> openEditor(item.path)
                 else -> openFile(item, fromOutside = true)
             }
@@ -528,7 +577,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             com.filex.app.util.TempFiles.trim(openRoot, 800L * 1024 * 1024)
             val dir = File(openRoot, System.nanoTime().toString()).apply { mkdirs() }
             val out = File(dir, PathUtils.name(path))
-            fs.openRead(path).use { input -> out.outputStream().use { input.copyTo(it, 256 * 1024) } }
+            try {
+                fs.openRead(path).use { input -> out.outputStream().use { input.copyTo(it, 256 * 1024) } }
+            } catch (e: Throwable) {
+                // No half-written copy left behind.
+                dir.deleteRecursively(); throw e
+            }
             out.path
         }
     } catch (e: Exception) {
@@ -576,9 +630,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun submitPassword(password: String) {
         val p = _passwordPrompt.value ?: return
-        _passwordPrompt.value = p.copy(checking = true, error = null)
+        val shown = p.copy(checking = true, error = null)
+        _passwordPrompt.value = shown
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) { runCatching { graph.archives.checkPassword(p.archive, password) }.getOrDefault(false) }
+            // Cancelled meanwhile, or another archive's prompt is up now: this late answer must not touch it.
+            if (_passwordPrompt.value !== shown) return@launch
             if (ok) {
                 graph.archives.setPassword(p.archive, password)
                 _passwordPrompt.value = null
@@ -623,16 +680,22 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         activePane.clearSelection()
         val folder = if (intoFolder) archiveBaseName(item.name) else null
         val start = {
+            // Listening starts before the task does, so its end can't be missed (a dismissed task used to count as "done").
+            val watch = if (deleteAfter) TaskWatch() else null
             val id = operations.extract(ArchivePaths.root(item.path), dest, folder)
             show(id)
-            // "Delete the archive afterwards": only when everything came out without problems.
-            if (deleteAfter) viewModelScope.launch {
-                val t = operations.tasks.first { l -> l.none { it.id == id && it.isActive } }.firstOrNull { it.id == id }
-                // Clean successes are dismissed from the list right away, so "gone" also means done.
-                if (t == null || (t.status is TaskStatus.Done && t.errors.isEmpty())) {
-                    withContext(Dispatchers.IO) { runCatching { fs.deleteSingle(item.path) } }
-                    panes.forEach { it.refresh() }
-                } else _messages.tryEmit("Kept ${item.name}: extraction didn't finish cleanly")
+            // "Delete the archive afterwards": only when everything came out without problems and nothing was skipped.
+            if (watch != null) viewModelScope.launch {
+                val (t, conflicted) = watch.await(id)
+                when {
+                    t.status !is TaskStatus.Done || t.errors.isNotEmpty() -> _messages.tryEmit("Kept ${item.name}: extraction didn't finish cleanly")
+                    conflicted -> _messages.tryEmit("Kept ${item.name}: some files already existed there, so not everything may have come out")
+                    else -> {
+                        val problem = withContext(Dispatchers.IO) { removeOriginal(item.path) }
+                        panes.forEach { it.refresh() }
+                        if (problem != null) _messages.tryEmit("Extracted, but couldn't delete ${item.name}: $problem")
+                    }
+                }
             }
             Unit
         }
@@ -640,6 +703,57 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val locked = withContext(Dispatchers.IO) { graph.archives.needsPassword(item.path) }
             if (locked) askPassword(item.path, onUnlocked = start) else start()
         }
+    }
+
+    /**
+     * Watches for the end of a task that is about to be started. Subscribes right away (before the task exists),
+     * so even a task that ends at once is seen; also notes whether it ever stopped to ask about a name clash.
+     */
+    private inner class TaskWatch {
+        private val ended = kotlinx.coroutines.channels.Channel<com.filex.app.core.ops.TaskState>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        private val conflicted: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        private val jobs = listOf(
+            viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { operations.finished.collect { ended.trySend(it) } },
+            viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                operations.tasks.collect { l -> l.forEach { if (it.status is TaskStatus.Conflict) conflicted += it.id } }
+            },
+        )
+
+        /** The final state of task [id], and whether it asked about an existing file (Skip / Overwrite) on the way. */
+        suspend fun await(id: Long): Pair<com.filex.app.core.ops.TaskState, Boolean> = try {
+            var t = ended.receive()
+            while (t.id != id) t = ended.receive()
+            t to (id in conflicted)
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
+    }
+
+    /** Removes a source after a clean extract / compress: into the recycle bin when it's on and allowed, else deleted. Returns a problem or null. */
+    private fun removeOriginal(path: String): String? {
+        val f = File(path)
+        if (java.nio.file.Files.isSymbolicLink(f.toPath())) return "it's a link, kept"
+        val bin = graph.recycleBin
+        if (bin.canBin(path)) return if (bin.moveOne(path)) null else "couldn't move it to the recycle bin"
+        return runCatching {
+            fs.deleteSingle(path)
+            if (fs.exists(path)) "it's still there" else null
+        }.getOrElse { it.message ?: "delete failed" }
+    }
+
+    /** True when a folder holds a symbolic link somewhere inside (archives leave links out, so deleting the folder would lose them). */
+    private fun containsSymlink(dir: File): Boolean {
+        var found = false
+        runCatching {
+            java.nio.file.Files.walkFileTree(dir.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    if (attrs.isSymbolicLink) { found = true; return java.nio.file.FileVisitResult.TERMINATE }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+                override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException) = java.nio.file.FileVisitResult.CONTINUE
+            })
+        }.onFailure { found = true }
+        return found
     }
 
     fun compress(
@@ -699,13 +813,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val dir = if (o.toOtherPane) otherPane.path else activePane.path
         if (readOnlyGuard(dir)) return
         activePane.clearSelection()
+        // One archive per item: names never clash (notes.txt + notes.pdf → notes.zip, notes (1).zip), and a dotfile keeps its whole name (.gitignore.zip).
+        val reserved = HashSet<String>()
         val groups: List<Pair<List<String>, String>> =
             if (o.eachSeparately) paths.map { p ->
-                val n = File(p).let { if (it.isDirectory) it.name else it.nameWithoutExtension }
-                listOf(p) to "$n.${o.format.ext}"
+                val n = File(p).let { if (it.isDirectory) it.name else it.nameWithoutExtension.ifEmpty { it.name } }
+                var candidate = "$n.${o.format.ext}"
+                var i = 1
+                while (candidate.lowercase() in reserved || File(dir, candidate).exists()) { candidate = "$n ($i).${o.format.ext}"; i++ }
+                reserved += candidate.lowercase()
+                listOf(p) to candidate
             } else listOf(paths to o.name)
         for ((sources, name) in groups) {
             val dest = File(dir, name)
+            val watch = if (o.deleteAfter) TaskWatch() else null
             val id = when {
                 o.format == com.filex.app.core.archive.ArchiveFormat.ZIP && o.splitBytes == 0L ->
                     operations.compress(sources, dest.path, o.password, o.level, true)
@@ -726,13 +847,26 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             show(id)
-            if (o.deleteAfter) viewModelScope.launch {
-                val t = operations.tasks.first { l -> l.none { it.id == id && it.isActive } }.firstOrNull { it.id == id }
-                if (t == null || (t.status is TaskStatus.Done && t.errors.isEmpty())) {
+            if (watch != null) viewModelScope.launch {
+                val (t, conflicted) = watch.await(id)
+                if (t.status is TaskStatus.Done && t.errors.isEmpty() && !conflicted) {
+                    var links = 0
+                    var failed = 0
+                    var firstProblem: String? = null
                     withContext(Dispatchers.IO) {
-                        sources.forEach { p -> if (graph.recycleBin.canBin(p)) graph.recycleBin.moveOne(p) else com.filex.app.util.FileTrees.delete(File(p)) }
+                        sources.forEach { p ->
+                            val f = File(p)
+                            // Links aren't stored in the archive: deleting them (or a folder holding them) would lose them.
+                            if (java.nio.file.Files.isSymbolicLink(f.toPath()) || (f.isDirectory && containsSymlink(f))) { links++; return@forEach }
+                            val problem = if (graph.recycleBin.canBin(p)) {
+                                if (graph.recycleBin.moveOne(p)) null else "couldn't move ${f.name} to the recycle bin"
+                            } else if (!com.filex.app.util.FileTrees.delete(f) || f.exists()) "couldn't delete ${f.name}" else null
+                            if (problem != null) { failed++; if (firstProblem == null) firstProblem = problem }
+                        }
                     }
                     panes.forEach { it.refresh() }
+                    if (failed > 0) _messages.tryEmit("Couldn't delete $failed of ${sources.size} originals ($firstProblem)")
+                    if (links > 0) _messages.tryEmit("Kept $links original${if (links == 1) "" else "s"} that are or contain links (links aren't stored in archives)")
                 } else _messages.tryEmit("Kept the originals: compressing didn't finish cleanly")
             }
         }
@@ -804,13 +938,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- long ops (OperationManager)
 
-    fun selectedPaths(): List<String> = activePane.state.value.selection.toList()
+    /** Only what is selected and shown: hidden or filtered-out items are never acted on. */
+    fun selectedPaths(): List<String> = activePane.state.value.selectedItems.map { it.path }
 
     fun transferToOther(move: Boolean) {
+        transferTo(move, otherPane.path)
+    }
+
+    /** Copy / move the selection to [dest] (the folder shown in the confirm dialog, not wherever the other pane is now). */
+    fun transferTo(move: Boolean, dest: String) {
         val paths = selectedPaths().ifEmpty { return }
-        activePane.clearSelection()
-        val dest = otherPane.path
         if (readOnlyGuard(dest) || (move && readOnlyGuard(*paths.toTypedArray()))) return
+        activePane.clearSelection()
         show(if (move) operations.move(paths, dest) else operations.copy(paths, dest))
     }
 
@@ -828,8 +967,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val c = _clip.value ?: return
         val dest = activePane.path
         if (readOnlyGuard(dest) || (c.cut && readOnlyGuard(*c.paths.toTypedArray()))) return
-        show(if (c.cut) operations.move(c.paths, dest) else operations.copy(c.paths, dest))
-        _clip.value = null
+        viewModelScope.launch {
+            // Items deleted, renamed or moved since they were copied are left out (and said so).
+            val present = withContext(Dispatchers.IO) { c.paths.filter { p -> runCatching { fs.exists(p) }.getOrDefault(false) } }
+            _clip.value = null
+            if (present.isEmpty()) { _messages.tryEmit("Nothing to paste: the copied items are gone"); return@launch }
+            if (present.size < c.paths.size) _messages.tryEmit("${c.paths.size - present.size} of ${c.paths.size} copied items are gone; pasting the rest")
+            show(if (c.cut) operations.move(present, dest) else operations.copy(present, dest))
+        }
     }
 
     /** Deletes, or moves to the recycle bin when it's on (unless [permanent]). */
@@ -892,6 +1037,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun swapNames(a: String, b: String) = viewModelScope.launch {
+        if (readOnlyGuard(a, b)) return@launch
         panes.forEach { it.clearSelection() }
         val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.swapNames(File(a), File(b)) } }
         panes.forEach { it.refresh() }
@@ -900,6 +1046,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun createSymlink(target: String, name: String) = viewModelScope.launch {
         val dir = activePane.path
+        if (readOnlyGuard(dir)) return@launch
         panes.forEach { it.clearSelection() }
         val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.symlink(File(target), File(dir), name, com.filex.app.core.apps.RootShell.privileged()) } }
         panes.forEach { it.refresh() }
@@ -908,6 +1055,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun exportFileList(paths: List<String>) = viewModelScope.launch {
         val dir = File(paths.first()).parentFile ?: return@launch
+        if (readOnlyGuard(dir.path)) return@launch
         panes.forEach { it.clearSelection() }
         val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.exportList(paths.map(::File), dir) } }
         panes.forEach { it.refresh() }
@@ -934,11 +1082,16 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A home-screen shortcut was tapped: folders open in the active pane, files open in their viewer. */
     fun openShortcut(path: String) {
-        val f = File(path)
-        when {
-            !f.exists() -> _messages.tryEmit("\"${f.name}\" no longer exists")
-            f.isDirectory -> navigateActive(path)
-            else -> openPath(path)
+        viewModelScope.launch {
+            // Wait for the saved folders to be restored, or they'd replace the shortcut's folder on a cold start.
+            kotlinx.coroutines.withTimeoutOrNull(15_000) { restored.await() }
+            // Through the file layer: root, Android/data and archive shortcuts work too.
+            val st = withContext(Dispatchers.IO) { runCatching { fs.stat(path) }.getOrNull() }
+            when {
+                st == null -> _messages.tryEmit("\"${PathUtils.name(path)}\" no longer exists")
+                st.isDirectory -> { _home.trySend(Unit); navigateActive(path) }
+                else -> openFile(st)
+            }
         }
     }
 
@@ -955,6 +1108,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val recycleBinEnabled: Boolean? get() = graph.recycleBin.enabled
+    /** Whether [path] would go to the recycle bin on delete (Android/data, system or root folders can't). Reads the storage list: call off the main thread. */
+    fun canBin(path: String): Boolean = graph.recycleBin.canBin(path)
     fun setRecycleBin(on: Boolean) { graph.recycleBin.enabled = on }
 
     fun cancelTask(id: Long) = operations.cancel(id)
@@ -1016,12 +1171,16 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val dir = File(app.filesDir, "wallpaper")
         val path = withContext(Dispatchers.IO) {
-            dir.listFiles()?.forEach { it.delete() }
-            if (uri == null) return@withContext ""
+            if (uri == null) { dir.listFiles()?.forEach { it.delete() }; return@withContext "" }
             dir.mkdirs()
             val out = File(dir, "bg_${System.currentTimeMillis()}")
-            runCatching { app.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().use { i.copyTo(it) } }; out.path }.getOrDefault("")
+            // The old picture is removed only once the new copy is complete.
+            runCatching { app.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().use { i.copyTo(it) } }; out.path }
+                .onSuccess { dir.listFiles()?.forEach { if (it != out) it.delete() } }
+                .onFailure { out.delete() }
+                .getOrNull()
         }
+        if (path == null) { _messages.tryEmit("Couldn't read that picture; the background wasn't changed"); return@launch }
         graph.settings.setWallpaper(path)
     }
 
@@ -1047,7 +1206,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 /** "photos.tar.gz" -> "photos", "a.zip" -> "a". */
 fun archiveBaseName(name: String): String {
     val lower = name.lowercase()
-    val double = listOf(".tar.gz", ".tar.bz2", ".tar.xz").firstOrNull { lower.endsWith(it) }
+    val double = listOf(".tar.gz", ".tar.bz2", ".tar.xz", ".tar.lz4").firstOrNull { lower.endsWith(it) }
     return if (double != null) name.dropLast(double.length) else name.substringBeforeLast('.').ifEmpty { name }
 }
 

@@ -32,9 +32,34 @@ object Intents {
             runCatching { context.createDeviceProtectedStorageContext().dataDir.canonicalPath }.getOrNull(),
         )
         val cache = runCatching { context.cacheDir.canonicalPath }.getOrNull()
+        val webViewCache = runCatching { File(context.cacheDir, "WebView").canonicalPath }.getOrNull()
         val inData = roots.any { canon == it || canon.startsWith("$it/") }
         val inCache = cache != null && (canon == cache || canon.startsWith("$cache/"))
-        return inData && !inCache
+        val inWebView = webViewCache != null && (canon == webViewCache || canon.startsWith("$webViewCache/"))
+        return inData && (!inCache || inWebView)
+    }
+
+    /** filex's own folders on storage: Android/data|obb|media/<filex> (TeleDrive files, caches), any letter case. */
+    fun isOwnAppFolder(context: Context, path: String): Boolean {
+        val rx = Regex("/android/(?:data|obb|media)/" + Regex.escape(context.packageName.lowercase()) + "(?:/|$)")
+        val canon = runCatching { File(path).canonicalPath }.getOrDefault(path)
+        return rx.containsMatchIn(path.lowercase()) || rx.containsMatchIn(canon.lowercase())
+    }
+
+    /**
+     * Strict check for paths that come FROM other apps (links handed to filex, "_data" columns, guessed real
+     * paths): everything private, plus ALL of filex's cache (decrypted vault views, previews, downloads) and
+     * filex's own Android/data|obb|media folders. Outgoing shares keep using [isPrivate], which allows the cache.
+     */
+    fun isPrivateIncoming(context: Context, path: String): Boolean {
+        if (isPrivate(context, path)) return true
+        val canon = runCatching { File(path).canonicalPath }.getOrDefault(path)
+        val caches = listOfNotNull(
+            runCatching { context.cacheDir.canonicalPath }.getOrNull(),
+            runCatching { context.codeCacheDir.canonicalPath }.getOrNull(),
+        ) + runCatching { context.externalCacheDirs.filterNotNull().map { it.canonicalPath } }.getOrDefault(emptyList())
+        if (caches.any { canon == it || canon.startsWith("$it/") }) return true
+        return isOwnAppFolder(context, path)
     }
 
     /**
@@ -42,23 +67,24 @@ object Intents {
      * path into them, or filex's own file provider. (filex can read those, the other app can't.)
      */
     fun pointsToPrivate(context: Context, uri: Uri): Boolean {
+        // "content://0@<pkg>.fileprovider/…" (a user id in front) reaches the same provider.
+        val ours = uri.scheme == "content" && uri.authority?.substringAfterLast('@') == context.packageName + ".fileprovider"
         val path = when {
             uri.scheme == "file" -> uri.path
-            uri.authority == context.packageName + ".fileprovider" -> uri.path?.let { p ->
+            ours -> uri.path?.let { p ->
                 when {
                     p.startsWith("/root/") -> p.removePrefix("/root")
                     // <cache-path name="cache"> in file_paths.xml: /cache/<file> is a file in filex's own cache folder.
                     p.startsWith("/cache/") -> File(context.cacheDir, p.removePrefix("/cache/")).path
-                    else -> null
+                    // <external-path name="external">: /external/<file> is on internal storage.
+                    p.startsWith("/external/") -> File(com.filex.app.core.fs.StorageRoots.internal, p.removePrefix("/external/")).path
+                    // Anything else of ours that can't be mapped: refused rather than guessed.
+                    else -> return true
                 }
             }
             else -> null
-        } ?: return false
-        if (isPrivate(context, path)) return true
-        // Decrypted copies of vault files (while it's unlocked) are filex's own business too.
-        val canon = runCatching { File(path).canonicalPath }.getOrDefault(path)
-        val view = runCatching { File(context.cacheDir, "vault-view").canonicalPath }.getOrNull()
-        return view != null && (canon == view || canon.startsWith("$view/"))
+        } ?: return ours
+        return isPrivateIncoming(context, path)
     }
 
     fun open(context: Context, path: String, forceChooser: Boolean = false, mimeOverride: String? = null) {
