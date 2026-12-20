@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -290,20 +291,20 @@ private fun featurePages() = listOf(
         "Access any restricted folder.",
         Icons.Rounded.AdminPanelSettings, listOf(Icons.Rounded.Lock, Icons.Rounded.SdCard, Icons.Rounded.FolderZip, Icons.Rounded.Terminal), TileToneLike.PRIMARY,
         listOf(
-            Icons.Rounded.ViewColumn to "Dual pane or single pane: switch with one tap, whenever you like",
+            Icons.Rounded.ViewColumn to "Dual pane or single pane: switch with one tap",
             Icons.Rounded.FolderZip to "Browse ZIP, RAR, 7z and ROM payloads without extracting a byte",
             Icons.Rounded.Terminal to "A built-in terminal with tabs, a root shell and the keys your keyboard lacks",
             Icons.Rounded.Security to "Root and Shizuku step in only when a task calls for them",
         ),
     ),
     FeaturePage(
-        "TELEDRIVE", "Unlimited cloud. Already yours.",
-        "TeleDrive turns your Telegram account into a private cloud drive. No new account, no monthly plan.",
-        Icons.Rounded.CloudUpload, listOf(Icons.Rounded.Cloud, Icons.Rounded.CreateNewFolder, Icons.Rounded.CloudDownload, Icons.Rounded.Share), TileToneLike.TERTIARY,
+        "CLOUD & TRANSFER", "Your files, everywhere.",
+        "Unlimited cloud, fast downloads and instant sharing, all built in.",
+        Icons.Rounded.CloudUpload, listOf(Icons.Rounded.Cloud, Icons.Rounded.Speed, Icons.Rounded.Wifi, Icons.Rounded.Share), TileToneLike.TERTIARY,
         listOf(
-            Icons.Rounded.CloudUpload to "Files up to 2 GB each, or 4 GB with Telegram Premium",
-            Icons.Rounded.Folder to "Real folders you can move, rename and organise",
-            Icons.Rounded.Share to "Send to TeleDrive from any app's share menu",
+            Icons.Rounded.CloudUpload to "TeleDrive: your Telegram account becomes a private cloud drive with real folders",
+            Icons.Rounded.Speed to "FileX Downloader: up to 16 connections per file, with pause and resume",
+            Icons.Rounded.Wifi to "LocalSend built in: share with phones and PCs running the official LocalSend app",
         ),
     ),
     FeaturePage(
@@ -317,43 +318,23 @@ private fun featurePages() = listOf(
         ),
     ),
     FeaturePage(
-        "DOCUMENTS", "Open anything. Read anywhere.",
-        "A complete document reader built in. No office suite, no extra apps.",
-        Icons.Rounded.Description, listOf(Icons.Rounded.PictureAsPdf, Icons.Rounded.TableChart, Icons.Rounded.AutoStories, Icons.Rounded.Slideshow), TileToneLike.TERTIARY,
+        "DOCUMENTS & STUDIO", "Read it. Edit it. Share it.",
+        "A complete document reader and creative studio. Everything is processed on your phone.",
+        Icons.Rounded.Description, listOf(Icons.Rounded.PictureAsPdf, Icons.Rounded.Movie, Icons.Rounded.AutoStories, Icons.Rounded.QrCode2), TileToneLike.PRIMARY,
         listOf(
-            Icons.Rounded.PictureAsPdf to "A smooth, fast PDF viewer",
-            Icons.Rounded.Description to "Word, Excel and PowerPoint (DOCX, XLSX, PPTX), OpenDocument and RTF",
-            Icons.Rounded.AutoStories to "EPUB books that remember where you stopped reading",
-            Icons.Rounded.TableChart to "Markdown, CSV tables and text, neatly formatted",
-        ),
-    ),
-    FeaturePage(
-        "STUDIO", "One app. Every tool.",
-        "Edit PDFs, polish photos and video, and share in seconds. Everything is processed on your phone; nothing is uploaded.",
-        Icons.Rounded.AutoAwesome, listOf(Icons.Rounded.PictureAsPdf, Icons.Rounded.QrCode2, Icons.Rounded.Mic, Icons.Rounded.Movie), TileToneLike.PRIMARY,
-        listOf(
-            Icons.Rounded.PictureAsPdf to "PDF studio: merge, split, sign and watermark your documents",
+            Icons.Rounded.Description to "PDF, Word, Excel, PowerPoint, OpenDocument, EPUB, Markdown and CSV",
+            Icons.Rounded.PictureAsPdf to "PDF studio: merge, split, sign and watermark",
             Icons.Rounded.Movie to "Media studio: trim, compress, convert and strip photo metadata",
-            Icons.Rounded.QrCode2 to "Voice recorder and QR studio, ready when you are",
-        ),
-    ),
-    FeaturePage(
-        "TRANSFER", "Faster downloads. Instant sharing.",
-        "The FileX Downloader and LocalSend are built right in. No extra apps, no cables.",
-        Icons.Rounded.Download, listOf(Icons.Rounded.Speed, Icons.Rounded.Wifi, Icons.Rounded.Language, Icons.Rounded.PhoneAndroid), TileToneLike.SECONDARY,
-        listOf(
-            Icons.Rounded.Speed to "FileX Downloader: up to 16 connections per file, with pause and resume",
-            Icons.Rounded.Language to "A built-in browser that hands every download straight to it",
-            Icons.Rounded.Wifi to "LocalSend built in: share with phones and PCs running the official LocalSend app, over Wi-Fi",
+            Icons.Rounded.Mic to "Voice recorder and QR studio, ready when you are",
         ),
     ),
     FeaturePage(
         "STORAGE", "See every gigabyte. Free it in one tap.",
         "The Storage analyzer maps your space. The Cleaner clears what you don't need.",
-        Icons.Rounded.DonutLarge, listOf(Icons.Rounded.CleaningServices, Icons.Rounded.ContentCopy, Icons.Rounded.Storage, Icons.Rounded.DeleteSweep), TileToneLike.PRIMARY,
+        Icons.Rounded.DonutLarge, listOf(Icons.Rounded.CleaningServices, Icons.Rounded.ContentCopy, Icons.Rounded.Storage, Icons.Rounded.DeleteSweep), TileToneLike.SECONDARY,
         listOf(
             Icons.Rounded.DonutLarge to "A visual map of what's taking up your storage",
-            Icons.Rounded.CleaningServices to "Clears app caches, junk files, empty folders and leftovers of removed apps",
+            Icons.Rounded.CleaningServices to "Clears app caches, junk, empty folders and leftovers of removed apps",
             Icons.Rounded.ContentCopy to "Finds duplicates and large files for you to review",
         ),
     ),
@@ -370,6 +351,7 @@ private fun featurePages() = listOf(
 )
 
 /** Page one: the logo inside a slowly turning colour ring, breathing gently. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WelcomePage(offset: Float) {
     val cs = MaterialTheme.colorScheme
@@ -378,8 +360,10 @@ private fun WelcomePage(offset: Float) {
     val breathe by t.animateFloat(0.96f, 1.04f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1800), androidx.compose.animation.core.RepeatMode.Reverse), label = "breathe")
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
+    // Centred on tall screens, scrollable on short ones.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 28.dp),
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(horizontal = 28.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Box(Modifier.size(200.dp).graphicsLayer { translationX = offset * 120f; scaleX = breathe; scaleY = breathe }, contentAlignment = Alignment.Center) {
@@ -411,15 +395,26 @@ private fun WelcomePage(offset: Float) {
                     style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
                 Spacer(Modifier.height(20.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Wraps to a second line on narrow screens instead of cutting a chip.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Root & Shizuku", "Single & dual pane", "Material You").forEach { c ->
                         Surface(shape = RoundedCornerShape(50), color = cs.secondaryContainer) {
                             Text(c, style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer, maxLines = 1, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                         }
                     }
                 }
+                Spacer(Modifier.height(16.dp))
+                val ctx = LocalContext.current
+                FilledTonalButton(onClick = {
+                    com.filex.app.util.Intents.start(ctx, Intent(Intent.ACTION_VIEW, Uri.parse(com.filex.app.util.Links.TELEGRAM)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Updates & support · t.me/AGitLord", maxLines = 1)
+                }
             }
         }
+    }
     }
 }
 

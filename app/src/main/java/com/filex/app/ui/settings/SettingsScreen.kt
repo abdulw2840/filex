@@ -3,6 +3,7 @@ package com.filex.app.ui.settings
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Image
 import com.filex.app.ui.common.wallpaper
@@ -92,7 +93,13 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
                 )
                 ShizukuStatus()
             }
-            com.filex.app.ui.common.FxCard("About") { Text("filex ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium) }
+            com.filex.app.ui.common.FxCard("About") {
+                Text("filex ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                com.filex.app.ui.common.GridAction("Updates & support on Telegram · @AGitLord", {
+                    com.filex.app.util.Intents.start(ctx, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(com.filex.app.util.Links.TELEGRAM)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }, Modifier.fillMaxWidth(), icon = Icons.AutoMirrored.Rounded.Send)
+            }
             Spacer(Modifier.size(12.dp))
         }
     }
