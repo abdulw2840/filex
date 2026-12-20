@@ -199,7 +199,11 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             // filex (one-time key), and filex picks the name and folder. It used to take any name from any
             // page at any time: a site could silently write files anywhere on storage ("../DCIM/…").
             addJavascriptInterface(object {
-                @JavascriptInterface fun part(key: String, b64: String): Boolean = blobJobs.part(key, b64)
+                @JavascriptInterface fun part(key: String, b64: String): Boolean {
+                    val ok = blobJobs.part(key, b64)
+                    if (!ok && blobJobs.tooBig.remove(key)) post { Intents.toast(ctx, "Couldn't save: the file is too big") }
+                    return ok
+                }
                 @JavascriptInterface fun done(key: String) {
                     if (!blobJobs.has(key)) return
                     val f = blobJobs.done(key)
@@ -218,10 +222,14 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                         return false
                     }
                     if (u.scheme == "about" || u.scheme == "blob" || u.scheme == "data") return false
+                    // A page may not start other apps on its own (redirects, scripts): only a tap does.
+                    if (!request.hasGesture()) { Intents.toast(ctx, "Blocked a page from opening another app"); return true }
                     // intent:, market:, mailto:, tel: … go to the right app, as a plain link (see safeExternalIntent).
                     val i = safeExternalIntent(ctx, u) ?: return true
+                    val fallback = i.getStringExtra("browser_fallback_url")
+                    i.removeExtra("browser_fallback_url")
                     val handled = runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-                    if (!handled) i.getStringExtra("browser_fallback_url")?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                    if (!handled) fallback?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
                         ?.let { view.loadUrl(it) }
                     return true
                 }
@@ -277,6 +285,9 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                         // Opened by the page on its own (after a countdown, or an ad): load it in a hidden view just far
                         // enough to learn where it goes, then offer it instead of opening it.
                         val probe = WebView(ctx)
+                        probe.settings.javaScriptEnabled = false
+                        probe.settings.allowFileAccess = false
+                        probe.settings.allowContentAccess = false
                         var taken = false
                         fun take(u: String) {
                             if (taken || u.isBlank() || u == "about:blank") return
@@ -561,6 +572,8 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 confirmClear = false
                 tabs.toList().forEach { t -> t.web?.let { it.clearHistory(); it.clearCache(true); it.destroy() } }
                 tabs.clear(); tabs.add(BrowserTab(System.nanoTime(), "")); current = 0
+                seenRequests.clear()
+                graph.downloads.clearSavedLogins()
                 CookieManager.getInstance().removeAllCookies(null); CookieManager.getInstance().flush()
                 android.webkit.WebStorage.getInstance().deleteAllData()
                 android.webkit.WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
@@ -619,8 +632,8 @@ private class PageFile(val url: String, val name: String, val web: WebView)
 /** A name for a file the page suggested: no folders, no hidden/".." names, no control characters. */
 internal fun safeFileName(raw: String?, fallback: String = "download.bin"): String {
     val n = (raw ?: "").substringAfterLast('/').substringAfterLast('\\')
-        .filter { it >= ' ' && it != '\u007f' }.trim().trimStart('.').trim()
-    return n.take(180).ifBlank { fallback }
+        .filter { it >= ' ' && it != '\u007f' }.trim().trimStart('.', ' ').trim()
+    return n.take(180).let { if (it.isBlank() || it == "." || it == "..") fallback else it }
 }
 
 private fun downloadDir() = java.io.File(com.filex.app.core.fs.StorageRoots.internal, "Download").apply { mkdirs() }
@@ -656,7 +669,9 @@ private fun blobFetchJs(url: String, key: String): String =
 
 /** Saves the user agreed to: one-time key → temp file in Download, renamed when complete. */
 private class BlobJobs(private val ctx: android.content.Context) {
-    private class Job(val name: String, val tmp: java.io.File) { var out: java.io.OutputStream? = null }
+    private class Job(val name: String, val tmp: java.io.File) { var out: java.io.OutputStream? = null; var total = 0L }
+    /** Keys whose save was stopped for being over the size cap (so the page handler can tell the user). */
+    val tooBig: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val jobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
     fun start(name: String): String {
@@ -672,7 +687,10 @@ private class BlobJobs(private val ctx: android.content.Context) {
         val j = jobs[key] ?: return false
         return runCatching {
             val o = j.out ?: java.io.BufferedOutputStream(java.io.FileOutputStream(j.tmp), 1 shl 20).also { j.out = it }
-            o.write(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+            val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+            j.total += bytes.size
+            if (j.total > 2L * 1024 * 1024 * 1024) { tooBig += key; fail(key); return false }
+            o.write(bytes)
             true
         }.getOrElse { fail(key); false }
     }
@@ -706,18 +724,24 @@ private class BlobJobs(private val ctx: android.content.Context) {
  */
 private fun safeExternalIntent(ctx: android.content.Context, u: Uri): Intent? = runCatching {
     when (u.scheme?.lowercase()) {
-        null, "file", "content", "javascript", "filesystem", "chrome", "about" -> return null
+        "mailto", "tel", "sms", "smsto", "geo", "market", "intent" -> {}
+        else -> return null
     }
     val i = if (u.scheme.equals("intent", true)) Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, u)
     val grants = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
         Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
     i.flags = i.flags and grants.inv()
+    // Only "view this link": no SEND / CALL / other actions a page could pick through an intent: link.
+    if (i.action == null) i.action = Intent.ACTION_VIEW else if (i.action != Intent.ACTION_VIEW) return null
+    val fallback = i.getStringExtra("browser_fallback_url")
+    i.replaceExtras(null as android.os.Bundle?)
+    if (fallback != null) i.putExtra("browser_fallback_url", fallback)
     i.addCategory(Intent.CATEGORY_BROWSABLE)
     i.component = null
     i.selector = null
     i.clipData = null
     if (i.`package` == ctx.packageName) return null
-    when (i.data?.scheme?.lowercase()) { "file", "content", "javascript" -> return null }
+    when (i.data?.scheme?.lowercase()) { "file", "content", "javascript", "data", "blob", "filesystem", "chrome", "about", "view-source" -> return null }
     i
 }.getOrNull()
 

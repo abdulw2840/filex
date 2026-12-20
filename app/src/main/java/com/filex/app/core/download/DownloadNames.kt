@@ -48,5 +48,6 @@ object DownloadNames {
 
     /** No folders, characters Android/FAT refuse, control characters, or leading dots. */
     fun clean(name: String): String = name.substringAfterLast('/').substringAfterLast('\\')
-        .replace(Regex("[\\u0000-\\u001f\\u007f:*?\"<>|]"), "_").trim().trimStart('.').trim()
+        .replace(Regex("[\\u0000-\\u001f\\u007f:*?\"<>|]"), "_").trim().trimStart('.', ' ', '\t').trim()
+        .let { if (it.isBlank() || it == "." || it == "..") "" else it }
 }

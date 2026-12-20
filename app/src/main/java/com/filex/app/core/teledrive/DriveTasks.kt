@@ -70,7 +70,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
         return ops.custom(OpKind.UPLOAD, "$title to TeleDrive", "TeleDrive", origin = "teledrive") {
             drive.awaitReady()
             status("Checking what TeleDrive already has…")
-            drive.awaitIndex()
+            if (drive.awaitIndex() == null) throw TdException(0, "Couldn't check what TeleDrive already has, try again once it's connected")
             val jobs = ArrayList<Pair<File, String>>()
             var skipped = 0
             for (it in items) {
@@ -144,9 +144,9 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
                 // Noted before starting, so files still to go can be offered again if filex gets killed.
                 val jid = PendingUploads.begin()
                 try {
-                    PendingUploads.add(app, uris.map { u ->
-                        val direct = directFile(u)
-                        PendingUploads.Item(jid, direct?.name ?: displayName(u) ?: "Shared file", direct?.path, DrivePaths.normalize(folder))
+                    // Only files filex can open again later can be offered for a retry; content:// shares end with the sharing screen.
+                    PendingUploads.add(app, uris.mapNotNull { u ->
+                        directFile(u)?.let { direct -> PendingUploads.Item(jid, direct.name, direct.path, DrivePaths.normalize(folder)) }
                     })
                     uploadAll(jobs, jid, isTemp = { it in temps }) { f -> if (f in temps) f.delete() }
                 } finally {
@@ -229,10 +229,12 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
                     copyAtomically(cached, target)
                     saved += target.path
                     touched(dir.path)
-                    drive.forget(f)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     warn("${f.name}: ${e.message}")
+                } finally {
+                    // TDLib's own cached copy (up to 4 GB) goes whether this worked, failed or was cancelled.
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { drive.forget(f) }
                 }
                 before += f.size
                 m.to(before)

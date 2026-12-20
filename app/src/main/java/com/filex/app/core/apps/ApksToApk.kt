@@ -99,8 +99,14 @@ object ApksToApk {
             }
             // Some hardware keystores refuse SHA-1 (needed by v1 signing); fall back to v2/v3 only.
             runCatching { attempt(true) }.onFailure { attempt(false) }
-            output.delete()
-            if (!tmp.renameTo(output)) { tmp.copyTo(output, overwrite = true) }
+            // renameTo swaps the finished file in over the old one in a single step; the old output is never deleted first.
+            if (!tmp.renameTo(output)) {
+                val copy = File(output.parentFile, ".${output.name}.copy")
+                try {
+                    tmp.copyTo(copy, overwrite = true)
+                    if (!copy.renameTo(output)) throw java.io.IOException("Couldn't save ${output.name}")
+                } finally { copy.delete() }
+            }
         } finally {
             tmp.delete()
         }

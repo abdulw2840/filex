@@ -36,7 +36,15 @@ class ApkBundle private constructor(val file: File, val parts: List<BundlePart>,
         else {
             val zf = ZipFile(file)
             val h = zf.getFileHeader(part.entry) ?: run { zf.close(); error("Missing ${part.entry}") }
+            // A zip bomb claims small sizes and inflates huge: stop after what one entry may reasonably hold.
             object : java.io.FilterInputStream(zf.getInputStream(h)) {
+                private var total = 0L
+                private fun count(n: Int): Int {
+                    if (n > 0) { total += n; if (total > MAX_ENTRY) throw java.io.IOException("An entry in ${file.name} is too big (zip bomb?)") }
+                    return n
+                }
+                override fun read(): Int { val b = super.read(); if (b >= 0) count(1); return b }
+                override fun read(b: ByteArray, off: Int, len: Int): Int = count(super.read(b, off, len))
                 override fun close() { try { super.close() } finally { zf.close() } }
             }
         }
@@ -86,6 +94,8 @@ class ApkBundle private constructor(val file: File, val parts: List<BundlePart>,
     }
 
     companion object {
+        private const val MAX_ENTRY = 4L * 1024 * 1024 * 1024
+        private const val MAX_TOTAL = 6L * 1024 * 1024 * 1024
         private val densities = setOf("ldpi", "mdpi", "tvdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi", "nodpi", "anydpi")
         private val abis = setOf("armeabi", "armeabi_v7a", "arm64_v8a", "x86", "x86_64", "mips", "mips64")
 
@@ -122,6 +132,7 @@ class ApkBundle private constructor(val file: File, val parts: List<BundlePart>,
                 val headers = zf.fileHeaders.filter { !it.isDirectory }
                 val apks = headers.filter { it.fileName.endsWith(".apk", true) }
                 if (apks.isEmpty()) error("No APKs found inside ${file.name}")
+                if (headers.any { it.uncompressedSize > MAX_ENTRY } || headers.sumOf { it.uncompressedSize.coerceAtLeast(0) } > MAX_TOTAL) error("${file.name} is too big to unpack")
                 // Base: "base.apk", else the APK named after the package (XAPK), else the largest one.
                 val base = apks.firstOrNull { it.fileName.substringAfterLast('/').equals("base.apk", true) }
                     ?: apks.filter { configOf(it.fileName) == null && !it.fileName.substringAfterLast('/').startsWith("split_") }

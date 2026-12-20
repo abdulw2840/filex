@@ -59,8 +59,8 @@ object AppRepository {
         if (odd.isEmpty() || !RootShell.privileged()) return list
         val script = odd.joinToString("; ") { a ->
             val p = RootShell.q(a.pkg)
-            "echo '##${a.pkg}'; dumpsys package $p | grep -m1 -E '^ +User 0:'; " +
-                "for f in ${'$'}(pm path $p 2>/dev/null | sed 's/^package://'); do echo \"@@${'$'}f ${'$'}(stat -c %s \"${'$'}f\" 2>/dev/null)\"; done"
+            "echo ${RootShell.q("##" + a.pkg)}; dumpsys package $p | grep -m1 -E '^ +User 0:'; " +
+                "pm path $p 2>/dev/null | sed 's/^package://' | while IFS= read -r f; do echo \"@@${'$'}f ${'$'}(stat -c %s \"${'$'}f\" 2>/dev/null)\"; done"
         }
         val out = runCatching { RootShell.run(script).out }.getOrNull() ?: return list
         data class Info(var installed: Boolean? = null, var hidden: Boolean? = null, var enabled: Int? = null, val apks: MutableList<Pair<String, Long>> = ArrayList())
@@ -133,16 +133,18 @@ object AppActions {
     private fun q(s: String) = RootShell.q(s)
     private fun cmd(c: String, ok: String): String {
         val r = RootShell.run(c)
-        return if (r.ok && r.out.none { it.contains("Failure", true) || it.contains("Error", true) }) ok else r.message
+        return if (r.ok && (r.out + r.err).none { it.contains("Failure", true) || it.contains("Error", true) }) ok else r.message
     }
+    private const val ODD = "Odd package name"
 
-    fun freeze(pkg: String) = cmd("pm disable-user --user 0 ${q(pkg)}", "Frozen")
-    fun unfreeze(pkg: String) = cmd("pm enable --user 0 ${q(pkg)}", "Unfrozen")
+    fun freeze(pkg: String) = if (!safe(pkg)) ODD else cmd("pm disable-user --user 0 ${q(pkg)}", "Frozen")
+    fun unfreeze(pkg: String) = if (!safe(pkg)) ODD else cmd("pm enable --user 0 ${q(pkg)}", "Unfrozen")
     /**
      * Hides an app the way Amarok does: disabled first (so it can't run, and Settings doesn't list it
      * among disabled apps once hidden), then hidden from the launcher, Settings and the app list.
      */
     fun hide(pkg: String): String {
+        if (!safe(pkg)) return ODD
         val p = q(pkg)
         val disable = if (RootShell.mode() == RootShell.Mode.ROOT) "pm disable $p 2>/dev/null || pm disable-user --user 0 $p" else "pm disable-user --user 0 $p"
         val d = RootShell.run(disable)
@@ -157,13 +159,15 @@ object AppActions {
 
     /** Undoes [hide] (and a plain freeze): unhidden and enabled again. */
     fun unhide(pkg: String): String {
+        if (!safe(pkg)) return ODD
         val p = q(pkg)
-        RootShell.run("pm unhide --user 0 $p")
+        val u = RootShell.run("pm unhide --user 0 $p")
+        if (!u.ok) return u.message
         val e = RootShell.run("pm enable --user 0 $p")
         return if (e.ok) "Visible again" else e.message
     }
-    fun forceStop(pkg: String) = cmd("am force-stop ${q(pkg)}", "Stopped")
-    fun clearData(pkg: String) = cmd("pm clear ${q(pkg)}", "Data cleared")
+    fun forceStop(pkg: String) = if (!safe(pkg)) ODD else cmd("am force-stop ${q(pkg)}", "Stopped")
+    fun clearData(pkg: String) = if (!safe(pkg)) ODD else cmd("pm clear ${q(pkg)}", "Data cleared")
 
     fun clearCache(pkg: String): String = clearCacheChecked(null, pkg).text
 
@@ -184,7 +188,8 @@ object AppActions {
         if (RootShell.available()) {
             val before = ctx?.let { AppStorage.sizes(it, pkg)?.cache }
             val dirs = listOf("/data/user/$u/$pkg/cache", "/data/user/$u/$pkg/code_cache", "/data/user_de/$u/$pkg/cache", "/data/user_de/$u/$pkg/code_cache", "/data/media/$u/Android/data/$pkg/cache")
-            val r = RootShell.run("( " + dirs.joinToString("; ") { "rm -rf '$it'/* '$it'/.[!.]* '$it'/..?* 2>/dev/null" } + "; true )")
+            // A folder that doesn't exist is fine; an rm that fails is not.
+            val r = RootShell.run("( ok=0; for d in ${dirs.joinToString(" ") { q(it) }}; do [ -d \"${'$'}d\" ] || continue; rm -rf \"${'$'}d\"/* \"${'$'}d\"/.[!.]* \"${'$'}d\"/..?* || ok=1; done; exit ${'$'}ok )")
             if (!r.ok) return Outcome(false, r.message)
             val after = ctx?.let { AppStorage.sizes(it, pkg)?.cache }
             return when {
@@ -240,11 +245,12 @@ object AppActions {
 
     /** User app: full uninstall. System app: removed for user 0 only (restorable with [restore]). */
     fun uninstall(app: AppEntry, keepData: Boolean = false): String {
+        if (!safe(app.pkg)) return ODD
         val k = if (keepData) "-k " else ""
         return if (app.system) cmd("pm uninstall $k--user 0 ${q(app.pkg)}", "Removed for this user (restorable)")
         else cmd("pm uninstall $k${q(app.pkg)}", "Uninstalled")
     }
 
     /** Brings back a system app removed with "pm uninstall --user 0". */
-    fun restore(pkg: String) = cmd("cmd package install-existing ${q(pkg)}", "Restored")
+    fun restore(pkg: String) = if (!safe(pkg)) ODD else cmd("cmd package install-existing ${q(pkg)}", "Restored")
 }

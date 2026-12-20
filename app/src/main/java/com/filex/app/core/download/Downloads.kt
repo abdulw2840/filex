@@ -108,7 +108,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
     fun add(url: String, name: String, dir: String, connections: Int, probe: Probe?, headers: Map<String, String> = emptyMap()): Long {
         val id = System.currentTimeMillis()
         val d = Download(
-            id, probe?.url ?: url, DriveTasks.freeName(File(dir), name.ifBlank { "download" }).name, dir,
+            id, probe?.url ?: url, DriveTasks.freeName(File(dir), DownloadNames.clean(name).ifBlank { "download" }).name, dir,
             total = probe?.size ?: -1, connections = connections.coerceIn(1, 16), resumable = probe?.resumable == true, mime = probe?.mime,
             headers = headers,
         )
@@ -287,8 +287,9 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                     if (code !in 200..299) throw IOException("Server answered $code")
                     // Asked for a range but got the whole file: only acceptable for a fresh single stream.
                     if (code == 200 && from > 0) throw IOException("The server no longer supports resuming; restart the download")
+                    if (from > 0 && code == 206 && c.getHeaderField("Content-Range") == null) throw IOException("The server didn't confirm the resumed range; restart the download")
                     // A web page instead of the file (login, countdown or an expired link): stop, don't save the page.
-                    if (from == 0L && isPage(c.contentType?.substringBefore(';')?.trim(), d.name)) throw NotAFile()
+                    if (isPage(c.contentType?.substringBefore(';')?.trim(), d.name)) throw NotAFile()
                     RandomAccessFile(d.part, "rw").use { raf ->
                         raf.seek(from)
                         c.inputStream.use { input ->
@@ -418,8 +419,21 @@ class Downloads(context: Context, private val ops: OperationManager, private val
     private fun find(id: Long) = _items.value.firstOrNull { it.id == id }
 
     private fun set(id: Long, persist: Boolean = true, f: (Download) -> Download) {
-        _items.update { l -> l.map { if (it.id == id) f(it) else it } }
+        _items.update { l -> l.map { if (it.id == id) withoutSecrets(f(it)) else it } }
         if (persist) save()
+    }
+
+    private val secretHeaders = setOf("cookie", "authorization", "proxy-authorization")
+
+    /** Login cookies / passwords are only kept while the download is unfinished (resuming needs them). */
+    private fun withoutSecrets(d: Download): Download =
+        if (d.active || d.state == DlState.PAUSED || d.headers.none { it.key.lowercase() in secretHeaders }) d
+        else d.copy(headers = d.headers.filterKeys { it.lowercase() !in secretHeaders })
+
+    /** Browser "Clear browsing data": forgets the saved cookies / passwords of every download. */
+    fun clearSavedLogins() {
+        _items.update { l -> l.map { d -> if (d.headers.none { it.key.lowercase() in secretHeaders }) d else d.copy(headers = d.headers.filterKeys { it.lowercase() !in secretHeaders }) } }
+        save()
     }
 
     @Synchronized
@@ -454,7 +468,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                 o.optString("error").takeIf { it.isNotBlank() && it != "null" }, o.optLong("created"), o.optLong("finished"), o.optInt("conn", 8),
                 o.optBoolean("res"), segs, o.optString("mime").takeIf { it.isNotBlank() && it != "null" }, o.optString("path").takeIf { it.isNotBlank() && it != "null" },
                 headers = o.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith { h.getString(it) } }.orEmpty(),
-            )
+            ).let { withoutSecrets(it) }
         }
     }.getOrDefault(emptyList())
 }

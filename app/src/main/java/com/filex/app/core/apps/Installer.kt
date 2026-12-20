@@ -104,7 +104,10 @@ object Installer {
     private suspend fun installWithRoot(context: Context, bundle: ApkBundle, apks: List<BundlePart>, label: String, task: TaskContext) {
         // Stage parts where root's `pm` can read them, then stream them into a pm session.
         // Shizuku's shell user can't read filex's private cache, but it can read the app's folder on shared storage.
-        val stage = File(context.externalCacheDir ?: context.cacheDir, "install_${System.nanoTime()}").apply { mkdirs() }
+        // Real root can read filex's private cache, so nothing else can swap the files while they wait. Shizuku's shell
+        // user can't, so there the shared app folder is still used.
+        val stageBase = if (RootShell.available()) context.cacheDir else (context.externalCacheDir ?: context.cacheDir)
+        val stage = File(stageBase, "install_${System.nanoTime()}").apply { mkdirs() }
         try {
             val files = apks.mapIndexed { i, part ->
                 task.status(part.name)
@@ -132,7 +135,10 @@ object Installer {
             }
             val commit = RootShell.run("pm install-commit $sid")
             val text = commit.out.joinToString(" ")
-            if (!commit.ok || !text.contains("Success")) error("Install failed: ${commit.message}")
+            if (!commit.ok || !text.contains("Success")) {
+                RootShell.run("pm install-abandon $sid")
+                error("Install failed: ${commit.message}")
+            }
             report("Installed $label")
         } finally {
             stage.deleteRecursively()

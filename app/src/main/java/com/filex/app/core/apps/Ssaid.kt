@@ -55,8 +55,8 @@ object Ssaid {
         val tmp = File(ctx.cacheDir, "ssaid_${System.nanoTime()}.xml")
         // In a sub-shell ( … ): an "exit" here must not end filex's shared root shell.
         val r = RootShell.run(
-            "( f=${q(file)}; [ -f \"\$f\" ] || exit 3; " +
-                "if [ \"\$(head -c 3 \"\$f\")\" = ABX ]; then abx2xml \"\$f\" ${q(tmp.path)}; else cp -f \"\$f\" ${q(tmp.path)}; fi && chmod 644 ${q(tmp.path)} )",
+            "( umask 077; f=${q(file)}; [ -f \"\$f\" ] || exit 3; " +
+                "if [ \"\$(head -c 3 \"\$f\")\" = ABX ]; then abx2xml \"\$f\" ${q(tmp.path)}; else cp -f \"\$f\" ${q(tmp.path)}; fi && chmod 600 ${q(tmp.path)} && chown ${android.os.Process.myUid()} ${q(tmp.path)} )",
         )
         return try {
             if (r.ok && tmp.isFile) tmp.readText() else null
@@ -156,7 +156,8 @@ object Ssaid {
      */
     fun applyNow(): Boolean {
         val script = "sleep 1; stop; n=0; while pidof system_server >/dev/null 2>&1 && [ \$n -lt 30 ]; do sleep 1; n=\$((n+1)); done; " +
-            "$APPLY; start"
+            // If Android's system server never stopped, don't swap the file under it: leave the change staged.
+            "if pidof system_server >/dev/null 2>&1; then start; else $APPLY; start; fi"
         return RootShell.run("(setsid sh -c ${q(script)} || nohup sh -c ${q(script)}) </dev/null >/dev/null 2>&1 &").ok
     }
 }

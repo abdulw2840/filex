@@ -44,19 +44,30 @@ class AdBlock(private val context: Context) {
         val set = HashSet<String>(200_000)
         var ok = 0
         for (src in SOURCES) runCatching {
+            val part = HashSet<String>()
             val c = URL(src).openConnection() as HttpURLConnection
+            try {
             c.connectTimeout = 15_000; c.readTimeout = 30_000
+            if (c.responseCode != 200) throw java.io.IOException("Server answered ${c.responseCode}")
+            var lineCount = 0
+            var charCount = 0L
             c.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { raw ->
+                    // A filter list is a few MB at most; refuse anything bigger instead of filling memory.
+                    if (++lineCount > 400_000) throw java.io.IOException("Ad list is too long")
+                    charCount += raw.length + 1
+                    if (charCount > 10L * 1024 * 1024) throw java.io.IOException("Ad list is too big")
                     val l = raw.trim()
                     val d = when {
                         l.startsWith("0.0.0.0 ") || l.startsWith("127.0.0.1 ") -> l.substringAfter(' ').substringBefore('#').trim()
                         l.startsWith("||") && l.endsWith("^") -> l.substring(2, l.length - 1)
                         else -> null
                     }
-                    if (d != null && '.' in d && '*' !in d && '/' !in d && d != "0.0.0.0" && !d.startsWith("localhost")) set += d.lowercase()
+                    if (d != null && '.' in d && '*' !in d && '/' !in d && d != "0.0.0.0" && !d.startsWith("localhost")) part += d.lowercase()
                 }
             }
+            } finally { c.disconnect() }
+            set += part
             ok++
         }
         if (ok == 0 || set.size < 1000) throw java.io.IOException("Couldn't download the ad lists")

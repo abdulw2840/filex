@@ -328,13 +328,40 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** A name from another app made safe: no separators or control characters, never "." / "..", at most 200 characters. */
+    private fun safeIncomingName(raw: String?): String? {
+        val n = (raw ?: return null).replace(Regex("[/\\\\\\u0000-\\u001f\\u007f]"), "_").trim().take(200).trim()
+        return n.takeIf { it.isNotBlank() && it != "." && it != ".." }
+    }
+
+    /** Copies what another app's provider gives us, but never more than the free space allows (keeps a margin). */
+    private fun copyLimited(ctx: Application, uri: android.net.Uri, out: File) {
+        val limit = ctx.cacheDir.usableSpace - 200L * 1024 * 1024
+        if (limit <= 0) throw java.io.IOException("Not enough free space")
+        try {
+            ctx.contentResolver.openInputStream(uri)!!.use { i ->
+                out.outputStream().use { o ->
+                    val buf = ByteArray(256 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = i.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > limit) throw java.io.IOException("Not enough free space")
+                        o.write(buf, 0, n)
+                    }
+                }
+            }
+        } catch (e: Throwable) { out.delete(); throw e }
+    }
+
     /** Copies a shared file into the app cache (when its real location is hidden). */
     private fun copyIncoming(ctx: Application, uri: android.net.Uri): String? = if (Intents.pointsToPrivate(ctx, uri)) null else runCatching {
         val name = ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }?.replace('/', '_') ?: "shared_${System.currentTimeMillis()}"
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }?.let { safeIncomingName(it) } ?: "shared_${System.currentTimeMillis()}"
         val dir = File(ctx.cacheDir, "incoming/" + System.nanoTime()).apply { mkdirs() }
         val out = File(dir, name)
-        ctx.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().use { o -> i.copyTo(o, 256 * 1024) } }
+        copyLimited(ctx, uri, out)
         out.path
     }.getOrNull()
 
@@ -357,7 +384,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     realPath(ctx, uri)?.let { return@runCatching it }
                     val name = ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                         ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                        ?.replace('/', '_')?.takeIf { it.isNotBlank() } ?: "document"
+                        ?.let { safeIncomingName(it) } ?: "document"
                     // No extension in the name: take it from the type, so the right viewer opens it.
                     val named = if (name.contains('.')) name else {
                         val type = ctx.contentResolver.getType(uri)
@@ -371,7 +398,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     val dir = java.io.File(ctx.cacheDir, "incoming/" + System.currentTimeMillis()).apply { mkdirs() }
                     val out = java.io.File(dir, named)
-                    ctx.contentResolver.openInputStream(uri)!!.use { i -> out.outputStream().use { o -> i.copyTo(o, 256 * 1024) } }
+                    copyLimited(ctx, uri, out)
                     // Keep the incoming folder small: drop copies from earlier sessions.
                     java.io.File(ctx.cacheDir, "incoming").listFiles()?.filter { it != dir && System.currentTimeMillis() - it.lastModified() > 86_400_000 }
                         ?.forEach { it.deleteRecursively() }

@@ -52,7 +52,7 @@ object RootShell {
             val out = ArrayList<String>()
             val err = ArrayList<String>()
             val r = Shell.cmd(*cmd).to(out, err).exec()
-            Result(r.isSuccess, out, err)
+            Result(r.isSuccess && !printsFailure(out + err), out, err)
         }
         Mode.SHIZUKU -> runShizuku(cmd.joinToString("\n"))
         Mode.NONE -> Result(false, emptyList(), listOf("Needs root or Shizuku"))
@@ -63,14 +63,24 @@ object RootShell {
         val m = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
         m.isAccessible = true
         val p = m.invoke(null, arrayOf("sh", "-c", script), null, null) as Process
+        // stderr is read on its own thread: a full pipe (64 KB) would otherwise block the process while we wait on stdout.
+        val err = java.util.Collections.synchronizedList(ArrayList<String>())
+        val errReader = Thread { runCatching { p.errorStream.bufferedReader().forEachLine { err += it } } }.apply { start() }
         val out = p.inputStream.bufferedReader().readLines()
-        val err = p.errorStream.bufferedReader().readLines()
         val code = p.waitFor()
+        errReader.join(2000)
+        val errLines = synchronized(err) { ArrayList(err) }
         // pm prints "Failure [...]" or an exception with exit code 0 on some versions.
-        val failed = code != 0 || (out + err).any { it.startsWith("Failure") || it.contains("Exception") }
-        Result(!failed, out, err)
+        val failed = code != 0 || printsFailure(out + errLines)
+        Result(!failed, out, errLines)
     } catch (e: Throwable) {
         Result(false, emptyList(), listOf("Shizuku: ${e.cause?.message ?: e.message ?: e.javaClass.simpleName}"))
+    }
+
+    /** pm / am / cmd print "Failure [...]", "Error: ..." or a Java exception even when the exit code is 0. */
+    private fun printsFailure(lines: List<String>) = lines.any {
+        it.startsWith("Failure") || it.startsWith("Error") || it.startsWith("Exception occurred") ||
+            it.startsWith("Exception in") || it.startsWith("java.lang.") || it.startsWith("android.os.")
     }
 
     fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"

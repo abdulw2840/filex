@@ -75,15 +75,17 @@ object WifiDns {
             "( f=/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml; [ -f \"\$f\" ] || f=/data/misc/wifi/WifiConfigStore.xml; " +
                 "[ -f \"\$f\" ] || exit 3; " +
                 "mkdir -p /data/adb/filex && chmod 700 /data/adb/filex; umask 077; " +
-                "if [ \"\$(head -c 3 \"\$f\")\" = ABX ]; then abx2xml \"\$f\" $tmp && cat $tmp; rm -f $tmp; else cat \"\$f\"; fi )",
+                "if [ \"\$(head -c 3 \"\$f\")\" = ABX ]; then abx2xml \"\$f\" $tmp && cat $tmp; rc=\$?; rm -f $tmp; exit \$rc; else cat \"\$f\"; fi )",
         )
         if (!r.ok) throw IllegalStateException("Couldn't read the saved networks")
         val xml = r.out.joinToString("\n")
         return xml.split("<WifiConfiguration>").drop(1).mapNotNull { block ->
             val ssid = str(block, "SSID") ?: return@mapNotNull null
             val psk = str(block, "PreSharedKey")
-            val wep = Regex("name=\"WEPKeys\"[^>]*>.*?<item value=\"([^\"]*)\"", RegexOption.DOT_MATCHES_ALL).find(block)?.groupValues?.get(1)?.let(::unescape)
-            val password = (psk ?: wep?.takeIf { it.isNotEmpty() })?.let(::unquote)
+            // A self-closing <string-array name="WEPKeys" … /> has no items: don't read into the tags after it.
+            val wep = Regex("name=\"WEPKeys\"[^>]*[^/>]>(.*?)</string-array>", RegexOption.DOT_MATCHES_ALL).find(block)?.groupValues?.get(1)
+                ?.let { items -> Regex("<item value=\"([^\"]*)\"").findAll(items).map { unescape(it.groupValues[1]) }.firstOrNull { it.isNotEmpty() } }
+            val password = (psk ?: wep)?.let(::unquote)
             SavedWifi(unquote(ssid), password, if (psk != null) "WPA" else if (wep != null) "WEP" else "nopass")
         }.distinctBy { it.ssid to it.password }.sortedBy { it.ssid.lowercase() }
     }

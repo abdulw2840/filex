@@ -499,7 +499,7 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
         return watch({ it is TdApi.UpdateFile || it is TdApi.UpdateMessageSendSucceeded || it is TdApi.UpdateMessageSendFailed }) { ch ->
             val pending = send(TdApi.SendMessage().apply { this.chatId = chatId; inputMessageContent = content })
             val fileId = (pending.content as? TdApi.MessageDocument)?.document?.document?.id ?: -1
-            if (pending.sendingState == null) return@watch parse(pending)!!
+            if (pending.sendingState == null) return@watch parse(pending) ?: throw TdException(0, "Telegram answered with an unexpected file type")
             onQueued(pending.id)
             try {
                 while (true) {
