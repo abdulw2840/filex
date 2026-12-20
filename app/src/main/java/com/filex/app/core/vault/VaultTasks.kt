@@ -114,11 +114,19 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
         val safeId = item.id.replace(Regex("[^A-Za-z0-9_.-]"), "_").let { if (it == "." || it == ".." || it.isBlank()) "item" else it }
         val out = File(vault.viewDir(), "$safeId/$safeName")
         if (out.isFile && out.length() == item.size) { onReady(out.path); return null }
-        return ops.custom(OpKind.VAULT_OUT, item.name, null, origin = "vault") {
+        // A second tap while this item is still being decrypted does nothing.
+        val running = opening[item.id]
+        if (running != null && ops.tasks.value.any { it.id == running && it.isActive }) return null
+        val id = ops.custom(OpKind.VAULT_OUT, item.name, null, origin = "vault") {
             setTotals(1, item.size)
             vault.working { runInterruptible { vault.extract(item, out) { progressBytes(it) } } }
             step(item.name)
             onReady(out.path)
         }
+        opening[item.id] = id
+        return id
     }
+
+    /** Item id -> the task decrypting it for viewing. */
+    private val opening = java.util.concurrent.ConcurrentHashMap<String, Long>()
 }

@@ -25,13 +25,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Unix permissions: reads the mode with lstat (or root), changes it with chmod (or root chmod). */
+/** Unix permissions: reads the mode with stat (follows links, like chmod; or root), changes it with chmod (or root chmod). */
 object Perms {
     fun read(path: String): Int? =
-        runCatching { android.system.Os.lstat(path).st_mode and 0x1FF }.getOrNull()
+        runCatching { android.system.Os.stat(path).st_mode and 0xFFF }.getOrNull()
             ?: runCatching {
                 if (!RootShell.privileged()) null
-                else RootShell.run("stat -c %a ${RootShell.q(path)}").out.firstOrNull()?.trim()?.toInt(8)
+                else RootShell.run("stat -L -c %a ${RootShell.q(path)}").out.firstOrNull()?.trim()?.toInt(8)
             }.getOrNull()
 
     /** Returns null on success, or a message. Shared storage (/sdcard) ignores permissions, so it is checked afterwards. */

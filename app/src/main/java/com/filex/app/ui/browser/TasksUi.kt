@@ -75,7 +75,8 @@ fun ConflictDialog(
     onAnswer: (ConflictChoice, Boolean) -> Unit,
     onCancelTask: () -> Unit,
 ) {
-    var all by remember { mutableStateOf(false) }
+    // Keyed on the request: a new conflict starts unchecked, so the last choice isn't applied silently.
+    var all by remember(req) { mutableStateOf(false) }
     val mergeable = req.sourceIsDir && req.targetIsDir
     AlertDialog(
         onDismissRequest = {},

@@ -50,7 +50,7 @@ object MediaInfo {
                 val e = ExifInterface(path)
                 fun a(tag: String) = e.getAttribute(tag)?.takeIf { it.isNotBlank() }
                 val rows = ArrayList<Pair<String, String>>()
-                if (o.outWidth > 0) rows += "Resolution" to "${o.outWidth} × ${o.outHeight} (${"%.1f".format(o.outWidth * o.outHeight / 1_000_000f)} MP)"
+                if (o.outWidth > 0 && o.outHeight > 0) rows += "Resolution" to "${o.outWidth} × ${o.outHeight} (${"%.1f".format(o.outWidth.toLong() * o.outHeight.toLong() / 1_000_000f)} MP)"
                 a(ExifInterface.TAG_DATETIME_ORIGINAL)?.let { rows += "Taken" to it }
                 listOfNotNull(a(ExifInterface.TAG_MAKE), a(ExifInterface.TAG_MODEL)).joinToString(" ").takeIf { it.isNotBlank() }?.let { rows += "Camera" to it }
                 a(ExifInterface.TAG_F_NUMBER)?.let { rows += "Aperture" to "f/$it" }

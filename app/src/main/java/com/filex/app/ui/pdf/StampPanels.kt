@@ -180,7 +180,8 @@ fun WatermarkPanel(ws: PdfWorkspace, onPickImage: () -> Unit) {
 @Composable
 private fun CenteredAt(x: Float, y: Float, content: @Composable () -> Unit) {
     Layout(content) { measurables, c ->
-        val p = measurables.first().measure(androidx.compose.ui.unit.Constraints())
+        val first = measurables.firstOrNull() ?: return@Layout layout(c.maxWidth, c.maxHeight) {}
+        val p = first.measure(androidx.compose.ui.unit.Constraints())
         layout(c.maxWidth, c.maxHeight) { p.place(IntOffset((x - p.width / 2f).roundToInt(), (y - p.height / 2f).roundToInt())) }
     }
 }
@@ -207,6 +208,7 @@ fun SignPanel(ws: PdfWorkspace) {
                         onDragStart = { current = listOf(it) },
                         onDrag = { ch, _ -> ch.consume(); current = current + ch.position },
                         onDragEnd = { if (current.size > 1) strokes += current; current = emptyList() },
+                        onDragCancel = { current = emptyList() },
                     )
                 },
             ) {
@@ -219,7 +221,7 @@ fun SignPanel(ws: PdfWorkspace) {
             if (strokes.isEmpty() && current.isEmpty()) Text("Sign here", Modifier.align(Alignment.Center), color = Color.LightGray)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { strokes.clear() }) { Text("Clear") }
+            TextButton(onClick = { strokes.clear(); current = emptyList() }) { Text("Clear") }
             TextButton(enabled = strokes.isNotEmpty(), onClick = { strokes.removeAt(strokes.lastIndex) }) { Text("Undo") }
             Spacer(Modifier.weight(1f))
             OutlinedTextField(pageText, { pageText = it.filter(Char::isDigit).take(5) }, singleLine = true,

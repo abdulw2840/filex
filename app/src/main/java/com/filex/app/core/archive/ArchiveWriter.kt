@@ -65,6 +65,7 @@ object ArchiveWriter {
                                 f.inputStream().use { i ->
                                     while (true) {
                                         val n = i.read(buf); if (n < 0) break
+                                        tar.write(buf, 0, n); ctx.progressBytes(n.toLong())
                                         currentCoroutineContext().ensureActive()
                                     }
                                 }

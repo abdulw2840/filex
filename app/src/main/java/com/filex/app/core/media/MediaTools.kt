@@ -144,14 +144,15 @@ object ImageTools {
         try {
             val ext = src.extension.lowercase()
             val isJpeg = ext == "jpg" || ext == "jpeg"
-            if (mode == Strip.ALL_BUT_DATE && (isJpeg || ext == "png")) {
+            val webpOk = mode == Strip.ALL_BUT_DATE && ext == "webp" && stripWebpChunks(src, tmp)
+            if (mode == Strip.ALL_BUT_DATE && (isJpeg || ext == "png" || webpOk)) {
                 // Real strip: rewrite the file keeping only what's needed to show the picture (this drops the EXIF
                 // thumbnail, IPTC, XMP, comments, maker notes and text chunks), then put back only the date and orientation.
                 val keepTags = runCatching {
                     val from = ExifInterface(src.path)
                     DATE_TAGS.mapNotNull { t -> from.getAttribute(t)?.let { t to it } }
                 }.getOrDefault(emptyList())
-                if (isJpeg) stripJpegSegments(src, tmp) else stripPngChunks(src, tmp)
+                if (isJpeg) stripJpegSegments(src, tmp) else if (!webpOk) stripPngChunks(src, tmp)
                 if (keepTags.isNotEmpty()) {
                     try {
                         val to = ExifInterface(tmp.path)
@@ -159,15 +160,19 @@ object ImageTools {
                         to.saveAttributes()
                     } catch (e: Exception) {
                         if (isJpeg) throw e
-                        note = "the date taken couldn't be kept in a PNG"
+                        note = if (webpOk) "the date taken couldn't be kept" else "the date taken couldn't be kept in a PNG"
                     }
                 }
                 swapFile(tmp, dest)
                 dest.setLastModified(src.lastModified())
                 return note
             }
-            if (canStripInPlace(src.name)) src.copyTo(tmp, overwrite = true)
-            else {
+            if (canStripInPlace(src.name)) {
+                // Location only: also drop XMP and IPTC (they can hold coordinates / place names); if the JPEG can't be
+                // rewritten, fall back to a plain copy and the GPS tags are still removed below.
+                val rewritten = mode == Strip.LOCATION && isJpeg && runCatching { stripJpegSegments(src, tmp, onlyXmpIptc = true) }.isSuccess
+                if (!rewritten) src.copyTo(tmp, overwrite = true)
+            } else {
                 val bmp = decode(src, 0)
                 FileOutputStream(tmp).use { if (!bmp.compress(Bitmap.CompressFormat.JPEG, 95, it)) throw java.io.IOException("Couldn't encode ${src.name}") }
                 bmp.recycle()
@@ -193,7 +198,7 @@ object ImageTools {
     }
 
     /** Copies a JPEG keeping only the segments needed to display it; drops EXIF/XMP (APP1), IPTC (APP13), other APPn and comments. */
-    private fun stripJpegSegments(src: File, out: File) {
+    private fun stripJpegSegments(src: File, out: File, onlyXmpIptc: Boolean = false) {
         src.inputStream().buffered(64 * 1024).use { i ->
             out.outputStream().buffered(64 * 1024).use { o ->
                 fun readMarker(): Int {
@@ -217,7 +222,11 @@ object ImageTools {
                     var got = 0
                     while (got < body.size) { val r = i.read(body, got, body.size - got); if (r < 0) throw java.io.IOException("${src.name} is damaged"); got += r }
                     fun starts(tag: String) = body.size >= tag.length && String(body, 0, tag.length, Charsets.ISO_8859_1) == tag
-                    val keep = when (m) {
+                    val keep = if (onlyXmpIptc) when (m) {
+                        0xE1 -> !(starts("http://ns.adobe.com/xap/1.0/\u0000") || starts("http://ns.adobe.com/xmp/extension/\u0000"))
+                        0xED -> false
+                        else -> true
+                    } else when (m) {
                         0xE0 -> starts("JFIF\u0000")            // JFXX can hold a thumbnail
                         0xE2 -> starts("ICC_PROFILE\u0000")     // colour profile only (not MPF)
                         0xEE -> starts("Adobe")                // colour transform flag
@@ -244,6 +253,56 @@ object ImageTools {
                 if (!sawScan) throw java.io.IOException("${src.name} is damaged")
             }
         }
+    }
+
+    /**
+     * Copies a WebP without its EXIF and XMP chunks (the picture chunks, colour profile and animation stay), fixing
+     * the RIFF size and the EXIF/XMP flags of the VP8X header. Returns false (nothing written that matters) when
+     * [src] isn't a RIFF/WEBP file, so the caller can fall back.
+     */
+    private fun stripWebpChunks(src: File, out: File): Boolean {
+        val total = src.length()
+        if (total < 12) return false
+        java.io.DataInputStream(src.inputStream().buffered(64 * 1024)).use { i ->
+            val head = ByteArray(12)
+            i.readFully(head)
+            if (String(head, 0, 4, Charsets.ISO_8859_1) != "RIFF" || String(head, 8, 4, Charsets.ISO_8859_1) != "WEBP") return false
+            var written = 4L // "WEBP"
+            out.outputStream().buffered(64 * 1024).use { o ->
+                o.write(head) // RIFF size is patched below
+                val buf = ByteArray(64 * 1024)
+                var pos = 12L
+                while (pos + 8 <= total) {
+                    val h = ByteArray(8)
+                    i.readFully(h)
+                    val type = String(h, 0, 4, Charsets.ISO_8859_1)
+                    val size = (h[4].toLong() and 0xFF) or ((h[5].toLong() and 0xFF) shl 8) or ((h[6].toLong() and 0xFF) shl 16) or ((h[7].toLong() and 0xFF) shl 24)
+                    if (pos + 8 + size > total) throw java.io.IOException("${src.name} is damaged")
+                    var left = minOf(size + (size and 1L), total - pos - 8) // data + pad byte
+                    pos += 8 + left
+                    if (type == "EXIF" || type == "XMP ") {
+                        while (left > 0) { val n = i.skipBytes(minOf(left, Int.MAX_VALUE.toLong()).toInt()); if (n <= 0) { i.readByte(); left-- } else left -= n }
+                        continue
+                    }
+                    o.write(h)
+                    written += 8
+                    if (type == "VP8X" && left >= 10) {
+                        val d = ByteArray(left.toInt())
+                        i.readFully(d)
+                        d[0] = (d[0].toInt() and 0x0C.inv() and 0xFF).toByte() // clear the EXIF (0x08) and XMP (0x04) flags
+                        o.write(d)
+                        written += d.size
+                    } else {
+                        while (left > 0) { val n = i.read(buf, 0, minOf(left, buf.size.toLong()).toInt()); if (n < 0) throw java.io.IOException("${src.name} is damaged"); o.write(buf, 0, n); left -= n; written += n }
+                    }
+                }
+            }
+            java.io.RandomAccessFile(out, "rw").use { f ->
+                f.seek(4)
+                f.write(byteArrayOf(written.toByte(), (written shr 8).toByte(), (written shr 16).toByte(), (written shr 24).toByte()))
+            }
+        }
+        return true
     }
 
     /** Copies a PNG without its text, EXIF and time chunks (everything else, including colour profile, stays). */

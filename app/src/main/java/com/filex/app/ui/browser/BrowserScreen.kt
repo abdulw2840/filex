@@ -222,7 +222,17 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                 val k = com.filex.app.core.fs.FileTypes.kindOf(it)
                                 k == com.filex.app.core.fs.FileKind.IMAGE || k == com.filex.app.core.fs.FileKind.VIDEO || k == com.filex.app.core.fs.FileKind.AUDIO
                             },
-                            onShare = { Intents.share(context, active.selectedItems.filter { !it.isDirectory }.map { it.path }) },
+                            onShare = {
+                                val chosen = active.selectedItems.filter { !it.isDirectory }
+                                val ok = chosen.filter { !it.path.contains("!/") && java.io.File(it.path).canRead() }.map { it.path }
+                                when {
+                                    ok.isEmpty() -> android.widget.Toast.makeText(context, if (chosen.isEmpty()) "Folders can't be shared. Select files." else "These files can't be shared directly (inside an archive or only readable with root). Copy them to normal storage first.", android.widget.Toast.LENGTH_LONG).show()
+                                    else -> {
+                                        if (ok.size < chosen.size) android.widget.Toast.makeText(context, "Sharing ${ok.size} of ${chosen.size} files; the others can't be shared directly.", android.widget.Toast.LENGTH_LONG).show()
+                                        Intents.share(context, ok)
+                                    }
+                                }
+                            },
                             onProperties = { dialog = BrowserDialog.Properties(active.selectedItems) },
                             onCopyPath = { Intents.copyText(context, "path", active.selectedItems.joinToString("\n") { it.path }) },
                             onOpenWith = { active.selectedItems.singleOrNull()?.let { vm.openExternal(it.path, chooser = true) } },

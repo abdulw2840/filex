@@ -52,7 +52,10 @@ object TreeMeasure {
                     folders.incrementAndGet(); return java.nio.file.FileVisitResult.CONTINUE
                 }
                 override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
-                    if (attrs.isDirectory) folders.incrementAndGet() else { files.incrementAndGet(); bytes.addAndGet(attrs.size()) }
+                    if (job?.isActive == false) return java.nio.file.FileVisitResult.TERMINATE
+                    if (attrs.isDirectory) folders.incrementAndGet()
+                    else if (attrs.isSymbolicLink) files.incrementAndGet() // a link counts as one item, never its size
+                    else { files.incrementAndGet(); bytes.addAndGet(attrs.size()) }
                     return java.nio.file.FileVisitResult.CONTINUE
                 }
                 override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException) = java.nio.file.FileVisitResult.CONTINUE
@@ -65,7 +68,8 @@ object TreeMeasure {
             if (f.isDirectory && !it.isSymlink) {
                 folders.incrementAndGet()
                 f.listFiles()?.forEach { c ->
-                    if (c.isDirectory && !java.nio.file.Files.isSymbolicLink(c.toPath())) roots.add(c.toPath())
+                    if (java.nio.file.Files.isSymbolicLink(c.toPath())) files.incrementAndGet()
+                    else if (c.isDirectory) roots.add(c.toPath())
                     else { files.incrementAndGet(); bytes.addAndGet(c.length()) }
                 }
             } else if (f.isDirectory) folders.incrementAndGet()

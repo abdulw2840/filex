@@ -47,8 +47,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -137,7 +139,9 @@ private fun HueRingWithShade(hue: Float, sat: Float, value: Float, onHue: (Float
     var box by remember { mutableStateOf(IntSize.Zero) }
     // Which part a drag started on, so sliding off the ring doesn't suddenly change the shade.
     var dragging by remember { mutableStateOf(0) }
-    val shade = remember(hue) { shadeDisc(hue, 192) }
+    // The disc only depends on the hue: build it once per whole degree, not once per drag frame.
+    val hueKey = hue.roundToInt()
+    val shade = remember(hueKey) { shadeDisc(hueKey.toFloat(), 192).asImageBitmap() }
     val ringFrac = 0.16f
     val gapFrac = 0.05f
 
@@ -166,17 +170,17 @@ private fun HueRingWithShade(hue: Float, sat: Float, value: Float, onHue: (Float
 
     Canvas(
         Modifier.fillMaxWidth().aspectRatio(1f).padding(4.dp)
+            .onSizeChanged { box = it }
             .pointerInput(Unit) { detectTapGestures { handle(it, true) } }
             .pointerInput(Unit) { detectDragGestures(onDragStart = { handle(it, true) }) { c, _ -> handle(c.position, false) } },
     ) {
-        box = IntSize(size.width.toInt(), size.height.toInt())
         val r = size.minDimension / 2f
         val c = center
         val ringW = r * ringFrac
         drawCircle(Brush.sweepGradient(RAINBOW, c), radius = r - ringW / 2, center = c, style = Stroke(ringW))
         val inner = r * (1 - ringFrac - gapFrac)
         drawImage(
-            shade.asImageBitmap(),
+            shade,
             dstOffset = androidx.compose.ui.unit.IntOffset((c.x - inner).toInt(), (c.y - inner).toInt()),
             dstSize = IntSize((inner * 2).toInt(), (inner * 2).toInt()),
         )
@@ -239,10 +243,10 @@ private fun AlphaBar(rgb: Int, alpha: Float, onAlpha: (Float) -> Unit) {
     Canvas(
         Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(14.dp))
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+            .onSizeChanged { w = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) { detectTapGestures { onAlpha((it.x / w).coerceIn(0f, 1f)) } }
             .pointerInput(Unit) { detectDragGestures { c, _ -> onAlpha((c.position.x / w).coerceIn(0f, 1f)) } },
     ) {
-        w = size.width
         // Checkerboard under the colour shows how see-through it is.
         val sq = size.height / 2
         var x = 0f
@@ -273,7 +277,8 @@ private fun ValueBoxes(argb: Int, showAlpha: Boolean, onRgb: (Int) -> Unit, onAl
             hexText,
             { t ->
                 hexText = t.removePrefix("#").filter { it.isLetterOrDigit() }.take(if (showAlpha) 8 else 6).uppercase()
-                parseHex(hexText, showAlpha)?.let { c -> onRgb(c); if (showAlpha) onAlpha(android.graphics.Color.alpha(c) / 255f) }
+                // A 6-digit prefix of an 8-digit value (while backspacing) must not reset the alpha.
+                parseHex(hexText, showAlpha)?.let { c -> onRgb(c); if (showAlpha && hexText.length == 8) onAlpha(android.graphics.Color.alpha(c) / 255f) }
             },
             Modifier.weight(1f), singleLine = true, prefix = { Text("#") }, label = { Text("Hex") },
         )

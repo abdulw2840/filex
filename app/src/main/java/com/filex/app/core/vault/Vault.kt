@@ -283,6 +283,8 @@ class Vault(private val context: Context) {
         val r = readKeyFile().optJSONObject("recovery") ?: throw IllegalStateException("No recovery question was set")
         val (fk, ik) = unwrap(r, normalize(answer))
         writeKeys(newPin, fk, ik)
+        // Clear the wrong-PIN count before the screen sees "unlocked" (it leaves right then).
+        recordAttempt(true)
         open(fk, ik)
         loadIndex()
         publish()
@@ -291,6 +293,8 @@ class Vault(private val context: Context) {
     /** Opens the vault. Throws [WrongPinException] for a wrong PIN. Blocking. */
     fun unlock(pin: String) {
         val (fileKeys, indexKeys) = unwrap(readKeyFile(), pin)
+        // Clear the wrong-PIN count before the screen sees "unlocked" (it leaves right then).
+        recordAttempt(true)
         open(fileKeys, indexKeys)
         loadIndex()
         publish()
@@ -486,7 +490,8 @@ class Vault(private val context: Context) {
     fun extract(item: VaultItem, dest: File, onBytes: (Long) -> Unit) {
         val sa = requireFiles()
         dest.parentFile?.mkdirs()
-        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        // A unique temp name, so two decryptions of the same item never write the same temp file.
+        val tmp = File(dest.parentFile, ".${dest.name}.${System.nanoTime()}.filex-part")
         try {
             File(dataDir, item.id).inputStream().use { input ->
                 sa.newDecryptingStream(input, item.id.toByteArray()).use { dec ->

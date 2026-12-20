@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.filex.app.FilexApp
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.ops.OpKind
+import com.filex.app.core.ops.TaskStatus
 import com.filex.app.core.trash.TrashEntry
 import com.filex.app.ui.browser.FileIcon
 import com.filex.app.util.Format
@@ -42,19 +43,37 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
     var selected by remember { mutableStateOf(setOf<String>()) }
     var confirm by remember { mutableStateOf<List<TrashEntry>?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    var running by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
 
-    LaunchedEffect(reload) { entries = withContext(Dispatchers.IO) { bin.list() } }
+    LaunchedEffect(reload) {
+        val fresh = withContext(Dispatchers.IO) { bin.list() }
+        entries = fresh
+        // Forget selected items that are gone after a reload.
+        val ids = fresh.map { it.id }.toSet()
+        if (selected.any { it !in ids }) selected = selected.filter { it in ids }.toSet()
+    }
     BackHandler { if (selected.isNotEmpty()) selected = emptySet() else onClose() }
 
     /** Runs a bin task, then reloads and reports. */
     fun run(kind: OpKind, list: List<TrashEntry>, msg: String, body: suspend com.filex.app.core.ops.TaskContext.() -> Unit) {
+        if (running) return
+        running = true
         selected = emptySet()
         val id = ops.custom(kind, if (list.size == 1) list[0].name else "${list.size} items", null, body = body)
         scope.launch {
-            ops.tasks.first { l -> l.none { it.id == id && it.isActive } }
+            val t = try {
+                ops.tasks.first { l -> l.none { it.id == id && it.isActive } }.firstOrNull { it.id == id }
+            } finally { running = false }
             reload++
-            snackbar.showSnackbar(msg)
+            // Say what really happened, not what was asked for.
+            val result = when {
+                t == null || (t.errors.isEmpty() && t.status is TaskStatus.Done) -> msg
+                t.status is TaskStatus.Failed -> "Failed: ${(t.status as TaskStatus.Failed).message}"
+                t.status is TaskStatus.Cancelled -> "Cancelled"
+                else -> "Finished with ${t.errors.size} problem(s): ${t.errors.first()}"
+            }
+            snackbar.showSnackbar(result)
         }
     }
 
@@ -82,17 +101,17 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
                 },
                 actions = {
                     if (selected.isNotEmpty()) IconButton(onClick = { selected = list.map { it.id }.toSet() }) { Icon(Icons.Rounded.SelectAll, "Select all") }
-                    else if (list.isNotEmpty()) TextButton(onClick = { confirm = list }) { Text("Empty bin", color = cs.error) }
+                    else if (list.isNotEmpty()) TextButton(onClick = { confirm = list }, enabled = !running) { Text("Empty bin", color = cs.error) }
                 },
             )
         },
         bottomBar = {
             if (selected.isNotEmpty()) Surface(color = cs.surfaceContainer) {
                 Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { confirm = sel }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { confirm = sel }, enabled = !running, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.DeleteForever, null); Spacer(Modifier.width(6.dp)); Text("Delete")
                     }
-                    Button(onClick = { run(OpKind.RESTORE, sel, "Restored ${sel.size} item(s)") { bin.restore(sel, this) } }, modifier = Modifier.weight(1f)) {
+                    Button(onClick = { run(OpKind.RESTORE, sel, "Restored ${sel.size} item(s)") { bin.restore(sel, this) } }, enabled = !running, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.Restore, null); Spacer(Modifier.width(6.dp)); Text("Restore")
                     }
                 }
@@ -136,13 +155,13 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
                         }
                         var menu by remember { mutableStateOf(false) }
                         Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                            IconButton(onClick = { menu = true }, enabled = !running) { Icon(Icons.Rounded.MoreVert, "More") }
                             DropdownMenu(menu, { menu = false }) {
                                 DropdownMenuItem(text = { Text("Restore") }, leadingIcon = { Icon(Icons.Rounded.Restore, null) }, onClick = {
                                     menu = false; run(OpKind.RESTORE, listOf(e), "Restored ${e.name}") { bin.restore(listOf(e), this) }
                                 })
                                 DropdownMenuItem(text = { Text("Show original folder") }, leadingIcon = { Icon(Icons.Rounded.FolderOpen, null) }, onClick = {
-                                    menu = false; onLocate(e.origin.substringBeforeLast('/'))
+                                    menu = false; onLocate(e.origin.substringBeforeLast('/').ifEmpty { "/" })
                                 })
                                 DropdownMenuItem(text = { Text("Delete for good") }, leadingIcon = { Icon(Icons.Rounded.DeleteForever, null) }, onClick = {
                                     menu = false; confirm = listOf(e)

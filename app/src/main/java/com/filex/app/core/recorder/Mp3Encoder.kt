@@ -30,6 +30,8 @@ class Mp3Encoder(
     private var closed = false
 
     init {
+        require(channels == 1 || channels == 2) { "Only mono or stereo audio can be encoded (got $channels channels)" }
+        require(sampleRate > 0) { "Invalid sample rate: $sampleRate" }
         val ga = GainAnalysis()
         val bs = BitStream()
         val p = Presets()
@@ -55,7 +57,7 @@ class Mp3Encoder(
         gfp = lame.lame_init()
         gfp.num_channels = channels
         gfp.in_samplerate = sampleRate
-        gfp.out_samplerate = sampleRate
+        gfp.out_samplerate = nearestMpegRate(sampleRate)
         gfp.brate = bitrateKbps
         gfp.mode = if (channels == 2) MPEGMode.JOINT_STEREO else MPEGMode.MONO
         gfp.quality = 5
@@ -71,7 +73,8 @@ class Mp3Encoder(
     /** [count] = number of shorts in [pcm] (interleaved L/R when stereo). Returns MP3 bytes written to [outBuf]. */
     fun encode(pcm: ShortArray, count: Int, outBuf: ByteArray): Int {
         if (closed || count <= 0) return 0
-        val frames = count / channels
+        val frames = minOf(count, pcm.size) / channels
+        if (frames <= 0) return 0
         if (left.size < frames) { left = IntArray(frames); right = IntArray(frames) }
         if (channels == 2) {
             for (i in 0 until frames) { left[i] = pcm[2 * i].toInt() shl 16; right[i] = pcm[2 * i + 1].toInt() shl 16 }
@@ -80,6 +83,9 @@ class Mp3Encoder(
         }
         return lame.lame_encode_buffer_int(gfp, left, right, frames, outBuf, 0, outBuf.size)
     }
+
+    private fun nearestMpegRate(rate: Int): Int =
+        intArrayOf(8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000).minByOrNull { Math.abs(it - rate) } ?: 44100
 
     fun flush(outBuf: ByteArray): Int {
         if (closed) return 0

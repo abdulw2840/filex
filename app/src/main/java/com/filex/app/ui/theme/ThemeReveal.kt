@@ -26,7 +26,7 @@ import kotlin.math.sin
 /** Switches light/dark with the reveal animation; the argument is where it starts (the button). */
 val LocalThemeSwitch = staticCompositionLocalOf<(Offset) -> Unit> { {} }
 
-private class Reveal(val old: ImageBitmap, val center: Offset)
+private class Reveal(val bitmap: android.graphics.Bitmap, val center: Offset) { val old: ImageBitmap = bitmap.asImageBitmap() }
 
 /**
  * Wraps the app. [switch] flips the theme; the old look is kept as a picture and wiped away by a
@@ -36,10 +36,21 @@ private class Reveal(val old: ImageBitmap, val center: Offset)
 fun ThemeRevealHost(activity: Activity, accent: Color, switch: () -> Unit, content: @Composable () -> Unit) {
     var reveal by remember { mutableStateOf<Reveal?>(null) }
     val radius = remember { Animatable(0f) }
-    val onSwitch: (Offset) -> Unit = { center ->
-        val shot = runCatching { activity.window.decorView.drawToBitmap().asImageBitmap() }.getOrNull()
-        if (shot != null) reveal = Reveal(shot, center)
-        switch()
+    val currentSwitch by rememberUpdatedState(switch)
+    val currentActivity by rememberUpdatedState(activity)
+    val onSwitch: (Offset) -> Unit = remember {
+        { center ->
+            // A reveal is still running: ignore the extra toggle so no half-drawn frame gets captured.
+            if (reveal == null) {
+                val shot = runCatching { currentActivity.window.decorView.drawToBitmap() }.getOrNull()
+                if (shot != null) reveal = Reveal(shot, center)
+                currentSwitch()
+            }
+        }
+    }
+    DisposableEffect(reveal) {
+        val b = reveal?.bitmap
+        onDispose { b?.recycle() }
     }
     LaunchedEffect(reveal) {
         val r = reveal ?: return@LaunchedEffect

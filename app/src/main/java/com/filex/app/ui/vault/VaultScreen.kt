@@ -47,6 +47,7 @@ import com.filex.app.ui.browser.FileIcon
 import com.filex.app.ui.common.FilePickerDialog
 import com.filex.app.ui.common.FolderPickerDialog
 import com.filex.app.util.Format
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -58,8 +59,11 @@ fun VaultScreen(importPaths: List<String>, onClose: () -> Unit, onOpenLocal: (St
     val vault = graph.vault
     val unlocked by vault.unlocked.collectAsState()
     BackHandler(onBack = onClose)
-    if (!unlocked) PinScreen(create = !vault.exists(), importing = importPaths.size, onClose = onClose)
-    else VaultBrowser(importPaths, onClose, onOpenLocal)
+    val vaultExists = remember(unlocked) { vault.exists() }
+    // Kept at this level so locking and unlocking again doesn't move the same files in twice.
+    val importDone = rememberSaveable(importPaths) { mutableStateOf(false) }
+    if (!unlocked) PinScreen(create = !vaultExists, importing = importPaths.size, onClose = onClose)
+    else VaultBrowser(importPaths, importDone, onClose, onOpenLocal)
 }
 
 // ---------------------------------------------------------------------------------------- PIN
@@ -92,8 +96,9 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
         val entered = pin
         scope.launch {
             try {
+                // unlock() clears the wrong-PIN count itself, before the screen is replaced.
                 withContext(Dispatchers.Default) { if (create) vault.create(entered) else vault.unlock(entered) }
-                vault.recordAttempt(true)
+                if (create) vault.recordAttempt(true)
             } catch (e: WrongPinException) {
                 vault.recordAttempt(false)
                 waitMs = vault.lockoutRemaining()
@@ -108,7 +113,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
         }
     }
 
-    if (recovering && question != null) RecoverDialog(question) { recovering = false }
+    if (recovering && question != null) RecoverDialog(question) { recovering = false; waitMs = vault.lockoutRemaining() }
     Scaffold(
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         topBar = {
@@ -186,7 +191,8 @@ private fun RecoverDialog(question: String, onDismiss: () -> Unit) {
     var again by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    val wait = vault.lockoutRemaining()
+    var wait by remember { mutableLongStateOf(vault.lockoutRemaining()) }
+    LaunchedEffect(wait) { if (wait > 0) { delay(1000); wait = vault.lockoutRemaining() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Key, null) },
@@ -210,10 +216,10 @@ private fun RecoverDialog(question: String, onDismiss: () -> Unit) {
                 scope.launch {
                     try {
                         withContext(Dispatchers.Default) { vault.recover(answer, pin) }
-                        vault.recordAttempt(true)
                         onDismiss()
                     } catch (e: WrongPinException) {
                         vault.recordAttempt(false)
+                        wait = vault.lockoutRemaining()
                         error = "That answer isn't right"
                     } catch (e: Exception) {
                         error = e.message
@@ -296,7 +302,19 @@ private fun RecoverySetupDialog(current: String?, onDismiss: () -> Unit, onDone:
         },
         dismissButton = {
             Row {
-                if (current != null) TextButton(onClick = { vault.removeRecovery(); onDone("Recovery question removed") }) { Text("Remove") }
+                if (current != null) TextButton(enabled = !busy, onClick = {
+                    busy = true; error = null
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { vault.removeRecovery() }
+                            onDone("Recovery question removed")
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            error = e.message ?: "Couldn't remove it"
+                        }
+                        busy = false
+                    }
+                }) { Text("Remove") }
                 TextButton(onClick = onDismiss) { Text(if (current == null) "Not now" else "Cancel") }
             }
         },
@@ -340,7 +358,7 @@ private sealed interface VaultDialog {
 }
 
 @Composable
-private fun VaultBrowser(importPaths: List<String>, onClose: () -> Unit, onOpenLocal: (String) -> Unit) {
+private fun VaultBrowser(importPaths: List<String>, importDone: MutableState<Boolean>, onClose: () -> Unit, onOpenLocal: (String) -> Unit) {
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     val vault = graph.vault
@@ -352,21 +370,33 @@ private fun VaultBrowser(importPaths: List<String>, onClose: () -> Unit, onOpenL
     var selected by remember { mutableStateOf(setOf<String>()) }
     var dialog by remember { mutableStateOf<VaultDialog?>(null) }
     var hidden by remember { mutableStateOf(vault.hiddenFromMenu) }
-    var imported by rememberSaveable { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
 
     var askSecurity by remember { mutableStateOf(!vault.securityChosen) }
+    var securityBusy by remember { mutableStateOf(false) }
     if (askSecurity) SecurityChoiceDialog(vault.hardenedDefault) { hardened ->
-        runCatching { if (hardened) vault.setBoundToDevice(true) }
-        vault.securityChosen = true
-        askSecurity = false
-        if (vault.recoveryQuestion() == null && !vault.recoveryOffered) { vault.recoveryOffered = true; dialog = VaultDialog.Recovery }
+        if (!securityBusy) {
+            securityBusy = true
+            scope.launch {
+                try {
+                    // Creating the device key and re-wrapping the key file is slow disk work.
+                    if (hardened) withContext(Dispatchers.IO) { vault.setBoundToDevice(true) }
+                    vault.securityChosen = true
+                    askSecurity = false
+                    if (vault.recoveryQuestion() == null && !vault.recoveryOffered) { vault.recoveryOffered = true; dialog = VaultDialog.Recovery }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    // Stay on the choice so the user can pick Standard instead.
+                    snackbar.showSnackbar("Couldn't turn on Hardened: ${e.message ?: "unknown error"}")
+                } finally { securityBusy = false }
+            }
+        }
     }
     LaunchedEffect(Unit) {
         // Offer the recovery question once, right after the vault is created.
         if (vault.securityChosen && vault.recoveryQuestion() == null && !vault.recoveryOffered) { vault.recoveryOffered = true; dialog = VaultDialog.Recovery }
-        if (importPaths.isNotEmpty() && !imported) {
-            imported = true
+        if (importPaths.isNotEmpty() && !importDone.value) {
+            importDone.value = true
             tasks.moveIn(importPaths)
             snackbar.showSnackbar("Moving ${importPaths.size} item(s) into the vault…")
         }
@@ -376,6 +406,13 @@ private fun VaultBrowser(importPaths: List<String>, onClose: () -> Unit, onOpenL
     val counts = remember(items) { items.groupingBy { it.category }.eachCount() }
     val selecting = selected.isNotEmpty()
     val selItems = items.filter { it.id in selected }
+    // Forget selected items that were removed (restored, deleted, or gone after a lock).
+    LaunchedEffect(items) {
+        if (selected.isNotEmpty()) {
+            val ids = items.mapTo(HashSet()) { it.id }
+            if (selected.any { it !in ids }) selected = selected.filter { it in ids }.toSet()
+        }
+    }
 
     BackHandler(enabled = selecting) { selected = emptySet() }
 
@@ -469,8 +506,16 @@ private fun VaultBrowser(importPaths: List<String>, onClose: () -> Unit, onOpenL
                             onClick = {
                                 if (selecting) selected = if (item.id in selected) selected - item.id else selected + item.id
                                 else {
-                                    val id = tasks.open(item) { path -> scope.launch { onOpenLocal(path) } }
-                                    if (id != null) scope.launch { snackbar.showSnackbar("Decrypting ${item.name}…") }
+                                    scope.launch {
+                                        try {
+                                            // The cache check and folder prep touch the disk: keep them off the main thread.
+                                            val id = withContext(Dispatchers.IO) { tasks.open(item) { path -> scope.launch { onOpenLocal(path) } } }
+                                            if (id != null) snackbar.showSnackbar("Decrypting ${item.name}…")
+                                        } catch (e: Exception) {
+                                            if (e is CancellationException) throw e
+                                            snackbar.showSnackbar("Couldn't open ${item.name}: ${e.message ?: "error"}")
+                                        }
+                                    }
                                 }
                             },
                             onLongClick = { selected = if (item.id in selected) selected - item.id else selected + item.id },
@@ -511,7 +556,15 @@ private fun VaultBrowser(importPaths: List<String>, onClose: () -> Unit, onOpenL
                     dialog = null
                     val ids = selected
                     selected = emptySet()
-                    scope.launch { withContext(Dispatchers.IO) { vault.remove(ids) } }
+                    scope.launch {
+                        try {
+                            // working{} keeps the keys alive even if the vault is locked while this runs.
+                            withContext(Dispatchers.IO) { vault.working { vault.remove(ids) } }
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            snackbar.showSnackbar("Couldn't delete: ${e.message ?: "the vault was locked"}")
+                        }
+                    }
                 }) { Text("Delete", color = cs.error) }
             },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },

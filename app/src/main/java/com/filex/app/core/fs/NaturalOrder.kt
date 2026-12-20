@@ -2,16 +2,18 @@ package com.filex.app.core.fs
 
 /** "file2" < "file10", case-insensitive. */
 object NaturalOrder : Comparator<String> {
+    private fun Char.isAsciiDigit() = this in '0'..'9'
+
     override fun compare(a: String, b: String): Int {
         var i = 0
         var j = 0
         while (i < a.length && j < b.length) {
             val ca = a[i]
             val cb = b[j]
-            if (ca.isDigit() && cb.isDigit()) {
+            if (ca.isAsciiDigit() && cb.isAsciiDigit()) {
                 val si = i; val sj = j
-                while (i < a.length && a[i].isDigit()) i++
-                while (j < b.length && b[j].isDigit()) j++
+                while (i < a.length && a[i].isAsciiDigit()) i++
+                while (j < b.length && b[j].isAsciiDigit()) j++
                 val na = a.substring(si, i).trimStart('0')
                 val nb = b.substring(sj, j).trimStart('0')
                 if (na.length != nb.length) return na.length - nb.length

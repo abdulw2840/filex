@@ -10,6 +10,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,9 +32,11 @@ import java.io.File
 @Composable
 fun CrashReportDialog() {
     val context = LocalContext.current
-    var report by remember { mutableStateOf(CrashLog.pending(context)) }
+    val scope = rememberCoroutineScope()
+    var report by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { report = withContext(Dispatchers.IO) { CrashLog.pending(context) } }
     val text = report ?: return
-    fun done() { CrashLog.clear(context); report = null }
+    fun done() { report = null; scope.launch(Dispatchers.IO) { CrashLog.clear(context) } }
     AlertDialog(
         onDismissRequest = ::done,
         title = { Text("filex crashed last time") },
@@ -44,8 +51,10 @@ fun CrashReportDialog() {
         },
         confirmButton = {
             TextButton(onClick = {
-                val f = File(context.cacheDir, "share/filex-crash.txt").apply { parentFile?.mkdirs(); writeText(text) }
-                Intents.share(context, listOf(f.path)); done()
+                scope.launch {
+                    val f = withContext(Dispatchers.IO) { File(context.cacheDir, "share/filex-crash.txt").apply { parentFile?.mkdirs(); writeText(text) } }
+                    Intents.share(context, listOf(f.path)); done()
+                }
             }) { Text("Share") }
         },
         dismissButton = {

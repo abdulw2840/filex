@@ -100,7 +100,7 @@ private fun SetupFlow(auth: DriveAuth) {
     val context = LocalContext.current
     val drive = (context.applicationContext as FilexApp).graph.teleDrive
     val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
+    var busy by remember(auth) { mutableStateOf(false) }
     var error by remember(auth) { mutableStateOf<String?>(null) }
     var input by remember(auth) { mutableStateOf("") }
     var input2 by remember(auth) { mutableStateOf("") }
@@ -108,7 +108,7 @@ private fun SetupFlow(auth: DriveAuth) {
         busy = true; error = null
         scope.launch {
             try { block() } catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "Something went wrong" }
-            busy = false
+            finally { busy = false }
         }
     }
     Column(
@@ -144,7 +144,10 @@ private fun SetupFlow(auth: DriveAuth) {
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(input2, { input2 = it.trim() }, label = { Text("api_hash") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         val ok = input.toIntOrNull() != null && input2.length >= 16
-                        Button(onClick = { drive.saveKeys(input.toInt(), input2) }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Continue") }
+                        Button(onClick = {
+                            val id = input.toIntOrNull() ?: 0
+                            if (id <= 0) error = "api_id must be a number above 0" else { error = null; drive.saveKeys(id, input2) }
+                        }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Continue") }
                     }
                     DriveAuth.Starting -> Row(verticalAlignment = Alignment.CenterVertically) {
                         LoadingIndicator(Modifier.size(40.dp)); Spacer(Modifier.width(12.dp)); Text("Connecting to Telegram…")
@@ -251,6 +254,7 @@ private fun DriveBrowser(
     var filter by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var preparing by remember { mutableStateOf(false) }
+    var opening by remember { mutableStateOf(false) }
     val selecting = selFiles.isNotEmpty() || selFolders.isNotEmpty()
     val uploading = request !is DriveRequest.Browse
 
@@ -258,13 +262,19 @@ private fun DriveBrowser(
 
     /** Uploads local paths, but first warns about files Telegram won't take. */
     fun uploadChecked(paths: List<String>, after: () -> Unit) {
+        if (preparing) return
+        preparing = true
         scope.launch {
-            val limit = drive.maxFileSize
-            val big = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                paths.flatMap { p -> com.filex.app.util.FileTrees.walk(File(p)).filter { it.isFile && it.length() > limit }.map { it.name to it.length() }.take(20).toList() }
-            }
-            if (big.isEmpty()) { tasks.uploadPaths(paths, folder); after() }
-            else dialog = DriveDialog.TooLarge(paths, big)
+            try {
+                val limit = drive.maxFileSize
+                val (big, rest) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val b = paths.flatMap { p -> com.filex.app.util.FileTrees.walk(File(p)).filter { it.isFile && it.length() > limit }.map { it.name to it.length() }.take(20).toList() }
+                    // Single files that are over the limit are left out of "Upload the rest".
+                    b to paths.filter { p -> File(p).let { !(it.isFile && it.length() > limit) } }
+                }
+                if (big.isEmpty()) { tasks.uploadPaths(paths, folder); after() }
+                else dialog = DriveDialog.TooLarge(rest, big)
+            } finally { preparing = false }
         }
     }
     var afterUpload by remember { mutableStateOf<() -> Unit>({}) }
@@ -275,6 +285,12 @@ private fun DriveBrowser(
         val (d, f) = idx.list(folder)
         val q = filter?.trim().orEmpty()
         if (q.isEmpty()) d to f else d.filter { it.contains(q, true) } to f.filter { it.name.contains(q, true) }
+    }
+    // Forget selected items that a refresh removed.
+    LaunchedEffect(index) {
+        val cur = index ?: return@LaunchedEffect
+        if (selFiles.any { it !in cur.files }) selFiles = selFiles.filter { it in cur.files }.toSet()
+        if (selFolders.any { it !in cur.folders }) selFolders = selFolders.filter { it in cur.folders }.toSet()
     }
     val selectedFiles = files.filter { it.messageId in selFiles }
     val selectedFolders = selFolders.toList()
@@ -333,7 +349,8 @@ private fun DriveBrowser(
                             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
                             DropdownMenu(menu, { menu = false }) {
                                 DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) }, onClick = {
-                                    menu = false; scope.launch { refreshing = true; runCatching { drive.rescan() }; refreshing = false }
+                                    menu = false
+                                    if (!refreshing) scope.launch { refreshing = true; runCatching { drive.rescan() }.onFailure { say(it.message ?: "Couldn't refresh") }; refreshing = false }
                                 })
                                 DropdownMenuItem(text = { Text("Storage location…") }, leadingIcon = { Icon(Icons.Rounded.Storage, null) }, onClick = { menu = false; dialog = DriveDialog.Storage })
                                 DropdownMenuItem(text = { Text("Sign out") }, leadingIcon = { Icon(Icons.Rounded.Logout, null) }, onClick = { menu = false; dialog = DriveDialog.SignOut })
@@ -360,7 +377,10 @@ private fun DriveBrowser(
                     onDownload = { dialog = DriveDialog.Download },
                     onShare = {
                         val out = File(context.cacheDir, "teledrive-share-out/${System.nanoTime()}").path
-                        tasks.download(selectedFiles, emptyList(), out) { paths -> if (paths.isNotEmpty()) Intents.share(context, paths) }
+                        tasks.download(selectedFiles, emptyList(), out) { paths ->
+                            // The task finishes on a background thread; sharing (and its toasts) must run on Main.
+                            if (paths.isNotEmpty()) graph.appScope.launch(kotlinx.coroutines.Dispatchers.Main) { Intents.share(context, paths) }
+                        }
                         clearSel()
                     },
                     onMove = { dialog = DriveDialog.Move },
@@ -409,7 +429,7 @@ private fun DriveBrowser(
             }
             com.filex.app.ui.common.FxPullToRefresh(
                 isRefreshing = refreshing,
-                onRefresh = { scope.launch { refreshing = true; runCatching { drive.rescan() }.onFailure { say(it.message ?: "Couldn't refresh") }; refreshing = false } },
+                onRefresh = { if (!refreshing) scope.launch { refreshing = true; runCatching { drive.rescan() }.onFailure { say(it.message ?: "Couldn't refresh") }; refreshing = false } },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
@@ -442,8 +462,21 @@ private fun DriveBrowser(
                             onClick = {
                                 if (selecting) selFiles = if (f.messageId in selFiles) selFiles - f.messageId else selFiles + f.messageId
                                 else if (onOpenLocal != null) {
-                                    val id = tasks.fetchForViewing(f) { local -> scope.launch { onOpenLocal(local) } }
-                                    if (id != null) say("Downloading ${f.name}…")
+                                    if (!opening) {
+                                        opening = true
+                                        scope.launch {
+                                            try {
+                                                // Cache checks and trimming touch the disk: keep them off the main thread.
+                                                val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                    tasks.fetchForViewing(f) { local -> scope.launch { onOpenLocal(local) } }
+                                                }
+                                                if (id != null) say("Downloading ${f.name}…")
+                                            } catch (e: Exception) {
+                                                if (e is CancellationException) throw e
+                                                say(e.message ?: "Couldn't open ${f.name}")
+                                            } finally { opening = false }
+                                        }
+                                    }
                                 } else say("Open filex to view files")
                             },
                             onLongClick = { selFiles = if (f.messageId in selFiles) selFiles - f.messageId else selFiles + f.messageId },
@@ -531,7 +564,7 @@ private fun DriveBrowser(
         DriveDialog.Storage -> StorageDialog(chat, { dialog = null }) { c -> dialog = null; folder = "/"; drive.useChat(c) }
         is DriveDialog.TooLarge -> {
             val limitGb = if (me.premium) 4 else 2
-            val all = d.paths.size == 1 && File(d.paths.first()).isFile
+            val all = d.paths.isEmpty()
             AlertDialog(
                 onDismissRequest = { dialog = null },
                 icon = { Icon(Icons.Rounded.Warning, null) },

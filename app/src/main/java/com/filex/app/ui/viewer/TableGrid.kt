@@ -16,7 +16,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -48,9 +53,13 @@ fun TableGrid(
             (chars * 8 + 24).coerceIn(56, 320).dp
         }
     }
-    val shown = remember(rows, query) {
-        if (query.isBlank()) rows.indices.toList()
-        else rows.indices.filter { i -> rows[i].any { it.contains(query, ignoreCase = true) } }
+    // Filtering runs off the main thread after a short pause in typing; the previous result stays on screen meanwhile.
+    val shown by produceState<List<Int>>(IdentityIndices(rows.size), rows, query) {
+        if (query.isBlank()) { value = IdentityIndices(rows.size); return@produceState }
+        delay(200)
+        value = withContext(Dispatchers.Default) {
+            rows.indices.filter { i -> ensureActive(); rows[i].any { it.contains(query, ignoreCase = true) } }
+        }
     }
     val h = rememberScrollState()
     val labelChars = remember(rows) { if (rows.isEmpty()) 1 else maxOf(rowLabel(0).length, rowLabel(rows.lastIndex).length) }
@@ -70,7 +79,7 @@ fun TableGrid(
         HorizontalDivider()
         LazyColumn(Modifier.fillMaxSize()) {
             itemsIndexed(shown, key = { _, i -> i }) { pos, i ->
-                val r = rows[i]
+                val r = rows.getOrNull(i) ?: return@itemsIndexed
                 Row(Modifier.background(if (pos % 2 == 1) cs.surfaceContainerLow else cs.surface)) {
                     GridCell(rowLabel(i), numW, dim = true)
                     Row(Modifier.horizontalScroll(h)) { (0 until columns).forEach { c -> GridCell(r.getOrElse(c) { "" }, widths[c]) } }
@@ -78,6 +87,11 @@ fun TableGrid(
             }
         }
     }
+}
+
+/** 0 until size without building a 100k+ element list. */
+private class IdentityIndices(override val size: Int) : AbstractList<Int>() {
+    override fun get(index: Int): Int = index
 }
 
 @Composable

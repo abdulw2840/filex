@@ -44,7 +44,14 @@ object Intents {
     fun pointsToPrivate(context: Context, uri: Uri): Boolean {
         val path = when {
             uri.scheme == "file" -> uri.path
-            uri.authority == context.packageName + ".fileprovider" -> uri.path?.let { p -> if (p.startsWith("/root/")) p.removePrefix("/root") else null }
+            uri.authority == context.packageName + ".fileprovider" -> uri.path?.let { p ->
+                when {
+                    p.startsWith("/root/") -> p.removePrefix("/root")
+                    // <cache-path name="cache"> in file_paths.xml: /cache/<file> is a file in filex's own cache folder.
+                    p.startsWith("/cache/") -> File(context.cacheDir, p.removePrefix("/cache/")).path
+                    else -> null
+                }
+            }
             else -> null
         } ?: return false
         if (isPrivate(context, path)) return true

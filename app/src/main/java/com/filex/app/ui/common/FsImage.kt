@@ -76,9 +76,10 @@ class FsImageFetcherFactory(private val fs: () -> FileSystem) : Fetcher.Factory<
         /** First picture of the video; a big file is never copied: only the pieces the decoder asks for are read. */
         fun video(d: FsImage, options: Options, fs: FileSystem): FetchResult? {
             val r = MediaMetadataRetriever()
+            var ranged: RangeSource? = null
             return try {
                 val f = File(d.path)
-                if (f.canRead()) r.setDataSource(f.path) else r.setDataSource(RangeSource(d.path, d.size, fs))
+                if (f.canRead()) r.setDataSource(f.path) else r.setDataSource(RangeSource(d.path, d.size, fs).also { ranged = it })
                 val frame = r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
                 val max = ((options.size.width as? Dimension.Pixels)?.px ?: 160).coerceIn(64, 512) * 2
                 val scale = minOf(1f, max.toFloat() / maxOf(frame.width, frame.height))
@@ -91,6 +92,7 @@ class FsImageFetcherFactory(private val fs: () -> FileSystem) : Fetcher.Factory<
                 null
             } finally {
                 runCatching { r.release() }
+                runCatching { ranged?.close() }
             }
         }
     }

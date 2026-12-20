@@ -49,7 +49,7 @@ fun SsaidDialog(pkg: String, label: String, onDismiss: () -> Unit) {
     var confirmApply by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
 
-    LaunchedEffect(reload) {
+    LaunchedEffect(pkg, reload) {
         busy = true
         val r = withContext(Dispatchers.IO) {
             runCatching {
@@ -62,11 +62,11 @@ fun SsaidDialog(pkg: String, label: String, onDismiss: () -> Unit) {
         busy = false
     }
 
-    fun act(block: () -> Unit) {
+    fun act(resetEdit: Boolean = false, block: () -> Unit) {
         scope.launch {
             busy = true
             val r = withContext(Dispatchers.IO) { runCatching(block) }
-            r.onFailure { error = it.message; busy = false }.onSuccess { error = null; reload++ }
+            r.onFailure { error = it.message; busy = false }.onSuccess { error = null; if (resetEdit) edit = ""; reload++ }
         }
     }
 
@@ -101,7 +101,7 @@ fun SsaidDialog(pkg: String, label: String, onDismiss: () -> Unit) {
                     BalancedGrid {
                         GridAction("Random", { edit = Ssaid.random() }, icon = Icons.Rounded.Casino)
                         GridAction("Save", { val id = edit; act { Ssaid.set(ctx, pkg, uid!!, id) } }, icon = Icons.Rounded.Save, enabled = !busy && Ssaid.valid(edit))
-                        GridAction("Restore original", { act { Ssaid.restore(ctx, pkg, uid!!) } }, icon = Icons.Rounded.Restore, enabled = !busy)
+                        GridAction("Restore original", { act(resetEdit = true) { Ssaid.restore(ctx, pkg, uid!!) } }, icon = Icons.Rounded.Restore, enabled = !busy)
                     }
                     if (s.hasPending) {
                         Text(
@@ -122,7 +122,10 @@ fun SsaidDialog(pkg: String, label: String, onDismiss: () -> Unit) {
         onDismissRequest = { confirmApply = false },
         title = { Text("Restart Android now?") },
         text = { Text("The screen goes black for a few seconds and every app closes, filex too. Unsaved work in other apps is lost.") },
-        confirmButton = { TextButton(onClick = { confirmApply = false; scope.launch(Dispatchers.IO) { Ssaid.applyNow() } }) { Text("Restart") } },
+        confirmButton = { TextButton(onClick = { confirmApply = false; scope.launch {
+            val ok = withContext(Dispatchers.IO) { Ssaid.applyNow() }
+            if (!ok) error = "Couldn't restart Android's interface. The change stays saved and applies after a reboot."
+        } } }) { Text("Restart") } },
         dismissButton = { TextButton(onClick = { confirmApply = false }) { Text("Cancel") } },
     )
 }

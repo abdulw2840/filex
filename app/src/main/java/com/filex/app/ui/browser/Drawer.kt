@@ -110,10 +110,12 @@ fun BrowserDrawer(
 ) {
     var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
     // "/" is the system partition on system-as-root devices: give it the same usage bar as the volumes.
-    val rootFs = remember {
-        runCatching { StatFs("/").let { it.totalBytes to it.availableBytes } }.getOrNull()
-            ?.takeIf { it.first > 0 }
-            ?: runCatching { StatFs("/system").let { it.totalBytes to it.availableBytes } }.getOrNull()
+    val rootFs by androidx.compose.runtime.produceState<Pair<Long, Long>?>(null) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { StatFs("/").let { it.totalBytes to it.availableBytes } }.getOrNull()
+                ?.takeIf { it.first > 0 }
+                ?: runCatching { StatFs("/system").let { it.totalBytes to it.availableBytes } }.getOrNull()
+        }
     }
 
     ModalDrawerSheet(
@@ -122,15 +124,23 @@ fun BrowserDrawer(
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.padding(start = 16.dp).weight(1f)) {
+                // The sheet stays composed while closed: only poll for ROOT/SHIZUKU while it's on screen.
+                var drawerVisible by remember { mutableStateOf(false) }
+                Column(
+                    Modifier.padding(start = 16.dp).weight(1f).onGloballyPositioned { c ->
+                        val on = c.positionInWindow().x + c.size.width > 0f
+                        if (on != drawerVisible) drawerVisible = on
+                    },
+                ) {
                     Text(
                         "filex", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                         modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onVault),
                     )
                     // Which helper opens the folders Android hides: ROOT, SHIZUKU, or nothing shown.
                     val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph
-                    val mode by androidx.compose.runtime.produceState<String?>(null) {
-                        while (true) {
+                    val mode by androidx.compose.runtime.produceState<String?>(null, drawerVisible) {
+                        // Checks once, then keeps checking every 3 s only while the drawer is open.
+                        do {
                             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 when {
                                     graph.rootEnabled && graph.root.isAvailable() -> "ROOT"
@@ -138,8 +148,8 @@ fun BrowserDrawer(
                                     else -> null
                                 }
                             }
-                            kotlinx.coroutines.delay(3000)
-                        }
+                            if (drawerVisible) kotlinx.coroutines.delay(3000)
+                        } while (drawerVisible)
                     }
                     // Plain text, no coloured box: which helper is opening the folders Android hides.
                     mode?.let { m ->
@@ -233,15 +243,16 @@ fun BrowserDrawer(
                 Tool("wifidns", Icons.Rounded.Wifi, "Wi-Fi & DNS", onWifiDns),
             )
             var order by remember { mutableStateOf(prefs.getString("tools", "").orEmpty().split(',').filter { it.isNotBlank() }) }
-            val tools = remember(order, all.map { it.id }) {
-                all.sortedBy { t -> order.indexOf(t.id).let { if (it < 0) Int.MAX_VALUE else it } }
-            }
+            // Not remembered: the entries carry the current click handlers, which must never go stale.
+            val tools = all.sortedBy { t -> order.indexOf(t.id).let { if (it < 0) Int.MAX_VALUE else it } }
             val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
             sh.calvin.reorderable.ReorderableColumn(
                 list = tools,
                 onSettle = { from, to ->
                     val m = tools.map { it.id }.toMutableList()
                     m.add(to, m.removeAt(from))
+                    // A hidden vault entry isn't listed: keep its place in the saved order.
+                    if (vaultHidden && "vault" in order) m.add(order.indexOf("vault").coerceAtMost(m.size), "vault")
                     order = m
                     prefs.edit().putString("tools", m.joinToString(",")).apply()
                 },

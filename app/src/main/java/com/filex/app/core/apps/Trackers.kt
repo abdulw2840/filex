@@ -293,7 +293,11 @@ object Trackers {
                 val b64 = android.util.Base64.encodeToString(ifwXml(pkg, ifwParts).toByteArray(), android.util.Base64.NO_WRAP)
                 // Written beside it then renamed in: Android re-reads the folder on the rename, never a half file.
                 // (Only names ending in .xml are read, so the temporary name is ignored.)
-                append("( umask 022; tmp=$IFW_DIR/.filex_$pkg.tmp; echo '$b64' | base64 -d > \$tmp && chmod 644 \$tmp && chown 1000:1000 \$tmp 2>/dev/null; restorecon \$tmp 2>/dev/null; mv -f \$tmp $file || { rm -f \$tmp; exit 1; } )\n")
+                append("( umask 022; tmp=$IFW_DIR/.filex_$pkg.tmp; " +
+                    "{ echo '$b64' | base64 -d > \$tmp && chmod 644 \$tmp; } || { rm -f \$tmp; exit 1; }; " +
+                    // Owner and label are nice to have: on a phone without SELinux or with a different layout they may fail.
+                    "chown 1000:1000 \$tmp 2>/dev/null || true; restorecon \$tmp 2>/dev/null || true; " +
+                    "mv -f \$tmp $file || { rm -f \$tmp; exit 1; } )\n")
             }
             for (cls in pmParts - prev.pm) append("pm disable --user $u ${RootShell.q("$pkg/$cls")} >/dev/null\n")
             for (cls in prev.pm - pmParts) append("pm default-state --user $u ${RootShell.q("$pkg/$cls")} >/dev/null\n")

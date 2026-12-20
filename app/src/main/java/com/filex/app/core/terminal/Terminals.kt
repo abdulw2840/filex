@@ -30,10 +30,21 @@ class Terminals(context: Context) {
 
     val home: File get() = File(app.filesDir, "home").apply { mkdirs() }
 
-    private fun env(): Array<String> = arrayOf(
+    /** The inherited PATH first, then the usual folders (root managers keep `su` in /sbin, /debug_ramdisk, /data/adb/…). */
+    private fun path(): String {
+        val extra = listOf(
+            "/sbin", "/debug_ramdisk", "/system_ext/bin", "/product/bin", "/vendor/bin", "/system/xbin", "/system/bin",
+            "/apex/com.android.runtime/bin", "/odm/bin", "/vendor/xbin", "/data/adb/ksu/bin", "/data/adb/ap/bin",
+        )
+        val inherited = System.getenv("PATH").orEmpty().split(':').filter { it.isNotEmpty() }
+        return (inherited + extra).distinct().joinToString(":")
+    }
+
+    private fun env(root: Boolean): Array<String> = arrayOf(
         "TERM=xterm-256color", "COLORTERM=truecolor", "LANG=en_US.UTF-8",
-        "HOME=${home.path}", "TMPDIR=${app.cacheDir.path}",
-        "PATH=/system/bin:/system/xbin:/product/bin:/apex/com.android.runtime/bin:/odm/bin:/vendor/bin:/vendor/xbin",
+        // Root tabs must not drop root-owned temp files in filex's own cache.
+        "HOME=${home.path}", "TMPDIR=${if (root) "/data/local/tmp" else app.cacheDir.path}",
+        "PATH=${path()}",
         "ANDROID_DATA=/data", "ANDROID_ROOT=/system", "EXTERNAL_STORAGE=${StorageRoots.internal}",
         "SHELL=/system/bin/sh", "PS1=\\w \\$ ",
     ) + listOfNotNull(System.getenv("BOOTCLASSPATH")?.let { "BOOTCLASSPATH=$it" }, System.getenv("ANDROID_ART_ROOT")?.let { "ANDROID_ART_ROOT=$it" },
@@ -44,7 +55,10 @@ class Terminals(context: Context) {
      * stays open afterwards so you can read the output.
      */
     fun open(cwd: String?, root: Boolean, script: String? = null): Term {
-        val dir = cwd?.takeIf { File(it).isDirectory } ?: StorageRoots.internal
+        val localDir = cwd?.takeIf { File(it).isDirectory }
+        val dir = localDir ?: StorageRoots.internal
+        // A root tab keeps a folder only root can see (the app itself can't stat it); the shell does the cd.
+        val rootDir = if (root) cwd?.takeIf { localDir == null && it.startsWith("/") } else null
         val q = { s: String -> "'" + s.replace("'", "'\\''") + "'" }
         val label = when {
             script != null -> File(script).name
@@ -53,12 +67,13 @@ class Terminals(context: Context) {
         } + " ${next}"
         val t = Term(next++, root, label)
         val args = when {
-            script != null && root -> arrayOf("sh", "-c", "su -c ${q("cd ${q(dir)} && sh ${q(script)}")}")
+            script != null && root -> arrayOf("sh", "-c", "su -c ${q("cd ${q(rootDir ?: dir)} && sh ${q(script)}")}")
             script != null -> arrayOf("sh", script)
+            root && rootDir != null -> arrayOf("sh", "-c", "exec su -c ${q("cd ${q(rootDir)} 2>/dev/null; exec sh -i")}")
             root -> arrayOf("sh", "-c", "exec su")
             else -> arrayOf("-sh")
         }
-        t.session = TerminalSession("/system/bin/sh", dir, args, env(), 3000, client(t))
+        t.session = TerminalSession("/system/bin/sh", dir, args, env(root), 3000, client(t))
         sessions += t
         return t
     }

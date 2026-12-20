@@ -64,6 +64,7 @@ class EpubBook private constructor(
                     val doc = Xml.parse(navFile.inputStream())
                     val tocNav = doc.descendants("nav").firstOrNull { (it.attr("type") ?: "").contains("toc") } ?: doc.descendants("nav").firstOrNull()
                     fun walk(ol: Element, depth: Int) {
+                        if (depth > MAX_TOC_DEPTH) return
                         for (li in ol.children("li")) {
                             val a = li.children().firstOrNull { it.local == "a" || it.local == "span" }
                             val label = a?.textContent?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
@@ -83,6 +84,7 @@ class EpubBook private constructor(
                 if (ncx != null && ncx.isFile) runCatching {
                     val doc = Xml.parse(ncx.inputStream())
                     fun walk(e: Element, depth: Int) {
+                        if (depth > MAX_TOC_DEPTH) return
                         for (np in e.children("navPoint")) {
                             val label = np.path("navLabel", "text")?.textContent?.trim().orEmpty()
                             val t = np.child("content")?.attr("src")?.let { target(ncx.parentFile!!, it) }
@@ -98,6 +100,7 @@ class EpubBook private constructor(
         }
 
         private const val MAX_UNPACKED = 1L shl 30
+        private const val MAX_TOC_DEPTH = 64
 
         private fun decode(href: String) = runCatching { java.net.URLDecoder.decode(href.replace("+", "%2B"), "UTF-8") }.getOrDefault(href)
 
@@ -105,7 +108,7 @@ class EpubBook private constructor(
         private fun inside(dir: File, rel: String): File? {
             val f = File(dir, rel).canonicalFile
             val rootPath = dir.canonicalPath
-            return f.takeIf { it.path == rootPath || it.path.startsWith(rootPath + File.separator) }
+            return f.takeIf { it.path.startsWith(rootPath + File.separator) }
         }
 
         private fun unpack(epub: File, outDir: File) {
@@ -117,6 +120,7 @@ class EpubBook private constructor(
             var total = 0L
             var count = 0
             val buf = ByteArray(128 * 1024)
+            try {
             ZipFile(epub).use { z ->
                 for (e in z.entries()) {
                     if (++count > 20_000) throw IllegalStateException("This EPUB has too many files to be a book")
@@ -136,6 +140,11 @@ class EpubBook private constructor(
                         }
                     }
                 }
+            }
+            } catch (e: Throwable) {
+                // Don't leave a half-unpacked (possibly huge) folder behind.
+                runCatching { outDir.deleteRecursively() }
+                throw e
             }
             stamp.writeText("ok")
         }

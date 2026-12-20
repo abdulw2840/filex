@@ -10,6 +10,7 @@ import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.webkit.MimeTypeMap
 import com.filex.app.FilexApp
+import com.filex.app.core.apps.RootShell
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.FileSystem
 import com.filex.app.core.fs.FileTypes
@@ -75,10 +76,20 @@ class FilexDocumentsProvider : DocumentsProvider() {
         val writing = mode.contains('w') || mode.contains('a')
         // Plain files: handed over directly (fast, seekable). Only when the real location is still inside a
         // storage root (a link can't lead the other app somewhere else).
-        val canon = runCatching { file.canonicalPath }.getOrNull()
+        var canon = runCatching { file.canonicalPath }.getOrNull()
+        // The app can't resolve links under Android/data of other apps: ask root / Shizuku instead, and refuse
+        // when it can't be resolved at all (never stream an unchecked path).
+        if (canon == null) {
+            if (!RootShell.privileged()) throw SecurityException("Not available")
+            canon = runCatching {
+                val r = RootShell.run("readlink -f -- ${RootShell.q(path)}")
+                if (r.ok) r.out.firstOrNull()?.trim()?.takeIf { it.startsWith("/") } else null
+            }.getOrNull() ?: throw SecurityException("Not available")
+        }
         // A link that leads out of storage or into filex's own data is never followed, not even through root.
-        if (canon != null && (!insideRoot(canon) || hidden(canon))) throw SecurityException("Not available")
-        val canonicalOk = canon != null
+        val canonPath: String = canon ?: throw SecurityException("Not available")
+        if (!insideRoot(canonPath) || hidden(canonPath)) throw SecurityException("Not available")
+        val canonicalOk = runCatching { file.canonicalPath }.getOrNull() != null
         if (canonicalOk && (if (writing) file.canWrite() || (!file.exists() && file.parentFile?.canWrite() == true) else file.canRead())) {
             return ParcelFileDescriptor.open(file, pfdMode)
         }

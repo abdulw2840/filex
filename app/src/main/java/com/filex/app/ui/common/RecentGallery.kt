@@ -24,13 +24,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.io.File
 
-private fun kind(p: String) = FileTypes.kindOf(FileItem(p, File(p).name, File(p).isDirectory, 0, 0))
+private fun kind(p: String, isDir: Boolean) = FileTypes.kindOf(FileItem(p, File(p).name, isDir, 0, 0))
 
 /** Gallery of files made with a tool (Media tools, PDF tools). Tapping opens a swipeable viewer over the whole list. */
 @Composable
 fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocate: (String) -> Unit, onShowFolder: (String) -> Unit) {
     val context = LocalContext.current
     var items by remember { mutableStateOf<List<String>?>(null) }
+    var dirs by remember { mutableStateOf<Set<String>>(emptySet()) }
     var reload by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf<String?>(null) }
     val bin = (context.applicationContext as com.filex.app.FilexApp).graph.recycleBin
@@ -45,8 +46,13 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
                 TextButton(onClick = {
                     deleting = null
                     scope.launch {
-                        withContext(Dispatchers.IO) { if (toBin) bin.moveOne(p) else com.filex.app.util.FileTrees.delete(File(p)) }
-                        com.filex.app.core.media.RecentEdits.remove(context, p, category)
+                        val ok = withContext(Dispatchers.IO) {
+                            val done = if (toBin) bin.moveOne(p) else com.filex.app.util.FileTrees.delete(File(p))
+                            // Drop it from the list only when it is really gone.
+                            if (done || !File(p).exists()) com.filex.app.core.media.RecentEdits.remove(context, p, category)
+                            done || !File(p).exists()
+                        }
+                        if (!ok) android.widget.Toast.makeText(context, "Couldn't delete \"${File(p).name}\"", android.widget.Toast.LENGTH_LONG).show()
                         reload++
                     }
                 }) { Text(if (toBin) "Move to bin" else "Delete", color = MaterialTheme.colorScheme.error) }
@@ -54,7 +60,13 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
     }
-    LaunchedEffect(reload) { items = withContext(Dispatchers.IO) { com.filex.app.core.media.RecentEdits.list(context, category) } }
+    LaunchedEffect(reload) {
+        val (l, d) = withContext(Dispatchers.IO) {
+            val l = com.filex.app.core.media.RecentEdits.list(context, category)
+            l to l.filter { File(it).isDirectory }.toSet()
+        }
+        dirs = d; items = l
+    }
     val list = items ?: return
     if (list.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -73,16 +85,16 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
     ) {
         items(list.size, key = { list[it] }) { i ->
             val p = list[i]
-            val isVideo = kind(p) == FileKind.VIDEO
-            val isAudio = kind(p) == FileKind.AUDIO
-            var menu by remember { mutableStateOf(false) }
+            val isDir = p in dirs
+            val isVideo = kind(p, isDir) == FileKind.VIDEO
+                        var menu by remember { mutableStateOf(false) }
             Box(
                 Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                    .combinedClickable(onClick = { if (File(p).isDirectory) onShowFolder(p) else onOpen(list, i) }, onLongClick = { menu = true }),
+                    .combinedClickable(onClick = { if (isDir) onShowFolder(p) else onOpen(list, i) }, onLongClick = { menu = true }),
                 contentAlignment = Alignment.Center,
             ) {
-                val k = kind(p)
-                if (k != FileKind.IMAGE && k != FileKind.VIDEO) com.filex.app.ui.browser.FileIcon(FileItem(p, File(p).name, File(p).isDirectory, 0, 0), 48.dp, false)
+                val k = kind(p, isDir)
+                if (k != FileKind.IMAGE && k != FileKind.VIDEO) com.filex.app.ui.browser.FileIcon(FileItem(p, File(p).name, isDir, 0, 0), 48.dp, false)
                 else AsyncImage(model = File(p), contentDescription = File(p).name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 if (isVideo) Icon(Icons.Rounded.PlayCircle, null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(30.dp))
                 Text(
@@ -90,12 +102,12 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
                     modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f)).padding(horizontal = 6.dp, vertical = 3.dp),
                 )
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; if (File(p).isDirectory) onShowFolder(p) else onOpen(list, i) })
+                    DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; if (isDir) onShowFolder(p) else onOpen(list, i) })
                     val tool = LocalOpenInTool.current
-                    if (tool != null && !File(p).isDirectory) DropdownMenuItem(text = { Text("Use in a tool again") }, onClick = { menu = false; tool(p) })
+                    if (tool != null && !isDir) DropdownMenuItem(text = { Text("Use in a tool again") }, onClick = { menu = false; tool(p) })
                     DropdownMenuItem(text = { Text("Show in folder") }, onClick = { menu = false; onLocate(p) })
                     DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; com.filex.app.util.Intents.share(context, listOf(p)) })
-                    DropdownMenuItem(text = { Text("Remove from this list") }, onClick = { menu = false; com.filex.app.core.media.RecentEdits.remove(context, p, category); reload++ })
+                    DropdownMenuItem(text = { Text("Remove from this list") }, onClick = { menu = false; scope.launch { withContext(Dispatchers.IO) { com.filex.app.core.media.RecentEdits.remove(context, p, category) }; reload++ } })
                     DropdownMenuItem(text = { Text("Delete file", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; deleting = p })
                 }
             }

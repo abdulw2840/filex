@@ -56,10 +56,9 @@ fun FilePickerDialog(
     onPick: (List<String>) -> Unit,
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val begin = remember { PickerMemory.get(ctx, memoryKey) ?: start }
     val scope = rememberCoroutineScope()
-    val pane = remember { PaneController(fs, scope, begin) {} }
-    LaunchedEffect(Unit) { pane.navigate(begin) }
+    val pane = remember(fs, start, memoryKey) { PaneController(fs, scope, start) {} }
+    LaunchedEffect(pane) { pane.navigate(PickerMemory.get(ctx, memoryKey, fs) ?: start) }
     val state by pane.state.collectAsState()
     var picked by remember { mutableStateOf(listOf<String>()) }
     AlertDialog(
@@ -79,6 +78,7 @@ fun FilePickerDialog(
                     "${picked.size} selected: " + picked.joinToString { PathUtils.name(it) },
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 LazyColumn(Modifier.fillMaxWidth().height(380.dp)) {
                     if (PathUtils.parent(state.path) != null) item {

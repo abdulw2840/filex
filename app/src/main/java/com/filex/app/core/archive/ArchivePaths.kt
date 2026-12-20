@@ -14,6 +14,10 @@ object ArchivePaths {
 
     fun formatOf(name: String): Format? {
         val n = name.lowercase()
+        // A bare dotfile like ".zip" has no base name: not an archive.
+        val exts = listOf(".tar.gz", ".tar.bz2", ".tar.xz") + zipLike + listOf(".7z", ".rar", ".tar", ".tgz", ".tbz2", ".tbz", ".txz", ".gz", ".bz2", ".xz", ".bin")
+        val ext = exts.firstOrNull { n.endsWith(it) } ?: return null
+        if (n.length <= ext.length) return null
         return when {
             zipLike.any { n.endsWith(it) } -> Format.ZIP
             n.endsWith(".7z") -> Format.SEVEN_Z

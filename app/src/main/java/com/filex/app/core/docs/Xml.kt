@@ -17,6 +17,10 @@ internal object Xml {
             isValidating = false
             isExpandEntityReferences = false
             // No DTDs / external entities: documents are untrusted.
+            // EPUB XHTML often carries a DOCTYPE, so DOCTYPEs stay allowed, but entity expansion is capped
+            // (secure processing) and external entities / DTDs are never loaded.
+            runCatching { setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+            runCatching { setAttribute("http://www.oracle.com/xml/jaxp/properties/entityExpansionLimit", "2000") }
             runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", false) }
             runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
             runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
@@ -43,10 +47,15 @@ internal fun Element.child(name: String): Element? = children().firstOrNull { it
 internal fun Element.path(vararg names: String): Element? = names.fold(this as Element?) { e, n -> e?.child(n) }
 
 /** All descendants with local [name], depth-first. */
-internal fun Element.descendants(name: String): Sequence<Element> = sequence {
+internal fun Element.descendants(name: String): Sequence<Element> = descendants(name, 0)
+
+private const val MAX_XML_DEPTH = 64
+
+private fun Element.descendants(name: String, depth: Int): Sequence<Element> = sequence {
+    if (depth >= MAX_XML_DEPTH) return@sequence
     for (c in children()) {
         if (c.local == name) yield(c)
-        yieldAll(c.descendants(name))
+        yieldAll(c.descendants(name, depth + 1))
     }
 }
 
