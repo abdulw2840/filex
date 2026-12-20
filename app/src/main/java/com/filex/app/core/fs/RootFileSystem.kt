@@ -155,8 +155,9 @@ open class RootFileSystem : FileSystem {
                 "[ -z \"\$m\" ] || [ \"\$(stat -c '%a' -- \"\$t\")\" = \"\$m\" ] || exit 3; fi; exit 0 )",
         )
         if (r.isSuccess) return true
-        // Exit 3: the new file is in place (nothing lost) but couldn't get the old one's owner or permissions back.
-        if (r.code == 3) throw FsException("\"${PathUtils.name(to)}\" was replaced, but its owner or permissions couldn't be restored")
+        // Exit 3: the new file IS in place (nothing lost); only the old owner/permissions couldn't be copied over.
+        // Reported as done: an error here would make the caller try to "put back" a file that has already moved.
+        if (r.code == 3) return true
         return false
     }
 
