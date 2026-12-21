@@ -260,6 +260,10 @@ private fun TourSettings() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     com.filex.app.ui.common.FxCard("Welcome tour") {
         com.filex.app.ui.common.FxLabel("The pages that introduce filex and its permissions. Nothing you've set up is changed.")
+        com.filex.app.ui.common.GridAction("Show the tips again", {
+            com.filex.app.ui.common.Hints.reset(ctx)
+            com.filex.app.util.Intents.toast(ctx, "Tips will show again")
+        }, Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome)
         com.filex.app.ui.common.GridAction("Show the welcome tour again", {
             ctx.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE).edit().putBoolean("done", false).commit()
             (ctx as? android.app.Activity)?.recreate()
