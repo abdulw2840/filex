@@ -8,7 +8,7 @@ enum class ZipLevel(val label: String, val hint: String, val deflate: Compressio
     FAST("Fast", "Quick, file is a bit bigger", CompressionLevel.FAST, 3, 1),
     BALANCED("Balanced", "Good size at good speed — best for most files", CompressionLevel.NORMAL, 6, 3),
     MAXIMUM("Maximum", "Smaller file, takes noticeably longer", CompressionLevel.MAXIMUM, 8, 5),
-    SMALLEST("Smallest", "Smallest file, slowest", CompressionLevel.ULTRA, 9, 6),
+    SMALLEST("Smallest", "Smallest file, slowest", CompressionLevel.MAXIMUM, 9, 6),
     STORE("No compression", "Just bundles the files together, instantly", null, 0, 0);
 
     companion object {
