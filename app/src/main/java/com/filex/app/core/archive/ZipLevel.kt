@@ -27,7 +27,7 @@ enum class ZipLevel(val label: String, val hint: String, val deflate: Compressio
             "jpg", "jpeg", "png", "webp", "heic", "heif", "avif", "gif",
             "mp4", "mkv", "webm", "mov", "avi", "3gp", "m4v", "ts",
             "mp3", "m4a", "aac", "ogg", "opus", "flac", "wma",
-            "zip", "7z", "rar", "gz", "tgz", "bz2", "xz", "zst", "lz4", "apk", "apks", "apkm", "xapk", "jar", "aab",
+            "zip", "7z", "rar", "gz", "tgz", "bz2", "xz", "zst", "lz4",
             "docx", "xlsx", "pptx", "epub", "odt", "ods", "odp",
         )
 

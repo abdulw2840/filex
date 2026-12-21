@@ -35,7 +35,8 @@ object SevenZipWriter {
                 for ((f, name) in jobs) {
                     currentCoroutineContext().ensureActive()
                     val e = out.createArchiveEntry(f, name)
-                    if (f.isFile && (level == ZipLevel.STORE || ZipLevel.isPrecompressed(f.name))) e.contentMethods = copy
+                    val skipPrecompressed = level != ZipLevel.MAXIMUM && level != ZipLevel.SMALLEST && ZipLevel.isPrecompressed(f.name)
+                    if (f.isFile && (level == ZipLevel.STORE || skipPrecompressed)) e.contentMethods = copy
                     out.putArchiveEntry(e)
                     if (f.isFile) {
                         ctx.status(f.name)

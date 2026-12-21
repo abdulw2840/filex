@@ -774,7 +774,7 @@ class OperationManager(
             fileNameInZip = name
             val deflate = zipLevel.deflate
             val store = deflate == null || item.isDirectory ||
-                (zipStoreCompressed && com.filex.app.core.archive.ZipLevel.isPrecompressed(item.name))
+                (zipStoreCompressed && zipLevel != com.filex.app.core.archive.ZipLevel.MAXIMUM && zipLevel != com.filex.app.core.archive.ZipLevel.SMALLEST && com.filex.app.core.archive.ZipLevel.isPrecompressed(item.name))
             compressionMethod = if (store) CompressionMethod.STORE else CompressionMethod.DEFLATE
             if (!store) compressionLevel = deflate!!
             // Stored (uncompressed) entries must declare their size up front, or zip4j refuses them.
