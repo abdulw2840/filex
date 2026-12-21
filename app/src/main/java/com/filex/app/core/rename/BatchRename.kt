@@ -228,9 +228,12 @@ object BatchRename {
             val f = File(paths[i])
             val to = names[i]
             if (to == f.name || snap.names[f.parent]?.contains(to.lowercase()) != true) return false
-            if (File(f.parentFile, to).path.lowercase() in sources) return false
             val caseOnly = to.equals(f.name, ignoreCase = true)
-            return !caseOnly || snap.rawNames[f.parent]?.contains(to) == true
+            // Case-only change with a separate file of exactly that name (case-sensitive storage): a real clash.
+            // Checked first: the item's own old name would otherwise look like "a name being freed up".
+            if (caseOnly) return snap.rawNames[f.parent]?.contains(to) == true
+            if (File(f.parentFile, to).path.lowercase() in sources) return false
+            return true
         }
         // Only items that will really be renamed free up their old name; one that is itself blocked ("Already exists")
         // keeps its name, so whatever was to move into it is blocked too (repeated until nothing changes).
