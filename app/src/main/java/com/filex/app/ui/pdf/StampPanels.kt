@@ -5,6 +5,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -203,13 +205,24 @@ fun SignPanel(ws: PdfWorkspace) {
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
         ) {
             Canvas(
+                // Every touch is taken at once (no slop): drawing never scrolls the page behind it, and
+                // a tap leaves a dot (the dot over an "i", a full stop) instead of being dropped.
                 Modifier.fillMaxSize().pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragStart = { current = listOf(it) },
-                        onDrag = { ch, _ -> ch.consume(); current = current + ch.position },
-                        onDragEnd = { if (current.size > 1) strokes += current; current = emptyList() },
-                        onDragCancel = { current = emptyList() },
-                    )
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        down.consume()
+                        var pts = listOf(down.position)
+                        current = pts
+                        while (true) {
+                            val ch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) { ch.consume(); break }
+                            ch.consume()
+                            pts = pts + ch.position
+                            current = pts
+                        }
+                        strokes += if (pts.size > 1) pts else listOf(pts[0], pts[0] + Offset(0.5f, 0.5f))
+                        current = emptyList()
+                    }
                 },
             ) {
                 (strokes + listOf(current)).forEach { pts ->
@@ -224,7 +237,9 @@ fun SignPanel(ws: PdfWorkspace) {
             TextButton(onClick = { strokes.clear(); current = emptyList() }) { Text("Clear") }
             TextButton(enabled = strokes.isNotEmpty(), onClick = { strokes.removeAt(strokes.lastIndex) }) { Text("Undo") }
             Spacer(Modifier.weight(1f))
+            val pageNum = pageText.toIntOrNull()
             OutlinedTextField(pageText, { pageText = it.filter(Char::isDigit).take(5) }, singleLine = true,
+                isError = pageNum == null || pageNum < 1 || (count > 0 && pageNum > count),
                 label = { Text(if (count > 0) "Page (1-$count)" else "Page") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.width(130.dp))
         }
@@ -237,7 +252,8 @@ fun SignPanel(ws: PdfWorkspace) {
         ws.factory = { o, _, _ ->
             val f = req(ws)
             if (strokes.isEmpty()) throw IllegalArgumentException("Draw a signature first")
-            val p = pageText.toIntOrNull() ?: 1
+            // An empty field is an error, not a silent "page 1".
+            val p = pageText.toIntOrNull() ?: throw IllegalArgumentException("Enter the page to sign")
             if (p < 1 || (count > 0 && p > count)) throw IllegalArgumentException("Page must be between 1 and $count")
             PdfJob.Sign(f, signatureBitmap(strokes.toList()), p - 1, anchor, scale, o, ws.password.ifEmpty { null })
         }

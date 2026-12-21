@@ -9,6 +9,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -189,6 +190,9 @@ private fun DocTopBar(path: String, subtitle: String?, onClose: () -> Unit, web:
     LaunchedEffect(web) {
         web?.setFindListener { active, count, done -> if (done) matches = (if (count == 0) 0 else active + 1) to count }
     }
+    fun closeFind() { finding = false; web?.clearMatches(); query = ""; matches = null }
+    // Back closes the find bar first (registered after the screen's own BackHandler, so it wins).
+    BackHandler(enabled = finding) { closeFind() }
     Column {
         TopAppBar(
             navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
@@ -215,6 +219,7 @@ private fun DocTopBar(path: String, subtitle: String?, onClose: () -> Unit, web:
             )
             IconButton(onClick = { web.findNext(false) }, enabled = (matches?.second ?: 0) > 0) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous match") }
             IconButton(onClick = { web.findNext(true) }, enabled = (matches?.second ?: 0) > 0) { Icon(Icons.Rounded.KeyboardArrowDown, "Next match") }
+            IconButton(onClick = { closeFind() }) { Icon(Icons.Rounded.Close, "Close find") }
         }
     }
 }
@@ -296,7 +301,7 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
             }
         },
         bottomBar = {
-            if (book != null) BottomAppBar(Modifier.heightIn(max = 64.dp)) {
+            if (book != null) BottomAppBar {
                 IconButton(onClick = { fragment = null; chapter-- }, enabled = chapter > 0) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous chapter") }
                 val title = book.toc.lastOrNull { it.chapter <= chapter }?.title
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -363,13 +368,13 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
                     onValueChangeFinished = { prefs.edit().putInt("zoom", zoom).apply() },
                 )
                 Text("Theme", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReaderTheme.entries.forEach { t ->
                         FilterChip(
                             selected = theme == t,
                             onClick = { theme = t; prefs.edit().putString("theme", t.name).apply() },
                             label = { Text(t.label) },
-                            leadingIcon = { Box(Modifier.size(14.dp).clip(RoundedCornerShape(7.dp)).background(Color(t.bg)).background(Color(t.fg).copy(alpha = 0.15f))) },
+                            leadingIcon = { Box(Modifier.size(14.dp).clip(RoundedCornerShape(7.dp)).background(Color(t.bg)).background(Color(t.fg).copy(alpha = 0.15f)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(7.dp))) },
                         )
                     }
                 }

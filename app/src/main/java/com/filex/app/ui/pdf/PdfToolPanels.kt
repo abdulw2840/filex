@@ -161,7 +161,9 @@ private fun FileListCard(ws: PdfWorkspace, title: String, images: Boolean, onAdd
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(f.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                                Text(Format.size(f.length()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                // Size read off the main thread.
+                                val bytes by androidx.compose.runtime.produceState(-1L, f) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { f.length() } }
+                                Text(if (bytes >= 0) Format.size(bytes) else " ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             IconButton(onClick = { ws.inputs = ws.inputs.toMutableList().apply { remove(f) } }) { Icon(Icons.Rounded.Close, "Remove") }
                         }
@@ -274,8 +276,8 @@ private fun OrganizePanel(ws: PdfWorkspace) {
                             }
                             Text("p. ${orig + 1}" + ((rot[orig] ?: 0).takeIf { it != 0 }?.let { " · $it°" } ?: ""), style = MaterialTheme.typography.labelSmall)
                             Row {
-                                IconButton(onClick = { rot[orig] = ((rot[orig] ?: 0) + 90) % 360 }, modifier = Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Rounded.RotateRight, "Rotate", Modifier.size(20.dp)) }
-                                IconButton(enabled = order.size > 1, onClick = { order.remove(orig) }, modifier = Modifier.size(36.dp)) { Icon(Icons.Rounded.Delete, "Delete", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error) }
+                                IconButton(onClick = { rot[orig] = ((rot[orig] ?: 0) + 90) % 360 }, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Rounded.RotateRight, "Rotate", Modifier.size(20.dp)) }
+                                IconButton(enabled = order.size > 1, onClick = { order.remove(orig) }, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Delete, "Delete", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error) }
                             }
                         }
                     }
@@ -319,6 +321,10 @@ private fun PageNumbersPanel(ws: PdfWorkspace) {
 @Composable
 private fun RasterizePanel(ws: PdfWorkspace, grayscale: Boolean) {
     var preset by remember { mutableStateOf(if (grayscale) CompressPreset.HIGH else CompressPreset.BALANCED) }
+    val primary = ws.primary
+    val originalSize by androidx.compose.runtime.produceState<Long?>(null, primary) {
+        value = primary?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { it.length() } }
+    }
     SectionCard(if (grayscale) "Quality" else "Compression") {
         CompressPreset.entries.forEach { p ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -328,7 +334,7 @@ private fun RasterizePanel(ws: PdfWorkspace, grayscale: Boolean) {
         }
         Text(
             "Pages are re-rendered as images, so text is no longer selectable in the result." +
-                (ws.primary?.let { "\nOriginal size: ${Format.size(it.length())}" } ?: ""),
+                (originalSize?.let { "\nOriginal size: ${Format.size(it)}" } ?: ""),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

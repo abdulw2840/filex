@@ -21,6 +21,14 @@ data class ShellOut(val isSuccess: Boolean, val out: List<String>, val err: List
 
 open class RootFileSystem : FileSystem {
 
+    companion object {
+        /**
+         * Set (on the calling thread) when [replace] put the new file in place but couldn't give it the old file's
+         * owner / permissions back. Callers that report results clear it before replace and read it after.
+         */
+        val replaceWarning = ThreadLocal<String?>()
+    }
+
     /** Blocking. Asks Magisk/KernelSU for root the first time. */
     open fun isAvailable(): Boolean = runCatching { Shell.getShell().isRoot }.getOrDefault(false)
 
@@ -157,7 +165,11 @@ open class RootFileSystem : FileSystem {
         if (r.isSuccess) return true
         // Exit 3: the new file IS in place (nothing lost); only the old owner/permissions couldn't be copied over.
         // Reported as done: an error here would make the caller try to "put back" a file that has already moved.
-        if (r.code == 3) return true
+        // It isn't hidden though: the warning is picked up by the caller and shown with the task's result.
+        if (r.code == 3) {
+            replaceWarning.set("${PathUtils.name(to)}: replaced, but its owner/permissions couldn't be restored")
+            return true
+        }
         return false
     }
 
@@ -186,10 +198,12 @@ open class RootFileSystem : FileSystem {
     open fun inheritOwner(path: String) {
         runCatching {
             sh(
-                "( p=${q(path)}; d=\$(dirname \"\$p\"); o=\$(stat -c '%u:%g' \"\$d\"); c=\$(stat -c '%C' \"\$d\" 2>/dev/null); " +
+                "( p=${q(path)}; d=\$(dirname \"\$p\"); o=\$(stat -c '%u:%g' -- \"\$d\"); c=\$(stat -c '%C' -- \"\$d\" 2>/dev/null); " +
                     "chown -h -- \"\$o\" \"\$p\" 2>/dev/null; [ -n \"\$c\" ] && [ \"\$c\" != '?' ] && chcon -h -- \"\$c\" \"\$p\" 2>/dev/null; " +
                     // chmod has no "don't follow links": a link is left alone so the folder it points to isn't changed.
-                    "if [ -L \"\$p\" ]; then :; elif [ -d \"\$p\" ]; then chmod -- \$(stat -c '%a' \"\$d\") \"\$p\"; else chmod -- 660 \"\$p\"; fi; true )",
+                    // A file that can run (any x bit) keeps that; others get read/write for owner and group.
+                    "if [ -L \"\$p\" ]; then :; elif [ -d \"\$p\" ]; then chmod -- \$(stat -c '%a' -- \"\$d\") \"\$p\"; " +
+                    "elif [ -x \"\$p\" ]; then chmod -- 770 \"\$p\"; else chmod -- 660 \"\$p\"; fi; true )",
             )
         }
     }
@@ -220,9 +234,12 @@ open class RootFileSystem : FileSystem {
         runCatching { StatFs(path).totalBytes }.getOrNull()?.takeIf { it > 0L } ?: dfSpace(path, available = false)
 
     private fun dfSpace(path: String, available: Boolean): Long = runCatching {
-        val r = sh("df -k -- ${q(path)} 2>/dev/null | tail -n 1")
+        // -P keeps each disk on one line (a long device name would otherwise wrap and shift the columns).
+        val r = sh("{ df -kP -- ${q(path)} 2>/dev/null || df -k -- ${q(path)} 2>/dev/null; } | tail -n 1")
         if (!r.isSuccess) return@runCatching 0L
         val cols = r.out.lastOrNull()?.trim()?.split(Regex("\\s+")) ?: return@runCatching 0L
+        // Filesystem, size, used, available, use%, mounted on: anything shorter is a wrapped or broken line.
+        if (cols.size < 6) return@runCatching 0L
         val idx = if (available) 3 else 1
         (cols.getOrNull(idx)?.toLongOrNull() ?: 0L) * 1024L
     }.getOrDefault(0L)

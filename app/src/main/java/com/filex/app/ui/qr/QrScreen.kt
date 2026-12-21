@@ -74,6 +74,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -164,8 +165,15 @@ fun QrScreen(onClose: () -> Unit) {
                 runCatching {
                     val name = outName.trim().removeSuffix(".png").removeSuffix(".svg").ifEmpty { "qr_code" }
                     PathUtils.validateName(name)?.let { throw IllegalArgumentException(it) }
-                    val dir = if (share) File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } } else File(outDir)
-                    if (!dir.isDirectory) throw IllegalArgumentException("Folder doesn't exist: $outDir")
+                    // Each share gets its own folder (the receiving app may still be reading an earlier one);
+                    // only shares older than an hour are cleaned up.
+                    val dir = if (share) {
+                        val root = File(context.cacheDir, "share").apply { mkdirs() }
+                        val cutoff = System.currentTimeMillis() - 3_600_000L
+                        root.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { if (it.isDirectory) it.deleteRecursively() else it.delete() }
+                        File(root, "qr-${System.currentTimeMillis()}-${(1000..9999).random()}").apply { mkdirs() }
+                    } else File(outDir)
+                    if (!dir.isDirectory) throw IllegalArgumentException(if (share) "Couldn't prepare the image to share" else "Folder doesn't exist: $outDir")
                     val file = if (share) File(dir, "$name.${if (svg) "svg" else "png"}") else PdfTools.unique(dir, "$name.${if (svg) "svg" else "png"}")
                     if (svg) file.writeText(QrRenderer.svg(data, effectiveStyle))
                     else {
@@ -195,7 +203,7 @@ fun QrScreen(onClose: () -> Unit) {
                 },
                 actions = {
                     IconButton(enabled = payload != null, onClick = { payload?.let { Intents.copyText(context, "QR content", it) } }) { Icon(Icons.Rounded.ContentCopy, "Copy content") }
-                    IconButton(enabled = payload != null, onClick = { export(svg = false, share = true) }) { Icon(Icons.Rounded.Share, "Share") }
+                    IconButton(enabled = payload != null && preview?.isSuccess == true, onClick = { export(svg = false, share = true) }) { Icon(Icons.Rounded.Share, "Share") }
                 },
             )
         },
@@ -269,12 +277,12 @@ fun QrScreen(onClose: () -> Unit) {
                     OutlinedButton(onClick = { picker = Picker.FOLDER }) { Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Browse") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(enabled = payload != null, onClick = { export(svg = false, share = false) }, modifier = Modifier.weight(1f)) {
+                    Button(enabled = payload != null && preview?.isSuccess == true, onClick = { export(svg = false, share = false) }, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.Save, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Save PNG", maxLines = 1)
                     }
-                    FilledTonalButton(enabled = payload != null, onClick = { export(svg = true, share = false) }, modifier = Modifier.weight(1f)) { Text("Save SVG", maxLines = 1) }
+                    FilledTonalButton(enabled = payload != null && preview?.isSuccess == true, onClick = { export(svg = true, share = false) }, modifier = Modifier.weight(1f)) { Text("Save SVG", maxLines = 1) }
                 }
-                OutlinedButton(enabled = payload != null, onClick = { export(svg = false, share = true) }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(enabled = payload != null && preview?.isSuccess == true, onClick = { export(svg = false, share = true) }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Rounded.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Share image", maxLines = 1)
                 }
                 Text("SVG leaves out the centre logo and draws Liquid and Leaf shapes as dots and rounded corners. Use PNG for the exact look.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -310,17 +318,22 @@ private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrSty
         }
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             val bmp = preview?.getOrNull()
+            val boxBg = if (style.transparentBg) Color(0xFFE5E7EB) else Color(style.bg)
+            // Messages on the preview follow its background, so they stay readable on dark colour pairs.
+            val lightBox = boxBg.luminance() > 0.5f
+            val errorText = if (lightBox) Color(0xFFB3261E) else Color(0xFFF2B8B5)
+            val hintText = if (lightBox) Color(0xFF4B5563) else Color(0xFFD1D5DB)
             Box(
                 Modifier.fillMaxWidth(0.78f).aspectRatio(if (bmp != null) bmp.width.toFloat() / bmp.height else 1f)
-                    .clip(RoundedCornerShape(24.dp)).background(if (style.transparentBg) Color(0xFFE5E7EB) else Color(style.bg)),
+                    .clip(RoundedCornerShape(24.dp)).background(boxBg),
                 contentAlignment = Alignment.Center,
             ) {
                 when {
                     bmp != null -> Image(bmp.asImageBitmap(), "QR preview", Modifier.fillMaxSize())
-                    preview?.isFailure == true -> Text("Too much content for a QR code", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                    preview?.isFailure == true -> Text("Too much content for a QR code", color = errorText, modifier = Modifier.padding(16.dp))
                     else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.QrCode2, null, Modifier.size(72.dp), tint = Color(0xFF9CA3AF))
-                        Text(if (payload == null) (problem ?: "Fill in the fields below") else "Drawing…", color = Color(0xFF6B7280))
+                        Icon(Icons.Rounded.QrCode2, null, Modifier.size(72.dp), tint = hintText)
+                        Text(if (payload == null) (problem ?: "Fill in the fields below") else "Drawing…", color = hintText, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp))
                     }
                 }
             }

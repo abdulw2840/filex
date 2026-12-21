@@ -30,32 +30,56 @@ import kotlinx.coroutines.withContext
  * Root is used only when it is switched on in Settings ([useRoot]); otherwise Shizuku, if it is running.
  */
 object Perms {
-    /** Android/data and Android/obb on internal storage, SD cards and USB drives. */
-    private val appFolders = Regex("^(?:/storage/emulated/\\d+|/sdcard|/storage/(?!emulated/|self/)[^/]+)/Android/(?:data|obb)(?:/|$)")
+    /** Android/data and Android/obb on internal storage, SD cards and USB drives (storage ignores letter case). */
+    private val appFolders = Regex("^(?:/storage/emulated/\\d+|/sdcard|/storage/(?!emulated/|self/)[^/]+)/Android/(?:data|obb)(?:/|$)", RegexOption.IGNORE_CASE)
+
+    /** One spelling: "//", "/./" and ".." resolved, /storage/self/primary written as the user's own storage. */
+    private fun norm(path: String): String {
+        val out = ArrayList<String>()
+        for (part in path.split('/')) when (part) {
+            "", "." -> Unit
+            ".." -> if (out.isNotEmpty()) out.removeAt(out.size - 1)
+            else -> out += part
+        }
+        var s = "/" + out.joinToString("/")
+        if (s == "/storage/self/primary" || s.startsWith("/storage/self/primary/")) {
+            val me = runCatching { com.filex.app.core.fs.StorageRoots.internal }.getOrNull()
+            if (me != null && Regex("^/storage/emulated/\\d+$").matches(me)) s = me + s.removePrefix("/storage/self/primary")
+        }
+        // android/DATA spelled the way it really is (root reads /data/media, which does not ignore case).
+        return appCase.replace(s) { m -> m.groupValues[1] + "/Android/" + m.groupValues[2].lowercase() }
+    }
+    private val appCase = Regex("^(/storage/emulated/\\d+|/sdcard|/storage/(?!emulated/|self/)[^/]+)/(?i:android)/(?i:(data|obb))(?=/|$)")
+
+    private fun isAppFolder(path: String) = !path.contains("!/") && appFolders.containsMatchIn(norm(path))
 
     /** Root sees Android/data and Android/obb only at their real place; Shizuku goes through /storage as is. */
-    private fun realForRoot(p: String): String {
-        if (!appFolders.containsMatchIn(p)) return p
+    private fun realForRoot(path: String): String {
+        if (!isAppFolder(path)) return path
+        val p = norm(path)
         Regex("^/storage/emulated/(\\d+)/").find(p)?.let { m -> return "/data/media/${m.groupValues[1]}/" + p.substring(m.value.length) }
         if (p.startsWith("/sdcard/")) return "/data/media/0/" + p.removePrefix("/sdcard/")
         Regex("^/storage/(?!emulated/|self/)([^/]+)/").find(p)?.let { m -> return "/mnt/media_rw/${m.groupValues[1]}/" + p.substring(m.value.length) }
         return p
     }
 
+    private class Out(val ok: Boolean, val out: List<String>, val err: List<String>)
+
     /** Runs [script] (built for the given path spelling) as root when allowed, else through Shizuku; null = neither. */
-    private fun shell(path: String, useRoot: Boolean, script: (String) -> String): Pair<Boolean, List<String>>? = when {
-        useRoot && RootShell.available() -> RootShell.run(script(realForRoot(path))).let { it.ok to (it.out + it.err) }
-        RootShell.hasShizuku() -> RootShell.shizukuExec(script(path)).let { it.isSuccess to (it.out + it.err) }
+    private fun shell(path: String, useRoot: Boolean, script: (String) -> String): Out? = when {
+        useRoot && RootShell.available() -> RootShell.run(script(realForRoot(path))).let { Out(it.ok, it.out, it.err) }
+        RootShell.hasShizuku() -> RootShell.shizukuExec(script(if (isAppFolder(path)) norm(path) else path)).let { Out(it.isSuccess, it.out, it.err) }
         else -> null
     }
 
     fun read(path: String, useRoot: Boolean = false): Int? {
         fun viaShell() = runCatching {
             val r = shell(path, useRoot) { p -> "stat -L -c %a -- ${RootShell.q(p)}" }
-            if (r == null || !r.first) null else r.second.firstOrNull()?.trim()?.toInt(8)
+            // Only stdout is the mode; a warning on stderr must not be read as one.
+            if (r == null || !r.ok) null else r.out.firstOrNull { it.isNotBlank() }?.trim()?.toInt(8)
         }.getOrNull()
-        // In Android/data the storage layer shows made-up modes: with root, read the real file.
-        if (useRoot && appFolders.containsMatchIn(path)) viaShell()?.let { return it }
+        // In Android/data the storage layer shows made-up modes: read the real file through root, or Shizuku when root is off.
+        if (isAppFolder(path)) viaShell()?.let { return it }
         return runCatching { android.system.Os.stat(path).st_mode and 0xFFF }.getOrNull() ?: viaShell()
     }
 
@@ -67,7 +91,7 @@ object Perms {
             if (r == null) {
                 if (!direct) return if (useRoot) "Not allowed here. This needs root or Shizuku."
                     else "Not allowed here. This needs root (turn it on in Settings) or Shizuku."
-            } else if (!r.first) return r.second.firstOrNull { it.isNotBlank() } ?: "chmod failed"
+            } else if (!r.ok) return (r.err + r.out).firstOrNull { it.isNotBlank() } ?: "chmod failed"
         }
         val now = read(path, useRoot) ?: return "Couldn't read the permissions back to check them"
         return if (now == mode) null
@@ -101,10 +125,13 @@ fun PermissionsProp(item: FileItem) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Permissions", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Text(mode?.let(Perms::text) ?: ((if (item.canRead) "r" else "-") + (if (item.canWrite) "w" else "-")) + if (item.isSymlink) "  symlink" else "",
+            Text((mode?.let(Perms::text) ?: ((if (item.canRead) "r" else "-") + (if (item.canWrite) "w" else "-"))) + if (item.isSymlink) "  symlink" else "",
                 style = MaterialTheme.typography.bodyMedium, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+            // A link has no permissions of its own: what's shown and changed is the file it points to.
+            if (item.isSymlink) Text("Shows and changes the file this link points to", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (mode != null && !item.path.contains("!/")) TextButton(onClick = { editing = true }) { Text("Change") }
+        if (mode != null && !com.filex.app.core.archive.ArchivePaths.isInside(item.path)) TextButton(onClick = { editing = true }) { Text("Change") }
     }
     if (editing) mode?.let { m -> PermissionsDialog(item, m, { editing = false }) { mode = it; editing = false } }
 }
@@ -143,6 +170,15 @@ private fun PermissionsDialog(item: FileItem, start: Int, onDismiss: () -> Unit,
                         }
                     }
                 }
+                // setuid / setgid / sticky.
+                listOf("Set user ID" to 0x800, "Set group ID" to 0x400, "Sticky" to 0x200).forEach { (label, mask) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(mode and mask != 0, { on -> mode = if (on) mode or mask else mode and mask.inv() })
+                        Text(label, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                if (item.isSymlink) Text("This is a link: the change applies to the file it points to.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(Perms.text(mode), fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }

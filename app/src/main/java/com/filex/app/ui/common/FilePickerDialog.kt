@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -80,7 +81,8 @@ fun FilePickerDialog(
                 )
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                LazyColumn(Modifier.fillMaxWidth().height(380.dp)) {
+                // Up to 380 dp, less on short / landscape screens so the buttons stay visible.
+                LazyColumn(Modifier.fillMaxWidth().weight(1f).heightIn(max = 380.dp)) {
                     if (PathUtils.parent(state.path) != null) item {
                         Row(Modifier.fillMaxWidth().clickable { pane.up() }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.ArrowUpward, null); Spacer(Modifier.width(12.dp)); Text("..")

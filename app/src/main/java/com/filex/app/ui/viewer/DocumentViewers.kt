@@ -119,19 +119,17 @@ fun MarkdownViewerScreen(path: String, onClose: () -> Unit, onEdit: () -> Unit) 
                 val linesOrNull by produceState<List<String>?>(null, text) { value = withContext(Dispatchers.Default) { text.lines() } }
                 val lines = linesOrNull
                 if (lines == null) Box(m, contentAlignment = Alignment.Center) { LoadingIndicator() }
-                else SelectionContainer(m) {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
-                        items(lines.size) { i -> Text(lines[i], fontFamily = FontFamily.Monospace, fontSize = 13.sp) }
-                    }
+                // Selection per line: one SelectionContainer around a LazyColumn loses it as rows scroll away.
+                else LazyColumn(m.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+                    items(lines.size) { i -> SelectionContainer { Text(lines[i], fontFamily = FontFamily.Monospace, fontSize = 13.sp) } }
                 }
             } else {
                 val chunks by produceState<List<String>?>(null, text) { value = withContext(Dispatchers.Default) { MarkdownChunks.split(text) } }
                 val list = chunks
                 if (list == null) Box(m, contentAlignment = Alignment.Center) { LoadingIndicator() }
-                else SelectionContainer(m) {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
-                        items(list.size) { i -> Markdown(list[i], modifier = Modifier.fillMaxWidth()) }
-                    }
+                // Selection per block: one SelectionContainer around a LazyColumn loses it as blocks scroll away.
+                else LazyColumn(m.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+                    items(list.size) { i -> SelectionContainer { Markdown(list[i], modifier = Modifier.fillMaxWidth()) } }
                 }
             }
         }

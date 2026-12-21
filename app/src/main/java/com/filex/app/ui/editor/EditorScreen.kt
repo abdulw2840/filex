@@ -147,8 +147,15 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
         loading = false
     }
 
+    // While the file is still loading (or failed to load) the editor is empty: saving would replace the real file with nothing.
+    val canSave = !loading && loadError == null
+
     fun save(target: String, force: Boolean = false, after: () -> Unit = {}) {
         if (saving) return // a second tap while saving would write the same temporary file twice
+        if (loading || loadError != null) {
+            scope.launch { snackbar.showSnackbar(if (loading) "Still loading: wait before saving" else "Can't save: the file didn't open") }
+            return
+        }
         val text = try { editor.text.toString() } catch (e: OutOfMemoryError) {
             scope.launch { snackbar.showSnackbar("Save failed: this file is too big to save here (not enough memory)") }
             return
@@ -179,7 +186,7 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
                 path = target
                 modified = edits != at
                 saving = false
-                snackbar.showSnackbar("Saved ${PathUtils.name(target)}$note")
+                scope.launch { snackbar.showSnackbar("Saved ${PathUtils.name(target)}$note") }
                 after()
             } catch (e: OutOfMemoryError) {
                 saving = false
@@ -210,11 +217,11 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
                 },
                 // Only Save and ⋮ up here so the file name has room; editing tools sit in the bar below.
                 actions = {
-                    IconButton(onClick = { path?.let { save(it) } ?: run { showSaveAs = true } }) { Icon(Icons.Rounded.Save, "Save") }
+                    IconButton(enabled = canSave, onClick = { path?.let { save(it) } ?: run { showSaveAs = true } }) { Icon(Icons.Rounded.Save, "Save") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Save as…") }, onClick = { menu = false; showSaveAs = true })
+                            DropdownMenuItem(text = { Text("Save as…") }, enabled = canSave, onClick = { menu = false; showSaveAs = true })
                             DropdownMenuItem(
                                 text = { Text("Word wrap") },
                                 trailingIcon = { Checkbox(wrap, onCheckedChange = null) },
@@ -273,7 +280,7 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
         }
     }
 
-    if (showSaveAs) {
+    if (showSaveAs && canSave) {
         SaveAsDialog(
             fs = fs,
             initialName = path?.let { PathUtils.name(it) } ?: "untitled.txt",
@@ -287,7 +294,7 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
             title = { Text("Unsaved changes") },
             text = { Text("Save before closing?") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = canSave, onClick = {
                     confirmExit = false
                     path?.let { save(it, after = onClose) } ?: run { afterSaveAs = onClose; showSaveAs = true }
                 }) { Text("Save") }

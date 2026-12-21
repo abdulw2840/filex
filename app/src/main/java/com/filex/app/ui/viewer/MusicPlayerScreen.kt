@@ -193,14 +193,12 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back (keeps playing)") }
             Column(Modifier.weight(1f)) {
-                Text("Now playing", style = MaterialTheme.typography.titleMedium)
-                if (count > 1) Text("${index + 1} of $count", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Text("Now playing", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (count > 1) Text("${index + 1} of $count", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1)
             }
             com.filex.app.ui.common.MediaToolButton(path)
             com.filex.app.ui.common.LocateButton(path)
-            IconButton(onClick = { showSleep = true }) {
-                Icon(Icons.Rounded.Bedtime, "Sleep timer", tint = if (sleepAt != null || stopAfterTrack) cs.primary else cs.onSurfaceVariant)
-            }
+            // Sleep timer lives in the chip under the controls (it shows the time left), so the title has room here.
             IconButton(onClick = { showQueue = true }) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Queue") }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
@@ -327,10 +325,11 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
                 }
             }
 
-            Row(
+            // Wraps to a second line on narrow (320-360 dp) screens instead of clipping the chips.
+            androidx.compose.foundation.layout.FlowRow(
                 Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.Center,
             ) {
                 IconButton(onClick = { c.seekTo((c.currentPosition - 10_000).coerceAtLeast(0)) }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds") }
                 Box {

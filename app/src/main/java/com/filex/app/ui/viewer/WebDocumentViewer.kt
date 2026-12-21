@@ -14,6 +14,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +55,12 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
     var web by remember { mutableStateOf<WebView?>(null) }
     val token = remember(path) { UUID.randomUUID().toString() }
     val url = remember(path, cs) { viewerUrl(path, token, cs) }
+    // The colours are baked into the URL: when the theme changes, reload the viewer with the new ones.
+    var loadedUrl by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(url, web) {
+        val w = web ?: return@LaunchedEffect
+        if (loadedUrl != null && loadedUrl != url) { loadedUrl = url; w.setBackgroundColor(cs.surface.toArgb()); w.loadUrl(url) }
+    }
     val activity = androidx.activity.compose.LocalActivity.current
     val setImmersive: (Boolean) -> Unit = remember(activity) {
         { on ->
@@ -77,7 +84,7 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(cs.surface).systemBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(cs.surface).systemBarsPadding().imePadding()) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -154,6 +161,7 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
                         }
                     }
                     loadUrl(url)
+                    loadedUrl = url
                     web = this
                 }
             },

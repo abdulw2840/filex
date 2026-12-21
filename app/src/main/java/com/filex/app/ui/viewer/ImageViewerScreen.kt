@@ -11,7 +11,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -45,6 +49,8 @@ fun ImageViewerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
     val context = LocalContext.current
     val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, (paths.size - 1).coerceAtLeast(0))) { paths.size }
     var chrome by remember { mutableStateOf(true) }
+    // Outside the fading toolbar, so the dialog doesn't vanish (or fade) with it.
+    var info by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(state = pager, beyondViewportPageCount = 1, modifier = Modifier.fillMaxSize()) { page ->
             val path = paths[page]
@@ -63,7 +69,8 @@ fun ImageViewerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
         AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
             val current = paths.getOrNull(pager.currentPage) ?: ""
             Row(
-                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).statusBarsPadding(),
+                // Clear of the status bar, display cutout and side navigation bar (landscape).
+                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
@@ -71,9 +78,7 @@ fun ImageViewerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
                     Text(PathUtils.name(current), color = Color.White, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleSmall)
                     if (paths.size > 1) Text("${pager.currentPage + 1} / ${paths.size}", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
                 }
-                var info by remember { mutableStateOf(false) }
                 IconButton(onClick = { info = true }) { Icon(Icons.Rounded.Info, "Details", tint = Color.White) }
-                if (info && current.isNotEmpty()) com.filex.app.ui.common.MediaInfoDialog(current) { info = false }
                 IconButton(onClick = { if (current.isNotEmpty()) Intents.share(context, listOf(current)) }) { Icon(Icons.Rounded.Share, "Share", tint = Color.White) }
                 val openInTool = com.filex.app.ui.common.LocalOpenInTool.current
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
@@ -84,5 +89,6 @@ fun ImageViewerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
                 }
             }
         }
+        paths.getOrNull(pager.currentPage)?.takeIf { info && it.isNotEmpty() }?.let { com.filex.app.ui.common.MediaInfoDialog(it) { info = false } }
     }
 }

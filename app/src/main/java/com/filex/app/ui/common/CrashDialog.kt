@@ -38,7 +38,8 @@ fun CrashReportDialog() {
     val text = report ?: return
     fun done() { report = null; scope.launch(Dispatchers.IO) { CrashLog.clear(context) } }
     AlertDialog(
-        onDismissRequest = ::done,
+        // A stray tap outside or Back only hides it for now; the report is deleted only after Copy, Share or Close.
+        onDismissRequest = { report = null },
         title = { Text("filex crashed last time") },
         text = {
             Column {

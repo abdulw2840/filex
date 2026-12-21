@@ -60,6 +60,18 @@ class OperationManager(
     /** Emits each task once when it ends (done, failed or cancelled). */
     val finished: SharedFlow<TaskState> = _finished.asSharedFlow()
 
+    /**
+     * The same ended tasks, kept until [OperationService] reads them: a task can fail before the service has
+     * started and subscribed (a SharedFlow without subscribers drops it). Read by the service only.
+     */
+    private val _results = kotlinx.coroutines.channels.Channel<TaskState>(64, kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    val results: kotlinx.coroutines.channels.ReceiveChannel<TaskState> get() = _results
+
+    private fun reportEnded(t: TaskState) {
+        _finished.tryEmit(t)
+        _results.trySend(t)
+    }
+
     private val ids = AtomicLong()
     private val jobs = ConcurrentHashMap<Long, Job>()
     private val pauseHandlers = ConcurrentHashMap<Long, () -> Unit>()
@@ -176,7 +188,7 @@ class OperationManager(
             if (stuck != null) {
                 val ended = stuck.copy(status = TaskStatus.Cancelled, currentName = "")
                 _tasks.update { list -> list.map { if (it.id == id) ended else it } }
-                _finished.tryEmit(ended)
+                reportEnded(ended)
             }
         }
         job.start()
@@ -217,7 +229,7 @@ class OperationManager(
         fun finish(status: TaskStatus) {
             state = state.copy(status = status, currentName = "")
             publish(force = true)
-            _finished.tryEmit(state.copy(errors = errorsNow(), touchedDirs = touchedNow()))
+            reportEnded(state.copy(errors = errorsNow(), touchedDirs = touchedNow()))
         }
 
         private fun error(msg: String) {
@@ -471,7 +483,12 @@ class OperationManager(
                     // if even that fails, say exactly where it is.
                     val stranded = "${item.name}: couldn't put it back; it is now \"${PathUtils.name(tmp)}\" in $swapDir"
                     val swapped = try {
-                        fs.replace(tmp, swapInto)
+                        com.filex.app.core.fs.RootFileSystem.replaceWarning.remove()
+                        fs.replace(tmp, swapInto).also {
+                            // Root swapped it in but couldn't give it the old owner / permissions: not fatal, but said.
+                            com.filex.app.core.fs.RootFileSystem.replaceWarning.get()?.let { w -> error(w) }
+                            com.filex.app.core.fs.RootFileSystem.replaceWarning.remove()
+                        }
                     } catch (t: Throwable) {
                         if (renamed) { if (!runCatching { fs.rename(tmp, item.path) }.getOrDefault(false)) error(stranded) }
                         else runCatching { fs.deleteSingle(tmp) }

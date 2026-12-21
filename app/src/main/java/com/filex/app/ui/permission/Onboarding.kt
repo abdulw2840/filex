@@ -56,7 +56,10 @@ fun OnboardingScreen(onDone: () -> Unit) {
     val runtime = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     val legacyStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
     fun open(intent: Intent, fallback: Intent? = null) {
-        runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { fallback?.let { f -> runCatching { ctx.startActivity(f.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } }
+        runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure {
+            if (fallback == null) com.filex.app.util.Intents.toast(ctx, "This phone has no screen for that setting")
+            else com.filex.app.util.Intents.start(ctx, fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), "This phone has no screen for that setting")
+        }
     }
     val pkg = Uri.parse("package:" + ctx.packageName)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -91,11 +94,15 @@ fun OnboardingScreen(onDone: () -> Unit) {
             tick++
         }
     }
+    // Set by the access card on the last page once root / Shizuku is really connected (never probed earlier).
+    var rootOk by remember { mutableStateOf(false) }
+    var privOk by remember { mutableStateOf(false) }
     // With root or Shizuku there's nothing to tap: everything but the microphone is allowed straight away.
-    androidx.compose.runtime.LaunchedEffect(tick) {
+    androidx.compose.runtime.LaunchedEffect(tick, privOk) {
+        if (!privOk) return@LaunchedEffect
         val granted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             var any = false
-            if (com.filex.app.core.apps.RootShell.privileged()) for (p in perms) {
+            for (p in perms) {
                 val k = com.filex.app.core.apps.AutoGrant.keyFor(p.title) ?: continue
                 if (k == com.filex.app.core.apps.AutoGrant.Key.MICROPHONE || p.granted()) continue
                 if (com.filex.app.core.apps.AutoGrant.grant(ctx.packageName, k)) any = true
@@ -116,6 +123,8 @@ fun OnboardingScreen(onDone: () -> Unit) {
     val finish = {
         graph.recycleBin.enabled = bin
         graph.vault.hardenedDefault = hardened
+        // Root was verified on the access page: switch it on, so "Connected: full access" is true in the app too.
+        if (rootOk) { graph.rootEnabled = true; graph.appScope.launch { graph.settings.setRootEnabled(true) } }
         Onboarding.finish(ctx)
         onDone()
     }
@@ -157,11 +166,14 @@ fun OnboardingScreen(onDone: () -> Unit) {
                                     "Connect root or Shizuku and filex grants the rest by itself. Everything can be changed later in Settings.",
                                     style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
                                 )
-                                AccessCard { tick++ }
+                                AccessCard(active = pager.currentPage == last) { r, priv ->
+                                    rootOk = r; privOk = priv
+                                    tick++
+                                }
                 Section("Permissions")
                 perms.forEach { p ->
                     val ok = remember(tick) { p.granted() }
-                    Surface(shape = RoundedCornerShape(22.dp), color = if (ok) cs.surfaceContainerLow else cs.surfaceContainer, onClick = { if (!ok) request(p) }) {
+                    Surface(shape = RoundedCornerShape(24.dp), color = if (ok) cs.surfaceContainerLow else cs.surfaceContainer, onClick = { if (!ok) request(p) }) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(42.dp).clip(CircleShape).background(if (ok) cs.primary else cs.secondaryContainer), contentAlignment = Alignment.Center) {
                                 Icon(if (ok) Icons.Rounded.Check else p.icon, null, tint = if (ok) cs.onPrimary else cs.onSecondaryContainer)
@@ -198,7 +210,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                     ),
                     hardened,
                 ) { hardened = it }
-                if (hardened) Surface(shape = RoundedCornerShape(16.dp), color = cs.errorContainer) {
+                if (hardened) Surface(shape = RoundedCornerShape(24.dp), color = cs.errorContainer) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
                         Icon(Icons.Rounded.Warning, null, tint = cs.onErrorContainer)
                         Spacer(Modifier.width(10.dp))
@@ -506,7 +518,7 @@ private fun PagerDots(count: Int, current: Int) {
  * either becomes available, so the permissions below get granted by themselves.
  */
 @Composable
-private fun AccessCard(onChange: () -> Unit) {
+private fun AccessCard(active: Boolean, onChange: (root: Boolean, privileged: Boolean) -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -515,7 +527,9 @@ private fun AccessCard(onChange: () -> Unit) {
     var shizuku by remember { mutableStateOf<String?>(null) } // "on", "ask", "off", "missing"
     var checkingRoot by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { checks++ }
-    LaunchedEffect(checks) {
+    // Only probe once the user is on this page: asking for root pops the root manager's prompt.
+    LaunchedEffect(checks, active) {
+        if (!active) return@LaunchedEffect
         val (r, z) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val rs = com.filex.app.core.apps.RootShell
             val installed = runCatching { ctx.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0); true }.getOrDefault(false)
@@ -526,9 +540,9 @@ private fun AccessCard(onChange: () -> Unit) {
                 else -> "missing"
             }
         }
-        val gained = (r && root != true) || (z == "on" && shizuku != "on")
+        val changed = r != root || (z == "on") != (shizuku == "on")
         root = r; shizuku = z
-        if (gained) onChange()
+        if (changed) onChange(r, r || z == "on")
     }
     Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerHigh) {
         Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

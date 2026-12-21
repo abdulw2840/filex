@@ -178,8 +178,13 @@ private fun RecycleBinSettings() {
 @Composable
 private fun VaultSettings() {
     val vault = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph.vault
-    if (!vault.exists()) return
-    var bound by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(vault.boundToDevice) }
+    // Reads files: off the main thread.
+    val info by androidx.compose.runtime.produceState<Pair<Boolean, Boolean>?>(null) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { vault.exists() to vault.boundToDevice }.getOrDefault(false to false) }
+    }
+    val (exists, boundNow) = info ?: return
+    if (!exists) return
+    var bound by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(boundNow) }
     var ask by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
     var error by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     com.filex.app.ui.common.FxCard("Vault") {
@@ -240,9 +245,10 @@ private fun WallpaperSettings(path: String, alpha: Float, vm: com.filex.app.ui.b
             if (path.isNotEmpty()) com.filex.app.ui.common.GridAction("Remove", { vm.setWallpaper(null) }, icon = Icons.Rounded.Close)
         }
         if (path.isNotEmpty()) {
-            var v by androidx.compose.runtime.remember(alpha) { androidx.compose.runtime.mutableFloatStateOf(alpha) }
+            // Capped at 60 %: a fully visible picture makes the file names hard to read.
+            var v by androidx.compose.runtime.remember(alpha) { androidx.compose.runtime.mutableFloatStateOf(alpha.coerceIn(0.05f, 0.6f)) }
             Text("Visibility ${(v * 100).toInt()}%", style = androidx.compose.material3.MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
-            androidx.compose.material3.Slider(v, { v = it }, valueRange = 0.05f..1f, onValueChangeFinished = { vm.setWallpaperAlpha(v) })
+            androidx.compose.material3.Slider(v, { v = it }, valueRange = 0.05f..0.6f, onValueChangeFinished = { vm.setWallpaperAlpha(v) })
         }
     }
 }

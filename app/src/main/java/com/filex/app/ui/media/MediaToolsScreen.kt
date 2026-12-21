@@ -79,6 +79,12 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Saves a picked-images list across tab switches; very long lists aren't saved (they'd overflow the saved state). */
+private val pathListSaver = androidx.compose.runtime.saveable.Saver<List<String>, ArrayList<String>>(
+    save = { if (it.size <= 300) ArrayList(it) else null },
+    restore = { it },
+)
+
 private fun kind(p: String) = FileTypes.kindOf(FileItem(p, File(p).name, false, 0, 0))
 
 @Composable
@@ -105,7 +111,8 @@ fun MediaToolsScreen(
     }
     Scaffold(
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
-        snackbarHost = { SnackbarHost(snackbar) },
+        // Lifted above each tab's bottom action button (52 dp + 24 dp padding) so it never hides it.
+        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (tab == 3) 0.dp else 76.dp)) },
         // Big bottom tabs: easy to reach with a thumb.
         bottomBar = {
             androidx.compose.material3.NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
@@ -124,12 +131,16 @@ fun MediaToolsScreen(
             )
         },
     ) { pad ->
+        // Each tab keeps its picked files and options while another tab is shown.
+        val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         Column(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize()) {
-            when (tab) {
-                0 -> ImageTab(images, snackbar, onShowFolder)
-                1 -> VideoTab(videos.firstOrNull(), snackbar, onShowFolder)
-                2 -> AudioTab(audios.firstOrNull(), snackbar, onShowFolder)
-                else -> com.filex.app.ui.common.RecentGallery("media", onOpen, onLocate, onShowFolder)
+            tabStates.SaveableStateProvider(tab) {
+                when (tab) {
+                    0 -> ImageTab(images, snackbar, onShowFolder)
+                    1 -> VideoTab(videos.firstOrNull(), snackbar, onShowFolder)
+                    2 -> AudioTab(audios.firstOrNull(), snackbar, onShowFolder)
+                    else -> com.filex.app.ui.common.RecentGallery("media", onOpen, onLocate, onShowFolder)
+                }
             }
         }
     }
@@ -182,15 +193,17 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
     val context = LocalContext.current
     val app = context.applicationContext as FilexApp
     val scope = rememberCoroutineScope()
-    var files by remember { mutableStateOf(initial) }
+    var files by rememberSaveable(stateSaver = pathListSaver) { mutableStateOf(initial) }
     // null = resize & convert; otherwise what info to remove.
-    var stripMode by remember { mutableStateOf<ImageTools.Strip?>(null) }
+    var stripMode by rememberSaveable { mutableStateOf<ImageTools.Strip?>(null) }
     val stripOnly = stripMode != null
     var job by remember { mutableStateOf(ImageJob()) }
-    var outDir by remember { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.IMAGES)) }
-    var suffix by remember { mutableStateOf("_edited") }
+    var outDir by rememberSaveable { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.IMAGES)) }
+    var suffix by rememberSaveable { mutableStateOf("_edited") }
     var picking by remember { mutableStateOf(false) }
     var pickingDir by remember { mutableStateOf(false) }
+    // File sizes are read off the main thread.
+    val totalSize by produceState(0L, files) { value = withContext(Dispatchers.IO) { files.sumOf { File(it).length() } } }
 
     Column(Modifier.fillMaxSize()) {
     if (files.isEmpty()) EmptyHero(Icons.Rounded.AddPhotoAlternate, "Edit pictures", listOf(
@@ -199,15 +212,15 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
             Icons.Rounded.LocationOff to "Remove where a photo was taken",
         ), "Add images") { picking = true } else {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        com.filex.app.ui.common.HeroCard(Icons.Rounded.Image, if (files.isEmpty()) "Images" else "${files.size} image${if (files.size == 1) "" else "s"}", if (files.isEmpty()) "Resize, convert or clean up photos" else Format.size(files.sumOf { File(it).length() })) {
+        com.filex.app.ui.common.HeroCard(Icons.Rounded.Image, if (files.isEmpty()) "Images" else "${files.size} image${if (files.size == 1) "" else "s"}", if (files.isEmpty()) "Resize, convert or clean up photos" else Format.size(totalSize)) {
             if (files.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(files, key = { it }) { p ->
                     Box {
                         AsyncImage(model = File(p), contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest))
                         Icon(Icons.Rounded.Cancel, "Remove", tint = MaterialTheme.colorScheme.onSurface,
-                            // The whole top-right corner (36 dp) is tappable, not just the 20 dp icon.
-                            modifier = Modifier.align(Alignment.TopEnd).size(36.dp).clickableNoRipple { files = files - p }.padding(6.dp)
+                            // The whole top-right corner (48 dp) is tappable, not just the small icon.
+                            modifier = Modifier.align(Alignment.TopEnd).size(48.dp).clickableNoRipple { files = files - p }.padding(12.dp)
                                 .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)).padding(1.dp))
                     }
                 }
@@ -322,16 +335,18 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     val context = LocalContext.current
     val app = context.applicationContext as FilexApp
     val scope = rememberCoroutineScope()
-    var file by remember { mutableStateOf(initial) }
+    var file by rememberSaveable { mutableStateOf(initial) }
     var info by remember { mutableStateOf<VideoInfo?>(null) }
     var thumb by remember { mutableStateOf<ImageBitmap?>(null) }
-    var action by remember { mutableStateOf(VideoAction.COMPRESS) }
+    var action by rememberSaveable { mutableStateOf(VideoAction.COMPRESS) }
     var range by remember { mutableStateOf(0f..1f) }
-    var preset by remember { mutableIntStateOf(720) }
-    var mp3 by remember { mutableStateOf(false) }
-    var outDir by remember { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.VIDEOS)) }
+    var preset by rememberSaveable { mutableIntStateOf(720) }
+    var mp3 by rememberSaveable { mutableStateOf(false) }
+    var outDir by rememberSaveable { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.VIDEOS)) }
     var picking by remember { mutableStateOf(false) }
     var pickingDir by remember { mutableStateOf(false) }
+    // File size is read off the main thread.
+    val fileSize by produceState(0L, file) { value = file?.let { withContext(Dispatchers.IO) { File(it).length() } } ?: 0L }
 
     LaunchedEffect(file) {
         info = null; thumb = null; range = 0f..1f
@@ -362,7 +377,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(File(f).name, maxLines = 2, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)
-                    info?.let { Text("${time(it.durationMs)} · ${it.width}×${it.height} · ${Format.size(File(f).length())}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    info?.let { Text("${time(it.durationMs)} · ${it.width}×${it.height} · ${Format.size(fileSize)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
             OutlinedButton(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Icon(Icons.Rounded.VideoLibrary, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose video" else "Choose another") }
@@ -401,7 +416,8 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     }
     ActionBar {
         Button(
-            enabled = file != null && info != null,
+            // "This video has no sound": extracting it would only make an empty file.
+            enabled = file != null && info != null && !(action == VideoAction.AUDIO && info?.hasAudio == false),
             modifier = Modifier.fillMaxWidth().height(52.dp),
             onClick = go@{
                 val src = File(file!!)
@@ -482,17 +498,19 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     val context = LocalContext.current
     val app = context.applicationContext as FilexApp
     val scope = rememberCoroutineScope()
-    var file by remember { mutableStateOf(initial) }
+    var file by rememberSaveable { mutableStateOf(initial) }
     var info by remember { mutableStateOf<VideoInfo?>(null) }
-    var action by remember { mutableStateOf(AudioAction.CONVERT) }
+    var action by rememberSaveable { mutableStateOf(AudioAction.CONVERT) }
     var range by remember { mutableStateOf(0f..1f) }
-    var mp3 by remember { mutableStateOf(true) }
-    var kbps by remember { mutableIntStateOf(192) }
-    var picture by remember { mutableStateOf<String?>(null) }
-    var outDir by remember { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.AUDIO)) }
+    var mp3 by rememberSaveable { mutableStateOf(true) }
+    var kbps by rememberSaveable { mutableIntStateOf(192) }
+    var picture by rememberSaveable { mutableStateOf<String?>(null) }
+    var outDir by rememberSaveable { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.AUDIO)) }
     var picking by remember { mutableStateOf(false) }
     var pickingPic by remember { mutableStateOf(false) }
     var pickingDir by remember { mutableStateOf(false) }
+    // File size is read off the main thread.
+    val fileSize by produceState(0L, file) { value = file?.let { withContext(Dispatchers.IO) { File(it).length() } } ?: 0L }
     LaunchedEffect(file) { info = null; range = 0f..1f; file?.let { info = withContext(Dispatchers.IO) { VideoTools.info(File(it)) } } }
 
     Column(Modifier.fillMaxSize()) {
@@ -512,7 +530,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(File(f).name, maxLines = 2, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)
-                    info?.let { Text("${time(it.durationMs)} · ${Format.size(File(f).length())}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    info?.let { Text("${time(it.durationMs)} · ${Format.size(fileSize)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
             OutlinedButton(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Icon(Icons.Rounded.LibraryMusic, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose audio" else "Choose another") }

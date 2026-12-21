@@ -112,7 +112,8 @@ fun FileRow(
                 val meta = if (compact) MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp) else MaterialTheme.typography.labelSmall
                 val date = androidx.compose.runtime.remember(item.lastModified) { Format.date(item.lastModified) }
                 if (location != null) Text(location, style = meta, color = cs.primary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
-                else Text(date, style = meta, color = cs.onSurfaceVariant, maxLines = 1)
+                // The date gives way (ellipsis) in narrow panes / big fonts; the size on the right always stays whole.
+                else Text(date, style = meta, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
                 val right = when {
                     item.isDirectory && item.childCount >= 0 -> "${item.childCount} items"
                     item.isDirectory -> ""

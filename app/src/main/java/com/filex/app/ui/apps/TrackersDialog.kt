@@ -83,7 +83,7 @@ fun TrackersDialog(pkg: String, label: String, onDismiss: () -> Unit, onChanged:
     LaunchedEffect(pkg) { load() }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 480.dp)) {
+        Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 480.dp)) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -104,7 +104,8 @@ fun TrackersDialog(pkg: String, label: String, onDismiss: () -> Unit, onChanged:
                             "${r.trackerCount} tracker${if (r.trackerCount == 1) "" else "s"} in ${r.hits.size} parts · ${r.blockedCount} blocked",
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Shrinks on short / landscape screens so the buttons below stay on screen.
+                        LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(r.byTracker, key = { it.first }) { (name, hits) ->
                                 val safe = hits.filter { it.risk == null }
                                 val risky = hits.filter { it.risk != null }

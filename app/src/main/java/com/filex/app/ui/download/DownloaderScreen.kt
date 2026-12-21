@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -84,7 +85,7 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
                 Text("No downloads yet", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Tap New download and paste a link, or share a link to \"filex downloader\".\n\n" +
-                        "In Firefox / IronFox: Settings → Downloads → turn on \"External download manager\", then pick filex downloader when a download starts.",
+                        "If your browser has an \"External download manager\" option in its download settings, turn it on, then pick filex downloader when a download starts.",
                     style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
                 )
             }
@@ -129,7 +130,7 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
             }
             if (failed.isNotEmpty()) item { Header("Failed") }
             items(failed, key = { it.id }) { d ->
-                Surface(shape = RoundedCornerShape(20.dp), color = cs.errorContainer.copy(alpha = 0.4f)) {
+                Surface(shape = RoundedCornerShape(24.dp), color = cs.errorContainer.copy(alpha = 0.4f)) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(d.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
@@ -247,6 +248,8 @@ internal fun AddDownloadDialog(
     val prefs = remember { context.getSharedPreferences("downloader", Context.MODE_PRIVATE) }
     var url by remember { mutableStateOf(initial) }
     var name by remember { mutableStateOf(suggestedName.orEmpty()) }
+    /** The user typed a name: the link check never replaces it. */
+    var nameEdited by remember { mutableStateOf(false) }
     var probe by remember { mutableStateOf<Probe?>(null) }
     var checking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -256,20 +259,22 @@ internal fun AddDownloadDialog(
     val valid = Regex("^https?://\\S+$").matches(url.trim())
 
     LaunchedEffect(url) {
-        probe = null; error = null
+        probe = null; error = null; checking = false
         if (!valid) return@LaunchedEffect
         delay(500)
         checking = true
         try {
             val p = graph.downloads.probe(url.trim(), headers)
             probe = p
-            if (suggestedName.isNullOrBlank() || name.isBlank()) name = p.name
+            if (!nameEdited && (suggestedName.isNullOrBlank() || name.isBlank())) name = p.name
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             error = "Couldn't check the link: ${e.message}"
             if (name.isBlank()) name = url.trim().substringAfterLast('/').substringBefore('?').ifBlank { "download" }
+        } finally {
+            // Also when the link is edited mid-check (this effect is cancelled): no spinner stuck forever.
+            checking = false
         }
-        checking = false
     }
 
     AlertDialog(
@@ -277,11 +282,11 @@ internal fun AddDownloadDialog(
         icon = { Icon(Icons.Rounded.Download, null) },
         title = { Text("New download") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(url, { url = it }, label = { Text("Link") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     trailingIcon = { if (url.isEmpty()) IconButton(onClick = { clipboardUrl(context)?.let { url = it } }) { Icon(Icons.Rounded.ContentPaste, "Paste") } })
                 if (checking) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
-                OutlinedTextField(name, { name = it }, label = { Text("File name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(name, { name = it; nameEdited = it.isNotBlank() }, label = { Text("File name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 probe?.let { p ->
                     Text(
                         (if (p.size > 0) Format.size(p.size) else "Size unknown") + " · " + (if (p.resumable) "can pause and resume" else "can't pause (server doesn't allow it)"),

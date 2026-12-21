@@ -48,10 +48,8 @@ fun ThemeRevealHost(activity: Activity, accent: Color, switch: () -> Unit, conte
             }
         }
     }
-    DisposableEffect(reveal) {
-        val b = reveal?.bitmap
-        onDispose { b?.recycle() }
-    }
+    // No manual recycle(): the RenderThread may still draw the old picture for a frame after the
+    // reveal ends ("trying to use a recycled bitmap"). The GC frees it once nothing refers to it.
     LaunchedEffect(reveal) {
         val r = reveal ?: return@LaunchedEffect
         radius.snapTo(0f)

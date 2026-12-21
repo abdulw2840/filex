@@ -1,6 +1,9 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -82,17 +85,25 @@ fun ConflictDialog(
         onDismissRequest = {},
         title = { Text("\"${req.name}\" already exists", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text("in ${req.targetDir}", style = MaterialTheme.typography.bodySmall)
                 if (!req.sourceIsDir && !req.targetIsDir) {
                     Text("New: ${Format.size(req.sourceSize)}, ${Format.date(req.sourceModified)}", style = MaterialTheme.typography.bodyMedium)
                     Text("Existing: ${Format.size(req.targetSize)}, ${Format.date(req.targetModified)}", style = MaterialTheme.typography.bodyMedium)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(all, onCheckedChange = { all = it })
+                // The whole row toggles, not just the small box.
+                Row(
+                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { all = !all },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(all, onCheckedChange = null, modifier = Modifier.padding(12.dp))
                     Text("Do this for all conflicts")
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                // Wraps onto a second line on narrow screens / big fonts instead of squeezing the labels.
+                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onCancelTask) { Text("Stop") }
                     TextButton(onClick = { onAnswer(ConflictChoice.SKIP, all) }) { Text("Skip") }
                     TextButton(onClick = { onAnswer(ConflictChoice.KEEP_BOTH, all) }) { Text("Keep both") }
@@ -133,6 +144,7 @@ fun TasksSheet(
             items(tasks.sortedWith(compareByDescending<TaskState> { it.isActive }.thenByDescending { it.id }), key = { it.id }) { t ->
                 Card(
                     onClick = { if (t.isActive) onOpen(t.id) },
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

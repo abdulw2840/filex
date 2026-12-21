@@ -56,6 +56,12 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
     var renaming by remember { mutableStateOf<File?>(null) }
     var deleting by remember { mutableStateOf<File?>(null) }
     val snackbar = remember { SnackbarHostState() }
+    // Where new recordings really go (read off the main thread: it creates the folder).
+    val recordingsLabel by androidx.compose.runtime.produceState("FileX/Recordings") {
+        value = withContext(Dispatchers.IO) {
+            runCatching { RecorderService.recordingsDir().path.removePrefix(com.filex.app.core.fs.StorageRoots.internal).trimStart('/') }.getOrNull()
+        } ?: value
+    }
     val cs = MaterialTheme.colorScheme
 
     LaunchedEffect(reload, state.saved) {
@@ -85,7 +91,12 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
         if (granted) start()
     }
     val micScope = androidx.compose.runtime.rememberCoroutineScope()
+    // A quick double tap on Record would start the service twice.
+    var lastRecordTap by remember { mutableStateOf(0L) }
     fun record() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastRecordTap < 1500L) return
+        lastRecordTap = now
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
         else micScope.launch {
             // Root or Shizuku allows the microphone without a prompt; otherwise ask the normal way.
@@ -164,7 +175,7 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
                             }
                         }
                     }
-                    if (!state.recording) Text("Keeps recording with the screen off. Saved to Recordings/filex.", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    if (!state.recording) Text("Keeps recording with the screen off. Saved to $recordingsLabel.", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                 }
             }
 
@@ -229,7 +240,16 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
             icon = { Icon(Icons.Rounded.DeleteForever, null) },
             title = { Text("Delete recording?") },
             text = { Text("\"${f.nameWithoutExtension}\" will be deleted for good.") },
-            confirmButton = { TextButton(onClick = { f.delete(); deleting = null; reload++ }) { Text("Delete", color = cs.error) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    msgScope.launch {
+                        val gone = withContext(Dispatchers.IO) { f.delete() || !f.exists() }
+                        reload++
+                        snackbar.showSnackbar(if (gone) "Deleted ${f.name}" else "Couldn't delete ${f.name}")
+                    }
+                }) { Text("Delete", color = cs.error) }
+            },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
     }

@@ -144,8 +144,9 @@ object ArchiveWriter {
             runCatching {
                 val pm = zip.progressMonitor
                 pm.isCancelAllTasks = true
-                var waited = 0
-                while (pm.state == ProgressMonitor.State.BUSY && waited < 600) { Thread.sleep(100); waited++ }
+                // Checked every 100 ms, so this returns as soon as it has stopped; 60 s at most.
+                val until = System.currentTimeMillis() + 60_000
+                while (pm.state == ProgressMonitor.State.BUSY && System.currentTimeMillis() < until) Thread.sleep(100)
             }
             // Remove the partial volumes this run made: name.zip, name.z01, name.z02 … (none existed before: checked above).
             dir?.listFiles { f -> f == dest || partName.matches(f.name) }?.forEach { it.delete() }
@@ -172,6 +173,9 @@ object ArchiveWriter {
     suspend fun splitFile(file: File, partBytes: Long, ctx: TaskContext): List<File> {
         if (partBytes < 65_536) throw java.io.IOException("Parts must be at least 64 KB")
         val length = file.length()
+        // Nothing to split (an empty or missing file, or one that already fits in one part): the original stays as it is.
+        if (!file.isFile || length <= 0L) throw java.io.IOException("${file.name} is empty, so there is nothing to split")
+        if (length <= partBytes) throw java.io.IOException("${file.name} already fits in one part, so it wasn't split")
         val count = ((length + partBytes - 1) / partBytes).coerceAtLeast(1)
         (1..count).map { File(file.parentFile, "${file.name}.%03d".format(it)) }.firstOrNull { it.exists() }?.let {
             throw java.io.IOException("\"${it.name}\" already exists in this folder, so ${file.name} wasn't split. Move or rename it first.")
@@ -205,7 +209,7 @@ object ArchiveWriter {
                     if (written == 0L) { part.delete(); parts.remove(part) }
                 }
             }
-            if (total != file.length() || parts.sumOf { it.length() } != total) throw java.io.IOException("The parts don't add up to ${file.name}: nothing was split")
+            if (parts.isEmpty() || total <= 0L || total != file.length() || parts.sumOf { it.length() } != total) throw java.io.IOException("The parts don't add up to ${file.name}: nothing was split")
         } catch (e: Throwable) {
             parts.forEach { it.delete() }
             throw e

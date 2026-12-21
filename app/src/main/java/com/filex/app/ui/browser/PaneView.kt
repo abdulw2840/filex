@@ -72,7 +72,8 @@ fun PaneView(
     Column(
         modifier
             .background(
-                if (com.filex.app.ui.common.WallpaperState.on) (if (highlight) cs.surface.copy(alpha = 0.25f) else androidx.compose.ui.graphics.Color.Transparent)
+                // The inactive pane keeps a light scrim too, so its text stays readable over the picture.
+                if (com.filex.app.ui.common.WallpaperState.on) (if (highlight) cs.surface.copy(alpha = 0.3f) else cs.surface.copy(alpha = 0.12f))
                 else if (highlight || !dual) cs.surface else cs.surfaceContainerLow
             )
             // Observe (not consume) the first touch anywhere in the pane to make it active.

@@ -216,7 +216,7 @@ fun SortDialog(current: SortOptions, onDismiss: () -> Unit, onApply: (SortOption
         onDismissRequest = onDismiss,
         title = { Text("Sort by") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 SortBy.entries.forEach { by ->
                     Row(
                         Modifier.fillMaxWidth().clickable { opts = opts.copy(by = by) }.padding(vertical = 2.dp),
@@ -338,7 +338,11 @@ fun CompressDialog(
     var deleteAfter by remember { mutableStateOf(false) }
     var toOther by remember { mutableStateOf(false) }
     val fileName = "$base.${format.ext}"
-    val error = PathUtils.validateName(fileName)
+    // An empty name would make a hidden ".zip": ask for one.
+    val error = if (base.isBlank()) "Enter a name" else PathUtils.validateName(fileName)
+    // Items the recycle bin can't hold (Android/data, system or root folders…) are deleted for good: say so.
+    val binGraph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph
+    val permanent = remember(items, binOn) { if (!binOn) items.size else items.count { !binGraph.recycleBin.canBin(it.path) } }
     val splitBytes = if (split) (splitMb.toLongOrNull() ?: 0L) * 1024 * 1024 else 0L
     val valid = (each && items.size > 1 || error == null) && (!usePassword || !format.password || password.isNotEmpty()) && (!split || splitBytes >= 1024 * 1024)
     val levelMatters = format != com.filex.app.core.archive.ArchiveFormat.TAR && format != com.filex.app.core.archive.ArchiveFormat.TAR_LZ4
@@ -361,7 +365,7 @@ fun CompressDialog(
                 Text(
                     when (format) {
                         com.filex.app.core.archive.ArchiveFormat.ZIP -> "Opens everywhere. The only one that can have a password."
-                        com.filex.app.core.archive.ArchiveFormat.SEVEN_Z -> "Usually the smallest. Opens in 7-Zip, WinRAR, ZArchiver and filex."
+                        com.filex.app.core.archive.ArchiveFormat.SEVEN_Z -> "Usually the smallest. Opens in filex and most archive apps."
                         com.filex.app.core.archive.ArchiveFormat.TAR -> "Bundles files without compressing (fast, keeps Linux permissions)."
                         com.filex.app.core.archive.ArchiveFormat.TAR_LZ4 -> "Very fast, light compression."
                         else -> "Common on Linux and for backups."
@@ -400,7 +404,15 @@ fun CompressDialog(
                     )
                 }
                 if (items.size > 1) SwitchRow("Separate archive for each item", "${items.size} archives instead of one", each) { each = it }
-                SwitchRow("Delete originals afterwards", if (binOn) "They go to the recycle bin, only if compressing worked" else "Deleted for good, only if compressing worked", deleteAfter) { deleteAfter = it }
+                SwitchRow(
+                    "Delete originals afterwards",
+                    when {
+                        permanent == 0 -> "They go to the recycle bin, only if compressing worked"
+                        permanent >= items.size -> "Deleted for good, only if compressing worked"
+                        else -> "$permanent of ${items.size} can't go to the recycle bin and are deleted for good; only if compressing worked"
+                    },
+                    deleteAfter,
+                ) { deleteAfter = it }
                 if (otherPane != null) SwitchRow("Save in the other pane", PathUtils.name(otherPane).ifEmpty { otherPane }, toOther) { toOther = it }
             }
         },
@@ -575,7 +587,7 @@ fun ExtractDialog(
         onDismissRequest = onDismiss,
         title = { Text("Extract") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(item.name, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
                 @Composable
                 fun choice(i: Int, title: String, sub: String?, onPick: () -> Unit = { where = i }) {

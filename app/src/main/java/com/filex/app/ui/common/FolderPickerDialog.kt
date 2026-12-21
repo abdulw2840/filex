@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -75,14 +76,24 @@ fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, mem
             Column {
                 Text(state.path, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                LazyColumn(Modifier.fillMaxWidth().height(360.dp)) {
+                // Up to 360 dp, less on short / landscape screens so the buttons stay visible.
+                LazyColumn(Modifier.fillMaxWidth().weight(1f).heightIn(max = 360.dp)) {
                     if (PathUtils.parent(state.path) != null) {
                         item { Row1(Icons.Rounded.ArrowUpward, "..") { pane.up() } }
                     }
-                    items(state.items.filter { it.isDirectory }, key = { it.path }) { d ->
+                    val dirs = state.items.filter { it.isDirectory }
+                    items(dirs, key = { it.path }) { d ->
                         Row1(Icons.Rounded.Folder, d.name) { pane.navigate(d.path) }
                     }
                     if (state.error != null) item { Text(state.error!!, color = MaterialTheme.colorScheme.error) }
+                    // Never a blank list: say it's loading, or that there are no folders here.
+                    else if (dirs.isEmpty()) item {
+                        Text(
+                            if (state.loading) "Loading…" else "No folders here. Select this one, or make a new folder.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                    }
                 }
             }
         },

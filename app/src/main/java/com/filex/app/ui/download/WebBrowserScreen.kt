@@ -38,6 +38,8 @@ import androidx.compose.ui.draw.clip
 import com.filex.app.ui.common.wallpaper
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -139,7 +141,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             .putString("tabs", tabs.joinToString("\n") { it.web?.url?.takeIf { u -> !it.home && u.startsWith("http") } ?: if (it.home) "home" else it.url })
             .putInt("current", current).putLong("lastUsed", System.currentTimeMillis()).apply()
     }
-    DisposableEffect(Unit) { onDispose { save(); tabs.forEach { t -> t.web?.let { it.stopLoading(); it.destroy() } } } }
+    DisposableEffect(Unit) { onDispose { save(); tabs.forEach { t -> t.web?.let(::destroyWeb) } } }
     // Only the visible tab runs; background tabs are paused (no scripts, animations or video eating battery).
     LaunchedEffect(tab, tab.web) { tabs.forEach { t -> if (t === tab) t.web?.onResume() else t.web?.onPause() } }
     LaunchedEffect(tab, tab.url, editing) { if (!editing) address = if (tab.home) "" else tab.url }
@@ -168,7 +170,9 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     fun closeTab(t: BrowserTab) {
         val i = tabs.indexOf(t)
         if (i < 0) return
-        t.web?.let { it.stopLoading(); it.destroy() }
+        // A "Save this file?" question from this tab can't be answered once its page is gone.
+        if (t.web != null && pageFile?.web === t.web) pageFile = null
+        t.web?.let(::destroyWeb)
         tabs.removeAt(i)
         if (tabs.isEmpty()) tabs.add(BrowserTab(System.nanoTime(), ""))
         if (current >= i) current = (current - 1).coerceAtLeast(0)
@@ -229,8 +233,10 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     val fallback = i.getStringExtra("browser_fallback_url")
                     i.removeExtra("browser_fallback_url")
                     val handled = runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-                    if (!handled) fallback?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-                        ?.let { view.loadUrl(it) }
+                    if (!handled) {
+                        val web = fallback?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                        if (web != null) view.loadUrl(web) else Intents.toast(ctx, "No app on this phone can open this link")
+                    }
                     return true
                 }
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
@@ -303,6 +309,10 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                             override fun onPageStarted(v: WebView, url: String, f: Bitmap?) { take(url) }
                         }
                         probe.setDownloadListener { u, _, _, _, _ -> take(u) }
+                        // A pop-up that never leaves about:blank: drop the hidden view instead of keeping it forever.
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            if (!taken) { taken = true; runCatching { probe.stopLoading(); probe.destroy() } }
+                        }, 15_000)
                         (resultMsg.obj as WebView.WebViewTransport).webView = probe
                         resultMsg.sendToTarget()
                         return true
@@ -387,17 +397,21 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     if (tab.progress in 1..99 && !tab.home) LinearProgressIndicator(progress = { tab.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp), gapSize = 0.dp, drawStopIndicator = {})
                     // While typing (or on a new tab): one tap to open or search what's on the clipboard.
                     val clip = androidx.compose.ui.platform.LocalClipboardManager.current
-                    val clipText = remember(editing, tab.home) { clip.getText()?.text?.trim()?.takeIf { it.isNotEmpty() && it.length < 2000 } }
-                    if ((editing || tab.home) && clipText != null && clipText != address) {
-                        val isLink = Regex("^(https?://|www\\.)\\S+$", RegexOption.IGNORE_CASE).matches(clipText) || (!clipText.contains(' ') && Regex("^[\\w-]+(\\.[\\w-]+)+(/\\S*)?$").matches(clipText))
+                    // Only checks that there is text: reading it here would make Android 12+ show its "pasted" notice
+                    // on every switch. The text itself is read when the user taps the row.
+                    val hasClip = remember(editing, tab.home) { runCatching { clip.hasText() }.getOrDefault(false) }
+                    if ((editing || tab.home) && hasClip) {
                         Row(
-                            Modifier.fillMaxWidth().clickable { go(clipText) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                            Modifier.fillMaxWidth().clickable {
+                                val clipText = clip.getText()?.text?.trim()?.takeIf { it.isNotEmpty() && it.length < 2000 }
+                                if (clipText != null) go(clipText) else Intents.toast(context, "The clipboard has no text to open")
+                            }.padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(if (isLink) Icons.Rounded.Link else Icons.Rounded.ContentPaste, null, Modifier.size(20.dp), tint = cs.primary)
+                            Icon(Icons.Rounded.ContentPaste, null, Modifier.size(20.dp), tint = cs.primary)
                             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text(if (isLink) "Open link from clipboard" else "Search clipboard text", style = MaterialTheme.typography.labelLarge)
-                                Text(clipText, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Paste and go", style = MaterialTheme.typography.labelLarge)
+                                Text("Opens the link on your clipboard, or searches its text", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                             }
                             Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
                         }
@@ -430,7 +444,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                             if (address.isNotEmpty()) IconButton(onClick = { address = ""; editing = true }) { Icon(Icons.Rounded.Cancel, "Clear", Modifier.size(20.dp)) }
                             else Spacer(Modifier.width(12.dp))
                         }
-                        IconButton(onClick = { showTabs = true }) {
+                        IconButton(onClick = { showTabs = true }, modifier = Modifier.semantics { contentDescription = if (tabs.size == 1) "1 tab" else "${tabs.size} tabs" }) {
                             Box(Modifier.size(22.dp).border(2.dp, cs.onSurface, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
                                 Text(if (tabs.size > 99) "99+" else "${tabs.size}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                             }
@@ -459,7 +473,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                                 if (!tab.home) {
                                     DropdownMenuItem(text = { Text("Share page") }, leadingIcon = { Icon(Icons.Rounded.Share, null) }, onClick = {
                                         menu = false
-                                        tab.web?.url?.let { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                        tab.web?.url?.let { Intents.start(context, Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                     })
                                     DropdownMenuItem(text = { Text("Copy link") }, leadingIcon = { Icon(Icons.Rounded.Link, null) }, onClick = { menu = false; tab.web?.url?.let { Intents.copyText(context, "link", it); Intents.toast(context, "Link copied") } })
                                     DropdownMenuItem(text = { Text("Download this page's link") }, leadingIcon = { Icon(Icons.Rounded.FileDownload, null) }, onClick = {
@@ -551,7 +565,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         onPick = { i -> current = i; showTabs = false; save() },
         onClose = { closeTab(it) },
         onNew = { showTabs = false; newTab() },
-        onCloseAll = { tabs.toList().forEach { t -> t.web?.destroy() }; tabs.clear(); tabs.add(BrowserTab(System.nanoTime(), "")); current = 0; showTabs = false; save() },
+        onCloseAll = { pageFile = null; tabs.toList().forEach { t -> t.web?.let(::destroyWeb) }; tabs.clear(); tabs.add(BrowserTab(System.nanoTime(), "")); current = 0; showTabs = false; save() },
         onDismiss = { showTabs = false },
     )
 
@@ -570,7 +584,8 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         confirmButton = {
             TextButton(onClick = {
                 confirmClear = false
-                tabs.toList().forEach { t -> t.web?.let { it.clearHistory(); it.clearCache(true); it.destroy() } }
+                pageFile = null
+                tabs.toList().forEach { t -> t.web?.let { it.clearHistory(); it.clearCache(true); destroyWeb(it) } }
                 tabs.clear(); tabs.add(BrowserTab(System.nanoTime(), "")); current = 0
                 seenRequests.clear()
                 graph.downloads.clearSavedLogins()
@@ -616,7 +631,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 TextButton(onClick = { linkMenu = null; pending = PageDownload(link, null, headersFor(link, null, tab.web)) }) { Text("Download") }
             },
             dismissButton = {
-                Row {
+                FlowRow(horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { linkMenu = null; Intents.copyText(context, "link", link); Intents.toast(context, "Link copied") }) { Text("Copy") }
                     TextButton(onClick = { linkMenu = null; newTab(link) }) { Text("New tab") }
                     TextButton(onClick = { linkMenu = null; go(link) }) { Text("Open") }
@@ -624,6 +639,13 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             },
         )
     }
+}
+
+/** Takes a WebView off screen first, then destroys it once the current frame is done (never while attached). */
+private fun destroyWeb(w: WebView) {
+    runCatching { w.stopLoading() }
+    (w.parent as? android.view.ViewGroup)?.removeView(w)
+    android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { w.destroy() } }
 }
 
 /** A blob:/data: file offered by a page. */

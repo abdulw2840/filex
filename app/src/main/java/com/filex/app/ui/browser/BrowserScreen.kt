@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Close
@@ -285,7 +287,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 }
             },
         ) { padding ->
-            Column(Modifier.padding(padding).fillMaxSize()) {
+            // The keyboard (while searching) pushes the list up instead of covering the results.
+            Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize()) {
                 if (searching) {
                     OutlinedTextField(
                         value = active.filter,
@@ -397,7 +400,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     script?.let { path ->
         var asRoot by remember(path) { mutableStateOf(false) }
         // Checking for root can block (su prompt): never on the main thread.
-        val rootOk by androidx.compose.runtime.produceState(false) {
+        val rootOk by androidx.compose.runtime.produceState(false, settings.rootEnabled) {
             // Only when root is turned on in settings: otherwise asking would pop up the root manager.
             value = settings.rootEnabled && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.core.apps.RootShell.available() }
         }
@@ -506,12 +509,20 @@ private fun MainTopBar(
                     if (state.path == StorageRoots.internal) "Internal storage" else PathUtils.name(state.path),
                     style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    "${state.folderCount} folders, ${state.fileCount} files",
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                if (state.total > 0) Text(
+                // No "0 folders, 0 files" while loading or after an error.
+                val counts = when {
+                    state.loading -> "Loading…"
+                    state.error != null -> null
+                    else -> "${state.folderCount} folders, ${state.fileCount} files"
+                }
+                counts?.let {
+                    Text(
+                        it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                // Three lines don't fit the bar's height with large fonts: the free-space line goes first (the side menu shows it too).
+                if (state.total > 0 && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.15f) Text(
                     "${Format.size(state.free)} free of ${Format.size(state.total)}",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,

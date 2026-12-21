@@ -114,7 +114,8 @@ class FilexDocumentsProvider : DocumentsProvider() {
                 val failure = try {
                     fs.openRead(path).use { input -> input.copyTo(java.io.FileOutputStream(writeEnd.fileDescriptor), 256 * 1024) }
                     null
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
+                    // Throwable, not Exception: an Error (out of memory…) must still close the pipe, or the reader hangs.
                     e.message ?: "read failed"
                 }
                 if (failure == null) runCatching { writeEnd.close() } else runCatching { writeEnd.closeWithError(failure) }
@@ -145,7 +146,7 @@ class FilexDocumentsProvider : DocumentsProvider() {
                 if (!swapped) throw java.io.IOException("Couldn't put the saved file in place")
                 runCatching { readEnd.close() }
                 readClosed = true
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 android.util.Log.w("FilexDocuments", "Save into ${PathUtils.name(path)} failed: ${e.message}")
                 // The temp file is removed unless the swap itself broke halfway (then it may be the only new copy).
                 if (!swapping) runCatching { fs.deleteSingle(tmp) }

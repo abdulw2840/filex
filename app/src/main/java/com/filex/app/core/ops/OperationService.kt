@@ -85,8 +85,9 @@ class OperationService : LifecycleService() {
             return
         }
         val manager = (application as FilexApp).graph.operations
-        // Each ended task, exactly once (the conflated task list can skip a task that fails fast).
-        lifecycleScope.launch { manager.finished.collect { postResult(it) } }
+        // Each ended task, exactly once (the conflated task list can skip a task that fails fast). Read from a
+        // buffer the manager fills from the start, so a task that ended before this service was up isn't missed.
+        lifecycleScope.launch { for (t in manager.results) postResult(t) }
         lifecycleScope.launch {
             manager.tasks.collect { tasks ->
                 val active = tasks.filter { it.isActive }

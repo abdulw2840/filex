@@ -3,6 +3,7 @@ package com.filex.app.ui.apps
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Casino
@@ -74,7 +75,7 @@ fun SsaidDialog(pkg: String, label: String, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("Android ID · $label", maxLines = 2) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val s = state
                 if (busy && s == null) BusyIndicator(Modifier.fillMaxWidth())
                 if (s != null) {

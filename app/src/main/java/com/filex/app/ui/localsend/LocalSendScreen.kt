@@ -75,6 +75,9 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     var pickDir by remember { mutableStateOf(false) }
     var pinFor by remember { mutableStateOf<Peer?>(null) }
     var settings by remember { mutableStateOf(ls.settings) }
+    // Unsaved name / PIN edits live here, so switching tabs doesn't wipe them.
+    var aliasDraft by remember { mutableStateOf(settings.alias) }
+    var pinDraft by remember { mutableStateOf(settings.pin) }
     val cs = MaterialTheme.colorScheme
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -89,7 +92,13 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
             snackbar.showSnackbar(if (n == 0) "No devices found. Is LocalSend open on the other device?" else "Found $n ${if (n == 1) "device" else "devices"}")
         }
     }
-    val ip = ls.localIp() ?: "no Wi-Fi"
+    // Reading the network interfaces can be slow: off the main thread, refreshed now and then (Wi-Fi changes).
+    val ip by androidx.compose.runtime.produceState("…") {
+        while (true) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { ls.localIp() }.getOrNull() } ?: "no Wi-Fi"
+            kotlinx.coroutines.delay(5_000)
+        }
+    }
     val shortFp = ls.fingerprint.take(6).uppercase()
 
     LaunchedEffect(Unit) { if (!running) LocalSendService.start(context); kotlinx.coroutines.delay(800); ls.scan() }
@@ -249,7 +258,10 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                         Text(when (historyView) { 1 -> "Files you send will show here."; else -> "Files you receive will show here. Tap one to open it, hold to see it in its folder." },
                             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                     }
-                    items(shown) { h -> ReceivedRow(h, onOpen = { h.path?.let(onOpen) }, onLocate = { h.path?.let(onLocate) }) }
+                    items(shown.size, key = { i -> "h$i:${shown[i].time}" }) { i ->
+                        val h = shown[i]
+                        ReceivedRow(h, onOpen = { h.path?.let(onOpen) }, onLocate = { h.path?.let(onLocate) })
+                    }
                     item {
                         Card("Saving to") {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -327,9 +339,8 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                 else -> {
                     item {
                         Card("General") {
-                            var alias by remember { mutableStateOf(settings.alias) }
-                            OutlinedTextField(alias, { alias = it.take(40) }, singleLine = true, label = { Text("Device name") }, modifier = Modifier.fillMaxWidth(),
-                                trailingIcon = { if (alias != settings.alias && alias.isNotBlank()) TextButton(onClick = { save(settings.copy(alias = alias.trim())); ls.announce() }) { Text("Save") } })
+                            OutlinedTextField(aliasDraft, { aliasDraft = it.take(40) }, singleLine = true, label = { Text("Device name") }, modifier = Modifier.fillMaxWidth(),
+                                trailingIcon = { if (aliasDraft != settings.alias && aliasDraft.isNotBlank()) TextButton(onClick = { save(settings.copy(alias = aliasDraft.trim())); ls.announce() }) { Text("Save") } })
                             OutlinedButton(onClick = { pickDir = true }, modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
                                 Text(settings.dir.removePrefix(StorageRoots.internal).ifEmpty { "Internal storage" }, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
@@ -341,9 +352,8 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                             com.filex.app.ui.common.FxSwitchRow("Receive server", "Port ${com.filex.app.core.localsend.LocalSend.PORT} · encrypted (HTTPS)", running) { on ->
                                 if (on) LocalSendService.start(context) else LocalSendService.stop(context)
                             }
-                            var pin by remember { mutableStateOf(settings.pin) }
-                            OutlinedTextField(pin, { pin = it.take(12) }, singleLine = true, label = { Text("PIN for senders (optional)") }, modifier = Modifier.fillMaxWidth(),
-                                trailingIcon = { if (pin != settings.pin) TextButton(onClick = { save(settings.copy(pin = pin.trim())) }) { Text("Save") } },
+                            OutlinedTextField(pinDraft, { pinDraft = it.take(12) }, singleLine = true, label = { Text("PIN for senders (optional)") }, modifier = Modifier.fillMaxWidth(),
+                                trailingIcon = { if (pinDraft != settings.pin) TextButton(onClick = { save(settings.copy(pin = pinDraft.trim())) }) { Text("Save") } },
                                 supportingText = { Text("If set, others must type it before sending to you") })
                             Text("This phone's fingerprint: #${ls.fingerprint.take(16).uppercase()}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                         }
@@ -387,8 +397,12 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
             confirmButton = {
                 TextButton(enabled = text.isNotBlank(), onClick = {
                     val f = File(context.cacheDir, "localsend/Message ${java.text.SimpleDateFormat("HH.mm.ss", java.util.Locale.US).format(java.util.Date())}.txt")
-                    f.parentFile?.mkdirs(); f.writeText(text)
-                    files = files + f.path; writingText = false
+                    val body = text
+                    writingText = false
+                    scope.launch {
+                        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { f.parentFile?.mkdirs(); f.writeText(body) }.isSuccess }
+                        if (ok) files = files + f.path else snackbar.showSnackbar("Couldn't add the message")
+                    }
                 }) { Text("Add") }
             },
             dismissButton = { TextButton(onClick = { writingText = false }) { Text("Cancel") } },
@@ -475,7 +489,9 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
 private fun ReceivedRow(h: com.filex.app.core.localsend.HistoryItem, onOpen: () -> Unit, onLocate: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val exists = remember(h.path) { h.path?.let { File(it).exists() } == true }
+    val exists by androidx.compose.runtime.produceState(false, h.path) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { h.path?.let { File(it).exists() } == true }
+    }
     val kind = remember(h.path) { com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(h.path ?: h.name, h.name, false, h.size, 0)) }
     Surface(
         shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerLow,

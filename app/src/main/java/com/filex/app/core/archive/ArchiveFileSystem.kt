@@ -18,7 +18,6 @@ import java.io.FileInputStream
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.OutputStream
-import java.util.concurrent.ConcurrentHashMap
 import com.github.junrar.Archive as RarArchive
 import com.github.junrar.rarfile.FileHeader as RarHeader
 import net.lingala.zip4j.model.FileHeader as ZipHeader
@@ -33,7 +32,19 @@ class ArchivePasswordException(val archive: String, message: String = "Password 
  * Extraction = normal copy out of the archive through OperationManager.
  */
 class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
-    private companion object { const val IDLE_MS = 20_000L }
+    private companion object {
+        const val IDLE_MS = 20_000L
+        /** More entries than any real archive has: a crafted one can't fill memory (or hang the listing) with them. */
+        const val MAX_ENTRIES = 1_000_000
+        /** Archives whose password is remembered (the least recently used is forgotten first). */
+        const val MAX_PASSWORDS = 64
+    }
+
+    /** Listing stops (with an error) when the job that asked for it was stopped, or the archive is absurdly big. */
+    private fun indexGuard(count: Int) {
+        if (Thread.currentThread().isInterrupted) throw FsException("Stopped")
+        if (count > MAX_ENTRIES) throw FsException("This archive has more than 1,000,000 entries, too many to open")
+    }
 
     /** [order]: position in a tar stream (counting every entry), so reads can continue forward instead of restarting. */
     private class Entry(val inner: String, val isDir: Boolean, val size: Long, val time: Long, val order: Int = -1)
@@ -54,21 +65,63 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
     private val indexes = object : LinkedHashMap<String, Index>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Index>?) = size > 6
     }
-    /** archive path -> (password, file stamp). A password is forgotten as soon as the file changes. */
-    private val passwords = ConcurrentHashMap<String, Pair<String, Long>>()
+    /**
+     * archive path -> (password, file stamp). A password is forgotten as soon as the file changes. Bounded (LRU):
+     * always used under synchronized(passwords).
+     */
+    private val passwords = object : LinkedHashMap<String, Pair<String, Long>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, Long>>?) = size > MAX_PASSWORDS
+    }
 
     // Not a plain XOR: a change in both time and size could cancel out and leave a stale index / password in use.
-    private fun stampOf(file: File) = file.lastModified() * 1_000_003L + file.length()
+    // The other volumes of a split archive (.z01, .part2.rar, .r00) count too: replacing one of them changes the archive.
+    private fun stampOf(file: File): Long {
+        var s = file.lastModified() * 1_000_003L + file.length()
+        for (v in volumesOf(file)) s = s * 31 + v.lastModified() * 1_000_003L + v.length()
+        return s
+    }
+
+    /** The further volumes of a split zip / rar that exist next to [file] (in order, stopping at the first gap). */
+    private fun volumesOf(file: File): List<File> {
+        val dir = file.parentFile ?: return emptyList()
+        val name = file.name
+        val out = ArrayList<File>()
+        fun walk(from: Int, nameOf: (Int) -> String) {
+            var i = from
+            while (i < 1000) { val f = File(dir, nameOf(i)); if (!f.isFile) break; out += f; i++ }
+        }
+        val part = Regex("^(.*)\\.part(\\d+)\\.rar$", RegexOption.IGNORE_CASE).find(name)
+        when {
+            name.endsWith(".zip", true) -> {
+                val z = if (name.endsWith(".ZIP")) "Z" else "z"
+                walk(1) { "${name.dropLast(4)}.$z%02d".format(it) }
+            }
+            part != null -> {
+                val width = part.groupValues[2].length
+                val n = part.groupValues[2].toIntOrNull() ?: return emptyList()
+                val ext = name.takeLast(4)
+                walk(n + 1) { "${part.groupValues[1]}${name.substring(part.groupValues[1].length, part.groupValues[1].length + 5)}${it.toString().padStart(width, '0')}$ext" }
+            }
+            name.endsWith(".rar", true) -> {
+                val r = if (name.endsWith(".RAR")) "R" else "r"
+                walk(0) { "${name.dropLast(4)}.$r%02d".format(it) }
+            }
+        }
+        return out
+    }
 
     private fun passwordFor(archive: String, stamp: Long): String? {
-        val p = passwords[archive] ?: return null
-        if (p.second != stamp) { passwords.remove(archive); return null }
-        return p.first
+        synchronized(passwords) {
+            val p = passwords[archive] ?: return null
+            if (p.second != stamp) { passwords.remove(archive); return null }
+            return p.first
+        }
     }
 
     /** Only call after [checkPassword] returned true. */
     fun setPassword(archive: String, password: String) {
-        passwords[archive] = password to stampOf(File(archive))
+        val stamp = stampOf(File(archive))
+        synchronized(passwords) { passwords[archive] = password to stamp }
         synchronized(indexes) { indexes.remove(archive) }
     }
 
@@ -110,10 +163,19 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
                 Format.RAR -> rar(file, password).use { arch ->
                     val h = arch.fileHeaders.filter { !it.isDirectory && it.isEncrypted }.ifEmpty { arch.fileHeaders.filter { !it.isDirectory } }
                         .minByOrNull { it.fullUnpackSize } ?: return true
-                    arch.extractFile(h, object : OutputStream() {
-                        override fun write(b: Int) = Unit
-                        override fun write(b: ByteArray, off: Int, len: Int) = Unit
-                    })
+                    // The same 64 MB limit as zip / 7z: unpacking stops there (thrown from the sink, caught below).
+                    var seen = 0L
+                    try {
+                        arch.extractFile(h, object : OutputStream() {
+                            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+                            override fun write(b: ByteArray, off: Int, len: Int) {
+                                seen += len
+                                if (seen >= 64L * 1024 * 1024) throw EnoughRead()
+                            }
+                        })
+                    } catch (e: Exception) {
+                        if (generateSequence(e as Throwable) { it.cause }.none { it is EnoughRead }) throw e
+                    }
                 }
                 else -> Unit
             }
@@ -122,6 +184,9 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
             false
         }
     }
+
+    /** checkPassword read as much as it reads for zip / 7z: stop there. */
+    private class EnoughRead : java.io.IOException("Enough read")
 
     // ------------------------------------------------------------------ index
 
@@ -141,12 +206,14 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
             when (format) {
                 Format.ZIP -> ZipFile(file).use { zf ->
                     for (h in zf.fileHeaders) {
+                        indexGuard(raw.size)
                         if (h.isEncrypted) encrypted = true
                         raw += Entry(h.fileName, h.isDirectory, h.uncompressedSize, h.lastModifiedTimeEpoch)
                     }
                 }
                 Format.SEVEN_Z -> sevenZ(file, pw).use { sz ->
                     for (e in sz.entries) {
+                        indexGuard(raw.size)
                         if (e.contentMethods?.any { it.method == SevenZMethod.AES256SHA256 } == true) encrypted = true
                         raw += Entry(e.name ?: continue, e.isDirectory, e.size, if (e.hasLastModifiedDate) e.lastModifiedDate.time else 0)
                     }
@@ -154,6 +221,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
                 Format.RAR -> rar(file, pw).use { arch ->
                     if (arch.isEncrypted) encrypted = true
                     for (h in arch.fileHeaders) {
+                        indexGuard(raw.size)
                         if (h.isEncrypted) encrypted = true
                         raw += Entry(h.fileName.replace('\\', '/'), h.isDirectory, h.fullUnpackSize.coerceAtLeast(0), h.mTime?.time ?: 0)
                     }
@@ -161,6 +229,8 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
                 Format.TAR, Format.TAR_GZ, Format.TAR_BZ2, Format.TAR_XZ, Format.TAR_LZ4 -> tar(file, format).use { t ->
                     var order = -1
                     while (true) {
+                        // Counts every entry (links too): a stream of millions of tiny headers is stopped as well.
+                        indexGuard(order + 1)
                         val e = t.nextEntry ?: break
                         order++
                         if (e.isSymbolicLink || e.isLink) continue
@@ -204,7 +274,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         return when {
             e is ZipException && e.type == ZipException.Type.WRONG_PASSWORD -> ArchivePasswordException(archive, "Wrong password")
             msg.contains("password", true) || e.javaClass.simpleName.contains("Password") ->
-                ArchivePasswordException(archive, if (passwords.containsKey(archive)) "Wrong password" else "Password required")
+                ArchivePasswordException(archive, if (synchronized(passwords) { passwords.containsKey(archive) }) "Wrong password" else "Password required")
             e.javaClass.simpleName.contains("MissingNextVolume") || e.javaClass.simpleName.contains("MissingPreviousVolume") ->
                 FsException("This archive is split into parts (.part1.rar, .part2.rar…): keep all parts in the same folder")
             e.javaClass.simpleName.startsWith("UnsupportedRar") || e.javaClass.simpleName.contains("UnsupportedDictionary") ->
@@ -468,7 +538,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
             c.zipServed++
             zf.getInputStream(h)
         }
-        return onClose(stream, closeInner = true) { release(c, shared) }
+        return onClose(stream, closeInner = true) { failed -> release(c, shared, broken = failed) }
     }
 
     private fun tarRead(c: Cursor, shared: Boolean, file: File, format: Format, entry: Entry): InputStream {
@@ -485,7 +555,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         }
         if (at == null || clean(at.name) != entry.inner) throw FsException("Entry not found")
         // Reads stop at the end of this entry; closing must not close the shared stream.
-        return onClose(t, closeInner = false) { release(c, shared) }
+        return onClose(t, closeInner = false) { failed -> release(c, shared, broken = failed) }
     }
 
     private fun sevenZRead(c: Cursor, shared: Boolean, file: File, pw: String?, inner: String): InputStream {
@@ -497,7 +567,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         }
         val e = c.sevenZEntries?.get(inner) ?: throw FsException("Entry not found")
         // Random access that skips forward within a solid block instead of restarting it.
-        return onClose(sz.getInputStream(e), closeInner = false) { release(c, shared) }
+        return onClose(sz.getInputStream(e), closeInner = false) { failed -> release(c, shared, broken = failed) }
     }
 
     private fun rarRead(c: Cursor, shared: Boolean, file: File, pw: String?, inner: String): InputStream {
@@ -509,21 +579,38 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         // Streamed straight through instead of staged in a temporary file (big files needed that much free
         // space in internal storage, and progress sat at 0 until the whole file was unpacked).
         val pipe = Pipe()
+        // 0 = running, 1 = the worker is completely done with the archive, 2 = the reader left it to the worker to close.
+        val state = java.util.concurrent.atomic.AtomicInteger(0)
         val worker = Thread({
-            try { arch.extractFile(h, pipe) } catch (t: Throwable) { pipe.failure = t } finally { pipe.finish() }
+            try { arch.extractFile(h, pipe) } catch (t: Throwable) { pipe.failure = t } finally {
+                runCatching { pipe.finish() }
+                // The reader gave up waiting: the archive was taken out of the cursor and is closed here, never under a running read.
+                if (!state.compareAndSet(0, 1)) runCatching { arch.close() }
+            }
         }, "filex-rar").apply { isDaemon = true; start() }
-        return onClose(pipe.input, closeInner = true) {
+        return onClose(pipe.input, closeInner = true) { failed ->
+            // Closing the pipe made its writes fail; the interrupt also wakes a wait. junrar's Archive isn't thread-safe,
+            // so it's only closed (or reused) once the worker has really finished with it.
+            worker.interrupt()
             worker.join(15_000)
-            release(c, shared, broken = worker.isAlive || pipe.failure != null)
+            if (state.compareAndSet(0, 2)) {
+                synchronized(cursorLock) { if (c.rar === arch) { c.rar = null; c.rarHeaders = null } }
+                release(c, shared, broken = true)
+            } else release(c, shared, broken = failed || pipe.failure != null)
         }
     }
 
-    private fun onClose(stream: InputStream, closeInner: Boolean, done: () -> Unit): InputStream = object : FilterInputStream(stream) {
+    /** [done] gets true when a read failed midway: the shared reader is then not trusted again. */
+    private fun onClose(stream: InputStream, closeInner: Boolean, done: (failed: Boolean) -> Unit): InputStream = object : FilterInputStream(stream) {
         private var closed = false
+        private var failed = false
+        override fun read(): Int = try { super.read() } catch (e: Throwable) { failed = true; throw e }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = try { super.read(b, off, len) } catch (e: Throwable) { failed = true; throw e }
+        override fun skip(n: Long): Long = try { super.skip(n) } catch (e: Throwable) { failed = true; throw e }
         override fun close() {
             if (closed) return
             closed = true
-            try { if (closeInner) super.close() } finally { done() }
+            try { if (closeInner) super.close() } finally { done(failed) }
         }
     }
 
@@ -539,6 +626,8 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
             var o = off
             var left = len
             while (left > 0) {
+                // Checked for every chunk: nothing more is unpacked once the reader has closed.
+                if (readerGone) throw java.io.IOException("Stopped")
                 val n = minOf(left, 256 * 1024)
                 val chunk = b.copyOfRange(o, o + n)
                 while (!queue.offer(chunk, 200, java.util.concurrent.TimeUnit.MILLISECONDS)) {
@@ -550,7 +639,11 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
 
         /** The writer is done (also after a failure). */
         fun finish() {
-            while (!readerGone && !queue.offer(end, 200, java.util.concurrent.TimeUnit.MILLISECONDS)) Unit
+            try {
+                while (!readerGone && !queue.offer(end, 200, java.util.concurrent.TimeUnit.MILLISECONDS)) Unit
+            } catch (e: InterruptedException) {
+                Unit // the reader closed and interrupted us: nobody waits for the end marker
+            }
         }
 
         val input: InputStream = object : InputStream() {
@@ -569,7 +662,12 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
                         pos += n
                         return n
                     }
-                    val next = queue.take()
+                    // A timed wait: close() from another thread (which empties the queue) can't leave this stuck forever.
+                    val next = queue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    if (next == null) {
+                        if (readerGone) throw java.io.IOException("Stream closed")
+                        continue
+                    }
                     if (next === end) {
                         done = true
                         failure?.let { throw java.io.IOException(it.message ?: "Couldn't unpack this file", it) }

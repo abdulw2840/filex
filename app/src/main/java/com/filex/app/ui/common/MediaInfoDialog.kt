@@ -26,6 +26,8 @@ fun MediaInfoDialog(path: String, onDismiss: () -> Unit) {
     var sections by remember { mutableStateOf<List<MediaInfo.Section>?>(null) }
     var loc by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     LaunchedEffect(path) {
+        // A new file: don't keep showing the previous file's details while this one loads.
+        sections = null; loc = null
         sections = withContext(Dispatchers.IO) { MediaInfo.details(path) }
         loc = withContext(Dispatchers.IO) { MediaInfo.location(path) }
     }

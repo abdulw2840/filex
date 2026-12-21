@@ -110,11 +110,15 @@ fun BrowserDrawer(
 ) {
     var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
     // "/" is the system partition on system-as-root devices: give it the same usage bar as the volumes.
+    // Re-read now and then: the drawer stays composed for the whole session, so a one-time read goes stale.
     val rootFs by androidx.compose.runtime.produceState<Pair<Long, Long>?>(null) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { StatFs("/").let { it.totalBytes to it.availableBytes } }.getOrNull()
-                ?.takeIf { it.first > 0 }
-                ?: runCatching { StatFs("/system").let { it.totalBytes to it.availableBytes } }.getOrNull()
+        while (true) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { StatFs("/").let { it.totalBytes to it.availableBytes } }.getOrNull()
+                    ?.takeIf { it.first > 0 }
+                    ?: runCatching { StatFs("/system").let { it.totalBytes to it.availableBytes } }.getOrNull()
+            }
+            kotlinx.coroutines.delay(30_000)
         }
     }
 
@@ -134,7 +138,8 @@ fun BrowserDrawer(
                 ) {
                     Text(
                         "filex", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onVault),
+                        // Padded so the long-press area is at least 48 dp tall.
+                        modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onVault).padding(vertical = 8.dp),
                     )
                     // Which helper opens the folders Android hides: ROOT, SHIZUKU, or nothing shown.
                     val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph

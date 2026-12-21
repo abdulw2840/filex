@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -220,16 +221,20 @@ fun WifiDnsScreen(onClose: () -> Unit) {
                     networks?.let { if (it.isEmpty()) Text("No saved networks.", style = MaterialTheme.typography.bodySmall) }
                 }
             }
-            items(networks.orEmpty(), key = { it.ssid + "|" + it.password }) { w -> WifiRow(w, onQr = { qrFor = w }) }
+            // Two saved configs can share name and password: the position keeps keys unique.
+            itemsIndexed(networks.orEmpty(), key = { i, _ -> "wifi:$i" }) { _, w -> WifiRow(w, onQr = { qrFor = w }) }
         }
     }
 
     qrFor?.let { w ->
-        val bmp = remember(w) {
-            runCatching {
-                val payload = QrPayload.build(QrType.WIFI, QrFields(ssid = w.ssid, wifiPassword = w.password.orEmpty(), wifiSecurity = w.security))
-                payload?.let { QrRenderer.bitmap(it, QrStyle(), 640).asImageBitmap() }
-            }.getOrNull()
+        // Drawn off the main thread: rendering a 640 px QR code can stall the dialog's first frame.
+        val bmp by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, w) {
+            value = withContext(Dispatchers.Default) {
+                runCatching {
+                    val payload = QrPayload.build(QrType.WIFI, QrFields(ssid = w.ssid, wifiPassword = w.password.orEmpty(), wifiSecurity = w.security))
+                    payload?.let { QrRenderer.bitmap(it, QrStyle(), 640).asImageBitmap() }
+                }.getOrNull()
+            }
         }
         AlertDialog(
             onDismissRequest = { qrFor = null },

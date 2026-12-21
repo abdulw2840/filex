@@ -105,6 +105,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -151,7 +152,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             val cleaner = Cleaner(getApplication())
             val res = withContext(Dispatchers.IO) {
-                cleaner.scan { p -> _ui.value = _ui.value.copy(progress = p) }
+                cleaner.scan { p -> _ui.update { it.copy(progress = p) } }
             }
             val sel = res.flatMap { (cat, items) -> if (cat.selectByDefault) items.filter { !it.keep } else emptyList() }.mapTo(HashSet()) { it.path }
             _ui.value = _ui.value.copy(scanning = false, results = res, selected = sel, analysis = cleaner.analysis)
@@ -405,7 +406,7 @@ private fun IdleCleaner(ui: CleanerUi, modifier: Modifier, onScan: () -> Unit) {
 
 @Composable
 private fun StatTile(label: String, value: String, bg: androidx.compose.ui.graphics.Color, fg: androidx.compose.ui.graphics.Color, modifier: Modifier) {
-    Surface(shape = RoundedCornerShape(20.dp), color = bg, modifier = modifier) {
+    Surface(shape = RoundedCornerShape(24.dp), color = bg, modifier = modifier) {
         Column(Modifier.padding(vertical = 14.dp, horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
             Text(label, style = MaterialTheme.typography.labelMedium, color = fg)
@@ -527,7 +528,8 @@ private fun CleanUpList(
                 if (open) {
             if (cat == CleanCategory.DUPLICATES) {
                 // Grouped: each set of identical files together, the kept copy unticked.
-                list.groupBy { it.group }.values.sortedByDescending { g -> g.first().size * (g.size - 1) }.take(150).forEach { g ->
+                val groups = list.groupBy { it.group }.values
+                groups.sortedByDescending { g -> g.first().size * (g.size - 1) }.take(150).forEach { g ->
                     Text(
                         "${g.size} identical · ${Format.size(g.first().size)} each",
                         style = MaterialTheme.typography.labelMedium, color = cs.primary,
@@ -535,8 +537,16 @@ private fun CleanUpList(
                     )
                     g.forEach { item -> CleanRow(item, item.path in ui.selected) { vm.toggle(item) } }
                 }
+                // Say plainly that the box at the top also covers the sets not listed here.
+                if (groups.size > 150) Text(
+                    "…and ${groups.size - 150} more sets not listed. The tick box at the top includes them too.",
+                    Modifier.padding(12.dp), style = MaterialTheme.typography.labelSmall,
+                )
             } else list.take(300).forEach { item -> CleanRow(item, item.path in ui.selected) { vm.toggle(item) } }
-            if (list.size > 300) Text("…and ${list.size - 300} more", Modifier.padding(12.dp), style = MaterialTheme.typography.labelSmall)
+            if (cat != CleanCategory.DUPLICATES && list.size > 300) Text(
+                "…and ${list.size - 300} more not listed. The tick box at the top includes them too.",
+                Modifier.padding(12.dp), style = MaterialTheme.typography.labelSmall,
+            )
                 }
             }
         }
@@ -594,7 +604,8 @@ private fun AnalyzerOverview(
     }
     val sweepAnim = remember { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(a) { sweepAnim.snapTo(0f); sweepAnim.animateTo(1f, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
-    val cleanable = ui.results?.let { r -> r.filterKeys { it.selectByDefault }.values.flatten().sumOf { it.size } }
+    // Kept duplicate copies are never deleted, so they don't count towards what can be freed.
+    val cleanable = ui.results?.let { r -> r.filterKeys { it.selectByDefault }.values.flatten().filter { !it.keep }.sumOf { it.size } }
     val dupes = ui.results?.get(CleanCategory.DUPLICATES).orEmpty()
     val dupeBytes = dupes.groupBy { it.group }.values.sumOf { g -> g.first().size * (g.size - 1) }
 
@@ -827,7 +838,7 @@ private fun AnalyzerOverview(
                 verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Rounded.ArrowUpward, null); Spacer(Modifier.width(12.dp)); Text("..") }
         }
         items(subs.take(40), key = { "d:" + it.first }) { (path, bytes) ->
-            Surface(shape = RoundedCornerShape(16.dp), color = cs.surfaceContainerLow, onClick = { if (a.children[path].orEmpty().isNotEmpty()) at = path else onShowFolder(path) }) {
+            Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow, onClick = { if (a.children[path].orEmpty().isNotEmpty()) at = path else onShowFolder(path) }) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Folder, null, tint = cs.primary, modifier = Modifier.size(20.dp))
@@ -855,7 +866,7 @@ private fun AnalyzerOverview(
 @Composable
 private fun ActionTile(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(22.dp), color = cs.secondaryContainer, onClick = onClick, modifier = modifier) {
+    Surface(shape = RoundedCornerShape(24.dp), color = cs.secondaryContainer, onClick = onClick, modifier = modifier) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, tint = cs.onSecondaryContainer)
             Spacer(Modifier.width(10.dp))

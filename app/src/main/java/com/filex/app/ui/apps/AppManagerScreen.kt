@@ -192,7 +192,8 @@ fun AppManagerScreen(onClose: () -> Unit) {
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     // The list loads once when the screen opens (and on pull-to-refresh); coming back only re-checks
     // apps sent to Android's uninstall dialog.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
+    // Also re-checks root / Shizuku, so the badge is right after starting Shizuku or granting root elsewhere.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume(); vm.refreshAccess(askShizuku = false) }
     val goBack: () -> Unit = {
         when {
             selecting -> vm.clearSelection()
@@ -213,7 +214,8 @@ fun AppManagerScreen(onClose: () -> Unit) {
 
     Scaffold(
         modifier = Modifier.wallpaper(),
-        snackbarHost = { SnackbarHost(snackbar) },
+        // Lifted above the floating selection toolbar so messages aren't hidden behind it.
+        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (selecting) 88.dp else 0.dp)) },
         containerColor = pageColor,
         topBar = {
             TopAppBar(
@@ -267,7 +269,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                             )
                         }
                         if (ui.filter == AppFilter.TRACKERS) item(key = "trackers", contentType = "trackers") {
-                            TrackersHeader(ui, onBlockSafe = vm::blockSafeTrackersEverywhere, onRestore = vm::restoreAllTrackers)
+                            TrackersHeader(ui, busy, onBlockSafe = vm::blockSafeTrackersEverywhere, onRestore = vm::restoreAllTrackers)
                         }
                         item(key = "listhead", contentType = "listhead") { ListHeader(ui, onSort = vm::setSort) }
                         if (ui.apps.isEmpty()) item(key = "empty", contentType = "empty") { EmptyState(ui) }
@@ -309,7 +311,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
             onTrackersChanged = { vm.refreshTrackers(app.pkg) },
             onDismiss = { details = null },
             onLaunch = {
-                context.packageManager.getLaunchIntentForPackage(app.pkg)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                context.packageManager.getLaunchIntentForPackage(app.pkg)?.let { Intents.start(context, it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), "${app.label} couldn't be opened") }
                     ?: Intents.toast(context, "${app.label} has no screen to open")
             },
             onInfo = { openInfo(app.pkg) },
@@ -429,7 +431,7 @@ private fun Overview(ui: AppListUi, access: String, modifier: Modifier = Modifie
     val system = ui.counts[AppFilter.SYSTEM] ?: 0
     val total = (ui.userBytes + ui.systemBytes).coerceAtLeast(1)
     val userShare by animateFloatAsState((ui.userBytes.toFloat() / total).coerceIn(0.02f, 0.98f), label = "share")
-    Surface(shape = RoundedCornerShape(28.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(24.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
@@ -695,7 +697,8 @@ private fun ToolbarAction(icon: ImageVector, label: String, danger: Boolean = fa
     val cs = MaterialTheme.colorScheme
     val tint = if (danger) cs.error else cs.onSurface
     Column(
-        Modifier.width(64.dp).clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick).padding(vertical = 8.dp),
+        // 5 × 58 dp still fits a 360 dp phone with the toolbar's margins (64 dp overflowed).
+        Modifier.width(58.dp).clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick).padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, label, tint = tint)
@@ -726,8 +729,8 @@ private fun AppDetailsSheet(
     val installed = app.state == AppState.INSTALLED
     // Data and cache sizes: root first, then Shizuku; only without both is "Usage access" asked for.
     // Measured again after clearing cache or data, so the tiles show the new sizes.
-    val cleared = listOf("cache", "data").count { rows[it] is RowState.Done }
-    val storage by produceState<com.filex.app.core.apps.AppStorage.Result?>(null, app.pkg, cleared) {
+    // Keyed on the row states themselves: a second clear goes Done → Working → Done and re-measures each time.
+    val storage by produceState<com.filex.app.core.apps.AppStorage.Result?>(null, app.pkg, rows["cache"], rows["data"]) {
         value = withContext(Dispatchers.IO) { com.filex.app.core.apps.AppStorage.load(ctx, app.pkg) }
     }
     val needsPriv = "Needs root or Shizuku"
@@ -899,7 +902,7 @@ private fun ActionRow(
 
 /** Top of the Trackers view: how much is blocked, one tap blocks the safe ones in every user app, or undoes everything. */
 @Composable
-private fun TrackersHeader(ui: AppListUi, onBlockSafe: () -> Unit, onRestore: () -> Unit) {
+private fun TrackersHeader(ui: AppListUi, busy: Boolean, onBlockSafe: () -> Unit, onRestore: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val apps = ui.apps.size
     val total = ui.apps.sumOf { ui.trackers[it.pkg]?.trackers ?: 0 }
@@ -933,9 +936,9 @@ private fun TrackersHeader(ui: AppListUi, onBlockSafe: () -> Unit, onRestore: ()
                 style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = cs.onTertiaryContainer,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRestore, enabled = ui.canBlock, modifier = Modifier.weight(1f)) { Text("Restore all", maxLines = 1) }
+                OutlinedButton(onClick = onRestore, enabled = ui.canBlock && !busy, modifier = Modifier.weight(1f)) { Text("Restore all", maxLines = 1) }
                 Button(
-                    onClick = onBlockSafe, enabled = ui.trackersScanned && ui.canBlock, modifier = Modifier.weight(1f),
+                    onClick = onBlockSafe, enabled = ui.trackersScanned && ui.canBlock && !busy, modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = cs.tertiary, contentColor = cs.onTertiary),
                 ) { Text("Block safe ones", maxLines = 1) }
             }

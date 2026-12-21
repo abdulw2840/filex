@@ -1,5 +1,9 @@
 package com.filex.app.core.rename
 
+import com.filex.app.core.archive.ArchivePaths
+import com.filex.app.core.fs.FileItem
+import com.filex.app.core.fs.FileSystem
+import com.filex.app.core.fs.PathUtils
 import java.io.File
 
 enum class NameCase(val label: String) { KEEP("Keep"), LOWER("lower"), UPPER("UPPER"), TITLE("Title") }
@@ -52,7 +56,13 @@ object BatchRename {
         }.getOrNull()
     }
 
-    private val bad = Regex("[/\\u0000]")
+    private val bad = Regex("[/\\u0000\\n\\r]")
+
+    /**
+     * The app's file system (root / Shizuku for Android/data and system folders), set by the dialog. [run] uses it
+     * when no file system is passed (the undo path doesn't pass one); null = plain local files (tests).
+     */
+    @Volatile var defaultFs: FileSystem? = null
 
     /** Thrown when a pattern takes too long (catastrophic backtracking): the preview must never hang. */
     private class TooSlow : RuntimeException()
@@ -72,16 +82,32 @@ object BatchRename {
      * Facts read from disk once when the dialog opens: which items are folders and which names each
      * folder already has. The preview is rebuilt on every keystroke; it used to stat every file each time.
      */
-    class Snapshot(paths: List<String>, private val apkReader: ((String) -> ApkMeta?)? = null) {
+    class Snapshot(
+        paths: List<String>,
+        private val apkReader: ((String) -> ApkMeta?)? = null,
+        /** The app's file system, so root / Shizuku-only folders (Android/data, /data) are read correctly; null = local. */
+        fs: FileSystem? = null,
+    ) {
+        /** Items inside an archive ("a.zip!/x"): archives are read-only, so these can't be renamed. */
+        val inArchive: Set<String> = paths.filterTo(HashSet()) { ArchivePaths.isInside(it) }
+        private val stats: Map<String, FileItem?> = if (fs == null) emptyMap() else
+            paths.filter { it !in inArchive }.associateWith { p -> runCatching { fs.stat(p) }.getOrNull() }
         val dirs: Set<String> = paths.filterTo(HashSet()) {
-            java.nio.file.Files.isDirectory(File(it).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            if (it in inArchive) false
+            else if (fs != null) stats[it]?.let { s -> s.isDirectory && !s.isSymlink } == true
+            else java.nio.file.Files.isDirectory(File(it).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
         }
-        val modified: Map<String, Long> = paths.associateWith { File(it).lastModified() }
+        val modified: Map<String, Long> = paths.associateWith { stats[it]?.lastModified ?: File(it).lastModified() }
         private val apks = HashMap<String, ApkMeta?>()
         /** Read once per APK, only when a template asks for it. */
         fun apk(path: String): ApkMeta? = synchronized(apks) { apks.getOrPut(path) { apkReader?.invoke(path) } }
-        val names: Map<String, Set<String>> = paths.mapNotNull { File(it).parent }.distinct()
-            .associateWith { d -> File(d).list()?.mapTo(HashSet()) { it.lowercase() } ?: emptySet() }
+        /** Each folder's names exactly as they are (a.txt and A.txt are two files on case-sensitive storage). */
+        val rawNames: Map<String, Set<String>> = paths.filter { it !in inArchive }.mapNotNull { File(it).parent }.distinct()
+            .associateWith { d ->
+                (if (fs != null) runCatching { fs.list(d).mapTo(HashSet()) { it.name } }.getOrNull() else null)
+                    ?: File(d).list()?.toHashSet() ?: emptySet()
+            }
+        val names: Map<String, Set<String>> = rawNames.mapValues { (_, s) -> s.mapTo(HashSet()) { it.lowercase() } }
         /** Folders on FAT/exFAT/NTFS drives, which refuse  \ : * ? " < > |  in names. */
         val restricted: Set<String> = names.keys.filterTo(HashSet()) {
             runCatching { com.filex.app.core.fs.VolumeInfo.of(it).restrictsNames }.getOrDefault(false)
@@ -184,27 +210,44 @@ object BatchRename {
         fun basicError(i: Int): String? {
             val to = names[i]
             return when {
+                paths[i] in snap.inArchive -> "Can't rename inside an archive (extract it first)"
                 regexError -> "Invalid pattern"
                 replaceErrors[i] != null -> replaceErrors[i]
                 to.isBlank() || to == "." || to == ".." -> "Empty name"
-                bad.containsMatchIn(to) -> "Can't contain /"
+                bad.containsMatchIn(to) -> "Can't contain / or a line break"
                 to.toByteArray(Charsets.UTF_8).size > 255 -> "Name too long"
                 (File(paths[i]).parent ?: "") in snap.restricted && com.filex.app.core.fs.VolumeInfo.safeName(to) != to ->
                     "Not allowed on this drive (\\ : * ? \" < > | or a trailing dot)"
                 else -> null
             }
         }
-        // Only items that will really be renamed free up their old name.
-        val sources = paths.indices.filter { names[it] != File(paths[it]).name && basicError(it) == null }
-            .map { paths[it].lowercase() }.toSet()
-        return paths.mapIndexed { i, p ->
-            val f = File(p)
+        fun twice(i: Int) = (counts[File(paths[i]).parent.orEmpty() + "/" + names[i].lowercase()] ?: 0) > 1
+        // The name is taken by something that stays where it is. A case-only change (a.txt -> A.txt) is the same
+        // file only where storage ignores case; on case-sensitive storage a separate "A.txt" is a real clash.
+        fun taken(i: Int, sources: Set<String>): Boolean {
+            val f = File(paths[i])
             val to = names[i]
-            val exists = snap.names[f.parent]?.contains(to.lowercase()) == true
+            if (to == f.name || snap.names[f.parent]?.contains(to.lowercase()) != true) return false
+            if (File(f.parentFile, to).path.lowercase() in sources) return false
+            val caseOnly = to.equals(f.name, ignoreCase = true)
+            return !caseOnly || snap.rawNames[f.parent]?.contains(to) == true
+        }
+        // Only items that will really be renamed free up their old name; one that is itself blocked ("Already exists")
+        // keeps its name, so whatever was to move into it is blocked too (repeated until nothing changes).
+        var movers = paths.indices.filterTo(HashSet()) { names[it] != File(paths[it]).name && basicError(it) == null && !twice(it) }
+        var sources: Set<String> = emptySet()
+        while (true) {
+            sources = movers.mapTo(HashSet()) { paths[it].lowercase() }
+            val blocked = movers.filter { taken(it, sources) }
+            if (blocked.isEmpty()) break
+            movers = HashSet(movers - blocked.toSet())
+        }
+        return paths.mapIndexed { i, p ->
+            val to = names[i]
             val error = when {
                 basicError(i) != null -> basicError(i)
-                (counts[f.parent.orEmpty() + "/" + to.lowercase()] ?: 0) > 1 -> "Same name twice"
-                to != f.name && exists && File(f.parentFile, to).path.lowercase() !in sources && !to.equals(f.name, ignoreCase = true) -> "Already exists"
+                twice(i) -> "Same name twice"
+                taken(i, sources) -> "Already exists"
                 else -> null
             }
             RenamePreview(p, to, error)
@@ -215,26 +258,40 @@ object BatchRename {
      * Renames in two steps (everything to a temporary name, then to the final one) so swaps like
      * a→b, b→a work. Returns the done renames as (newPath, oldPath) for undo.
      */
-    fun run(items: List<RenamePreview>, onStep: (String) -> Unit = {}): Pair<List<Pair<String, String>>, List<String>> {
+    fun run(
+        items: List<RenamePreview>,
+        onStep: (String) -> Unit = {},
+        fs: FileSystem? = defaultFs,
+    ): Pair<List<Pair<String, String>>, List<String>> {
+        // Through the app's file system when there is one: Android/data and root-only folders can't be renamed the plain way.
+        fun mv(a: String, b: String): Boolean =
+            if (fs != null) runCatching { fs.rename(a, b) }.getOrDefault(false) else File(a).renameTo(File(b))
+        // A link pointing nowhere still holds the name (File.exists() says no; rename would replace it).
+        // If the file system can't tell, the name counts as taken.
+        fun present(p: String): Boolean =
+            java.nio.file.Files.exists(File(p).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+                (fs != null && runCatching { fs.stat(p) != null }.getOrDefault(true))
         val todo = items.filter { it.changed && it.error == null }
         val errors = ArrayList<String>()
-        val temp = ArrayList<Triple<File, File, File>>() // original, temp, final
+        val temp = ArrayList<Triple<String, String, String>>() // original, temp, final
         for ((i, it) in todo.withIndex()) {
-            val src = File(it.from)
-            var tmp = File(src.parentFile, ".filex_rename_${System.nanoTime()}_$i")
-            while (java.nio.file.Files.exists(tmp.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                tmp = File(src.parentFile, ".filex_rename_${System.nanoTime()}_${i}_${java.util.UUID.randomUUID().toString().take(4)}")
+            val src = it.from
+            val name = PathUtils.name(src)
+            if (ArchivePaths.isInside(src)) { errors += "$name: can't rename inside an archive (extract it first)"; continue }
+            val dir = PathUtils.parent(src) ?: "/"
+            var tmp = PathUtils.join(dir, ".filex_rename_${System.nanoTime()}_$i")
+            while (present(tmp)) {
+                tmp = PathUtils.join(dir, ".filex_rename_${System.nanoTime()}_${i}_${java.util.UUID.randomUUID().toString().take(4)}")
             }
-            if (src.renameTo(tmp)) temp += Triple(src, tmp, File(src.parentFile, it.to)) else errors += "${src.name}: couldn't rename"
+            if (mv(src, tmp)) temp += Triple(src, tmp, PathUtils.join(dir, it.to)) else errors += "$name: couldn't rename"
         }
         val done = ArrayList<Pair<String, String>>()
         for ((src, tmp, dest) in temp) {
-            // A link pointing nowhere still holds the name (File.exists() says no; rename would replace it).
-            val taken = java.nio.file.Files.exists(dest.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
-            if (!taken && tmp.renameTo(dest)) { done += dest.path to src.path; onStep(dest.name) }
-            else if (tmp.renameTo(src)) errors += "${src.name}: couldn't rename to ${dest.name}"
+            val name = PathUtils.name(src)
+            if (!present(dest) && mv(tmp, dest)) { done += dest to src; onStep(PathUtils.name(dest)) }
+            else if (mv(tmp, src)) errors += "$name: couldn't rename to ${PathUtils.name(dest)}"
             // Couldn't even put the old name back: say where it is, it's hidden under the temporary name.
-            else errors += "${src.name}: couldn't rename; it is now \"${tmp.name}\" in the same folder"
+            else errors += "$name: couldn't rename; it is now \"${PathUtils.name(tmp)}\" in the same folder"
         }
         return done to errors
     }

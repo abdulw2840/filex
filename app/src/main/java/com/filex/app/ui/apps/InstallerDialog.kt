@@ -76,14 +76,18 @@ fun InstallerDialog(path: String, onClose: () -> Unit) {
 
     LaunchedEffect(path) {
         try {
-            withContext(Dispatchers.IO) {
+            // Read everything off the main thread, then show it in one go (no frame with nothing selected).
+            val (b, m, r) = withContext(Dispatchers.IO) {
                 val b = ApkBundle.read(File(path))
                 val m = b.readMeta(context) ?: throw IllegalStateException("Couldn't read the app inside this file")
-                val r = RootShell.privileged()
-                bundle = b; meta = m; root = r
+                Triple(b, m, RootShell.privileged())
             }
-            selected = bundle!!.defaultSelection()
-            useRoot = root
+            val sel = withContext(Dispatchers.IO) { b.defaultSelection() }
+            selected = sel
+            root = r
+            useRoot = r
+            meta = m
+            bundle = b
         } catch (e: Exception) {
             error = e.message ?: "Can't read this file"
         }
@@ -95,7 +99,7 @@ fun InstallerDialog(path: String, onClose: () -> Unit) {
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.fillMaxWidth(0.9f).widthIn(max = 440.dp),
         ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 val b = bundle
                 val m = meta
                 when {

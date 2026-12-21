@@ -32,6 +32,8 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
     val context = LocalContext.current
     var items by remember { mutableStateOf<List<String>?>(null) }
     var dirs by remember { mutableStateOf<Set<String>>(emptySet()) }
+    /** Existing, readable files: the only ones that can be shared. */
+    var shareable by remember { mutableStateOf<Set<String>>(emptySet()) }
     var reload by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf<String?>(null) }
     val bin = (context.applicationContext as com.filex.app.FilexApp).graph.recycleBin
@@ -61,11 +63,11 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
         )
     }
     LaunchedEffect(reload) {
-        val (l, d) = withContext(Dispatchers.IO) {
+        val (l, d, s) = withContext(Dispatchers.IO) {
             val l = com.filex.app.core.media.RecentEdits.list(context, category)
-            l to l.filter { File(it).isDirectory }.toSet()
+            Triple(l, l.filter { File(it).isDirectory }.toSet(), l.filter { File(it).let { f -> f.isFile && f.canRead() } }.toSet())
         }
-        dirs = d; items = l
+        dirs = d; shareable = s; items = l
     }
     val list = items ?: return
     if (list.isEmpty()) {
@@ -106,7 +108,7 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
                     val tool = LocalOpenInTool.current
                     if (tool != null && !isDir) DropdownMenuItem(text = { Text("Use in a tool again") }, onClick = { menu = false; tool(p) })
                     DropdownMenuItem(text = { Text("Show in folder") }, onClick = { menu = false; onLocate(p) })
-                    DropdownMenuItem(text = { Text("Share") }, onClick = { menu = false; com.filex.app.util.Intents.share(context, listOf(p)) })
+                    DropdownMenuItem(text = { Text(when { p in shareable -> "Share"; isDir -> "Share (folders can't be shared)"; else -> "Share (file can't be read)" }) }, enabled = p in shareable, onClick = { menu = false; com.filex.app.util.Intents.share(context, listOf(p)) })
                     DropdownMenuItem(text = { Text("Remove from this list") }, onClick = { menu = false; scope.launch { withContext(Dispatchers.IO) { com.filex.app.core.media.RecentEdits.remove(context, p, category) }; reload++ } })
                     DropdownMenuItem(text = { Text("Delete file", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; deleting = p })
                 }

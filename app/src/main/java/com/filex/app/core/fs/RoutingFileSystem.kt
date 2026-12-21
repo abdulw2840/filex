@@ -38,15 +38,26 @@ class RoutingFileSystem(
     private val appCase = Regex("^(/storage/emulated/\\d+|/sdcard|/storage/(?!emulated/|self/)[^/]+)/(?i:android)/(?i:(data|obb))(?=/|$)")
 
     /**
-     * One spelling per folder before deciding whether it's an app folder: "//" and "/./" collapsed,
+     * One spelling per folder before deciding whether it's an app folder: "//" and "/./" collapsed, ".." resolved
+     * ("Download/../Android/data/x" is an app folder, "Android/data/../Download/x" isn't),
      * /storage/self/primary (a link to the current user's storage) and Android/DATA written out the usual way.
      */
     private fun norm(p: String): String {
         if (ArchivePaths.isInside(p)) return p
         var s = p
-        while (s.contains("//")) s = s.replace("//", "/")
-        while (s.contains("/./")) s = s.replace("/./", "/")
-        if (s.length > 2 && s.endsWith("/.")) s = s.dropLast(2)
+        if (s.startsWith("/")) {
+            val parts = ArrayList<String>()
+            for (part in s.split('/')) when (part) {
+                "", "." -> Unit
+                ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.size - 1)
+                else -> parts += part
+            }
+            s = "/" + parts.joinToString("/")
+        } else {
+            while (s.contains("//")) s = s.replace("//", "/")
+            while (s.contains("/./")) s = s.replace("/./", "/")
+            if (s.length > 2 && s.endsWith("/.")) s = s.dropLast(2)
+        }
         if (s == "/storage/self/primary" || s.startsWith("/storage/self/primary/")) {
             val me = runCatching { StorageRoots.internal }.getOrNull()
             if (me != null && Regex("^/storage/emulated/\\d+$").matches(me)) s = me + s.removePrefix("/storage/self/primary")

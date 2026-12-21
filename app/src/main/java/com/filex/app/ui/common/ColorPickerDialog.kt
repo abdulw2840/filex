@@ -85,11 +85,14 @@ fun ColorPickerDialog(initial: Int, showAlpha: Boolean = false, presets: List<In
                     BalancedGrid(columns = (presets.size + 1) / 2, gap = 6.dp) {
                         presets.forEach { c ->
                             val sel = (c and 0xFFFFFF) == (argb and 0xFFFFFF)
-                            Box(contentAlignment = Alignment.Center) {
+                            // 48 dp touch target around the 28 dp swatch.
+                            Box(
+                                Modifier.size(48.dp).clip(CircleShape).clickable { onPick(if (showAlpha) (c and 0xFFFFFF) or (argb and 0xFF000000.toInt()) else c) },
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Box(
                                     Modifier.size(28.dp).clip(CircleShape).background(Color(c))
-                                        .border(if (sel) 3.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                        .clickable { onPick(if (showAlpha) (c and 0xFFFFFF) or (argb and 0xFF000000.toInt()) else c) },
+                                        .border(if (sel) 3.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape),
                                 )
                             }
                         }
@@ -139,8 +142,8 @@ private fun HueRingWithShade(hue: Float, sat: Float, value: Float, onHue: (Float
     var box by remember { mutableStateOf(IntSize.Zero) }
     // Which part a drag started on, so sliding off the ring doesn't suddenly change the shade.
     var dragging by remember { mutableStateOf(0) }
-    // The disc only depends on the hue: build it once per whole degree, not once per drag frame.
-    val hueKey = hue.roundToInt()
+    // The disc only depends on the hue: build it once per 2 degrees (not per drag frame); the eye can't tell the difference.
+    val hueKey = (hue / 2f).roundToInt() * 2 % 360
     val shade = remember(hueKey) { shadeDisc(hueKey.toFloat(), 192).asImageBitmap() }
     val ringFrac = 0.16f
     val gapFrac = 0.05f

@@ -54,36 +54,58 @@ class RecycleBin(context: Context) {
 
     private fun volumes(): List<String> = StorageRoots.list(app).map { it.path }
 
-    /** "/sdcard/x/" → "/storage/emulated/0/x": one spelling for the checks below. */
-    private fun normalize(path: String): String {
-        var p = path.trimEnd('/').ifEmpty { "/" }
-        if (p == "/sdcard" || p.startsWith("/sdcard/")) p = "/storage/emulated/0" + p.removePrefix("/sdcard")
-        if (p == "/storage/self/primary" || p.startsWith("/storage/self/primary/")) p = "/storage/emulated/0" + p.removePrefix("/storage/self/primary")
-        Regex("^/data/media/(\\d+)(/|$)").find(p)?.let { m ->
-            p = "/storage/emulated/${m.groupValues[1]}" + p.substring(m.value.length).let { if (it.isEmpty()) "" else "/$it" }
-        }
-        return p
-    }
+    private fun normalize(path: String): String = normalizePath(path)
 
     /** The volume [path] lives on, or null (system folders, archives…: not binnable). */
-    fun volumeOf(path: String): String? {
-        val p = normalize(path)
-        return volumes().filter { PathUtils.isSameOrInside(p, it.trimEnd('/')) && p != it.trimEnd('/') }.maxByOrNull { it.length }
-    }
+    fun volumeOf(path: String): String? = volumeIn(normalize(path), volumes())
 
-    /**
-     * Android/data and Android/obb (right below a volume root): apps can't rename things in there, so those are
-     * deleted for good (through root or Shizuku). The volume's own Android folder is never binned either.
-     */
-    private val protectedFolders = Regex("^Android(/(data|obb)(/.*)?)?$", RegexOption.IGNORE_CASE)
+    fun canBin(path: String): Boolean = enabled == true && binnable(path, volumes())
 
-    fun canBin(path: String): Boolean {
-        if (enabled != true || path.contains("!/")) return false
-        val p = normalize(path)
-        val vol = volumeOf(p) ?: return false
-        val rel = p.removePrefix(vol.trimEnd('/')).trimStart('/')
-        if (rel.isEmpty() || protectedFolders.matches(rel)) return false
-        return !rel.split('/').contains(DIR)
+    companion object {
+        const val DIR = ".filex_trash"
+        fun binDir(volume: String) = File(volume, DIR)
+
+        /** filex's own hidden folders, never listed in the browser. */
+        val HIDDEN_ROOT_DIRS = setOf(DIR, ".filex_vault")
+
+        /**
+         * "/sdcard/x/" → "/storage/emulated/0/x": one spelling for the checks below. "//", "/./" and ".." are resolved
+         * first, so "Download/../Android/data/x" or "Android//data/x" can't slip past the Android/data check.
+         */
+        fun normalizePath(path: String): String {
+            val parts = ArrayList<String>()
+            for (part in path.split('/')) when (part) {
+                "", "." -> Unit
+                ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.size - 1)
+                else -> parts += part
+            }
+            var p = "/" + parts.joinToString("/")
+            if (p == "/sdcard" || p.startsWith("/sdcard/")) p = "/storage/emulated/0" + p.removePrefix("/sdcard")
+            if (p == "/storage/self/primary" || p.startsWith("/storage/self/primary/")) p = "/storage/emulated/0" + p.removePrefix("/storage/self/primary")
+            Regex("^/data/media/(\\d+)(/|$)").find(p)?.let { m ->
+                p = "/storage/emulated/${m.groupValues[1]}" + p.substring(m.value.length).let { if (it.isEmpty()) "" else "/$it" }
+            }
+            return p
+        }
+
+        private fun volumeIn(p: String, volumes: List<String>): String? =
+            volumes.filter { PathUtils.isSameOrInside(p, it.trimEnd('/')) && p != it.trimEnd('/') }.maxByOrNull { it.length }
+
+        /**
+         * Android/data and Android/obb (right below a volume root): apps can't rename things in there, so those are
+         * deleted for good (through root or Shizuku). The volume's own Android folder is never binned either.
+         */
+        private val protectedFolders = Regex("^Android(/(data|obb)(/.*)?)?$", RegexOption.IGNORE_CASE)
+
+        /** Whether [path] may go to the bin of one of [volumes] (the "bin is on" setting aside). */
+        fun binnable(path: String, volumes: List<String>): Boolean {
+            if (com.filex.app.core.archive.ArchivePaths.isInside(path) || path.contains("!/")) return false
+            val p = normalizePath(path)
+            val vol = volumeIn(p, volumes) ?: return false
+            val rel = p.removePrefix(vol.trimEnd('/')).trimStart('/')
+            if (rel.isEmpty() || protectedFolders.matches(rel)) return false
+            return !rel.split('/').contains(DIR)
+        }
     }
 
     // ------------------------------------------------------------------ index (one per volume)
@@ -280,11 +302,4 @@ class RecycleBin(context: Context) {
         }
     }
 
-    companion object {
-        const val DIR = ".filex_trash"
-        fun binDir(volume: String) = File(volume, DIR)
-
-        /** filex's own hidden folders, never listed in the browser. */
-        val HIDDEN_ROOT_DIRS = setOf(DIR, ".filex_vault")
-    }
 }

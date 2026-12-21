@@ -28,9 +28,12 @@ fun BatchRenameDialog(paths: List<String>, onDismiss: () -> Unit, onApply: (List
     var rule by remember { mutableStateOf(RenameRule()) }
     var changeExt by remember { mutableStateOf(false) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    // The app's file system (root / Shizuku where Android blocks the plain way); the rename itself uses it too.
+    val fs = remember { runCatching { (ctx.applicationContext as? com.filex.app.FilexApp)?.graph?.fs }.getOrNull() }
     // Reading every file's date / folder flag (and APK labels) touches storage: built off the main thread.
     val snap by produceState<BatchRename.Snapshot?>(null, paths) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BatchRename.Snapshot(paths, BatchRename.apkReader(ctx.applicationContext)) }
+        if (fs != null) BatchRename.defaultFs = fs
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { BatchRename.Snapshot(paths, BatchRename.apkReader(ctx.applicationContext), fs) }
     }
     val effective = if (changeExt) rule else rule.copy(extension = null)
     // The preview (regex, APK lookups) runs in the background after typing pauses; it's tagged with the rule it was made for.

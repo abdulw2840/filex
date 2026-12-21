@@ -300,7 +300,19 @@ private fun ResultDialog(
 ) {
     val cs = MaterialTheme.colorScheme
     val failed = status as? TaskStatus.Failed
-    val files = results.flatMap { if (it.isDirectory) it.listFiles()?.sorted().orEmpty() else listOf(it) }
+    // File checks off the main thread (a split can leave a folder of hundreds of pages).
+    val facts by androidx.compose.runtime.produceState<ResultFacts?>(null, results) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val first = results.firstOrNull()
+            ResultFacts(
+                files = results.flatMap { if (it.isDirectory) it.listFiles()?.sorted().orEmpty() else listOf(it) },
+                firstIsDir = first?.isDirectory == true,
+                firstIsFile = first?.isFile == true,
+                firstSize = first?.takeIf { it.isFile }?.length() ?: 0L,
+            )
+        }
+    }
+    val files = facts?.files.orEmpty()
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(if (failed != null) Icons.Rounded.Error else Icons.Rounded.CheckCircle, null, tint = if (failed != null) cs.error else cs.primary) },
@@ -309,21 +321,21 @@ private fun ResultDialog(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (failed != null) Text(failed.message)
                 else if (status == TaskStatus.Done) {
-                    Text(if (results.size == 1) "Saved ${results[0].name}" else "Saved ${files.size} files", fontWeight = FontWeight.SemiBold)
+                    Text(if (results.size == 1) "Saved ${results[0].name}" else "Saved ${facts?.files?.size ?: results.size} files", fontWeight = FontWeight.SemiBold)
                     results.firstOrNull()?.let { f ->
-                        Text((if (f.isDirectory) f.path else f.parent) ?: "", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                        if (f.isFile) Text(com.filex.app.util.Format.size(f.length()), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        Text((if (facts?.firstIsDir == true) f.path else f.parent) ?: "", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        if (facts?.firstIsFile == true) Text(com.filex.app.util.Format.size(facts?.firstSize ?: 0L), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                     }
                 }
                 errors.take(5).forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = cs.error) }
                 // Actions as an even grid (3 = two on top, one wide below) instead of a crammed button row.
                 if (status == TaskStatus.Done) {
-                    val single = results.singleOrNull()?.takeIf { it.isFile }
+                    val single = results.singleOrNull()?.takeIf { facts?.firstIsFile == true }
                     androidx.compose.foundation.layout.Spacer(Modifier.height(4.dp))
                     com.filex.app.ui.common.BalancedGrid {
                         if (single != null) com.filex.app.ui.common.GridAction("Open", { Intents.open(context, single.path); onDismiss() }, icon = Icons.AutoMirrored.Rounded.OpenInNew)
                         if (files.isNotEmpty()) com.filex.app.ui.common.GridAction("Share", { Intents.share(context, files.map { it.path }) }, icon = Icons.Rounded.Share)
-                        results.firstOrNull()?.let { f -> com.filex.app.ui.common.GridAction("Show in folder", { onShowFolder(if (f.isDirectory) f.path else f.parent ?: "/") }, icon = Icons.Rounded.FolderOpen) }
+                        results.firstOrNull()?.let { f -> com.filex.app.ui.common.GridAction("Show in folder", { onShowFolder(if (facts?.firstIsDir == true) f.path else f.parent ?: "/") }, icon = Icons.Rounded.FolderOpen) }
                     }
                 }
             }
@@ -331,6 +343,8 @@ private fun ResultDialog(
         confirmButton = { TextButton(onClick = onDismiss) { Text(if (status == TaskStatus.Done) "Done" else "OK") } },
     )
 }
+
+private class ResultFacts(val files: List<File>, val firstIsDir: Boolean, val firstIsFile: Boolean, val firstSize: Long)
 
 /** Name + folder, asked after the user taps the action (not buried under the options). */
 @Composable

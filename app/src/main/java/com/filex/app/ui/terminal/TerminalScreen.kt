@@ -56,12 +56,16 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
     val termux = rememberTermuxLauncher()
 
     // Open what was asked for (a script run, or a shell) once; otherwise reuse the existing tabs.
+    // The flag survives rotation, so a script isn't run again and no duplicate tab is opened.
+    var opened by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         current = when {
+            opened -> terms.sessions.lastOrNull() ?: terms.open(cwd, root)
             script != null -> terms.open(cwd, root, script)
             terms.sessions.isEmpty() || cwd != null -> terms.open(cwd, root)
             else -> terms.sessions.last()
         }
+        opened = true
     }
     DisposableEffect(Unit) { onDispose { terms.view = null } }
     BackHandler(onBack = onClose)
