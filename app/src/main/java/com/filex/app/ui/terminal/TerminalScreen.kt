@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -44,33 +45,66 @@ import com.termux.view.TerminalViewClient
 @Composable
 fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> Unit) {
     val context = LocalContext.current
-    val terms = (context.applicationContext as FilexApp).graph.terminals
+    val graph = (context.applicationContext as FilexApp).graph
+    val terms = graph.terminals
     val density = LocalDensity.current
     var current by remember { mutableStateOf<Term?>(null) }
+    var currentId by rememberSaveable { mutableIntStateOf(-1) }
     var ctrl by remember { mutableStateOf(false) }
     var alt by remember { mutableStateOf(false) }
-    var fontPx by remember { mutableIntStateOf(with(density) { 13.dp.roundToPx() }.coerceAtLeast(24)) }
+    var fontPx by rememberSaveable { mutableIntStateOf(with(density) { 13.dp.roundToPx() }.coerceAtLeast(24)) }
     var view by remember { mutableStateOf<TerminalView?>(null) }
-    val hasRoot by produceState(false) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RootShell.available() } }
+    var confirmClose by remember { mutableStateOf<Term?>(null) }
+    // Only probe root when Root access is switched on in Settings (no surprise su prompt).
+    val hasRoot by produceState(false, graph.rootEnabled) {
+        value = graph.rootEnabled && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RootShell.available() }
+    }
     var newMenu by remember { mutableStateOf(false) }
     val termux = rememberTermuxLauncher()
 
     // Open what was asked for (a script run, or a shell) once; otherwise reuse the existing tabs.
-    // The flag survives rotation, so a script isn't run again and no duplicate tab is opened.
-    var opened by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    // The flag and active tab id survive recreation, so a script isn't run again and the same tab stays active.
+    var opened by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        current = when {
-            opened -> terms.sessions.lastOrNull() ?: terms.open(cwd, root)
+        val t = when {
+            opened -> terms.sessions.firstOrNull { it.id == currentId } ?: terms.sessions.lastOrNull() ?: terms.open(cwd, root)
             script != null -> terms.open(cwd, root, script)
             terms.sessions.isEmpty() || cwd != null -> terms.open(cwd, root)
             else -> terms.sessions.last()
         }
+        current = t
+        currentId = t.id
         opened = true
+    }
+    LaunchedEffect(current?.id) {
+        current?.let { currentId = it.id }
+        ctrl = false
+        alt = false
     }
     DisposableEffect(Unit) { onDispose { terms.view = null } }
     BackHandler(onBack = onClose)
 
-    fun send(s: String) { current?.session?.write(s.toByteArray(), 0, s.toByteArray().size) }
+    fun send(s: String) {
+        val bytes = s.toByteArray()
+        current?.session?.write(bytes, 0, bytes.size)
+    }
+
+    fun closeTab(t: Term) {
+        val i = terms.sessions.indexOf(t)
+        terms.close(t)
+        if (current == t) current = terms.sessions.getOrNull(i) ?: terms.sessions.lastOrNull()
+        if (terms.sessions.isEmpty()) onClose()
+    }
+
+    confirmClose?.let { t ->
+        AlertDialog(
+            onDismissRequest = { confirmClose = null },
+            title = { Text("Close \"${t.title.value.take(22)}\"?") },
+            text = { Text("This tab is still running. Closing it stops the shell or command inside it.") },
+            confirmButton = { TextButton(onClick = { confirmClose = null; closeTab(t) }) { Text("Close tab") } },
+            dismissButton = { TextButton(onClick = { confirmClose = null }) { Text("Keep running") } },
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -86,12 +120,14 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
                                 label = { Text(t.title.value.take(22) + if (finished) " (done)" else "", maxLines = 1) },
                                 leadingIcon = { Icon(if (t.root) Icons.Rounded.AdminPanelSettings else Icons.Rounded.Terminal, null, Modifier.size(16.dp)) },
                                 trailingIcon = {
-                                    Icon(Icons.Rounded.Close, "Close tab", Modifier.size(28.dp).clickableNoIndication {
-                                        val i = terms.sessions.indexOf(t)
-                                        terms.close(t)
-                                        if (current == t) current = terms.sessions.getOrNull(i) ?: terms.sessions.lastOrNull()
-                                        if (terms.sessions.isEmpty()) onClose()
-                                    }.padding(6.dp))
+                                    Box(
+                                        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable {
+                                            if (t.exit.value == null) confirmClose = t else closeTab(t)
+                                        },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Close, "Close tab", Modifier.size(16.dp))
+                                    }
                                 },
                             )
                         }
@@ -99,19 +135,25 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
                     Box {
                         IconButton(onClick = { newMenu = true }) { Icon(Icons.Rounded.Add, "New tab") }
                         DropdownMenu(newMenu, { newMenu = false }) {
-                            DropdownMenuItem(text = { Text("New shell") }, leadingIcon = { Icon(Icons.Rounded.Terminal, null) }, onClick = { newMenu = false; current = terms.open(cwd, false) })
+                            DropdownMenuItem(text = { Text("New shell") }, leadingIcon = { Icon(Icons.Rounded.Terminal, null) }, onClick = { newMenu = false; current = terms.open(current?.session?.cwd ?: cwd, false) })
                             DropdownMenuItem(text = { Text("New root shell") }, enabled = hasRoot, leadingIcon = { Icon(Icons.Rounded.AdminPanelSettings, null) },
-                                onClick = { newMenu = false; current = terms.open(cwd, true) })
+                                onClick = { newMenu = false; current = terms.open(current?.session?.cwd ?: cwd, true) })
+                            DropdownMenuItem(text = { Text("Clear screen & history") }, leadingIcon = { Icon(Icons.Rounded.ClearAll, null) }, onClick = {
+                                newMenu = false
+                                current?.let { terms.clearScreen(it) }
+                            })
                             DropdownMenuItem(text = { Text(if (script != null) "Run in Termux instead" else "Open in Termux") }, leadingIcon = { Icon(Icons.Rounded.OpenInNew, null) }, onClick = {
                                 newMenu = false
                                 termux(current?.session?.cwd ?: cwd ?: com.filex.app.core.fs.StorageRoots.internal, script, current?.root ?: root)
                             })
                             DropdownMenuItem(text = { Text("Paste") }, leadingIcon = { Icon(Icons.Rounded.ContentPaste, null) }, onClick = {
                                 newMenu = false
-                                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.let { current?.session?.emulator?.paste(it) }
+                                val t = current ?: return@DropdownMenuItem
+                                if (t.exit.value != null) { com.filex.app.util.Intents.toast(context, "This tab has already finished"); return@DropdownMenuItem }
+                                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.let { t.session.emulator?.paste(it) }
                             })
                             DropdownMenuItem(text = { Text("Bigger text") }, leadingIcon = { Icon(Icons.Rounded.ZoomIn, null) }, onClick = { newMenu = false; fontPx = (fontPx + 4).coerceAtMost(80); view?.setTextSize(fontPx) })
-                            DropdownMenuItem(text = { Text("Smaller text") }, leadingIcon = { Icon(Icons.Rounded.ZoomOut, null) }, onClick = { newMenu = false; fontPx = (fontPx - 4).coerceAtLeast(14); view?.setTextSize(fontPx) })
+                            DropdownMenuItem(text = { Text("Smaller text") }, leadingIcon = { Icon(Icons.Rounded.ZoomOut, null) }, onClick = { newMenu = false; fontPx = (fontPx - 4).coerceAtLeast(18); view?.setTextSize(fontPx) })
                         }
                     }
                 }
@@ -132,6 +174,8 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
                         Key("TAB") { send("\t") }
                         Key("CTRL", on = ctrl) { ctrl = !ctrl }
                         Key("ALT", on = alt) { alt = !alt }
+                        Key("^C") { send("\u0003") }
+                        Key("CLR") { current?.let { terms.clearScreen(it) } }
                         Key("←") { send("\u001b[D") }
                         Key("↑") { send("\u001b[A") }
                         Key("↓") { send("\u001b[B") }
@@ -147,14 +191,7 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
         },
     ) { pad ->
         val t = current
-        val wp = com.filex.app.ui.common.WallpaperState.path
-        val wpPainter = if (wp.isNotEmpty()) com.filex.app.ui.common.rememberWallpaperPainter(wp) else null
-        Box(
-            Modifier.padding(pad).fillMaxSize().background(Color.Black).then(
-                // Dimmer than elsewhere so text stays readable.
-                if (wpPainter != null) Modifier.drawBehind { with(com.filex.app.ui.common.WallpaperState) { drawCropped(wpPainter, alpha * 0.6f) } } else Modifier,
-            ),
-        ) {
+        Box(Modifier.padding(pad).fillMaxSize().background(Color.Black)) {
             if (t != null) AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -168,7 +205,7 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
                         setTerminalViewClient(object : TerminalViewClient {
                             override fun onScale(scale: Float): Float {
                                 if (scale < 0.9f || scale > 1.1f) {
-                                    fontPx = (fontPx * scale).toInt().coerceIn(14, 80); tv.setTextSize(fontPx); return 1f
+                                    fontPx = (fontPx * scale).toInt().coerceIn(18, 80); tv.setTextSize(fontPx); return 1f
                                 }
                                 return scale
                             }
@@ -203,7 +240,7 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
                             override fun onTitleChanged(changedSession: TerminalSession) {}
                             override fun onSessionFinished(finishedSession: TerminalSession) { tv.onScreenUpdated() }
                             override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
-                                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("terminal", text ?: ""))
+                                if (!text.isNullOrEmpty()) com.filex.app.util.Intents.copyText(ctx, "terminal", text)
                             }
                             override fun onPasteTextFromClipboard(session: TerminalSession?) {
                                 (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()?.let { session?.emulator?.paste(it) }
@@ -226,6 +263,7 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
                     }
                 },
                 update = { v -> if (v.currentSession != t.session) { v.attachSession(t.session); v.onScreenUpdated() } },
+                onRelease = { view = null },
             )
         }
     }
@@ -237,12 +275,10 @@ private fun Key(label: String, on: Boolean = false, onClick: () -> Unit) {
     Surface(
         onClick = onClick, shape = MaterialTheme.shapes.small,
         color = if (on) cs.primary else cs.surfaceContainerHighest, contentColor = if (on) cs.onPrimary else cs.onSurface,
-        modifier = Modifier.heightIn(min = 38.dp).widthIn(min = 44.dp),
+        modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp),
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
             Text(label, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
-
-private fun Modifier.clickableNoIndication(onClick: () -> Unit) = this.clickable(onClick = onClick)

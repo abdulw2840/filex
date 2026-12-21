@@ -18,7 +18,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -51,20 +55,19 @@ object Termux {
      * can't open files in /sdcard, so the script's text is handed over instead (and the session
      * starts in Termux's home). [root]: runs through su, which can read storage anyway.
      */
-    fun run(ctx: Context, dir: String, script: String?, root: Boolean = false) {
-        fun inStorage(p: String) = p.startsWith("/storage") || p.startsWith("/sdcard") || p.startsWith("/data/")
+    fun run(ctx: Context, dir: String, script: String?, root: Boolean = false, scriptText: String? = null) {
+        fun inStorage(p: String) = p == "/storage" || p.startsWith("/storage/") || p == "/sdcard" || p.startsWith("/sdcard/") || p.startsWith("/data/")
         val canRead = canReadStorage(ctx)
         val dirOk = canRead || !inStorage(dir)
         // Termux can only run the script file itself if it can read where the script lives.
         val storageOk = canRead || script == null || !inStorage(script)
         val args: Array<String>? = when {
-            script == null && root -> arrayOf("-c", "su -c " + q("cd ${q(dir)} && exec sh -i") + "; echo; echo '[finished]'; read -n 1 -s -r -p 'Press a key to close'")
+            script == null && root -> arrayOf("-c", "su -c " + q("cd ${q(dir)} 2>/dev/null; exec sh -i") + "; echo; echo '[finished]'; read -n 1 -s -r -p 'Press a key to close'")
             script == null -> null
             root -> arrayOf("-c", "su -c " + q("cd ${q(dir)} && sh ${q(script)}") + "; echo; echo '[finished]'; read -n 1 -s -r -p 'Press a key to close'")
             storageOk -> arrayOf(script)
             else -> {
-                val text = runCatching { File(script).readText() }.getOrNull() ?: throw IllegalStateException("Couldn't read the script")
-                if (text.length > 200_000) throw IllegalStateException("Script too big to hand over; give Termux storage access (termux-setup-storage)")
+                val text = scriptText ?: readScript(script)
                 arrayOf("-c", text)
             }
         }
@@ -78,6 +81,18 @@ object Termux {
         // Bring Termux to the front so the session is visible.
         ctx.packageManager.getLaunchIntentForPackage(PKG)?.let { com.filex.app.util.Intents.start(ctx, it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
+
+    fun needsScriptText(ctx: Context, script: String?, root: Boolean): Boolean {
+        if (script == null || root || canReadStorage(ctx)) return false
+        return script == "/storage" || script.startsWith("/storage/") || script == "/sdcard" || script.startsWith("/sdcard/") || script.startsWith("/data/")
+    }
+
+    fun readScript(script: String): String {
+        val f = File(script)
+        if (!f.isFile) throw IllegalStateException("Couldn't read the script")
+        if (f.length() > 200_000L) throw IllegalStateException("Script too big to hand over; give Termux storage access (termux-setup-storage)")
+        return runCatching { f.readText() }.getOrNull() ?: throw IllegalStateException("Couldn't read the script")
+    }
 }
 
 /**
@@ -87,15 +102,32 @@ object Termux {
 @Composable
 fun rememberTermuxLauncher(): (dir: String, script: String?, root: Boolean) -> Unit {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember { ctx.getSharedPreferences("termux", Context.MODE_PRIVATE) }
     var missing by remember { mutableStateOf(false) }
     var setup by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<Triple<String, String?, Boolean>?>(null) }
 
     fun launch(dir: String, script: String?, root: Boolean) {
-        runCatching { Termux.run(ctx, dir, script, root) }.onFailure { Intents.toast(ctx, "Termux didn't accept it: ${it.message}") }
-        if (!prefs.getBoolean("setupShown", false) || (!Termux.canReadStorage(ctx) && !prefs.getBoolean("storageShown", false))) {
-            prefs.edit().putBoolean("setupShown", true).putBoolean("storageShown", true).apply(); setup = true
+        scope.launch {
+            val res = runCatching {
+                val text = if (Termux.needsScriptText(ctx, script, root)) {
+                    withContext(Dispatchers.IO) { Termux.readScript(script!!) }
+                } else null
+                Termux.run(ctx, dir, script, root, text)
+            }
+            res.onFailure { Intents.toast(ctx, "Termux didn't accept it: ${it.message}") }
+            if (res.isSuccess) {
+                val needSetup = !prefs.getBoolean("setupShown", false)
+                val needStorage = !Termux.canReadStorage(ctx) && !prefs.getBoolean("storageShown", false)
+                if (needSetup || needStorage) {
+                    val ed = prefs.edit()
+                    if (needSetup) ed.putBoolean("setupShown", true)
+                    if (needStorage) ed.putBoolean("storageShown", true)
+                    ed.apply()
+                    setup = true
+                }
+            }
         }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -133,7 +165,7 @@ fun rememberTermuxLauncher(): (dir: String, script: String?, root: Boolean) -> U
                     )
                 }
             },
-            confirmButton = { TextButton(onClick = { Intents.copyText(ctx, "termux", cmd); Intents.toast(ctx, "Copied"); setup = false }) { Text("Copy command") } },
+            confirmButton = { TextButton(onClick = { Intents.copyText(ctx, "termux", cmd); setup = false }) { Text("Copy command") } },
             dismissButton = { TextButton(onClick = { setup = false }) { Text("Close") } },
         )
     }
@@ -141,7 +173,7 @@ fun rememberTermuxLauncher(): (dir: String, script: String?, root: Boolean) -> U
         when {
             !Termux.installed(ctx) -> missing = true
             !Termux.allowed(ctx) -> { pending = Triple(dir, script, root); permission.launch(Termux.PERMISSION) }
-            else -> launch(File(dir).takeIf { it.isDirectory }?.path ?: dir, script, root)
+            else -> launch(dir, script, root)
         }
     }
 }

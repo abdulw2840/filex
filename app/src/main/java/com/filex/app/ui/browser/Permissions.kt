@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
@@ -154,7 +156,7 @@ private fun PermissionsDialog(item: FileItem, start: Int, onDismiss: () -> Unit,
         onDismissRequest = onDismiss,
         title = { Text("Permissions") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("", Modifier.weight(1f))
                     listOf("Read", "Write", "Run").forEach { Text(it, Modifier.width(56.dp), style = MaterialTheme.typography.labelMedium) }

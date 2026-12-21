@@ -31,11 +31,41 @@ class FilexApp : Application(), SingletonImageLoader.Factory {
         ImageLoader.Builder(context)
             .components {
                 add(VideoFrameDecoder.Factory())
-                add(coil3.svg.SvgDecoder.Factory())
+                add(SafeSvgDecoderFactory())
                 // Previews of files only root / Shizuku can read (Android/data, /data, SD card raw folders).
                 add(com.filex.app.ui.common.FsImageFetcherFactory { graph.fs }, com.filex.app.ui.common.FsImage::class)
                 add(com.filex.app.ui.common.FsImageKeyer, com.filex.app.ui.common.FsImage::class)
             }
             .crossfade(true)
             .build()
+}
+
+/** Guards androidsvg against DTD / entity-expansion (Billion Laughs / XXE) before decoding SVG input. */
+private class SafeSvgDecoderFactory : coil3.decode.Decoder.Factory {
+    private val delegate = coil3.svg.SvgDecoder.Factory()
+
+    override fun create(
+        result: coil3.fetch.SourceFetchResult,
+        options: coil3.request.Options,
+        imageLoader: ImageLoader,
+    ): coil3.decode.Decoder? {
+        val src = result.source.source()
+        if (result.mimeType?.equals("image/svg+xml", true) == true || hasSvgHead(src)) {
+            val head = runCatching {
+                val p = src.peek()
+                val buf = ByteArray(64 * 1024)
+                val n = p.read(buf)
+                if (n > 0) String(buf, 0, n, Charsets.ISO_8859_1).uppercase() else ""
+            }.getOrDefault("")
+            if ("<!DOCTYPE" in head || "<!ENTITY" in head) return null
+        }
+        return delegate.create(result, options, imageLoader)
+    }
+
+    private fun hasSvgHead(src: okio.BufferedSource): Boolean = runCatching {
+        val p = src.peek()
+        val buf = ByteArray(512)
+        val n = p.read(buf)
+        if (n <= 0) false else "<svg" in String(buf, 0, n, Charsets.ISO_8859_1).lowercase()
+    }.getOrDefault(false)
 }

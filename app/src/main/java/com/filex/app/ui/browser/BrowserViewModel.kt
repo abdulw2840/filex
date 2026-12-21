@@ -997,7 +997,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun batchRename(items: List<com.filex.app.core.rename.RenamePreview>) {
         panes.forEach { it.clearSelection() }
         viewModelScope.launch {
-            val (done, errors) = withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(items) }
+            val (done, errors) = withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(items, fs = fs) }
             panes.forEach { it.refresh() }
             if (errors.isNotEmpty()) _messages.tryEmit("Renamed ${done.size}, ${errors.size} failed: ${errors.first()}")
             if (done.isNotEmpty()) _renamed.tryEmit(done)
@@ -1098,7 +1098,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun undoRename(done: List<Pair<String, String>>) {
         viewModelScope.launch {
             val back = done.map { (now, before) -> com.filex.app.core.rename.RenamePreview(now, java.io.File(before).name, null) }
-            val (restored, errors) = withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(back) }
+            val (restored, errors) = withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(back, fs = fs) }
             panes.forEach { it.refresh() }
             _messages.tryEmit(
                 if (errors.isEmpty()) "Names restored (${restored.size})"

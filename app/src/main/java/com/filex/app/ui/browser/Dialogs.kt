@@ -342,7 +342,10 @@ fun CompressDialog(
     val error = if (base.isBlank()) "Enter a name" else PathUtils.validateName(fileName)
     // Items the recycle bin can't hold (Android/data, system or root folders…) are deleted for good: say so.
     val binGraph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph
-    val permanent = remember(items, binOn) { if (!binOn) items.size else items.count { !binGraph.recycleBin.canBin(it.path) } }
+    val permanent by androidx.compose.runtime.produceState(if (!binOn) items.size else 0, items, binOn) {
+        value = if (!binOn) items.size
+        else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { items.count { !binGraph.recycleBin.canBin(it.path) } }
+    }
     val splitBytes = if (split) (splitMb.toLongOrNull() ?: 0L) * 1024 * 1024 else 0L
     val valid = (each && items.size > 1 || error == null) && (!usePassword || !format.password || password.isNotEmpty()) && (!split || splitBytes >= 1024 * 1024)
     val levelMatters = format != com.filex.app.core.archive.ArchiveFormat.TAR && format != com.filex.app.core.archive.ArchiveFormat.TAR_LZ4

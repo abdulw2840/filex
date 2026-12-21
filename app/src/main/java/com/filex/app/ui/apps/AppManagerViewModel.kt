@@ -162,30 +162,36 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     /** Blocks the safe trackers (nothing with a warning) in all user apps. */
     fun blockSafeTrackersEverywhere() {
         if (_busy.value) return
+        _busy.value = true
         viewModelScope.launch {
-            // Checked off the main thread: it may open the root shell.
-            if (!withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.canBlock() }) { _messages.tryEmit("Blocking trackers needs root"); return@launch }
-            _busy.value = true
-            val ctx: android.content.Context = getApplication()
-            val pkgs = all.value.filter { it.state == AppState.INSTALLED && !it.system && (trackerCounts.value?.get(it.pkg)?.trackers ?: 0) > 0 }.map { it.pkg }
-            val (apps, n) = withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.blockSafeEverywhere(ctx, pkgs) }
-            _busy.value = false
-            _messages.tryEmit(if (apps == 0) "Nothing safe left to block" else "Blocked $n trackers in $apps apps. Fully applies after each app restarts.")
-            scanTrackers()
+            try {
+                // Checked off the main thread: it may open the root shell.
+                if (!withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.canBlock() }) { _messages.tryEmit("Blocking trackers needs root"); return@launch }
+                val ctx: android.content.Context = getApplication()
+                val pkgs = all.value.filter { it.state == AppState.INSTALLED && !it.system && (trackerCounts.value?.get(it.pkg)?.trackers ?: 0) > 0 }.map { it.pkg }
+                val (apps, n) = withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.blockSafeEverywhere(ctx, pkgs) }
+                _messages.tryEmit(if (apps == 0) "Nothing safe left to block" else "Blocked $n trackers in $apps apps. Fully applies after each app restarts.")
+                scanTrackers()
+            } finally {
+                _busy.value = false
+            }
         }
     }
 
     /** Undoes all tracker blocking filex did. */
     fun restoreAllTrackers() {
         if (_busy.value) return
+        _busy.value = true
         viewModelScope.launch {
-            if (!withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.canBlock() }) { _messages.tryEmit("Needs root"); return@launch }
-            _busy.value = true
-            val ctx: android.content.Context = getApplication()
-            val n = withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.restoreEverywhere(ctx) }
-            _busy.value = false
-            _messages.tryEmit(if (n == 0) "Nothing was blocked" else "Trackers unblocked in $n apps")
-            scanTrackers()
+            try {
+                if (!withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.canBlock() }) { _messages.tryEmit("Needs root"); return@launch }
+                val ctx: android.content.Context = getApplication()
+                val n = withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.restoreEverywhere(ctx) }
+                _messages.tryEmit(if (n == 0) "Nothing was blocked" else "Trackers unblocked in $n apps")
+                scanTrackers()
+            } finally {
+                _busy.value = false
+            }
         }
     }
 

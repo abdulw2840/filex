@@ -30,6 +30,12 @@ class Terminals(context: Context) {
 
     val home: File get() = File(app.filesDir, "home").apply { mkdirs() }
 
+    /** Ensures `clear` wipes the scrollback buffer too (Android's toybox clear only sends 2J+H, not 3J). */
+    private fun shrc(): File = File(home, ".filex_shrc").apply {
+        val body = "clear() { printf '\\033[3J\\033[2J\\033[H'; }\n"
+        if (!isFile || runCatching { readText() != body }.getOrDefault(true)) runCatching { writeText(body) }
+    }
+
     /** The inherited PATH first, then the usual folders (root managers keep `su` in /sbin, /debug_ramdisk, /data/adb/…). */
     private fun path(): String {
         val extra = listOf(
@@ -42,12 +48,13 @@ class Terminals(context: Context) {
 
     private fun env(root: Boolean): Array<String> = arrayOf(
         "TERM=xterm-256color", "COLORTERM=truecolor", "LANG=en_US.UTF-8",
-        // Root tabs must not drop root-owned temp files in filex's own cache.
-        "HOME=${home.path}", "TMPDIR=${if (root) "/data/local/tmp" else app.cacheDir.path}",
+        // Root tabs must not drop root-owned files or temp files in filex's own private folders.
+        "HOME=${if (root) "/data/local/tmp" else home.path}",
+        "TMPDIR=${if (root) "/data/local/tmp" else app.cacheDir.path}",
         "PATH=${path()}",
         "ANDROID_DATA=/data", "ANDROID_ROOT=/system", "EXTERNAL_STORAGE=${StorageRoots.internal}",
         "SHELL=/system/bin/sh", "PS1=\\w \\$ ",
-    ) + listOfNotNull(System.getenv("BOOTCLASSPATH")?.let { "BOOTCLASSPATH=$it" }, System.getenv("ANDROID_ART_ROOT")?.let { "ANDROID_ART_ROOT=$it" },
+    ) + (if (!root) arrayOf("ENV=${shrc().path}") else emptyArray()) + listOfNotNull(System.getenv("BOOTCLASSPATH")?.let { "BOOTCLASSPATH=$it" }, System.getenv("ANDROID_ART_ROOT")?.let { "ANDROID_ART_ROOT=$it" },
         System.getenv("ANDROID_I18N_ROOT")?.let { "ANDROID_I18N_ROOT=$it" }, System.getenv("ANDROID_TZDATA_ROOT")?.let { "ANDROID_TZDATA_ROOT=$it" })
 
     /**
@@ -78,6 +85,13 @@ class Terminals(context: Context) {
         return t
     }
 
+    /** Clears both visible screen and scrollback history for [t]. */
+    fun clearScreen(t: Term) {
+        val seq = "\u001b[3J\u001b[2J\u001b[H".toByteArray(Charsets.US_ASCII)
+        runCatching { t.session.emulator?.append(seq, seq.size) }
+        view?.onTextChanged(t.session)
+    }
+
     fun close(t: Term) {
         runCatching { t.session.finishIfRunning() }
         sessions.remove(t)
@@ -93,12 +107,12 @@ class Terminals(context: Context) {
         override fun onColorsChanged(session: TerminalSession) { view?.onColorsChanged(session) }
         override fun onTerminalCursorStateChange(state: Boolean) { view?.onTerminalCursorStateChange(state) }
         override fun getTerminalCursorStyle(): Int? = null
-        override fun logError(tag: String?, message: String?) {}
-        override fun logWarn(tag: String?, message: String?) {}
+        override fun logError(tag: String?, message: String?) { android.util.Log.e(tag ?: "filex.terminal", message.orEmpty()) }
+        override fun logWarn(tag: String?, message: String?) { android.util.Log.w(tag ?: "filex.terminal", message.orEmpty()) }
         override fun logInfo(tag: String?, message: String?) {}
         override fun logDebug(tag: String?, message: String?) {}
         override fun logVerbose(tag: String?, message: String?) {}
-        override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) {}
-        override fun logStackTrace(tag: String?, e: Exception?) {}
+        override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) { android.util.Log.e(tag ?: "filex.terminal", message.orEmpty(), e) }
+        override fun logStackTrace(tag: String?, e: Exception?) { android.util.Log.e(tag ?: "filex.terminal", "terminal error", e) }
     }
 }

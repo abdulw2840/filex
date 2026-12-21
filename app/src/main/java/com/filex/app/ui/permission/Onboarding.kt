@@ -85,18 +85,18 @@ fun OnboardingScreen(onDone: () -> Unit) {
             open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg), Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         })
     }
-    /** Root or Shizuku grants it silently; without either, the usual Settings screen / system prompt. */
+    // Set by the access card on the last page once root / Shizuku is really connected (never probed earlier).
+    var rootOk by remember { mutableStateOf(false) }
+    var privOk by remember { mutableStateOf(false) }
+    /** Root or Shizuku grants it silently (only once connected); otherwise the usual Settings screen / system prompt. */
     fun request(p: Perm) {
         val key = com.filex.app.core.apps.AutoGrant.keyFor(p.title)
         scope.launch {
-            val done = key != null && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.core.apps.AutoGrant.grant(ctx.packageName, key) } && p.granted()
+            val done = privOk && key != null && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.core.apps.AutoGrant.grant(ctx.packageName, key) } && p.granted()
             if (!done) p.request()
             tick++
         }
     }
-    // Set by the access card on the last page once root / Shizuku is really connected (never probed earlier).
-    var rootOk by remember { mutableStateOf(false) }
-    var privOk by remember { mutableStateOf(false) }
     // With root or Shizuku there's nothing to tap: everything but the microphone is allowed straight away.
     androidx.compose.runtime.LaunchedEffect(tick, privOk) {
         if (!privOk) return@LaunchedEffect

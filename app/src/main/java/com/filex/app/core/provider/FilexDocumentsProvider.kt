@@ -141,7 +141,15 @@ class FilexDocumentsProvider : DocumentsProvider() {
                 // The other app crashed or gave up: the pipe says so, and the original must stay as it was.
                 readEnd.checkError()
                 swapping = true
-                val swapped = fs.replace(tmp, path)
+                val swapped = try {
+                    com.filex.app.core.fs.RootFileSystem.replaceWarning.remove()
+                    fs.replace(tmp, path)
+                } finally {
+                    com.filex.app.core.fs.RootFileSystem.replaceWarning.get()?.let { w ->
+                        android.util.Log.w("FilexDocuments", w)
+                        com.filex.app.core.fs.RootFileSystem.replaceWarning.remove()
+                    }
+                }
                 swapping = false
                 if (!swapped) throw java.io.IOException("Couldn't put the saved file in place")
                 runCatching { readEnd.close() }

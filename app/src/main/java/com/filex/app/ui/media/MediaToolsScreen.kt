@@ -197,7 +197,19 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
     // null = resize & convert; otherwise what info to remove.
     var stripMode by rememberSaveable { mutableStateOf<ImageTools.Strip?>(null) }
     val stripOnly = stripMode != null
-    var job by remember { mutableStateOf(ImageJob()) }
+    var job by rememberSaveable(
+        stateSaver = androidx.compose.runtime.saveable.listSaver(
+            save = { listOf(it.maxSide, it.format.name, it.quality, it.removeLocation) },
+            restore = {
+                ImageJob(
+                    maxSide = it[0] as Int,
+                    format = runCatching { ImageFormat.valueOf(it[1] as String) }.getOrDefault(ImageFormat.SAME),
+                    quality = it[2] as Int,
+                    removeLocation = it[3] as Boolean,
+                )
+            },
+        ),
+    ) { mutableStateOf(ImageJob()) }
     var outDir by rememberSaveable { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.IMAGES)) }
     var suffix by rememberSaveable { mutableStateOf("_edited") }
     var picking by remember { mutableStateOf(false) }
@@ -339,7 +351,13 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     var info by remember { mutableStateOf<VideoInfo?>(null) }
     var thumb by remember { mutableStateOf<ImageBitmap?>(null) }
     var action by rememberSaveable { mutableStateOf(VideoAction.COMPRESS) }
-    var range by remember { mutableStateOf(0f..1f) }
+    var range by rememberSaveable(
+        stateSaver = androidx.compose.runtime.saveable.listSaver(
+            save = { listOf(it.start, it.endInclusive) },
+            restore = { (it[0] as Float)..(it[1] as Float) },
+        ),
+    ) { mutableStateOf(0f..1f) }
+    var rangeFor by rememberSaveable { mutableStateOf(initial) }
     var preset by rememberSaveable { mutableIntStateOf(720) }
     var mp3 by rememberSaveable { mutableStateOf(false) }
     var outDir by rememberSaveable { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.VIDEOS)) }
@@ -349,7 +367,8 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     val fileSize by produceState(0L, file) { value = file?.let { withContext(Dispatchers.IO) { File(it).length() } } ?: 0L }
 
     LaunchedEffect(file) {
-        info = null; thumb = null; range = 0f..1f
+        if (rangeFor != file) { range = 0f..1f; rangeFor = file }
+        info = null; thumb = null
         val f = file?.let(::File) ?: return@LaunchedEffect
         info = withContext(Dispatchers.IO) { VideoTools.info(f) }
         thumb = withContext(Dispatchers.IO) {
@@ -501,7 +520,13 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     var file by rememberSaveable { mutableStateOf(initial) }
     var info by remember { mutableStateOf<VideoInfo?>(null) }
     var action by rememberSaveable { mutableStateOf(AudioAction.CONVERT) }
-    var range by remember { mutableStateOf(0f..1f) }
+    var range by rememberSaveable(
+        stateSaver = androidx.compose.runtime.saveable.listSaver(
+            save = { listOf(it.start, it.endInclusive) },
+            restore = { (it[0] as Float)..(it[1] as Float) },
+        ),
+    ) { mutableStateOf(0f..1f) }
+    var rangeFor by rememberSaveable { mutableStateOf(initial) }
     var mp3 by rememberSaveable { mutableStateOf(true) }
     var kbps by rememberSaveable { mutableIntStateOf(192) }
     var picture by rememberSaveable { mutableStateOf<String?>(null) }
@@ -511,7 +536,10 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     var pickingDir by remember { mutableStateOf(false) }
     // File size is read off the main thread.
     val fileSize by produceState(0L, file) { value = file?.let { withContext(Dispatchers.IO) { File(it).length() } } ?: 0L }
-    LaunchedEffect(file) { info = null; range = 0f..1f; file?.let { info = withContext(Dispatchers.IO) { VideoTools.info(File(it)) } } }
+    LaunchedEffect(file) {
+        if (rangeFor != file) { range = 0f..1f; rangeFor = file }
+        info = null; file?.let { info = withContext(Dispatchers.IO) { VideoTools.info(File(it)) } }
+    }
 
     Column(Modifier.fillMaxSize()) {
     if (file == null) EmptyHero(Icons.Rounded.LibraryMusic, "Edit audio", listOf(

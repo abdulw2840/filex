@@ -205,8 +205,17 @@ object BatchRename {
             // Nothing before the extension: an error ("Empty name"), never a silent ".txt".
             if (base.isEmpty()) "" else if (newExt.isEmpty()) base else "$base.$newExt"
         }
+        // On case-sensitive folders, renaming distinct items to a.txt and A.txt is valid.
+        val caseSensitiveParents = snap.rawNames.filterValues { set ->
+            set.size != set.mapTo(HashSet()) { it.lowercase() }.size
+        }.keys
+        fun countKey(i: Int): String {
+            val parent = File(paths[i]).parent.orEmpty()
+            val n = if (parent in caseSensitiveParents) names[i] else names[i].lowercase()
+            return "$parent/$n"
+        }
         // Same name twice only matters inside one folder.
-        val counts = paths.indices.groupingBy { File(paths[it]).parent.orEmpty() + "/" + names[it].lowercase() }.eachCount()
+        val counts = paths.indices.groupingBy(::countKey).eachCount()
         fun basicError(i: Int): String? {
             val to = names[i]
             return when {
@@ -221,17 +230,19 @@ object BatchRename {
                 else -> null
             }
         }
-        fun twice(i: Int) = (counts[File(paths[i]).parent.orEmpty() + "/" + names[i].lowercase()] ?: 0) > 1
+        fun twice(i: Int) = (counts[countKey(i)] ?: 0) > 1
         // The name is taken by something that stays where it is. A case-only change (a.txt -> A.txt) is the same
-        // file only where storage ignores case; on case-sensitive storage a separate "A.txt" is a real clash.
-        fun taken(i: Int, sources: Set<String>): Boolean {
+        // file only where storage ignores case; on case-sensitive storage a separate "A.txt" is a real clash
+        // unless that exact-case entry is itself moving away in this same batch.
+        fun taken(i: Int, sources: Set<String>, exactSources: Set<String>): Boolean {
             val f = File(paths[i])
             val to = names[i]
             if (to == f.name || snap.names[f.parent]?.contains(to.lowercase()) != true) return false
             val caseOnly = to.equals(f.name, ignoreCase = true)
-            // Case-only change with a separate file of exactly that name (case-sensitive storage): a real clash.
-            // Checked first: the item's own old name would otherwise look like "a name being freed up".
-            if (caseOnly) return snap.rawNames[f.parent]?.contains(to) == true
+            if (caseOnly) {
+                return snap.rawNames[f.parent]?.contains(to) == true &&
+                    File(f.parentFile, to).path !in exactSources
+            }
             if (File(f.parentFile, to).path.lowercase() in sources) return false
             return true
         }
@@ -239,9 +250,11 @@ object BatchRename {
         // keeps its name, so whatever was to move into it is blocked too (repeated until nothing changes).
         var movers = paths.indices.filterTo(HashSet()) { names[it] != File(paths[it]).name && basicError(it) == null && !twice(it) }
         var sources: Set<String> = emptySet()
+        var exactSources: Set<String> = emptySet()
         while (true) {
             sources = movers.mapTo(HashSet()) { paths[it].lowercase() }
-            val blocked = movers.filter { taken(it, sources) }
+            exactSources = movers.mapTo(HashSet()) { paths[it] }
+            val blocked = movers.filter { taken(it, sources, exactSources) }
             if (blocked.isEmpty()) break
             movers = HashSet(movers - blocked.toSet())
         }
@@ -250,7 +263,7 @@ object BatchRename {
             val error = when {
                 basicError(i) != null -> basicError(i)
                 twice(i) -> "Same name twice"
-                taken(i, sources) -> "Already exists"
+                taken(i, sources, exactSources) -> "Already exists"
                 else -> null
             }
             RenamePreview(p, to, error)
@@ -270,10 +283,11 @@ object BatchRename {
         fun mv(a: String, b: String): Boolean =
             if (fs != null) runCatching { fs.rename(a, b) }.getOrDefault(false) else File(a).renameTo(File(b))
         // A link pointing nowhere still holds the name (File.exists() says no; rename would replace it).
-        // If the file system can't tell, the name counts as taken.
-        fun present(p: String): Boolean =
-            java.nio.file.Files.exists(File(p).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
-                (fs != null && runCatching { fs.stat(p) != null }.getOrDefault(true))
+        // Returns null if fs.stat throws so callers abort instead of looping forever when root/Shizuku drops.
+        fun presentOrNull(p: String): Boolean? =
+            if (java.nio.file.Files.exists(File(p).toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) true
+            else if (fs == null) false
+            else runCatching { fs.stat(p) != null }.getOrNull()
         val todo = items.filter { it.changed && it.error == null }
         val errors = ArrayList<String>()
         val temp = ArrayList<Triple<String, String, String>>() // original, temp, final
@@ -283,15 +297,23 @@ object BatchRename {
             if (ArchivePaths.isInside(src)) { errors += "$name: can't rename inside an archive (extract it first)"; continue }
             val dir = PathUtils.parent(src) ?: "/"
             var tmp = PathUtils.join(dir, ".filex_rename_${System.nanoTime()}_$i")
-            while (present(tmp)) {
+            var attempts = 0
+            var ready = false
+            while (attempts < 8) {
+                val exists = presentOrNull(tmp)
+                if (exists == null) { errors += "$name: couldn't check destination folder"; break }
+                if (!exists) { ready = true; break }
                 tmp = PathUtils.join(dir, ".filex_rename_${System.nanoTime()}_${i}_${java.util.UUID.randomUUID().toString().take(4)}")
+                attempts++
             }
+            if (!ready) { if (attempts >= 8) errors += "$name: couldn't pick a temporary name"; continue }
             if (mv(src, tmp)) temp += Triple(src, tmp, PathUtils.join(dir, it.to)) else errors += "$name: couldn't rename"
         }
         val done = ArrayList<Pair<String, String>>()
         for ((src, tmp, dest) in temp) {
             val name = PathUtils.name(src)
-            if (!present(dest) && mv(tmp, dest)) { done += dest to src; onStep(PathUtils.name(dest)) }
+            val exists = presentOrNull(dest)
+            if (exists == false && mv(tmp, dest)) { done += dest to src; onStep(PathUtils.name(dest)) }
             else if (mv(tmp, src)) errors += "$name: couldn't rename to ${PathUtils.name(dest)}"
             // Couldn't even put the old name back: say where it is, it's hidden under the temporary name.
             else errors += "$name: couldn't rename; it is now \"${PathUtils.name(tmp)}\" in the same folder"

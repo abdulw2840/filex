@@ -100,7 +100,16 @@ object TextFiles {
             if (!written) runCatching { fs.deleteSingle(tmp) }
         }
         // The original used to be deleted first: a crash or failed rename in between lost the file.
-        if (!fs.replace(tmp, target)) {
+        val replaced = try {
+            com.filex.app.core.fs.RootFileSystem.replaceWarning.remove()
+            fs.replace(tmp, target)
+        } finally {
+            com.filex.app.core.fs.RootFileSystem.replaceWarning.get()?.let { w ->
+                android.util.Log.w("TextFiles", w)
+                com.filex.app.core.fs.RootFileSystem.replaceWarning.remove()
+            }
+        }
+        if (!replaced) {
             // Last resort: write over the original. The complete new text stays in tmp if this fails.
             fs.openRead(tmp).use { input -> fs.openWrite(target).use { input.copyTo(it) } }
             runCatching { fs.deleteSingle(tmp) }
