@@ -30,9 +30,9 @@ class Terminals(context: Context) {
 
     val home: File get() = File(app.filesDir, "home").apply { mkdirs() }
 
-    /** Ensures `clear` wipes the scrollback buffer too (Android's toybox clear only sends 2J+H, not 3J). */
+    /** Sets a live mksh prompt (Android's sh ignores bash's \w) and makes `clear` wipe scrollback too (toybox clear omits 3J). */
     private fun shrc(): File = File(home, ".filex_shrc").apply {
-        val body = "clear() { printf '\\033[3J\\033[2J\\033[H'; }\n"
+        val body = "PS1='\${PWD:-?} \$ '\nclear() { printf '\\033[3J\\033[2J\\033[H'; }\n"
         if (!isFile || runCatching { readText() != body }.getOrDefault(true)) runCatching { writeText(body) }
     }
 
@@ -53,7 +53,7 @@ class Terminals(context: Context) {
         "TMPDIR=${if (root) "/data/local/tmp" else app.cacheDir.path}",
         "PATH=${path()}",
         "ANDROID_DATA=/data", "ANDROID_ROOT=/system", "EXTERNAL_STORAGE=${StorageRoots.internal}",
-        "SHELL=/system/bin/sh", "PS1=\\w \\$ ",
+        "SHELL=/system/bin/sh", "PS1=\${PWD:-?} ${if (root) "#" else "$"} ",
     ) + (if (!root) arrayOf("ENV=${shrc().path}") else emptyArray()) + listOfNotNull(System.getenv("BOOTCLASSPATH")?.let { "BOOTCLASSPATH=$it" }, System.getenv("ANDROID_ART_ROOT")?.let { "ANDROID_ART_ROOT=$it" },
         System.getenv("ANDROID_I18N_ROOT")?.let { "ANDROID_I18N_ROOT=$it" }, System.getenv("ANDROID_TZDATA_ROOT")?.let { "ANDROID_TZDATA_ROOT=$it" })
 
@@ -76,7 +76,7 @@ class Terminals(context: Context) {
         val args = when {
             script != null && root -> arrayOf("sh", "-c", "su -c ${q("cd ${q(rootDir ?: dir)} && sh ${q(script)}")}")
             script != null -> arrayOf("sh", script)
-            root && rootDir != null -> arrayOf("sh", "-c", "exec su -c ${q("cd ${q(rootDir)} 2>/dev/null; exec sh -i")}")
+            root && rootDir != null -> arrayOf("sh", "-c", "exec su -c ${q("cd ${q(rootDir)} 2>/dev/null; exec env PS1='\${PWD:-?} # ' sh -i")}")
             root -> arrayOf("sh", "-c", "exec su")
             else -> arrayOf("-sh")
         }

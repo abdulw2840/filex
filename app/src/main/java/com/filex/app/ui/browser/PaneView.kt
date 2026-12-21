@@ -234,7 +234,7 @@ private fun PathBar(path: String, isActive: Boolean, onNavigate: (String) -> Uni
     val cs = MaterialTheme.colorScheme
     LazyRow(
         state = state,
-        modifier = Modifier.fillMaxWidth().height(34.dp)
+        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
             .background(if (isActive) cs.secondaryContainer else cs.surfaceContainer)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -248,6 +248,7 @@ private fun PathBar(path: String, isActive: Boolean, onNavigate: (String) -> Uni
                     color = if (last) (if (isActive) cs.onSecondaryContainer else cs.onSurface) else cs.onSurfaceVariant,
                     fontWeight = if (last) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onNavigate(c.path) }

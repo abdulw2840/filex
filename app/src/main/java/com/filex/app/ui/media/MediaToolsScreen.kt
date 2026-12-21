@@ -374,7 +374,13 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         thumb = withContext(Dispatchers.IO) {
             runCatching {
                 val r = android.media.MediaMetadataRetriever(); r.setDataSource(f.path)
-                try { r.getFrameAtTime(1_000_000)?.asImageBitmap() } finally { r.release() }
+                try {
+                    (if (android.os.Build.VERSION.SDK_INT >= 27) {
+                        r.getScaledFrameAtTime(1_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 320)
+                    } else {
+                        r.getFrameAtTime(1_000_000)
+                    })?.asImageBitmap()
+                } finally { r.release() }
             }.getOrNull()
         }
     }

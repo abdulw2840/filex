@@ -22,9 +22,11 @@ class FilexApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         com.filex.app.util.CrashLog.install(this)
         graph = AppGraph(this)
-        // Temporary copies from earlier sessions (files opened from Android/data, archives, TeleDrive…).
-        Thread { runCatching { com.filex.app.util.TempFiles.sweep(this) } }.apply { priority = Thread.MIN_PRIORITY }.start()
-        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(applicationContext)
+        // Temporary copies from earlier sessions and PdfBox resource setup run off the main thread for faster start.
+        Thread {
+            runCatching { com.filex.app.util.TempFiles.sweep(this) }
+            runCatching { com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(applicationContext) }
+        }.apply { priority = Thread.MIN_PRIORITY }.start()
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

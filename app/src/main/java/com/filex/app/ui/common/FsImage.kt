@@ -78,7 +78,7 @@ class FsImageFetcherFactory(private val fs: () -> FileSystem) : Fetcher.Factory<
             // No automatic previews of SVG: a crafted drawing can take huge time / memory to render while scrolling.
             if (isSvg(name)) return null
             // Reading all of it just for a small preview isn't worth it (less for a picture that has to be unpacked first).
-            val cap = (if (d.path.contains('!')) 12L else 40L) * 1024 * 1024
+            val cap = (if (com.filex.app.core.archive.ArchivePaths.isInside(d.path)) 12L else 40L) * 1024 * 1024
             if (d.size > cap) return null
             val f = File(d.path)
             // Read here, while holding the permit, and never more than the cap whatever the size claims to be
@@ -107,8 +107,12 @@ class FsImageFetcherFactory(private val fs: () -> FileSystem) : Fetcher.Factory<
             return try {
                 val f = File(d.path)
                 if (f.canRead()) r.setDataSource(f.path) else r.setDataSource(RangeSource(d.path, d.size, fs).also { ranged = it })
-                val frame = r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
                 val max = ((options.size.width as? Dimension.Pixels)?.px ?: 160).coerceIn(64, 512) * 2
+                val frame = (if (android.os.Build.VERSION.SDK_INT >= 27) {
+                    r.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, max, max)
+                } else {
+                    r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }) ?: return null
                 val scale = minOf(1f, max.toFloat() / maxOf(frame.width, frame.height))
                 val bmp = if (scale < 1f) {
                     Bitmap.createScaledBitmap(frame, (frame.width * scale).toInt().coerceAtLeast(1), (frame.height * scale).toInt().coerceAtLeast(1), true)

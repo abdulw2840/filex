@@ -137,7 +137,7 @@ fun TasksSheet(
             Text("No tasks", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         LazyColumn(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().weight(1f, fill = false),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
