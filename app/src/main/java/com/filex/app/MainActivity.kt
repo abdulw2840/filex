@@ -223,6 +223,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool) {
                     com.filex.app.ui.common.InterruptedWorkDialog()
+                    com.filex.app.ui.common.JoinChannelDialog()
                     androidx.activity.compose.BackHandler(enabled = stack.isNotEmpty()) { pop() }
                     when (val top = stack.lastOrNull()) {
                     null -> BrowserScreen(vm) { push(Screen.Settings) }
