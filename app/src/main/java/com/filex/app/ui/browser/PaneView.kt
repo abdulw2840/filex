@@ -66,6 +66,7 @@ fun PaneView(
     onActivate: () -> Unit,
     onOpen: (FileItem) -> Unit,
     modifier: Modifier = Modifier,
+    onLongPress: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val highlight = dual && isActive
@@ -160,7 +161,7 @@ private fun FileList(
                 compact = dual,
                 thumbnails = thumbnails,
                 onClick = { if (state.selectionMode) controller.toggleSelect(item) else onOpen(item) },
-                onLongClick = { controller.toggleSelect(item) },
+                onLongClick = { val first = !state.selectionMode; controller.toggleSelect(item); if (first) onLongPress() },
                 highlighted = item.path == state.highlight,
                 location = if (state.deep) (PathUtils.parent(item.path) ?: "").removePrefix(state.path).trimStart('/').ifEmpty { "this folder" } else null,
             )

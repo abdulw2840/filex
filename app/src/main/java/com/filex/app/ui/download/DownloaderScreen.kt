@@ -83,6 +83,13 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
                 Icon(Icons.Rounded.Download, null, Modifier.size(64.dp), tint = cs.primary)
                 Spacer(Modifier.height(12.dp))
                 Text("No downloads yet", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(16.dp))
+                androidx.compose.material3.FilledTonalButton(onClick = { adding = clipboardUrl(context) ?: "" }) {
+                    Icon(Icons.Rounded.ContentPaste, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Paste from clipboard")
+                }
+                Spacer(Modifier.height(16.dp))
                 Text(
                     "Tap New download and paste a link, or share a link to \"filex downloader\".\n\n" +
                         "If your browser has an \"External download manager\" option in its download settings, turn it on, then pick filex downloader when a download starts.",

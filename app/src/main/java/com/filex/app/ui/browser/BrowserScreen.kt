@@ -20,6 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -108,6 +112,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var dialog by remember { mutableStateOf<BrowserDialog?>(null) }
+    var quick by remember { mutableStateOf(false) }
+    LaunchedEffect(active.selectionMode) { if (!active.selectionMode) quick = false }
     var showTasks by remember { mutableStateOf(false) }
     // Search bar open, per pane: in dual-pane mode each pane keeps (and clears) its own filter.
     var searchingPanes by remember { mutableStateOf(emptySet<Int>()) }
@@ -207,6 +213,48 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                     clip?.let { c ->
                         PasteBar(c, onCancel = vm::clearClip, onPaste = vm::paste)
                     }
+                    androidx.compose.animation.AnimatedVisibility(quick && active.selectionMode) {
+                        Surface(
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            tonalElevation = 6.dp, shadowElevation = 8.dp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).align(Alignment.CenterHorizontally),
+                        ) {
+                            Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val one = active.selectedItems.size == 1
+                                IconButton(onClick = { quick = false; shareSel() }) { Icon(Icons.Rounded.Share, "Share") }
+                                IconButton(onClick = { quick = false; dialog = BrowserDialog.Compress(active.selectedItems) }) { Icon(Icons.Rounded.Compress, "Compress") }
+                                IconButton(onClick = { quick = false; if (dual) dialog = BrowserDialog.Transfer(false, active.selectedItems.size, vm.otherPane.path) else vm.clipSelection(false) }) { Icon(Icons.Rounded.ContentCopy, "Copy") }
+                                IconButton(onClick = { quick = false; if (dual) dialog = BrowserDialog.Transfer(true, active.selectedItems.size, vm.otherPane.path) else vm.clipSelection(true) }) { Icon(Icons.Rounded.ContentCut, "Move") }
+                                IconButton(onClick = {
+                                    quick = false
+                                    val sel = active.selectedItems
+                                    if (sel.isNotEmpty()) dialog = if (sel.size == 1) BrowserDialog.Rename(sel[0]) else BrowserDialog.BatchRename(sel)
+                                }) { Icon(Icons.Rounded.Edit, "Rename") }
+                                IconButton(onClick = { quick = false; dialog = BrowserDialog.Properties(active.selectedItems) }) { Icon(Icons.Rounded.Info, "Properties") }
+                                IconButton(onClick = {
+                                    quick = false
+                                    val items = active.selectedItems
+                                    if (settings.confirmDelete) dialog = BrowserDialog.Delete(items) else vm.delete(items.map { it.path })
+                                }) { Icon(Icons.Rounded.Delete, "Delete", tint = MaterialTheme.colorScheme.error) }
+                            }
+                        }
+                    }
+                    val shareSel: () -> Unit = {
+                                val chosen = active.selectedItems.filter { !it.isDirectory }
+                                scope.launch {
+                                    // Checking files can block on slow storage: off the main thread.
+                                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        chosen.filter { !it.path.contains("!/") && java.io.File(it.path).canRead() }.map { it.path }
+                                    }
+                                    when {
+                                        ok.isEmpty() -> android.widget.Toast.makeText(context, if (chosen.isEmpty()) "Folders can't be shared. Select files." else "These files can't be shared directly (inside an archive or only readable with root). Copy them to normal storage first.", android.widget.Toast.LENGTH_LONG).show()
+                                        else -> {
+                                            if (ok.size < chosen.size) android.widget.Toast.makeText(context, "Sharing ${ok.size} of ${chosen.size} files; the others can't be shared directly.", android.widget.Toast.LENGTH_LONG).show()
+                                            Intents.share(context, ok)
+                                        }
+                                    }
+                                }
+                            }
                     if (active.selectionMode) {
                         SelectionBottomBar(
                             count = active.selection.size,
@@ -227,22 +275,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                 val k = com.filex.app.core.fs.FileTypes.kindOf(it)
                                 k == com.filex.app.core.fs.FileKind.IMAGE || k == com.filex.app.core.fs.FileKind.VIDEO || k == com.filex.app.core.fs.FileKind.AUDIO
                             },
-                            onShare = {
-                                val chosen = active.selectedItems.filter { !it.isDirectory }
-                                scope.launch {
-                                    // Checking files can block on slow storage: off the main thread.
-                                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        chosen.filter { !it.path.contains("!/") && java.io.File(it.path).canRead() }.map { it.path }
-                                    }
-                                    when {
-                                        ok.isEmpty() -> android.widget.Toast.makeText(context, if (chosen.isEmpty()) "Folders can't be shared. Select files." else "These files can't be shared directly (inside an archive or only readable with root). Copy them to normal storage first.", android.widget.Toast.LENGTH_LONG).show()
-                                        else -> {
-                                            if (ok.size < chosen.size) android.widget.Toast.makeText(context, "Sharing ${ok.size} of ${chosen.size} files; the others can't be shared directly.", android.widget.Toast.LENGTH_LONG).show()
-                                            Intents.share(context, ok)
-                                        }
-                                    }
-                                }
-                            },
+                            onShare = shareSel,
                             onProperties = { dialog = BrowserDialog.Properties(active.selectedItems) },
                             onCopyPath = { Intents.copyText(context, "path", active.selectedItems.joinToString("\n") { it.path }) },
                             onOpenWith = { active.selectedItems.singleOrNull()?.let { vm.openExternal(it.path, chooser = true) } },
@@ -331,6 +364,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                 thumbnails = settings.thumbnails,
                                 onActivate = { vm.setActive(i) },
                                 onOpen = { openItem(i, it) },
+                                onLongPress = { quick = true },
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                             )
                         }
@@ -344,6 +378,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         thumbnails = settings.thumbnails,
                         onActivate = {},
                         onOpen = { openItem(activeIndex, it) },
+                        onLongPress = { quick = true },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

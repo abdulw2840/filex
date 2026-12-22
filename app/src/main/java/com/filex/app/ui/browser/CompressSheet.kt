@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -151,7 +152,7 @@ private fun Fold(title: String, summary: String, open: Boolean, onToggle: () -> 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                Text(summary, style = MaterialTheme.typography.labelMedium, color = cs.primary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(summary, style = MaterialTheme.typography.labelMedium, color = cs.primary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp).padding(end = 4.dp))
                 Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
             }
             AnimatedVisibility(open) {
@@ -200,7 +201,8 @@ fun CompressSheet(
     var splitUnit by remember { mutableStateOf(runCatching { SplitUnit.valueOf(prefs.getString("splitUnit", "GB")!!) }.getOrDefault(SplitUnit.GB)) }
     var each by remember { mutableStateOf(false) }
     var deleteAfter by remember { mutableStateOf(false) }
-    var toOther by remember { mutableStateOf(false) }
+    // With two panes the archive goes to the other pane by default.
+    var toOther by remember { mutableStateOf(otherPane != null) }
     var outputDir by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     var openFold by remember { mutableStateOf<String?>(null) }
@@ -400,14 +402,26 @@ fun CompressSheet(
                             },
                             deleteAfter,
                         ) { deleteAfter = it }
-                        if (otherPane != null && outputDir == null) FxSwitchRow("Save in the other pane", PathUtils.name(otherPane).ifEmpty { otherPane }, toOther) { toOther = it }
                     }
 
-                    Fold("Save to", outputDir?.let { PathUtils.name(it).ifEmpty { it } } ?: if (toOther) "Other pane" else "Same folder", openFold == "dest", { fold("dest") }) {
-                        Text(outputDir ?: "Same folder as the items", style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        BalancedGrid(columns = 2) {
-                            GridAction("Change", { picking = true }, icon = Icons.Rounded.Folder)
-                            if (outputDir != null) GridAction("Reset", { outputDir = null })
+                    val here = PathUtils.parent(items.firstOrNull()?.path ?: "").orEmpty()
+                    val whereLabel = when {
+                        outputDir != null -> "Folder · " + (PathUtils.name(outputDir!!).ifEmpty { outputDir!! })
+                        toOther && otherPane != null -> "Other pane · " + (PathUtils.name(otherPane).ifEmpty { otherPane })
+                        else -> "Same folder · " + (PathUtils.name(here).ifEmpty { here })
+                    }
+                    Pick(
+                        "Save to", whereLabel,
+                        listOfNotNull(
+                            Triple(0, "Same folder", PathUtils.name(here).ifEmpty { here }),
+                            if (otherPane != null) Triple(1, "Other pane", otherPane) else null,
+                            Triple(2, "Choose a folder…", ""),
+                        ),
+                    ) { w ->
+                        when (w) {
+                            0 -> { outputDir = null; toOther = false }
+                            1 -> { outputDir = null; toOther = true }
+                            else -> picking = true
                         }
                     }
                     if (lowSpace && totalNow != null && free != null) Surface(shape = RoundedCornerShape(16.dp), color = cs.errorContainer, contentColor = cs.onErrorContainer) {

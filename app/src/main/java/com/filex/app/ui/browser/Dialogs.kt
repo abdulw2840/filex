@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -422,6 +423,11 @@ fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
                         OutlinedTextField(
                             compare, { compare = it.trim() }, singleLine = true,
                             label = { Text("Verify: paste a checksum") },
+                            trailingIcon = if (compare.isNotEmpty()) ({
+                                androidx.compose.material3.IconButton(onClick = { compare = "" }) {
+                                    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Clear")
+                                }
+                            }) else null,
                             shape = MaterialTheme.shapes.large,
                             modifier = Modifier.fillMaxWidth(),
                             supportingText = {
@@ -474,7 +480,8 @@ fun ExtractDialog(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val graph = (ctx.applicationContext as com.filex.app.FilexApp).graph
     // 0 = this folder, 1 = other pane, 2 = chosen folder
-    var where by remember { mutableStateOf(0) }
+    // With two panes it goes to the other pane unless you choose otherwise.
+    var where by remember { mutableStateOf(if (other != null && other != here) 1 else 0) }
     var picked by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     var intoFolder by remember { mutableStateOf(true) }
