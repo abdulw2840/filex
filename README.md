@@ -118,7 +118,7 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - **[AB Download Manager](https://github.com/amir1376/ab-download-manager)** by amir1376: the reference for the FileX Downloader's multi-connection engine
 - **[LocalSend](https://github.com/localsend/localsend)**: the open protocol behind filex's LocalSend sharing
 - **[Exodus Privacy](https://exodus-privacy.eu.org)**: the idea of finding trackers by their code signatures
-- **[7-Zip](https://www.7-zip.org)** through the [7-Zip-JBinding](https://github.com/WirelessAlien/7-Zip-JBinding-4Android) Android build by WirelessAlien (LGPL): the engine behind 7z creation
+- **[7-Zip](https://www.7-zip.org)** through the [7-Zip-JBinding](https://github.com/WirelessAlien/sevenzipjbinding) Android build by WirelessAlien (LGPL): the engine behind 7z creation
 - Built on open-source libraries: [TDLib](https://github.com/tdlib/td), [libsu](https://github.com/topjohnwu/libsu), [Shizuku](https://github.com/RikkaApps/Shizuku), [Tink](https://github.com/tink-crypto/tink-java), [zip4j](https://github.com/srikanth-lingala/zip4j), [Apache Commons Compress](https://commons.apache.org/proper/commons-compress/), [junrar](https://github.com/junrar/junrar), [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android), [Termux terminal view](https://github.com/termux/termux-app), [Media3](https://github.com/androidx/media), [Coil](https://github.com/coil-kt/coil), [MaterialKolor](https://github.com/jordond/MaterialKolor)
 
 ## Requirements
