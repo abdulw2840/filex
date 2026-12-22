@@ -123,4 +123,17 @@ class SevenZipEngineTest {
             assertArrayEquals(data["in/a.bin"], File(dest, "in/a.bin").readBytes())
         }
     }
+
+    @Test fun compressibleFilesReallyShrink() {
+        val text = File(root, "text").also { it.mkdirs() }
+        File(text, "log.txt").writeText("hello filex compression test line\n".repeat(60_000)) // ~2 MB
+        val raw = File(text, "log.txt").length()
+        val sz = File(root, "t.7z"); runBlocking { SevenZipWriter.write(listOf(text), sz, SevenZOptions(level = 5), Ctx()) }
+        assertTrue("7z ${sz.length()} vs $raw", sz.length() < raw / 20)
+        val store = File(root, "s.7z"); runBlocking { SevenZipWriter.write(listOf(text), store, SevenZOptions(level = 0), Ctx()) }
+        assertTrue("store keeps full size", store.length() > raw)
+        val zip = File(root, "t.zip")
+        runBlocking { ArchiveWriter.splitZip(listOf(text), zip, null, ZipLevel.BALANCED, 100_000_000, Ctx()) }
+        assertTrue("zip ${zip.length()} vs $raw", zip.length() < raw / 20)
+    }
 }
