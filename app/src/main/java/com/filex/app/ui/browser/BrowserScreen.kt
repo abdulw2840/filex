@@ -20,6 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Compress
@@ -114,6 +118,22 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     var dialog by remember { mutableStateOf<BrowserDialog?>(null) }
     var quick by remember { mutableStateOf(false) }
     LaunchedEffect(active.selectionMode) { if (!active.selectionMode) quick = false }
+    val shareSel: () -> Unit = {
+                val chosen = active.selectedItems.filter { !it.isDirectory }
+                scope.launch {
+                    // Checking files can block on slow storage: off the main thread.
+                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        chosen.filter { !it.path.contains("!/") && java.io.File(it.path).canRead() }.map { it.path }
+                    }
+                    when {
+                        ok.isEmpty() -> android.widget.Toast.makeText(context, if (chosen.isEmpty()) "Folders can't be shared. Select files." else "These files can't be shared directly (inside an archive or only readable with root). Copy them to normal storage first.", android.widget.Toast.LENGTH_LONG).show()
+                        else -> {
+                            if (ok.size < chosen.size) android.widget.Toast.makeText(context, "Sharing ${ok.size} of ${chosen.size} files; the others can't be shared directly.", android.widget.Toast.LENGTH_LONG).show()
+                            Intents.share(context, ok)
+                        }
+                    }
+                }
+            }
     var showTasks by remember { mutableStateOf(false) }
     // Search bar open, per pane: in dual-pane mode each pane keeps (and clears) its own filter.
     var searchingPanes by remember { mutableStateOf(emptySet<Int>()) }
@@ -208,52 +228,36 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                     )
                 }
             },
+            floatingActionButtonPosition = androidx.compose.material3.FabPosition.Center,
+            floatingActionButton = {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = quick && active.selectionMode,
+                    enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.75f, stiffness = 400f)) { it } + androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut(),
+                ) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 3.dp, shadowElevation = 10.dp,
+                    ) {
+                        Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val sel = active.selectedItems
+                            @Composable fun q(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: () -> Unit) =
+                                IconButton(onClick = { quick = false; on() }, modifier = Modifier.size(44.dp)) { Icon(icon, label) }
+                            q(Icons.Rounded.Share, "Share", shareSel)
+                            q(Icons.Rounded.Send, "Send with LocalSend") { val p = sel.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.LocalSend(p)) }
+                            q(Icons.Rounded.Compress, "Compress") { dialog = BrowserDialog.Compress(sel) }
+                            q(Icons.Rounded.Info, "Properties") { dialog = BrowserDialog.Properties(sel) }
+                            q(Icons.Rounded.Link, "Copy path") { Intents.copyText(context, "path", sel.joinToString("\n") { it.path }) }
+                            q(Icons.Rounded.Lock, "Move to vault") { val p = sel.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.Vault(p)) }
+                            q(Icons.Rounded.Build, "Tools") { dialog = BrowserDialog.Tools(sel) }
+                        }
+                    }
+                }
+            },
             bottomBar = {
                 Column {
                     clip?.let { c ->
                         PasteBar(c, onCancel = vm::clearClip, onPaste = vm::paste)
-                    }
-                    val shareSel: () -> Unit = {
-                                val chosen = active.selectedItems.filter { !it.isDirectory }
-                                scope.launch {
-                                    // Checking files can block on slow storage: off the main thread.
-                                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        chosen.filter { !it.path.contains("!/") && java.io.File(it.path).canRead() }.map { it.path }
-                                    }
-                                    when {
-                                        ok.isEmpty() -> android.widget.Toast.makeText(context, if (chosen.isEmpty()) "Folders can't be shared. Select files." else "These files can't be shared directly (inside an archive or only readable with root). Copy them to normal storage first.", android.widget.Toast.LENGTH_LONG).show()
-                                        else -> {
-                                            if (ok.size < chosen.size) android.widget.Toast.makeText(context, "Sharing ${ok.size} of ${chosen.size} files; the others can't be shared directly.", android.widget.Toast.LENGTH_LONG).show()
-                                            Intents.share(context, ok)
-                                        }
-                                    }
-                                }
-                            }
-                    androidx.compose.animation.AnimatedVisibility(quick && active.selectionMode) {
-                        Surface(
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            tonalElevation = 6.dp, shadowElevation = 8.dp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).align(Alignment.CenterHorizontally),
-                        ) {
-                            Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                val one = active.selectedItems.size == 1
-                                IconButton(onClick = { quick = false; shareSel() }) { Icon(Icons.Rounded.Share, "Share") }
-                                IconButton(onClick = { quick = false; dialog = BrowserDialog.Compress(active.selectedItems) }) { Icon(Icons.Rounded.Compress, "Compress") }
-                                IconButton(onClick = { quick = false; if (dual) dialog = BrowserDialog.Transfer(false, active.selectedItems.size, vm.otherPane.path) else vm.clipSelection(false) }) { Icon(Icons.Rounded.ContentCopy, "Copy") }
-                                IconButton(onClick = { quick = false; if (dual) dialog = BrowserDialog.Transfer(true, active.selectedItems.size, vm.otherPane.path) else vm.clipSelection(true) }) { Icon(Icons.Rounded.ContentCut, "Move") }
-                                IconButton(onClick = {
-                                    quick = false
-                                    val sel = active.selectedItems
-                                    if (sel.isNotEmpty()) dialog = if (sel.size == 1) BrowserDialog.Rename(sel[0]) else BrowserDialog.BatchRename(sel)
-                                }) { Icon(Icons.Rounded.Edit, "Rename") }
-                                IconButton(onClick = { quick = false; dialog = BrowserDialog.Properties(active.selectedItems) }) { Icon(Icons.Rounded.Info, "Properties") }
-                                IconButton(onClick = {
-                                    quick = false
-                                    val items = active.selectedItems
-                                    if (settings.confirmDelete) dialog = BrowserDialog.Delete(items) else vm.delete(items.map { it.path })
-                                }) { Icon(Icons.Rounded.Delete, "Delete", tint = MaterialTheme.colorScheme.error) }
-                            }
-                        }
                     }
                     if (active.selectionMode) {
                         SelectionBottomBar(
