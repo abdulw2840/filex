@@ -422,7 +422,7 @@ private fun WelcomePage(offset: Float) {
                 }) {
                     Icon(Icons.AutoMirrored.Rounded.Send, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Updates & support · t.me/AGitLord", maxLines = 1)
+                    Text("Updates & support · t.me/filexFM", maxLines = 1)
                 }
             }
         }

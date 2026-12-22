@@ -10,7 +10,7 @@ The first root file manager with Telegram cloud built in.</p>
 
 <p align="center">
   <a href="https://github.com/abdulw2840/filex/releases/latest"><b>⬇ Download the latest APK</b></a> ·
-  <a href="https://t.me/AGitLord">Updates & support on Telegram</a>
+  <a href="https://t.me/filexFM">Updates & support on Telegram</a>
 </p>
 
 ## About
