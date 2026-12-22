@@ -1,5 +1,6 @@
 package com.filex.app.core.ops
 
+import com.filex.app.core.archive.applyEncryption
 import kotlinx.coroutines.delay
 
 import com.filex.app.core.archive.ArchivePaths
@@ -782,7 +783,7 @@ class OperationManager(
             // Stored (uncompressed) entries must declare their size up front, or zip4j refuses them.
             if (store) entrySize = if (item.isDirectory) 0 else item.size
             lastModifiedFileTime = item.lastModified.coerceAtLeast(315_532_800_000L) // zip can't store < 1980
-            if (encrypt) com.filex.app.core.archive.run { applyEncryption("x", zipEncryption) }
+            if (encrypt) applyEncryption("x", zipEncryption)
         }
 
         private suspend fun askConflict(src: FileItem, existing: FileItem, targetDir: String): ConflictChoice {

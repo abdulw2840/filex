@@ -116,7 +116,7 @@ object SevenZipWriter {
             if (job?.isActive == false) throw kotlinx.coroutines.CancellationException("cancelled")
             throw java.io.IOException(e.message ?: "7-Zip couldn't create the archive")
         } finally {
-            runCatching { out.close() }
+            runCatching { vol?.close() }
             runCatching { raf?.close() }
             if (!ok) { vol?.deleteAll(); tmp.delete() }
         }
@@ -170,6 +170,7 @@ object SevenZipWriter {
     /** Opens its file on first read and closes it at the end, so thousands of files are never open together. */
     private class LazyIn(val f: File, val ctx: TaskContext, val cb: Callback) : net.sf.sevenzipjbinding.ISequentialInStream {
         private var ins: java.io.InputStream? = null
+        override fun close() { runCatching { ins?.close() }; ins = null }
         override fun read(data: ByteArray): Int {
             cb.check()
             val i = ins ?: try { f.inputStream().also { ins = it } } catch (e: java.io.IOException) {

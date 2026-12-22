@@ -82,7 +82,7 @@ class VolumedOutStream(private val base: String, private val dir: File, private 
         }
     }
 
-    override fun close() { raf?.close(); raf = null; openIndex = -1 }
+    fun close() { raf?.close(); raf = null; openIndex = -1 }
 
     fun deleteAll() { close(); created.toList().forEach { volumeFile(it).delete() }; created.clear() }
 }
