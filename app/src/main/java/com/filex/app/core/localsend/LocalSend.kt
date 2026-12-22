@@ -357,6 +357,10 @@ class LocalSend(context: Context, private val ops: OperationManager) {
 
     class PinRequired : Exception("PIN required")
 
+    /** A message typed in "Send text" (cached as "Message …txt") that is short enough to travel as a message. */
+    private fun isShortMessage(f: File) =
+        f.isFile && f.extension == "txt" && f.name.startsWith("Message ") && f.parentFile?.name == "localsend" && f.length() in 1..MESSAGE_MAX_BYTES
+
     /** What a send really came to. [pin]: the receiver wants a PIN. [error]: nothing was sent, and why. */
     data class SendResult(val sent: Int = 0, val failed: Int = 0, val skipped: Int = 0, val pin: Boolean = false, val error: String? = null)
 
@@ -374,9 +378,14 @@ class LocalSend(context: Context, private val ops: OperationManager) {
             status("Waiting for ${p.alias} to accept…")
             val ids = list.map { UUID.randomUUID().toString() }
             val filesJson = JSONObject()
+            // A short typed message goes as a message (the receiver shows it with a Copy button); only a long one travels as a .txt file.
+            val asMessage = list.isNotEmpty() && list.all { (f, _) -> isShortMessage(f) }
+            val texts = if (asMessage) list.map { it.first.readText() } else emptyList()
             list.forEachIndexed { i, (f, name) ->
-                filesJson.put(ids[i], JSONObject().put("id", ids[i]).put("fileName", name).put("size", f.length())
-                    .put("fileType", MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "application/octet-stream"))
+                val o = JSONObject().put("id", ids[i]).put("fileName", name).put("size", f.length())
+                    .put("fileType", MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "application/octet-stream")
+                if (asMessage) o.put("preview", texts[i])
+                filesJson.put(ids[i], o)
             }
             val body = JSONObject().put("info", info()).put("files", filesJson).toString().toByteArray()
             val c = connection(p, "/api/localsend/v2/prepare-upload" + (pin?.let { "?pin=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: ""), 5000)
@@ -389,7 +398,13 @@ class LocalSend(context: Context, private val ops: OperationManager) {
             c.disconnect()
             when (code) {
                 200 -> Unit
-                204 -> { onDone(SendResult(error = "The other device didn't accept the files")); return@custom }
+                204 -> {
+                    if (asMessage) {
+                        list.forEach { (f, name) -> addHistory(HistoryItem(name, f.path, f.length(), p.alias, false, System.currentTimeMillis())); step(name) }
+                        onDone(SendResult(sent = list.size))
+                    } else onDone(SendResult(error = "The other device didn't accept the files"))
+                    return@custom
+                }
                 401 -> { onDone(SendResult(pin = true)); throw PinRequired() }
                 403 -> { onDone(SendResult(error = "${p.alias} declined")); throw java.io.IOException("${p.alias} declined") }
                 409 -> { onDone(SendResult(error = "${p.alias} is busy with another transfer")); throw java.io.IOException("${p.alias} is busy with another transfer") }
@@ -729,6 +744,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
     }
 
     companion object {
+        const val MESSAGE_MAX_BYTES = 16 * 1024L
         const val PORT = 53317
         const val GROUP = "224.0.0.167"
         private const val ALIAS = "filex_localsend_tls"

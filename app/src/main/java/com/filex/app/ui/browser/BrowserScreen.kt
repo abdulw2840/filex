@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Deselect
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Link
@@ -201,8 +202,9 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 if (active.selectionMode) {
                     SelectionTopBar(
                         count = active.selection.size,
+                        allSelected = active.items.isNotEmpty() && active.selection.size >= active.items.size,
                         onClose = { vm.activePane.clearSelection() },
-                        onSelectAll = { vm.activePane.selectAll() },
+                        onSelectAll = { if (active.items.isNotEmpty() && active.selection.size >= active.items.size) vm.activePane.clearSelection() else vm.activePane.selectAll() },
                         onInvert = { vm.activePane.invertSelection() },
                     )
                 } else {
@@ -232,8 +234,9 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             floatingActionButton = {
                 androidx.compose.animation.AnimatedVisibility(
                     visible = quick && active.selectionMode,
-                    enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.75f, stiffness = 400f)) { it } + androidx.compose.animation.fadeIn(),
-                    exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut(),
+                    enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 500f)) { it / 2 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)),
+                    // Leaves quickly and in place: the bar underneath changes at the same moment, so a long slide would jump.
+                    exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)),
                 ) {
                     Surface(
                         shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -602,12 +605,12 @@ private fun MainTopBar(
 }
 
 @Composable
-private fun SelectionTopBar(count: Int, onClose: () -> Unit, onSelectAll: () -> Unit, onInvert: () -> Unit) {
+private fun SelectionTopBar(count: Int, allSelected: Boolean, onClose: () -> Unit, onSelectAll: () -> Unit, onInvert: () -> Unit) {
     TopAppBar(
         navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Clear selection") } },
         title = { Text("$count selected") },
         actions = {
-            IconButton(onClick = onSelectAll) { Icon(Icons.Rounded.SelectAll, "Select all") }
+            IconButton(onClick = onSelectAll) { Icon(if (allSelected) Icons.Rounded.Deselect else Icons.Rounded.SelectAll, if (allSelected) "Deselect all" else "Select all") }
             TextButton(onClick = onInvert) { Text("Invert") }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),

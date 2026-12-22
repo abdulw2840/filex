@@ -323,7 +323,8 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     tabs.add(nt)
                     (resultMsg.obj as WebView.WebViewTransport).webView = w
                     resultMsg.sendToTarget()
-                    Intents.toast(ctx, "Opened in a new tab")
+                    // The link you tapped opens in front, like any browser.
+                    current = tabs.lastIndex
                     return true
                 }
                 override fun onCloseWindow(window: WebView) { tabs.firstOrNull { it.web === window }?.let { closeTab(it) } }
@@ -389,34 +390,11 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     LaunchedEffect(Unit) { BrowserLaunch.url?.let { BrowserLaunch.url = null; newTab(it) } }
 
     if (adDialog) AdBlockDialog(adBlock, tab.host, { adDialog = false }) { tab.web?.reload() }
-    // Firefox-style: the address bar sits at the bottom with the tab counter and the menu; nothing else on screen.
+    // The address bar sits at the top with the tab counter and the menu; nothing else on screen.
     Scaffold(
-        bottomBar = {
+        topBar = {
             Surface(color = cs.surfaceContainer) {
-                Column(Modifier.navigationBarsPadding().imePadding()) {
-                    if (tab.progress in 1..99 && !tab.home) LinearProgressIndicator(progress = { tab.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp), gapSize = 0.dp, drawStopIndicator = {})
-                    // While typing (or on a new tab): one tap to open or search what's on the clipboard.
-                    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
-                    // Only checks that there is text: reading it here would make Android 12+ show its "pasted" notice
-                    // on every switch. The text itself is read when the user taps the row.
-                    val hasClip = remember(editing, tab.home) { runCatching { clip.hasText() }.getOrDefault(false) }
-                    if ((editing || tab.home) && hasClip) {
-                        Row(
-                            Modifier.fillMaxWidth().clickable {
-                                val clipText = clip.getText()?.text?.trim()?.takeIf { it.isNotEmpty() && it.length < 2000 }
-                                if (clipText != null) go(clipText) else Intents.toast(context, "The clipboard has no text to open")
-                            }.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.ContentPaste, null, Modifier.size(20.dp), tint = cs.primary)
-                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text("Paste and go", style = MaterialTheme.typography.labelLarge)
-                                Text("Opens the link on your clipboard, or searches its text", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                            }
-                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
-                        }
-                        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f))
-                    }
+                Column(Modifier.statusBarsPadding()) {
                     Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         // Compact pill: a BasicTextField so the text is never clipped by the field's minimum height.
                         Row(
@@ -493,6 +471,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                             }
                         }
                     }
+                    if (tab.progress in 1..99 && !tab.home) LinearProgressIndicator(progress = { tab.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp), gapSize = 0.dp, drawStopIndicator = {})
                 }
             }
         },
