@@ -810,7 +810,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Runs the Compress dialog's choices: any format, split, one per item, delete afterwards. */
     fun compressWith(paths: List<String>, o: CompressOptions) {
-        val dir = if (o.toOtherPane) otherPane.path else activePane.path
+        val dir = o.outputDir ?: if (o.toOtherPane) otherPane.path else activePane.path
         if (readOnlyGuard(dir)) return
         activePane.clearSelection()
         // One archive per item: names never clash (notes.txt + notes.pdf → notes.zip, notes (1).zip), and a dotfile keeps its whole name (.gitignore.zip).
@@ -829,18 +829,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val watch = if (o.deleteAfter) TaskWatch() else null
             val id = when {
                 o.format == com.filex.app.core.archive.ArchiveFormat.ZIP && o.splitBytes == 0L ->
-                    operations.compress(sources, dest.path, o.password, o.level, true)
+                    operations.compress(sources, dest.path, o.password, o.level, true, o.zipEncryption)
                 else -> operations.custom(com.filex.app.core.ops.OpKind.COMPRESS, name, dir) {
                     if (dest.exists()) throw FsException("\"$name\" already exists")
                     val files = sources.map(::File)
                     requireReadable(files)
                     when (o.format) {
                         com.filex.app.core.archive.ArchiveFormat.ZIP ->
-                            com.filex.app.core.archive.ArchiveWriter.splitZip(files, dest, o.password, o.level, o.splitBytes, this)
-                        com.filex.app.core.archive.ArchiveFormat.SEVEN_Z -> com.filex.app.core.archive.SevenZipWriter.write(files, dest, o.level, this)
-                        else -> com.filex.app.core.archive.ArchiveWriter.tar(files, dest, o.format, o.level, this)
+                            com.filex.app.core.archive.ArchiveWriter.splitZip(files, dest, o.password, o.level, o.splitBytes, this, o.zipEncryption)
+                        com.filex.app.core.archive.ArchiveFormat.SEVEN_Z -> com.filex.app.core.archive.SevenZipWriter.write(files, dest, com.filex.app.core.archive.SevenZOptions(
+                            level = o.levelValue, solid = o.solid, threads = o.threads, password = o.password?.takeIf { it.isNotEmpty() },
+                            headerEncryption = o.headerEncryption, volumeBytes = o.splitBytes), this)
+                        else -> com.filex.app.core.archive.ArchiveWriter.tar(files, dest, o.format, o.level, this, o.levelValue)
                     }
-                    if (o.splitBytes > 0 && o.format != com.filex.app.core.archive.ArchiveFormat.ZIP && dest.length() > o.splitBytes) {
+                    if (o.splitBytes > 0 && o.format != com.filex.app.core.archive.ArchiveFormat.ZIP && o.format != com.filex.app.core.archive.ArchiveFormat.SEVEN_Z && dest.length() > o.splitBytes) {
                         com.filex.app.core.archive.ArchiveWriter.splitFile(dest, o.splitBytes, this)
                     }
                     touched(dir)

@@ -312,6 +312,17 @@ data class CompressOptions(
     val eachSeparately: Boolean,
     val deleteAfter: Boolean,
     val toOtherPane: Boolean,
+    /** Slider value 0–9 (7z, gz, bz2, xz, lzma); ZIP uses [level]. */
+    val levelValue: Int = level.value,
+    val zipEncryption: com.filex.app.core.archive.ZipEncryption = com.filex.app.core.archive.ZipEncryption.AES_256,
+    /** 7z: hide the file names too (needs a password). */
+    val headerEncryption: Boolean = false,
+    /** 7z: one block for all files (smaller). */
+    val solid: Boolean = true,
+    /** 7z: worker threads, 0 = automatic. */
+    val threads: Int = 0,
+    /** A folder chosen in the sheet; null = the current pane (or the other pane). */
+    val outputDir: String? = null,
 )
 
 @Composable

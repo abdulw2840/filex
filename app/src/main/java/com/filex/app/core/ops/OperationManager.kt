@@ -122,8 +122,9 @@ class OperationManager(
         sources: List<String>, destZip: String, password: String?,
         level: com.filex.app.core.archive.ZipLevel = com.filex.app.core.archive.ZipLevel.DEFAULT,
         storeCompressed: Boolean = true,
+        encryption: com.filex.app.core.archive.ZipEncryption = com.filex.app.core.archive.ZipEncryption.AES_256,
     ) = start(OpKind.COMPRESS, sources, destZip) {
-        zipLevel = level; zipStoreCompressed = storeCompressed
+        zipLevel = level; zipStoreCompressed = storeCompressed; zipEncryption = encryption
         this.compress(sources, destZip, password?.takeIf { it.isNotEmpty() })
     }
 
@@ -708,6 +709,7 @@ class OperationManager(
 
         var zipLevel = com.filex.app.core.archive.ZipLevel.DEFAULT
         var zipStoreCompressed = true
+        var zipEncryption = com.filex.app.core.archive.ZipEncryption.AES_256
 
         suspend fun compress(sources: List<String>, destZip: String, password: String?) {
             // A zip inside a folder being zipped would be read while it grows, until the disk is full.
@@ -780,11 +782,7 @@ class OperationManager(
             // Stored (uncompressed) entries must declare their size up front, or zip4j refuses them.
             if (store) entrySize = if (item.isDirectory) 0 else item.size
             lastModifiedFileTime = item.lastModified.coerceAtLeast(315_532_800_000L) // zip can't store < 1980
-            if (encrypt) {
-                isEncryptFiles = true
-                encryptionMethod = EncryptionMethod.AES
-                aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
-            }
+            if (encrypt) com.filex.app.core.archive.run { applyEncryption("x", zipEncryption) }
         }
 
         private suspend fun askConflict(src: FileItem, existing: FileItem, targetDir: String): ConflictChoice {

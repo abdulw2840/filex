@@ -122,7 +122,9 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
-    implementation(libs.coil.svg) // draws .svg files (QR codes exported as SVG)
+    implementation(libs.coil.svg)
+    // The real 7-Zip engine: 7z with passwords, header encryption, solid, threads, volumes. (LGPL; credited in the README)
+    implementation(libs.sevenzip) // draws .svg files (QR codes exported as SVG)
     implementation(libs.libsu.core)
     implementation(libs.libsu.io)
     implementation(libs.commons.compress)
@@ -149,5 +151,8 @@ dependencies {
     implementation(libs.telephoto.zoomable)
 
     testImplementation(libs.junit)
+    // Desktop build of the same engine so the unit tests can really create and read 7z archives.
+    testImplementation("net.sf.sevenzipjbinding:sevenzipjbinding:26.06-2.3")
+    testImplementation("net.sf.sevenzipjbinding:sevenzipjbinding-all-platforms:26.06-2.3")
     debugImplementation(libs.androidx.ui.tooling)
 }

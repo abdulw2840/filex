@@ -226,7 +226,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
                         raw += Entry(h.fileName.replace('\\', '/'), h.isDirectory, h.fullUnpackSize.coerceAtLeast(0), h.mTime?.time ?: 0)
                     }
                 }
-                Format.TAR, Format.TAR_GZ, Format.TAR_BZ2, Format.TAR_XZ, Format.TAR_LZ4 -> tar(file, format).use { t ->
+                Format.TAR, Format.TAR_GZ, Format.TAR_BZ2, Format.TAR_XZ, Format.TAR_LZMA, Format.TAR_LZ4 -> tar(file, format).use { t ->
                     var order = -1
                     while (true) {
                         // Counts every entry (links too): a stream of millions of tiny headers is stopped as well.
@@ -284,8 +284,17 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         }
     }
 
-    private fun sevenZ(file: File, pw: String?): SevenZFile =
-        SevenZFile.builder().setFile(file).apply { if (pw != null) setPassword(pw.toCharArray()) }.get()
+    private fun sevenZ(file: File, pw: String?): SevenZFile {
+        val b = SevenZFile.builder().apply { if (pw != null) setPassword(pw.toCharArray()) }
+        // name.7z.001, .002 … read as one archive.
+        if (file.name.endsWith(".7z.001", true)) {
+            val stem = file.name.dropLast(4)
+            val parts = generateSequence(1) { it + 1 }.map { File(file.parentFile, "$stem.%03d".format(it)) }.takeWhile { it.isFile }.toList()
+            val chans = parts.map { java.nio.channels.FileChannel.open(it.toPath(), java.nio.file.StandardOpenOption.READ) }
+            return b.setSeekableByteChannel(org.apache.commons.compress.utils.MultiReadOnlySeekableByteChannel(chans)).get()
+        }
+        return b.setFile(file).get()
+    }
 
     private fun rar(file: File, pw: String?): RarArchive = if (pw == null) RarArchive(file) else RarArchive(file, pw)
 
@@ -297,6 +306,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
                 Format.TAR_BZ2, Format.BZ2 -> BZip2CompressorInputStream(raw, true)
                 // A memory limit, so a crafted header can't ask the decoder for gigabytes.
                 Format.TAR_XZ, Format.XZ -> XZCompressorInputStream(raw, true, PayloadFile.XZ_MEMORY_LIMIT_KB)
+                Format.TAR_LZMA -> org.apache.commons.compress.compressors.lzma.LZMACompressorInputStream(raw, PayloadFile.XZ_MEMORY_LIMIT_KB)
                 Format.TAR_LZ4 -> org.apache.commons.compress.compressors.lz4.FramedLZ4CompressorInputStream(raw, true)
                 else -> raw
             }

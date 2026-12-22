@@ -26,7 +26,7 @@ dependencyResolutionManagement {
         // JitPack only for the libraries published there (Termux, TDLib, libsu, junrar).
         maven {
             url = uri("https://jitpack.io")
-            content { includeGroupByRegex("com\\.github\\.(termux|tdlibx|topjohnwu|junrar).*") }
+            content { includeGroupByRegex("com\\.github\\.(termux|tdlibx|topjohnwu|junrar|WirelessAlien).*") }
         }
     }
 }

@@ -28,6 +28,7 @@ enum class ArchiveFormat(val ext: String, val label: String, val password: Boole
     TAR_GZ("tar.gz", "TAR.GZ"),
     TAR_XZ("tar.xz", "TAR.XZ"),
     TAR_BZ2("tar.bz2", "TAR.BZ2"),
+    TAR_LZMA("tar.lzma", "TAR.LZMA"),
     TAR_LZ4("tar.lz4", "TAR.LZ4"),
     ;
 
@@ -46,13 +47,13 @@ object ArchiveWriter {
     }
 
     /** .tar, .tar.gz, .tar.xz, .tar.bz2, .tar.lz4. Written to a temporary file first. */
-    suspend fun tar(sources: List<File>, dest: File, format: ArchiveFormat, level: ZipLevel, ctx: TaskContext) {
+    suspend fun tar(sources: List<File>, dest: File, format: ArchiveFormat, level: ZipLevel, ctx: TaskContext, levelValue: Int = level.value) {
         val list = entries(sources)
         ctx.setTotals(list.count { it.first.isFile }, list.filter { it.first.isFile }.sumOf { it.first.length() })
         val tmp = File(dest.parentFile, ".filex-${java.util.UUID.randomUUID().toString().take(8)}.tar-part")
         try {
             BufferedOutputStream(FileOutputStream(tmp), 256 * 1024).use { raw ->
-                compressor(raw, format, level).use { comp ->
+                compressor(raw, format, levelValue).use { comp ->
                     TarArchiveOutputStream(comp).use { tar ->
                         tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
                         tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
@@ -83,12 +84,14 @@ object ArchiveWriter {
         }
     }
 
-    private fun compressor(out: OutputStream, format: ArchiveFormat, level: ZipLevel): OutputStream = when (format) {
+    private fun compressor(out: OutputStream, format: ArchiveFormat, level: Int): OutputStream = when (format) {
         ArchiveFormat.TAR_GZ -> GzipCompressorOutputStream(out, GzipParameters().apply {
-            compressionLevel = level.gz
+            compressionLevel = level.coerceIn(0, 9)
         })
-        ArchiveFormat.TAR_XZ -> XZCompressorOutputStream(out, level.xz)
-        ArchiveFormat.TAR_BZ2 -> BZip2CompressorOutputStream(out, level.gz.coerceIn(1, 9))
+        // xz / lzma presets above 6 need hundreds of MB of memory to compress.
+        ArchiveFormat.TAR_XZ -> XZCompressorOutputStream(out, level.coerceIn(0, 6))
+        ArchiveFormat.TAR_LZMA -> org.apache.commons.compress.compressors.lzma.LZMACompressorOutputStream(out)
+        ArchiveFormat.TAR_BZ2 -> BZip2CompressorOutputStream(out, level.coerceIn(1, 9))
         ArchiveFormat.TAR_LZ4 -> FramedLZ4CompressorOutputStream(out)
         else -> object : java.io.FilterOutputStream(out) {
             override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
@@ -99,7 +102,7 @@ object ArchiveWriter {
      * ZIP split into volumes of [partBytes] (name.z01, name.z02 … name.zip), the standard format
      * 7-Zip, WinRAR and filex open. Folder structure and AES password are kept.
      */
-    suspend fun splitZip(sources: List<File>, dest: File, password: String?, level: ZipLevel, partBytes: Long, ctx: TaskContext) {
+    suspend fun splitZip(sources: List<File>, dest: File, password: String?, level: ZipLevel, partBytes: Long, ctx: TaskContext, encryption: ZipEncryption = ZipEncryption.AES_256) {
         // name.zip and its volumes name.z01, name.z02 …: never write over (or later delete) files that were already there.
         val dir = dest.parentFile
         val partName = Regex(Regex.escape(dest.nameWithoutExtension) + "\\.z\\d{2,}")
@@ -121,7 +124,7 @@ object ArchiveWriter {
             val deflate = level.deflate
             compressionMethod = if (deflate == null) CompressionMethod.STORE else CompressionMethod.DEFLATE
             if (deflate != null) compressionLevel = deflate
-            if (password != null) { isEncryptFiles = true; encryptionMethod = EncryptionMethod.AES; aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256 }
+            applyEncryption(password, encryption)
         }
         val zip = if (password != null) ZipFile(dest, password.toCharArray()) else ZipFile(dest)
         zip.isRunInThread = true
