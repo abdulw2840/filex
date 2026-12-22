@@ -52,6 +52,8 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - Copy, move, rename, delete with progress, pause and conflict handling
 - Batch rename with templates: `{P}` name, `{S}` extension, `{T}` date, `{N}` / `{zN}` counters, `{AN}` `{AP}` `{AV}` `{AC}` APK details
 - Recycle bin, bookmarks, search, sorting and thumbnails for photos and videos
+- Long-press an item for a floating quick-action bar: share, LocalSend, compress, properties, copy path, vault, tools
+- With two panes, copy, move, extract and compress go to the other pane by default
 - Shows up in Android's own file picker, so other apps can open files through filex
 
 ### 🔓 Root & Shizuku
@@ -61,7 +63,11 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - Built-in terminal with tabs, a root shell and extra keys (Esc, Tab, Ctrl, Alt, arrows)
 
 ### 🗜 Archives
-- Browse ZIP, RAR and 7z without extracting
+- Create ZIP, 7z and TAR (gz, bz2, xz, lzma, lz4) from one compact pop-up; settings stay folded away until you need them
+- 7z through a native 7-Zip engine: levels 0–9, solid mode, threads, password with hidden file names, split parts (`.7z.001`)
+- ZIP with AES-256, AES-128 or classic ZIP passwords, and split volumes
+- Written to a temporary file first and swapped in at the end: cancelling never leaves a broken archive, and originals are only deleted after success
+- Browse ZIP, RAR, 7z (including split `.7z.001`) and TAR without extracting
 - Open Android ROM `payload.bin`, even inside a ROM zip, and copy out partition images
 
 ### ☁ TeleDrive: Telegram cloud, built in
@@ -112,6 +118,7 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - **[AB Download Manager](https://github.com/amir1376/ab-download-manager)** by amir1376: the reference for the FileX Downloader's multi-connection engine
 - **[LocalSend](https://github.com/localsend/localsend)**: the open protocol behind filex's LocalSend sharing
 - **[Exodus Privacy](https://exodus-privacy.eu.org)**: the idea of finding trackers by their code signatures
+- **[7-Zip](https://www.7-zip.org)** through the [7-Zip-JBinding](https://github.com/WirelessAlien/7-Zip-JBinding-4Android) Android build by WirelessAlien (LGPL): the engine behind 7z creation
 - Built on open-source libraries: [TDLib](https://github.com/tdlib/td), [libsu](https://github.com/topjohnwu/libsu), [Shizuku](https://github.com/RikkaApps/Shizuku), [Tink](https://github.com/tink-crypto/tink-java), [zip4j](https://github.com/srikanth-lingala/zip4j), [Apache Commons Compress](https://commons.apache.org/proper/commons-compress/), [junrar](https://github.com/junrar/junrar), [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android), [Termux terminal view](https://github.com/termux/termux-app), [Media3](https://github.com/androidx/media), [Coil](https://github.com/coil-kt/coil), [MaterialKolor](https://github.com/jordond/MaterialKolor)
 
 ## Requirements
