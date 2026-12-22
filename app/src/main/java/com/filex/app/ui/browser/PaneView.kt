@@ -103,7 +103,7 @@ fun PaneView(
                     isRefreshing = state.refreshing,
                     onRefresh = { controller.userRefresh() },
                     modifier = Modifier.fillMaxSize(),
-                ) { FileList(controller, state, dual, thumbnails, onOpen) }
+                ) { FileList(controller, state, dual, thumbnails, onOpen, onLongPress) }
             }
         }
     }
@@ -116,6 +116,7 @@ private fun FileList(
     dual: Boolean,
     thumbnails: Boolean,
     onOpen: (FileItem) -> Unit,
+    onLongPress: () -> Unit,
 ) {
     val path = state.path
     val listState = remember(path) {

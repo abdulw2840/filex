@@ -213,6 +213,22 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                     clip?.let { c ->
                         PasteBar(c, onCancel = vm::clearClip, onPaste = vm::paste)
                     }
+                    val shareSel: () -> Unit = {
+                                val chosen = active.selectedItems.filter { !it.isDirectory }
+                                scope.launch {
+                                    // Checking files can block on slow storage: off the main thread.
+                                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        chosen.filter { !it.path.contains("!/") && java.io.File(it.path).canRead() }.map { it.path }
+                                    }
+                                    when {
+                                        ok.isEmpty() -> android.widget.Toast.makeText(context, if (chosen.isEmpty()) "Folders can't be shared. Select files." else "These files can't be shared directly (inside an archive or only readable with root). Copy them to normal storage first.", android.widget.Toast.LENGTH_LONG).show()
+                                        else -> {
+                                            if (ok.size < chosen.size) android.widget.Toast.makeText(context, "Sharing ${ok.size} of ${chosen.size} files; the others can't be shared directly.", android.widget.Toast.LENGTH_LONG).show()
+                                            Intents.share(context, ok)
+                                        }
+                                    }
+                                }
+                            }
                     androidx.compose.animation.AnimatedVisibility(quick && active.selectionMode) {
                         Surface(
                             shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -239,22 +255,6 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             }
                         }
                     }
-                    val shareSel: () -> Unit = {
-                                val chosen = active.selectedItems.filter { !it.isDirectory }
-                                scope.launch {
-                                    // Checking files can block on slow storage: off the main thread.
-                                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        chosen.filter { !it.path.contains("!/") && java.io.File(it.path).canRead() }.map { it.path }
-                                    }
-                                    when {
-                                        ok.isEmpty() -> android.widget.Toast.makeText(context, if (chosen.isEmpty()) "Folders can't be shared. Select files." else "These files can't be shared directly (inside an archive or only readable with root). Copy them to normal storage first.", android.widget.Toast.LENGTH_LONG).show()
-                                        else -> {
-                                            if (ok.size < chosen.size) android.widget.Toast.makeText(context, "Sharing ${ok.size} of ${chosen.size} files; the others can't be shared directly.", android.widget.Toast.LENGTH_LONG).show()
-                                            Intents.share(context, ok)
-                                        }
-                                    }
-                                }
-                            }
                     if (active.selectionMode) {
                         SelectionBottomBar(
                             count = active.selection.size,
