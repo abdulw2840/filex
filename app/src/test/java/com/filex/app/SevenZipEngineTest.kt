@@ -7,7 +7,6 @@ import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.utils.MultiReadOnlySeekableByteChannel
 import org.junit.After
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
@@ -32,7 +31,7 @@ class SevenZipEngineTest {
     }
 
     @Before fun setUp() {
-        assumeTrue("native 7-Zip engine available", SevenZipEngine.available())
+        assertTrue("native 7-Zip engine must load in tests", SevenZipEngine.available())
         root = Files.createTempDirectory("sz").toFile()
         src = File(root, "in").also { it.mkdirs() }
         val r = Random(7)
