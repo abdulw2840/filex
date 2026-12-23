@@ -114,8 +114,9 @@ fun ReportProblemDialog(onDismiss: () -> Unit) {
                     GridAction(stringResource(R.string.report_share), {
                         val t = r?.text() ?: return@GridAction
                         scope.launch {
-                            val f = withContext(Dispatchers.IO) { File(ctx.cacheDir, "share/filex-report.txt").apply { parentFile?.mkdirs(); writeText(t) } }
-                            Intents.share(ctx, listOf(f.path))
+                            val f = withContext(Dispatchers.IO) { runCatching { File(ctx.cacheDir, "share/filex-report.txt").apply { parentFile?.mkdirs(); writeText(t) } } }
+                            f.onSuccess { Intents.share(ctx, listOf(it.path)) }
+                                .onFailure { status = "Couldn't share: ${it.message ?: "the phone's storage may be full"}. Copy works." }
                         }
                     }, icon = Icons.Rounded.Share, enabled = r != null)
                     GridAction(stringResource(R.string.report_open_issue), {

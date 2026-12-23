@@ -29,18 +29,22 @@ object CrashLog {
                 val report = "filex ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
                     "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
                     SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) + " · thread ${thread.name}\n\n" + sw
-                file(app).writeText(report)
-                kept(app).writeText(report)
+                file(app).writeText(clip(report))
+                kept(app).writeText(clip(report))
             }
             previous?.uncaughtException(thread, e)
         }
     }
 
-    /** The last crash report, or null. */
-    fun pending(c: Context): String? = file(c).takeIf { it.exists() }?.readText()
+    /** A huge report (an exception quoting a whole file) is cut in the middle: the cause is at the end. */
+    private fun clip(s: String) = if (s.length <= 60_000) s else s.take(40_000) + "\n\n… cut …\n\n" + s.takeLast(20_000)
+
+    /** The last crash report, or null. Never throws: an unreadable report is dropped so it can't block the next start. */
+    fun pending(c: Context): String? = runCatching { file(c).takeIf { it.exists() }?.readText()?.let(::clip) }
+        .getOrElse { runCatching { file(c).delete() }; null }
     fun clear(c: Context) { file(c).delete() }
 
     /** The last crash, kept until the next one replaces it or the user forgets it. */
-    fun lastKept(c: Context): String? = kept(c).takeIf { it.exists() }?.readText()
+    fun lastKept(c: Context): String? = runCatching { kept(c).takeIf { it.exists() }?.readText()?.let(::clip) }.getOrNull()
     fun forget(c: Context) { kept(c).delete(); file(c).delete() }
 }

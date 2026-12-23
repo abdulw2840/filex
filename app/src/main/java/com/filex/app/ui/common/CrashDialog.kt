@@ -53,8 +53,10 @@ fun CrashReportDialog() {
         confirmButton = {
             TextButton(onClick = {
                 scope.launch {
-                    val f = withContext(Dispatchers.IO) { File(context.cacheDir, "share/filex-crash.txt").apply { parentFile?.mkdirs(); writeText(text) } }
-                    Intents.share(context, listOf(f.path)); done()
+                    // A full phone can't write the file: say so and keep the report (Copy still works).
+                    val f = withContext(Dispatchers.IO) { runCatching { File(context.cacheDir, "share/filex-crash.txt").apply { parentFile?.mkdirs(); writeText(text) } } }
+                    f.onSuccess { Intents.share(context, listOf(it.path)); done() }
+                        .onFailure { Intents.toast(context, "Couldn't share: ${it.message ?: "the phone's storage may be full"}. Copy works.") }
                 }
             }) { Text("Share") }
         },
