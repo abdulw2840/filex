@@ -90,7 +90,7 @@ object ArchiveWriter {
         })
         // xz / lzma presets above 6 need hundreds of MB of memory to compress.
         ArchiveFormat.TAR_XZ -> XZCompressorOutputStream(out, level.coerceIn(0, 6))
-        ArchiveFormat.TAR_LZMA -> org.apache.commons.compress.compressors.lzma.LZMACompressorOutputStream(out)
+        ArchiveFormat.TAR_LZMA -> org.tukaani.xz.LZMAOutputStream(out, org.tukaani.xz.LZMA2Options(level.coerceIn(0, 6)), -1)
         ArchiveFormat.TAR_BZ2 -> BZip2CompressorOutputStream(out, level.coerceIn(1, 9))
         ArchiveFormat.TAR_LZ4 -> FramedLZ4CompressorOutputStream(out)
         else -> object : java.io.FilterOutputStream(out) {

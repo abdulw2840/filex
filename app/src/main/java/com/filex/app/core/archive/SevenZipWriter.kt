@@ -96,6 +96,9 @@ object SevenZipWriter {
         val dir = dest.parentFile ?: File(".")
         val tmpName = ".${dest.name}.filex-part"
         val tmp = File(dir, tmpName)
+        // Leftovers of an earlier crash: "rw" doesn't truncate, so old bytes could end up after the new archive.
+        tmp.delete()
+        for (i in 1..VolumedOutStream.MAX_VOLUMES) { if (!File(dir, "$tmpName.%03d".format(i)).delete()) break }
         val vol = if (o.volumeBytes > 0) VolumedOutStream(tmpName, dir, o.volumeBytes) else null
         val raf = if (vol == null) java.io.RandomAccessFile(tmp, "rw") else null
         val out: net.sf.sevenzipjbinding.IOutStream = vol ?: net.sf.sevenzipjbinding.impl.RandomAccessFileOutStream(raf)

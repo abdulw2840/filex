@@ -290,8 +290,14 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         if (file.name.endsWith(".7z.001", true)) {
             val stem = file.name.dropLast(4)
             val parts = generateSequence(1) { it + 1 }.map { File(file.parentFile, "$stem.%03d".format(it)) }.takeWhile { it.isFile }.toList()
-            val chans = parts.map { java.nio.channels.FileChannel.open(it.toPath(), java.nio.file.StandardOpenOption.READ) }
-            return b.setSeekableByteChannel(org.apache.commons.compress.utils.MultiReadOnlySeekableByteChannel(chans)).get()
+            val chans = ArrayList<java.nio.channels.SeekableByteChannel>()
+            try {
+                parts.forEach { chans += java.nio.channels.FileChannel.open(it.toPath(), java.nio.file.StandardOpenOption.READ) }
+                return b.setSeekableByteChannel(org.apache.commons.compress.utils.MultiReadOnlySeekableByteChannel(chans)).get()
+            } catch (e: Throwable) {
+                chans.forEach { runCatching { it.close() } }
+                throw e
+            }
         }
         return b.setFile(file).get()
     }

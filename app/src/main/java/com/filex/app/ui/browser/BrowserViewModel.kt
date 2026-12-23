@@ -1208,7 +1208,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 /** "photos.tar.gz" -> "photos", "a.zip" -> "a". */
 fun archiveBaseName(name: String): String {
     val lower = name.lowercase()
-    val double = listOf(".tar.gz", ".tar.bz2", ".tar.xz", ".tar.lz4").firstOrNull { lower.endsWith(it) }
+    val double = listOf(".tar.gz", ".tar.bz2", ".tar.xz", ".tar.lzma", ".tar.lz4", ".7z.001").firstOrNull { lower.endsWith(it) }
     return if (double != null) name.dropLast(double.length) else name.substringBeforeLast('.').ifEmpty { name }
 }
 

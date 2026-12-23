@@ -401,7 +401,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         is BrowserDialog.BatchRename -> BatchRenameDialog(d.items.map { it.path }, { dialog = null }) { dialog = null; vm.batchRename(it) }
         BrowserDialog.New -> NewItemDialog({ dialog = null }, onFolder = { vm.createFolder(it); dialog = null }, onFile = { vm.createFile(it); dialog = null })
         is BrowserDialog.ExtractTo -> ExtractDialog(
-            d.item, here = vm.activePane.path, other = if (dual) vm.otherPane.path else null, onDismiss = { dialog = null },
+            d.item, here = vm.activePane.path, other = if (dual) vm.otherPane.path.takeUnless { it.contains("!/") } else null, onDismiss = { dialog = null },
         ) { dest, intoFolder, deleteAfter -> dialog = null; vm.extractTo(d.item, dest, intoFolder, deleteAfter) }
         BrowserDialog.NewFolder -> NameDialog("New folder", "", "Create", { dialog = null }) { vm.createFolder(it); dialog = null }
         BrowserDialog.NewFile -> NameDialog("New file", "", "Create", { dialog = null }) { vm.createFile(it); dialog = null }
@@ -417,7 +417,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             onClipboard = { vm.clipSelection(d.move); dialog = null },
         )
         is BrowserDialog.Properties -> PropertiesDialog((context.applicationContext as FilexApp).graph.fs, d.items) { dialog = null }
-        is BrowserDialog.Compress -> CompressSheet(d.items, if (dual) vm.otherPane.path else null, vm.recycleBinEnabled == true, { dialog = null }) { opts ->
+        is BrowserDialog.Compress -> CompressSheet(d.items, if (dual) vm.otherPane.path.takeUnless { it.contains("!/") } else null, vm.recycleBinEnabled == true, { dialog = null }) { opts ->
             vm.compressWith(d.items.map { it.path }, opts); dialog = null
         }
         BrowserDialog.Sort -> SortDialog(settings.sort, { dialog = null }) { vm.setSort(it); dialog = null }

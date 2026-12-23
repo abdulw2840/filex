@@ -136,4 +136,12 @@ class SevenZipEngineTest {
         runBlocking { ArchiveWriter.splitZip(listOf(text), zip, null, ZipLevel.BALANCED, 100_000_000, Ctx()) }
         assertTrue("zip ${zip.length()} vs $raw", zip.length() < raw / 20)
     }
+
+    @Test fun staleTempFileFromACrashDoesNotCorruptTheNewArchive() {
+        // A bigger leftover with the same temp name: its tail must not survive into the new archive.
+        File(root, ".stale.7z.filex-part").writeBytes(ByteArray(3_000_000) { 0x55 })
+        val f = write("stale.7z", SevenZOptions(level = 5))
+        SevenZFile.builder().setFile(f).get().use { check(it) }
+        assertTrue("archive is much smaller than the leftover", f.length() < 1_000_000)
+    }
 }
