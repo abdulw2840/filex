@@ -72,7 +72,10 @@ class AdBlock(private val context: Context) {
         }
         if (ok == 0 || set.size < 1000) throw java.io.IOException("Couldn't download the ad lists")
         file.parentFile?.mkdirs()
-        file.writeText(set.joinToString("\n"))
+        // Temp file, then swap: a write cut short (filex closed mid-save) keeps the previous list whole.
+        val tmp = java.io.File(file.path + ".tmp")
+        tmp.writeText(set.joinToString("\n"))
+        if (!tmp.renameTo(file)) { tmp.delete(); throw java.io.IOException("Couldn't save the ad list") }
         set.addAll(BUILT_IN)
         domains = set
         prefs.edit().putLong("updated", System.currentTimeMillis()).apply()

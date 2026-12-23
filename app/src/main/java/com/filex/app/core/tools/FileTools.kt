@@ -44,7 +44,7 @@ object FileTools {
         require(partBytes > 0)
         val count = ((file.length() + partBytes - 1) / partBytes).toInt().coerceAtLeast(1)
         ctx.setTotals(count, file.length())
-        val names = (1..count).map { File(dir, "${file.name}.%03d".format(it)) }
+        val names = (1..count).map { File(dir, "${file.name}.${it.toString().padStart(3, '0')}") }
         names.firstOrNull { it.exists() }?.let { throw IllegalStateException("\"${it.name}\" already exists") }
         val parts = ArrayList<File>()
         try {
@@ -71,7 +71,7 @@ object FileTools {
         val numbered = sorted.map { Regex("\\.(\\d{3,})$").find(it.name)?.groupValues?.get(1)?.toIntOrNull() }
         if (numbered.all { it != null } && sorted.size > 1) {
             numbered.forEachIndexed { i, n ->
-                if (n != numbered.first()!! + i) throw IllegalStateException("Part ${"%03d".format(numbered.first()!! + i)} is missing")
+                if (n != numbered.first()!! + i) throw IllegalStateException("Part ${"%03d".format(java.util.Locale.ROOT, numbered.first()!! + i)} is missing")
             }
         }
         val first = sorted.first().name

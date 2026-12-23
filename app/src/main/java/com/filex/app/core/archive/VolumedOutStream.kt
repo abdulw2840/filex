@@ -19,7 +19,7 @@ class VolumedOutStream(private val base: String, private val dir: File, private 
     private var raf: RandomAccessFile? = null
     private val created = sortedSetOf<Int>()
 
-    fun volumeFile(i: Int) = File(dir, "$base.%03d".format(i + 1))
+    fun volumeFile(i: Int) = File(dir, "$base.${(i + 1).toString().padStart(3, '0')}")
     fun volumes(): List<File> = created.map { volumeFile(it) }
 
     private fun open(i: Int): RandomAccessFile {

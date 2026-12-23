@@ -94,7 +94,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         when {
             name.endsWith(".zip", true) -> {
                 val z = if (name.endsWith(".ZIP")) "Z" else "z"
-                walk(1) { "${name.dropLast(4)}.$z%02d".format(it) }
+                walk(1) { "${name.dropLast(4)}.$z${it.toString().padStart(2, '0')}" }
             }
             part != null -> {
                 val width = part.groupValues[2].length
@@ -104,7 +104,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
             }
             name.endsWith(".rar", true) -> {
                 val r = if (name.endsWith(".RAR")) "R" else "r"
-                walk(0) { "${name.dropLast(4)}.$r%02d".format(it) }
+                walk(0) { "${name.dropLast(4)}.$r${it.toString().padStart(2, '0')}" }
             }
         }
         return out
@@ -289,7 +289,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         // name.7z.001, .002 … read as one archive.
         if (file.name.endsWith(".7z.001", true)) {
             val stem = file.name.dropLast(4)
-            val parts = generateSequence(1) { it + 1 }.map { File(file.parentFile, "$stem.%03d".format(it)) }.takeWhile { it.isFile }.toList()
+            val parts = generateSequence(1) { it + 1 }.map { File(file.parentFile, "$stem.${it.toString().padStart(3, '0')}") }.takeWhile { it.isFile }.toList()
             val chans = ArrayList<java.nio.channels.SeekableByteChannel>()
             try {
                 parts.forEach { chans += java.nio.channels.FileChannel.open(it.toPath(), java.nio.file.StandardOpenOption.READ) }

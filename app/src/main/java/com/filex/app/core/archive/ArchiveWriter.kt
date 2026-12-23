@@ -180,7 +180,7 @@ object ArchiveWriter {
         if (!file.isFile || length <= 0L) throw java.io.IOException("${file.name} is empty, so there is nothing to split")
         if (length <= partBytes) throw java.io.IOException("${file.name} already fits in one part, so it wasn't split")
         val count = ((length + partBytes - 1) / partBytes).coerceAtLeast(1)
-        (1..count).map { File(file.parentFile, "${file.name}.%03d".format(it)) }.firstOrNull { it.exists() }?.let {
+        (1..count).map { File(file.parentFile, "${file.name}.${it.toString().padStart(3, '0')}") }.firstOrNull { it.exists() }?.let {
             throw java.io.IOException("\"${it.name}\" already exists in this folder, so ${file.name} wasn't split. Move or rename it first.")
         }
         val parts = ArrayList<File>()
@@ -195,7 +195,7 @@ object ArchiveWriter {
                     currentCoroutineContext().ensureActive()
                     // Exactly filled the last part: don't start (and then drop) an extra one.
                     if (parts.isNotEmpty() && total == length) break
-                    val part = File(file.parentFile, "${file.name}.%03d".format(index++))
+                    val part = File(file.parentFile, "${file.name}.${(index++).toString().padStart(3, '0')}")
                     // createNewFile is atomic: a file that appeared meanwhile is never overwritten (nor deleted below).
                     if (!part.createNewFile()) throw java.io.IOException("\"${part.name}\" already exists in this folder, so ${file.name} wasn't split")
                     parts += part

@@ -98,7 +98,7 @@ object SevenZipWriter {
         val tmp = File(dir, tmpName)
         // Leftovers of an earlier crash: "rw" doesn't truncate, so old bytes could end up after the new archive.
         tmp.delete()
-        for (i in 1..VolumedOutStream.MAX_VOLUMES) { if (!File(dir, "$tmpName.%03d".format(i)).delete()) break }
+        for (i in 1..VolumedOutStream.MAX_VOLUMES) { if (!File(dir, "$tmpName.${i.toString().padStart(3, '0')}").delete()) break }
         val vol = if (o.volumeBytes > 0) VolumedOutStream(tmpName, dir, o.volumeBytes) else null
         val raf = if (vol == null) java.io.RandomAccessFile(tmp, "rw") else null
         val out: net.sf.sevenzipjbinding.IOutStream = vol ?: net.sf.sevenzipjbinding.impl.RandomAccessFileOutStream(raf)
@@ -130,7 +130,7 @@ object SevenZipWriter {
         } else {
             val moved = ArrayList<File>()
             for ((i, f) in made.withIndex()) {
-                val t = File(dir, "${dest.name}.%03d".format(i + 1))
+                val t = File(dir, "${dest.name}.${(i + 1).toString().padStart(3, '0')}")
                 if (!f.renameTo(t)) { moved.forEach { it.delete() }; made.forEach { it.delete() }; throw java.io.IOException("Couldn't save ${t.name}") }
                 moved += t
             }
