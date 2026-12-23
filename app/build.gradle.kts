@@ -62,7 +62,15 @@ android {
         buildConfig = true
     }
 
+    // The terminal's native part, rebuilt 16 KB page aligned (src/main/cpp/termux): the copy inside the
+    // terminal-emulator release is 4 KB aligned and doesn't load on phones with 16 KB memory pages.
+    externalNativeBuild {
+        ndkBuild { path = file("src/main/cpp/termux/Android.mk") }
+    }
+
     packaging {
+        // filex's own libtermux.so (above) is packaged instead of the library's.
+        jniLibs { pickFirsts += "**/libtermux.so" }
         resources {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES", "META-INF/INDEX.LIST", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
         }

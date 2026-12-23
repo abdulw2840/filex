@@ -290,7 +290,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
                                 c.requestMethod = "POST"; c.doOutput = true
                                 c.setRequestProperty("Content-Type", "application/json")
                                 c.outputStream.use { it.write(info().toString().toByteArray()) }
-                                if (c.responseCode == 200) upsert(peerFrom(JSONObject(c.inputStream.bufferedReader().readText()), host).copy(https = https))
+                                if (c.responseCode == 200) upsert(peerFrom(JSONObject(c.smallBody()), host).copy(https = https))
                                 c.disconnect()
                             }.isSuccess
                             if (ok) break
@@ -310,7 +310,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
                 c.requestMethod = "POST"; c.doOutput = true
                 c.setRequestProperty("Content-Type", "application/json")
                 c.outputStream.use { it.write(info().toString().toByteArray()) }
-                val p = if (c.responseCode == 200) peerFrom(JSONObject(c.inputStream.bufferedReader().readText()), ip).copy(https = https) else null
+                val p = if (c.responseCode == 200) peerFrom(JSONObject(c.smallBody()), ip).copy(https = https) else null
                 c.disconnect(); p
             }.getOrNull()
             if (found != null) { upsert(found); return@withContext found }
@@ -324,7 +324,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         c.setRequestProperty("Content-Type", "application/json")
         c.outputStream.use { it.write(info().toString().toByteArray()) }
         val code = c.responseCode
-        if (code == 200) runCatching { upsert(peerFrom(JSONObject(c.inputStream.bufferedReader().readText()), p.ip)) }
+        if (code == 200) runCatching { upsert(peerFrom(JSONObject(c.smallBody()), p.ip)) }
         c.disconnect()
         if (code != 200) throw java.io.IOException("register $code")
     }
@@ -394,7 +394,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
             c.setRequestProperty("Content-Type", "application/json")
             c.outputStream.use { it.write(body) }
             val code = c.responseCode
-            val resp = runCatching { c.inputStream.bufferedReader().readText() }.getOrNull()
+            val resp = runCatching { c.smallBody() }.getOrNull()
             c.disconnect()
             when (code) {
                 200 -> Unit
@@ -748,6 +748,21 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         const val PORT = 53317
         const val GROUP = "224.0.0.167"
         private const val ALIAS = "filex_localsend_tls"
-        fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+        /** Replies from other devices are small JSON: never read more than 1 MB from one (a misbehaving one can't fill memory). */
+    private fun java.net.HttpURLConnection.smallBody(): String {
+        val buf = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(8192)
+        inputStream.use { input ->
+            while (true) {
+                val n = input.read(chunk)
+                if (n < 0) break
+                buf.write(chunk, 0, n)
+                if (buf.size() > 1 shl 20) throw java.io.IOException("The other device sent too much")
+            }
+        }
+        return buf.toString("UTF-8")
+    }
+
+    fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
     }
 }

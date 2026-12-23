@@ -24,6 +24,16 @@ class Term(val id: Int, val root: Boolean, val label: String) {
 class Terminals(context: Context) {
     private val app = context.applicationContext
     val sessions = mutableStateListOf<Term>()
+
+    /**
+     * The terminal's native part (libtermux.so) loads on this phone. Without this check a failure (a broken
+     * install missing it) would surface inside the terminal view's layout and close filex.
+     */
+    val nativeReady: Boolean by lazy {
+        runCatching { Class.forName("com.termux.terminal.JNI", true, javaClass.classLoader); true }
+            .onFailure { android.util.Log.w("filex", "The terminal library didn't load", it) }
+            .getOrDefault(false)
+    }
     private var next = 1
     /** The terminal view currently on screen gets redraw / bell events. */
     var view: TerminalSessionClient? = null

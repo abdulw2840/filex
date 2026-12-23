@@ -146,11 +146,22 @@ fun TableViewerScreen(path: String, onClose: () -> Unit, onEdit: () -> Unit) {
         IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Rounded.Search, "Filter") }
     }) { m ->
         Status(m, res) { text ->
-            val table by produceState<List<List<String>>?>(null, text) {
-                value = withContext(Dispatchers.Default) { Csv.parse(text, Csv.detectDelimiter(text, PathUtils.name(path).substringAfterLast('.', "").lowercase())) }
+            // null = still reading; empty Result failure = too big to hold as a grid (the text itself did fit).
+            val table by produceState<Result<List<List<String>>>?>(null, text) {
+                value = withContext(Dispatchers.Default) {
+                    try { Result.success(Csv.parse(text, Csv.detectDelimiter(text, PathUtils.name(path).substringAfterLast('.', "").lowercase()))) }
+                    catch (e: OutOfMemoryError) { Result.failure(e) }
+                }
             }
-            val rows = table
-            if (rows == null) { Box(m, contentAlignment = Alignment.Center) { LoadingIndicator() }; return@Status }
+            val parsed = table
+            if (parsed == null) { Box(m, contentAlignment = Alignment.Center) { LoadingIndicator() }; return@Status }
+            val rows = parsed.getOrNull()
+            if (rows == null) {
+                Box(m.padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text("This table is too big to show as a grid on this phone. Edit, in the ⋮ menu, opens it as text.", textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+                return@Status
+            }
             if (rows.isEmpty()) { Box(m, contentAlignment = Alignment.Center) { Text("Empty file") }; return@Status }
             val cols = rows.maxOf { it.size }
             val body = remember(rows) { rows.drop(1) }

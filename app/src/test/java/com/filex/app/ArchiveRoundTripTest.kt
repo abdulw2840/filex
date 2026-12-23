@@ -216,6 +216,33 @@ class ArchiveRoundTripTest {
         extractAndCompare(out)
     }
 
+    /** A name with "%" (common in downloads: "My%20Archive.zip") once went through a format string and broke. */
+    @Test fun splitZipWithPercentInNameComesBackWhole() {
+        val out = File(root, "My%20Archive 50%off.zip")
+        runBlocking { ArchiveWriter.splitZip(listOf(src), out, null, ZipLevel.FASTEST, 700_000, Ctx()) }
+        val parts = root.listFiles { f -> f.name.startsWith("My%20Archive 50%off.z") }.orEmpty().map { it.name }.sorted()
+        assertTrue("more than one part: $parts", parts.size > 1)
+        assertTrue("first extra part is .z01: $parts", "My%20Archive 50%off.z01" in parts)
+        extractAndCompare(out)
+    }
+
+    /** Part numbers are plain 0-9 whatever the phone's language (Arabic would write ٠٠١). */
+    @Test fun splitPartsUseLatinDigitsInAnyLanguage() {
+        val before = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"))
+            val big = File(root, "50%off.bin").apply { writeBytes(ByteArray(700_001).also { Random(3).nextBytes(it) }) }
+            val parts = runBlocking { ArchiveWriter.splitFile(big, 300_000, Ctx()) }
+            assertEquals(listOf("50%off.bin.001", "50%off.bin.002", "50%off.bin.003"), parts.map { it.name })
+            val out = File(root, "arabic.zip")
+            runBlocking { ArchiveWriter.splitZip(listOf(src), out, null, ZipLevel.FASTEST, 700_000, Ctx()) }
+            assertTrue("zip volumes use 0-9", File(root, "arabic.z01").isFile)
+            extractAndCompare(out)
+        } finally {
+            java.util.Locale.setDefault(before)
+        }
+    }
+
     @Test fun splitFileConcatenatesBack() {
         val big = File(root, "big.bin").apply { writeBytes(ByteArray(1_000_003).also { Random(7).nextBytes(it) }) }
         val original = big.readBytes()

@@ -47,6 +47,7 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     val terms = graph.terminals
+    if (!terms.nativeReady) { TerminalUnavailable(onClose); return }
     val density = LocalDensity.current
     var current by remember { mutableStateOf<Term?>(null) }
     var currentId by rememberSaveable { mutableIntStateOf(-1) }
@@ -286,6 +287,30 @@ private fun Key(label: String, on: Boolean = false, onClick: () -> Unit) {
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
             Text(label, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/** Shown instead of a terminal that couldn't start, so opening it never closes filex. */
+@Composable
+private fun TerminalUnavailable(onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    val cs = androidx.compose.material3.MaterialTheme.colorScheme
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxSize().background(cs.surface).systemBarsPadding().padding(32.dp),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        androidx.compose.foundation.layout.Column(
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        ) {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Terminal, null, Modifier.size(48.dp), tint = cs.onSurfaceVariant)
+            androidx.compose.material3.Text("The terminal can't start on this phone", style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            androidx.compose.material3.Text("Android couldn't load the part of filex that runs it. Reinstalling filex usually fixes this.",
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            androidx.compose.material3.Button(onClick = onClose) { androidx.compose.material3.Text("Close") }
         }
     }
 }
