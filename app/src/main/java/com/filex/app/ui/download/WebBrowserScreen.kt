@@ -673,7 +673,7 @@ private class PageFile(val url: String, val name: String, val web: WebView)
 internal fun safeFileName(raw: String?, fallback: String = "download.bin"): String {
     val n = (raw ?: "").substringAfterLast('/').substringAfterLast('\\')
         .filter { it >= ' ' && it != '\u007f' }.trim().trimStart('.', ' ').trim()
-    return n.take(180).let { if (it.isBlank() || it == "." || it == "..") fallback else it }
+    return com.filex.app.util.FileNames.fit(n.take(180)).let { if (it.isBlank() || it == "." || it == "..") fallback else it }
 }
 
 private fun downloadDir() = java.io.File(com.filex.app.core.fs.StorageRoots.internal, "Download").apply { mkdirs() }

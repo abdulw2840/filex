@@ -23,7 +23,8 @@ object DownloadNames {
         if (!name.contains('.') && type != null && type !in generic) {
             MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { name += ".$it" }
         }
-        return name.take(200)
+        // 255 bytes per name, and the .part file adds ~30: long Chinese or emoji names are fitted by bytes.
+        return com.filex.app.util.FileNames.fit(name.take(200))
     }
 
     /** filename*=UTF-8''na%20me.zip (wins, it carries the real characters) or filename="name.zip". */

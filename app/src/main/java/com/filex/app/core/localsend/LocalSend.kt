@@ -645,6 +645,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         val dir = File(settings.dir).apply { mkdirs() }
         // Folders come as "Folder/sub/file.ext": keep the structure, never step outside the folder.
         val rel = f.name.replace('\\', '/').split('/').filter { it.isNotBlank() && it != ".." && it != "." }
+            .map { com.filex.app.util.FileNames.fit(it) } // 255 bytes per name: long Chinese or emoji names are fitted
         val parent = rel.dropLast(1).fold(dir) { d, s -> File(d, s) }.apply { mkdirs() }
         val target = DriveTasks.freeName(parent, rel.lastOrNull() ?: "file")
         val part = File(parent, ".${target.name}.filex-part")

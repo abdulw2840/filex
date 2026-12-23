@@ -319,7 +319,8 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
 
     companion object {
         fun freeName(dir: File, rawName: String): File {
-            val name = DrivePaths.cleanName(rawName).ifEmpty { "file" }
+            // Fitted to Android's 255-byte name limit (with room for " (2)" and a .part suffix).
+            val name = com.filex.app.util.FileNames.fit(DrivePaths.cleanName(rawName)).ifEmpty { "file" }
             var f = File(dir, name)
             if (!f.exists()) return f
             val base = name.substringBeforeLast('.', name)
