@@ -101,7 +101,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
             com.filex.app.ui.common.FxCard("Advanced") {
                 Toggle(
                     "Root access",
-                    "Browse and edit system folders like /data and /system (needs Magisk, KernelSU or APatch)",
+                    "Browse and edit system folders like /\u2060data and /\u2060system (needs Magisk, KernelSU or APatch)",
                     s.rootEnabled, vm::setRootEnabled,
                 )
                 ShizukuStatus()
@@ -351,14 +351,16 @@ private fun BackupSettings() {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val repo = (ctx.applicationContext as com.filex.app.FilexApp).graph.settings
     var msg by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var failed by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var pending by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.filex.app.data.SettingsBackup.Contents?>(null) }
     var restoring by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val save = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
         if (uri != null) scope.launch {
-            msg = runCatching { com.filex.app.data.SettingsBackup.export(ctx, repo, uri) }
-                .fold({ n -> ctx.resources.getQuantityString(R.plurals.backup_saved, n, n) }, { e -> ctx.getString(R.string.backup_failed, e.message ?: e.javaClass.simpleName) })
+            val r = runCatching { com.filex.app.data.SettingsBackup.export(ctx, repo, uri) }
+            failed = r.isFailure
+            msg = r.fold({ n -> ctx.resources.getQuantityString(R.plurals.backup_saved, n, n) }, { e -> ctx.getString(R.string.backup_failed, e.message ?: e.javaClass.simpleName) })
         }
     }
     val open = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -366,8 +368,8 @@ private fun BackupSettings() {
     ) { uri ->
         if (uri != null) scope.launch {
             runCatching { com.filex.app.data.SettingsBackup.read(ctx, uri) }
-                .onSuccess { c -> if (c.count == 0) msg = ctx.getString(R.string.backup_empty) else { msg = null; pending = c } }
-                .onFailure { e -> msg = e.message ?: ctx.getString(R.string.backup_not_a_backup) }
+                .onSuccess { c -> if (c.count == 0) { failed = true; msg = ctx.getString(R.string.backup_empty) } else { msg = null; pending = c } }
+                .onFailure { e -> failed = true; msg = e.message ?: ctx.getString(R.string.backup_not_a_backup) }
         }
     }
     com.filex.app.ui.common.FxCard(stringResource(R.string.backup_title)) {
@@ -378,7 +380,7 @@ private fun BackupSettings() {
                 open.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
             }, icon = Icons.Rounded.SettingsBackupRestore)
         }
-        msg?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+        msg?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }
     }
     pending?.let { c ->
         val date = androidx.compose.runtime.remember(c) {
@@ -402,7 +404,7 @@ private fun BackupSettings() {
                                 // Screens read some choices when they open: start fresh so every one of them applies.
                                 (ctx as? android.app.Activity)?.recreate()
                             }
-                            .onFailure { e -> restoring = false; pending = null; msg = ctx.getString(R.string.backup_failed, e.message ?: e.javaClass.simpleName) }
+                            .onFailure { e -> restoring = false; pending = null; failed = true; msg = ctx.getString(R.string.backup_failed, e.message ?: e.javaClass.simpleName) }
                     }
                 }) { Text(stringResource(R.string.backup_restore_button)) }
             },

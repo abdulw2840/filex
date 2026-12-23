@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -76,7 +77,7 @@ private fun UpdateDialog(r: Updates.Release, onDownload: (String) -> Unit, onLat
         icon = { Icon(Icons.Rounded.SystemUpdate, null) },
         title = { Text(stringResource(R.string.update_title, r.version)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     if (r.apkSize > 0) stringResource(R.string.update_you_have_size, BuildConfig.VERSION_NAME, Format.size(r.apkSize))
                     else stringResource(R.string.update_you_have, BuildConfig.VERSION_NAME),
@@ -87,12 +88,19 @@ private fun UpdateDialog(r: Updates.Release, onDownload: (String) -> Unit, onLat
                         .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    lines.forEach { l ->
-                        val heading = !l.startsWith("•")
-                        Text(
-                            l, style = if (heading) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
-                            color = if (heading) cs.primary else cs.onSurface,
-                        )
+                    lines.forEachIndexed { i, l ->
+                        when (l.kind) {
+                            Updates.NoteLine.Kind.HEADING -> Text(
+                                l.text, style = MaterialTheme.typography.titleSmall, color = cs.primary,
+                                modifier = Modifier.padding(top = if (i == 0) 0.dp else 8.dp),
+                            )
+                            // Wrapped lines stay under the text, not under the bullet.
+                            Updates.NoteLine.Kind.BULLET -> androidx.compose.foundation.layout.Row {
+                                Text("•", style = MaterialTheme.typography.bodySmall, color = cs.primary, modifier = Modifier.width(14.dp))
+                                Text(l.text, style = MaterialTheme.typography.bodySmall, color = cs.onSurface, modifier = Modifier.weight(1f))
+                            }
+                            Updates.NoteLine.Kind.TEXT -> Text(l.text, style = MaterialTheme.typography.bodySmall, color = cs.onSurface)
+                        }
                     }
                 }
                 TextButton(onClick = {

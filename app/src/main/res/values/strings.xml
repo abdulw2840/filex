@@ -35,7 +35,7 @@
 
     <!-- Settings → About → Report a problem -->
     <string name="report_title">Report a problem</string>
-    <string name="report_intro">This report is made on your phone and only leaves it if you copy or share it. It holds the filex and Android versions, the phone model, root and Shizuku status, and the last crash if there was one. Nothing about your files.</string>
+    <string name="report_intro">This report is made on your phone and only leaves it if you copy or share it. It holds the filex and Android versions, the phone model, root and Shizuku status, and the last crash if there was one. Read it before sharing: a crash can mention a file name.</string>
     <string name="report_building">Putting the report together…</string>
     <string name="report_no_crash">No crash recorded.</string>
     <string name="report_copy">Copy</string>
@@ -111,13 +111,12 @@
     <string name="onb_access_eyebrow">DEEP ACCESS</string>
     <string name="onb_access_headline">No folder off-limits.</string>
     <string name="onb_access_tagline">Root and Shizuku open the folders Android hides, and step in only when a task needs them.</string>
-    <string name="onb_access_p1">Dual pane or single pane: switch with one tap</string>
-    <string name="onb_access_p2">Press and hold any file for quick actions</string>
-    <string name="onb_access_p3">Create 7z and ZIP with AES-256 passwords. Open ZIP, RAR, 7z and ROM payloads without extracting</string>
-    <string name="onb_access_p4">A built-in terminal with tabs, a root shell and the keys your keyboard lacks</string>
+    <string name="onb_access_p1">Dual or single pane, plus quick actions when you press and hold a file</string>
+    <string name="onb_access_p2">Create 7z and ZIP with AES-256 passwords. Open ZIP, RAR, 7z and ROM payloads without extracting</string>
+    <string name="onb_access_p3">A built-in terminal with tabs, a root shell and the keys your keyboard lacks</string>
     <string name="onb_vault_eyebrow">VAULT</string>
     <string name="onb_vault_headline">Locked. Encrypted. Invisible.</string>
-    <string name="onb_vault_tagline">Your private files, sealed with AES-256. Hide the vault from the side menu if you like: pressing and holding “filex” there still opens it.</string>
+    <string name="onb_vault_tagline">Your private files, sealed with AES-256. Hidden from the menu? Hold “filex” there to open it.</string>
     <string name="onb_vault_p1">AES-256-GCM encryption. Even file and folder names are encrypted</string>
     <string name="onb_vault_p2">Your PIN, strengthened with 210,000 rounds of PBKDF2-SHA256</string>
     <string name="onb_vault_p3">Optional Hardened mode locks the vault to this phone\'s security chip</string>
@@ -133,14 +132,12 @@
     <string name="onb_docs_p1">PDF, Word, Excel, PowerPoint, OpenDocument, EPUB, Markdown and CSV</string>
     <string name="onb_docs_p2">PDF studio: merge, split, sign and watermark</string>
     <string name="onb_docs_p3">Media studio: trim, compress, convert and strip photo metadata</string>
-    <string name="onb_docs_p4">Voice recorder and QR studio, ready when you are</string>
     <string name="onb_clean_eyebrow">CLEAN &amp; CONTROL</string>
     <string name="onb_clean_headline">Space back. Trackers out.</string>
     <string name="onb_clean_tagline">See what fills your phone, clear what you don\'t need and decide what your apps may do.</string>
-    <string name="onb_clean_p1">A live map of your storage, then one tap clears caches, junk, empty folders and leftovers of removed apps</string>
+    <string name="onb_clean_p1">A live map of your storage, then one tap clears caches, junk and leftovers of removed apps</string>
     <string name="onb_clean_p2">Finds duplicates and large files for you to review</string>
-    <string name="onb_clean_p3">With root, switch off the tracker SDKs built into your apps, undone in one tap</string>
-    <string name="onb_clean_p4">Freeze, hide, export or uninstall any app</string>
+    <string name="onb_clean_p3">App manager: freeze, hide or uninstall apps, and with root switch off their trackers</string>
     <string name="onb_access_title">Set up your access</string>
     <string name="onb_access_text">Connect root or Shizuku and filex grants the rest by itself. Everything can be changed later in Settings.</string>
     <string name="onb_access_optional">Optional: without them filex still works, and Android asks you for each permission below.</string>

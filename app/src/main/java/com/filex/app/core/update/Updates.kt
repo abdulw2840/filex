@@ -116,6 +116,8 @@ object Updates {
             Result.Failed("No internet connection")
         } catch (e: SocketTimeoutException) {
             Result.Failed("GitHub didn't answer in time")
+        } catch (e: javax.net.ssl.SSLException) {
+            Result.Failed("The secure connection failed. Check the phone's date and time")
         } catch (e: IOException) {
             Result.Failed(e.message ?: "Network error")
         } catch (e: org.json.JSONException) {
@@ -173,17 +175,27 @@ object Updates {
         return false
     }
 
-    /** The release notes as short plain lines: headings stay, bullets become "•", markdown marks are removed. */
-    fun noteLines(notes: String, max: Int = 14): List<String> =
+    /** One line of release notes, ready to show: a heading, a bullet point or plain text. */
+    data class NoteLine(val text: String, val kind: Kind) {
+        enum class Kind { HEADING, BULLET, TEXT }
+    }
+
+    /** The release notes as short plain lines: markdown marks and links are removed, headings and bullets kept. */
+    fun noteLines(notes: String, max: Int = 14): List<NoteLine> =
         notes.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("<!--") }
             .map { line ->
                 val bullet = line.startsWith("- ") || line.startsWith("* ")
-                val text = (if (bullet) line.drop(2) else line.trimStart('#', ' '))
-                    .replace("**", "").replace("__", "").replace("`", "")
+                val heading = !bullet && (line.startsWith("#") || (line.length > 4 && line.startsWith("**") && line.endsWith("**")))
+                val raw = when {
+                    bullet -> line.drop(2)
+                    heading -> line.trimStart('#', ' ')
+                    else -> line
+                }
+                val text = raw.replace("**", "").replace("__", "").replace("`", "")
                     .replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "$1")
-                if (bullet) "•  $text" else text
+                NoteLine(text, if (bullet) NoteLine.Kind.BULLET else if (heading) NoteLine.Kind.HEADING else NoteLine.Kind.TEXT)
             }
             .take(max)
             .toList()

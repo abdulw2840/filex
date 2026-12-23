@@ -794,7 +794,8 @@ private fun AnalyzerOverview(
                                             .onGloballyPositioned { c -> val r = c.boundsInRoot(); rowDots[sl.label] = androidx.compose.ui.geometry.Offset(r.left, r.center.y) },
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text(sl.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    // Two lines rather than "Other & app…": every label is read in full.
+                                    Text(sl.label, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                     Spacer(Modifier.width(4.dp))
                                     Text(Format.size(sl.bytes), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, maxLines = 1, softWrap = false)
                                     if (sl.kind != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
@@ -836,7 +837,8 @@ private fun AnalyzerOverview(
                     Text(java.io.File(path).name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     Text(path.removePrefix(a.root + "/").substringBeforeLast('/', ""), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 }
-                Text(Format.size(bytes), style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.width(10.dp))
+                Text(Format.size(bytes), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
             }
         }
         // Folders, with drill-down.

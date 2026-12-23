@@ -115,7 +115,7 @@ fun FileRow(
                 // The date gives way (ellipsis) in narrow panes / big fonts; the size on the right always stays whole.
                 else Text(date, style = meta, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
                 val right = when {
-                    item.isDirectory && item.childCount >= 0 -> "${item.childCount} items"
+                    item.isDirectory && item.childCount >= 0 -> if (item.childCount == 1) "1 item" else "${item.childCount} items"
                     item.isDirectory -> ""
                     else -> Format.size(item.size)
                 }

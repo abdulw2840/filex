@@ -232,6 +232,7 @@ fun BrowserDrawer(
                 total = rootFs?.first ?: 0L, free = rootFs?.second ?: 0L,
                 selected = roots.none { PathUtils.isSameOrInside(currentPath, it.path) },
                 onClick = { onNavigate("/") },
+                warnWhenFull = false,
             )
 
             VolumeItem(Icons.Rounded.CloudQueue, "TeleDrive", 0, 0, false, onTeleDrive, subtitle = "Your Telegram cloud")
@@ -337,6 +338,8 @@ private fun folderIcon(path: String): ImageVector = when (PathUtils.name(path).l
 private fun VolumeItem(
     icon: ImageVector, label: String, total: Long, free: Long, selected: Boolean, onClick: () -> Unit,
     subtitle: String? = null,
+    /** Red bar when almost full. Off for the system partition: it's read-only and always full by design. */
+    warnWhenFull: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
     Row(
@@ -363,7 +366,7 @@ private fun VolumeItem(
                 LinearProgressIndicator(
                     progress = { used },
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp),
-                    color = if (used > 0.9f) cs.error else cs.primary,
+                    color = if (warnWhenFull && used > 0.9f) cs.error else cs.primary,
                     trackColor = cs.surfaceContainerHighest,
                     gapSize = 0.dp,
                     drawStopIndicator = {},

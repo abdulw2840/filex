@@ -79,6 +79,7 @@ object Hints {
         val e = p.edit().putInt("starts", p.getInt("starts", 0) + 1)
         RETIRED.forEach { e.remove(it) }
         e.apply()
+        decided = false
     }
 
     private var decided = false

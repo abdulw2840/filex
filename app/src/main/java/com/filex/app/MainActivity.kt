@@ -218,6 +218,8 @@ class MainActivity : ComponentActivity() {
                 }
                 com.filex.app.ui.common.CrashReportDialog()
                 var onboarded by remember { mutableStateOf(com.filex.app.ui.permission.Onboarding.done(this)) }
+                // The tour was already done when filex opened: the post-tour prompt then speaks to a returning user.
+                val onboardedAtStart = remember { onboarded }
                 if (!granted || !onboarded) {
                     com.filex.app.ui.permission.OnboardingScreen {
                         onboarded = true
@@ -226,7 +228,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool) {
                     com.filex.app.ui.common.InterruptedWorkDialog()
-                    com.filex.app.ui.common.SetupDoneDialog()
+                    com.filex.app.ui.common.SetupDoneDialog(justFinishedTour = !onboardedAtStart)
                     // Update reminder: at most one check a day, only after the user has seen that choice.
                     LaunchedEffect(Unit) { com.filex.app.core.update.Updates.checkIfDue(applicationContext) }
                     com.filex.app.ui.common.UpdatePrompt { apk -> stack.clear(); vm.openScreen(Screen.Downloader(apk)) }

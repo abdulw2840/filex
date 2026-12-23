@@ -67,7 +67,9 @@ object SettingsBackup {
             .put("app", APP).put("format", FORMAT).put("version", BuildConfig.VERSION_NAME)
             .put("saved", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date()))
             .put("settings", settings).put("prefs", prefs)
-        val out = c.contentResolver.openOutputStream(uri, "wt") ?: error("Couldn't open the file for writing")
+        // "wt" empties an existing file first; some storage providers only know "w" (the file is new anyway).
+        val out = runCatching { c.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+            ?: c.contentResolver.openOutputStream(uri, "w") ?: error("Couldn't open the file for writing")
         out.use { it.write(root.toString(2).toByteArray(Charsets.UTF_8)) }
         n
     }

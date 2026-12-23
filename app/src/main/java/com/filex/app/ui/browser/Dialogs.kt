@@ -510,9 +510,9 @@ fun ExtractDialog(
                         }
                     }
                 }
-                choice(0, "This folder", PathUtils.name(here).ifEmpty { here })
-                if (other != null && other != here) choice(1, "Other pane", PathUtils.name(other).ifEmpty { other })
-                choice(2, "Choose a folder…", picked?.let { PathUtils.name(it).ifEmpty { it } } ?: "Pick where to extract") { where = 2; picking = true }
+                choice(0, "This folder", com.filex.app.core.fs.StorageRoots.friendlyName(here))
+                if (other != null && other != here) choice(1, "Other pane", com.filex.app.core.fs.StorageRoots.friendlyName(other))
+                choice(2, "Choose a folder…", picked?.let { com.filex.app.core.fs.StorageRoots.friendlyName(it) } ?: "Pick where to extract") { where = 2; picking = true }
                 androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 CheckRow("Put it in a folder named \"$base\"", intoFolder) { intoFolder = it }
                 CheckRow("Delete the archive afterwards", deleteAfter) { deleteAfter = it }

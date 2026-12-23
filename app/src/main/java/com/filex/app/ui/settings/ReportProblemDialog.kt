@@ -96,11 +96,11 @@ fun ReportProblemDialog(onDismiss: () -> Unit) {
         icon = { Icon(Icons.Rounded.BugReport, null) },
         title = { Text(stringResource(R.string.report_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(stringResource(R.string.report_intro), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 val r = report
                 Text(
-                    r?.text() ?: stringResource(R.string.report_building),
+                    r?.text()?.trimEnd() ?: stringResource(R.string.report_building),
                     fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp,
                     modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHighest)
                         .verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp),

@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Celebration
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,20 +54,19 @@ object SetupDone {
     private fun prefs(c: Context) = c.getSharedPreferences("onboarding", Context.MODE_PRIVATE)
     fun shown(c: Context) = prefs(c).getBoolean("setupDoneShown", false)
     fun markShown(c: Context) = prefs(c).edit().putBoolean("setupDoneShown", true).apply()
-    /** Saw the older "join the channel" prompt: this one then introduces update reminders. */
-    fun returning(c: Context) = prefs(c).getBoolean("joinShown", false)
 }
 
 /**
- * Shown once, after the welcome tour and permissions are done. People who already use filex see it once too,
- * as the introduction to update reminders. Any way of closing it keeps the switch as it is.
+ * Shown once, after the welcome tour and permissions are done ([justFinishedTour]). People who already used
+ * filex before see it once too, as the introduction to update reminders. Any way of closing it keeps the
+ * switch as it is.
  */
 @Composable
-fun SetupDoneDialog() {
+fun SetupDoneDialog(justFinishedTour: Boolean) {
     val ctx = LocalContext.current
     var show by remember { mutableStateOf(!SetupDone.shown(ctx)) }
     if (!show) return
-    val returning = remember { SetupDone.returning(ctx) }
+    val returning = !justFinishedTour
     var reminders by remember { mutableStateOf(Updates.autoCheck(ctx)) }
     fun close() {
         Updates.setAutoCheck(ctx, reminders)
@@ -81,7 +81,7 @@ fun SetupDoneDialog() {
     val cs = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = ::close,
-        icon = { Icon(if (returning) Icons.Rounded.NotificationsActive else Icons.Rounded.Celebration, null) },
+        icon = { Icon(if (returning) Icons.Rounded.NewReleases else Icons.Rounded.Celebration, null) },
         title = { Text(stringResource(if (returning) R.string.setup_title_returning else R.string.setup_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {

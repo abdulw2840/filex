@@ -17,13 +17,20 @@ data class StorageRoot(
 object StorageRoots {
     val internal: String get() = Environment.getExternalStorageDirectory().absolutePath
 
+    /** How a folder is named on screen: the storage root is "Internal storage", not its folder name "0". */
+    fun friendlyName(path: String): String {
+        val p = path.trimEnd('/').ifEmpty { "/" }
+        return if (p == internal) "Internal storage" else PathUtils.name(p).ifEmpty { p }
+    }
+
     fun list(context: Context): List<StorageRoot> {
         val out = LinkedHashMap<String, StorageRoot>()
         val sm = context.getSystemService(StorageManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && sm != null) {
             for (v in sm.storageVolumes) {
                 val dir = v.directory ?: continue
-                out[dir.absolutePath] = root(dir, v.getDescription(context), v.isRemovable)
+                // The phone's own storage is called the same everywhere in filex ("Internal shared storage" didn't fit).
+                out[dir.absolutePath] = root(dir, if (v.isPrimary && !v.isRemovable) "Internal storage" else v.getDescription(context), v.isRemovable)
             }
         } else {
             // API 26-29: derive volume roots from the app-specific dirs (…/Android/data/<pkg>/files).

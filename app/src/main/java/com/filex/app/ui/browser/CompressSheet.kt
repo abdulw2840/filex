@@ -180,7 +180,10 @@ fun CompressSheet(
     val cs = MaterialTheme.colorScheme
 
     val baseDefault = items.singleOrNull()?.let { if (it.isDirectory) it.name else it.name.substringBeforeLast('.').ifEmpty { it.name } }
-        ?: PathUtils.name(PathUtils.parent(items.firstOrNull()?.path ?: "") ?: "archive").takeIf { it.isNotBlank() && it != "/" } ?: "archive"
+        ?: (PathUtils.parent(items.firstOrNull()?.path ?: "") ?: "")
+            // At the top of a storage the folder is named "0" or "1A2B-3C4D": not a useful archive name.
+            .takeUnless { it == com.filex.app.core.fs.StorageRoots.internal || it.matches(Regex("/storage/[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}/?")) }
+            ?.let { PathUtils.name(it) }?.takeIf { it.isNotBlank() && it != "/" } ?: "archive"
     val savedPreset = remember { ZipLevel.fromSaved(prefs.getString("level", null)) }
 
     var base by remember { mutableStateOf(baseDefault) }
@@ -406,14 +409,14 @@ fun CompressSheet(
 
                     val here = PathUtils.parent(items.firstOrNull()?.path ?: "").orEmpty()
                     val whereLabel = when {
-                        outputDir != null -> "Folder · " + (PathUtils.name(outputDir!!).ifEmpty { outputDir!! })
-                        toOther && otherPane != null -> "Other pane · " + (PathUtils.name(otherPane).ifEmpty { otherPane })
-                        else -> "Same folder · " + (PathUtils.name(here).ifEmpty { here })
+                        outputDir != null -> "Folder · " + com.filex.app.core.fs.StorageRoots.friendlyName(outputDir!!)
+                        toOther && otherPane != null -> "Other pane · " + com.filex.app.core.fs.StorageRoots.friendlyName(otherPane)
+                        else -> "Same folder · " + com.filex.app.core.fs.StorageRoots.friendlyName(here)
                     }
                     Pick(
                         "Save to", whereLabel,
                         listOfNotNull(
-                            Triple(0, "Same folder", PathUtils.name(here).ifEmpty { here }),
+                            Triple(0, "Same folder", com.filex.app.core.fs.StorageRoots.friendlyName(here)),
                             if (otherPane != null) Triple(1, "Other pane", otherPane) else null,
                             Triple(2, "Choose a folder…", ""),
                         ),

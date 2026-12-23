@@ -188,7 +188,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                             Column(Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(p.title, style = MaterialTheme.typography.titleSmall)
-                                    if (p.required) Text("  " + stringResource(R.string.onb_required), style = MaterialTheme.typography.labelSmall, color = cs.error)
+                                    if (p.required) Text("  " + stringResource(R.string.onb_required), style = MaterialTheme.typography.labelSmall, color = if (ok) cs.onSurfaceVariant else cs.error)
                                 }
                                 Text(p.why, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                             }
@@ -310,9 +310,8 @@ private fun featurePages() = listOf(
         Icons.Rounded.AdminPanelSettings, listOf(Icons.Rounded.Lock, Icons.Rounded.SdCard, Icons.Rounded.FolderZip, Icons.Rounded.Terminal), TileToneLike.PRIMARY,
         listOf(
             Icons.Rounded.ViewColumn to stringResource(R.string.onb_access_p1),
-            Icons.Rounded.TouchApp to stringResource(R.string.onb_access_p2),
-            Icons.Rounded.FolderZip to stringResource(R.string.onb_access_p3),
-            Icons.Rounded.Terminal to stringResource(R.string.onb_access_p4),
+            Icons.Rounded.FolderZip to stringResource(R.string.onb_access_p2),
+            Icons.Rounded.Terminal to stringResource(R.string.onb_access_p3),
         ),
     ),
     FeaturePage(
@@ -340,7 +339,6 @@ private fun featurePages() = listOf(
             Icons.Rounded.Description to stringResource(R.string.onb_docs_p1),
             Icons.Rounded.PictureAsPdf to stringResource(R.string.onb_docs_p2),
             Icons.Rounded.Movie to stringResource(R.string.onb_docs_p3),
-            Icons.Rounded.Mic to stringResource(R.string.onb_docs_p4),
         ),
     ),
     FeaturePage(
@@ -349,8 +347,7 @@ private fun featurePages() = listOf(
         listOf(
             Icons.Rounded.DonutLarge to stringResource(R.string.onb_clean_p1),
             Icons.Rounded.ContentCopy to stringResource(R.string.onb_clean_p2),
-            Icons.Rounded.PrivacyTip to stringResource(R.string.onb_clean_p3),
-            Icons.Rounded.Apps to stringResource(R.string.onb_clean_p4),
+            Icons.Rounded.Apps to stringResource(R.string.onb_clean_p3),
         ),
     ),
 )
@@ -414,73 +411,90 @@ private fun WelcomePage(offset: Float) {
     }
 }
 
-/** A feature page: orbiting illustration, eyebrow, headline, tagline and three highlights that slide in. */
+/**
+ * A feature page: orbiting illustration, eyebrow, headline, tagline and three highlights that slide in.
+ * Sized to fit without scrolling: on shorter screens the picture shrinks and the text steps down a size.
+ */
 @Composable
 private fun FeaturePageView(p: FeaturePage, offset: Float) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.height(8.dp))
-        // Moves a little faster than the page: a soft parallax while swiping.
-        Box(Modifier.graphicsLayer { translationX = offset * 160f }) { Orbit(p) }
-        Spacer(Modifier.height(20.dp))
-        Text(p.eyebrow, style = MaterialTheme.typography.labelLarge, color = p.tone.strong(cs), fontWeight = FontWeight.Bold, letterSpacing = androidx.compose.ui.unit.TextUnit(2f, androidx.compose.ui.unit.TextUnitType.Sp))
-        Spacer(Modifier.height(6.dp))
-        Text(p.title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        Spacer(Modifier.height(8.dp))
-        Text(p.tagline, style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        Spacer(Modifier.height(20.dp))
-        // Highlights arrive one after another.
-        var shown by remember { mutableIntStateOf(0) }
-        LaunchedEffect(Unit) { repeat(p.points.size) { kotlinx.coroutines.delay(140); shown = it + 1 } }
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            p.points.forEachIndexed { i, (icon, text) ->
-                androidx.compose.animation.AnimatedVisibility(
-                    i < shown,
-                    enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInHorizontally { it / 4 },
-                ) {
-                    Row(Modifier.fillMaxWidth().background(cs.surfaceContainerHigh).padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(p.tone.container(cs)), contentAlignment = Alignment.Center) {
-                            Icon(icon, null, Modifier.size(22.dp), tint = p.tone.onContainer(cs))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val art = (maxHeight * 0.32f).coerceIn(150.dp, 240.dp)
+        val compact = maxHeight < 720.dp
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (!compact) Spacer(Modifier.height(8.dp))
+            // Moves a little faster than the page: a soft parallax while swiping.
+            Box(Modifier.graphicsLayer { translationX = offset * 160f }) { Orbit(p, art) }
+            Spacer(Modifier.height(if (compact) 12.dp else 20.dp))
+            Text(p.eyebrow, style = MaterialTheme.typography.labelLarge, color = p.tone.strong(cs), fontWeight = FontWeight.Bold, letterSpacing = androidx.compose.ui.unit.TextUnit(2f, androidx.compose.ui.unit.TextUnitType.Sp))
+            Spacer(Modifier.height(6.dp))
+            Text(
+                p.title, style = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                p.tagline, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                color = cs.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Spacer(Modifier.height(if (compact) 14.dp else 20.dp))
+            // Highlights arrive one after another.
+            var shown by remember { mutableIntStateOf(0) }
+            LaunchedEffect(Unit) { repeat(p.points.size) { kotlinx.coroutines.delay(140); shown = it + 1 } }
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                p.points.forEachIndexed { i, (icon, text) ->
+                    androidx.compose.animation.AnimatedVisibility(
+                        i < shown,
+                        enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInHorizontally { it / 4 },
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().background(cs.surfaceContainerHigh).padding(horizontal = 14.dp, vertical = if (compact) 11.dp else 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(p.tone.container(cs)), contentAlignment = Alignment.Center) {
+                                Icon(icon, null, Modifier.size(22.dp), tint = p.tone.onContainer(cs))
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         }
-                        Spacer(Modifier.width(14.dp))
-                        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                     }
                 }
             }
+            Spacer(Modifier.height(16.dp))
         }
-        Spacer(Modifier.height(16.dp))
     }
 }
 
-/** Big icon tile floating in a glowing circle, with four small icons circling it. */
+/** Big icon tile floating in a glowing circle, with four small icons circling it. Everything scales with [size]. */
 @Composable
-private fun Orbit(p: FeaturePage) {
+private fun Orbit(p: FeaturePage, size: androidx.compose.ui.unit.Dp) {
     val cs = MaterialTheme.colorScheme
+    val k = size / 240.dp
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "orbit")
     val angle by t.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(16000, easing = androidx.compose.animation.core.LinearEasing)), label = "angle")
     val bob by t.animateFloat(-6f, 6f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1600), androidx.compose.animation.core.RepeatMode.Reverse), label = "bob")
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val radius = with(density) { 96.dp.toPx() }
-    Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+    val radius = with(density) { (96.dp * k).toPx() }
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Box(
-            Modifier.size(220.dp).clip(CircleShape)
+            Modifier.size(220.dp * k).clip(CircleShape)
                 .background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(p.tone.container(cs), p.tone.container(cs).copy(alpha = 0f)))),
         )
-        Box(Modifier.size(192.dp).clip(CircleShape).background(cs.outlineVariant.copy(alpha = 0.25f)).padding(1.dp).clip(CircleShape).background(cs.surface.copy(alpha = 0.35f)))
+        Box(Modifier.size(192.dp * k).clip(CircleShape).background(cs.outlineVariant.copy(alpha = 0.25f)).padding(1.dp).clip(CircleShape).background(cs.surface.copy(alpha = 0.35f)))
         p.orbit.forEachIndexed { i, ic ->
             val a = Math.toRadians((angle + i * 360f / p.orbit.size).toDouble())
             Box(
                 Modifier.graphicsLayer {
                     translationX = (kotlin.math.cos(a) * radius).toFloat()
                     translationY = (kotlin.math.sin(a) * radius).toFloat()
-                }.size(40.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHighest),
+                }.size(40.dp * k).clip(RoundedCornerShape(14.dp * k)).background(cs.surfaceContainerHighest),
                 contentAlignment = Alignment.Center,
-            ) { Icon(ic, null, Modifier.size(20.dp), tint = p.tone.strong(cs)) }
+            ) { Icon(ic, null, Modifier.size(20.dp * k), tint = p.tone.strong(cs)) }
         }
         Box(
-            Modifier.graphicsLayer { translationY = bob }.size(104.dp).clip(RoundedCornerShape(34.dp)).background(p.tone.strong(cs)),
+            Modifier.graphicsLayer { translationY = bob }.size(104.dp * k).clip(RoundedCornerShape(34.dp * k)).background(p.tone.strong(cs)),
             contentAlignment = Alignment.Center,
-        ) { Icon(p.icon, null, Modifier.size(52.dp), tint = p.tone.onStrong(cs)) }
+        ) { Icon(p.icon, null, Modifier.size(52.dp * k), tint = p.tone.onStrong(cs)) }
     }
 }
 

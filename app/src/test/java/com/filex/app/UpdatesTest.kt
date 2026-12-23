@@ -32,7 +32,13 @@ class UpdatesTest {
         assertEquals("0.1.191", r.version)
         assertEquals("https://github.com/a/filex.apk", r.apkUrl)
         assertEquals(33554432L, r.apkSize)
-        assertEquals(listOf("New", "•  Update reminders", "•  Backup of settings"), Updates.noteLines(r.notes))
+        val K = Updates.NoteLine.Kind
+        assertEquals(
+            listOf(Updates.NoteLine("New", K.HEADING), Updates.NoteLine("Update reminders", K.BULLET), Updates.NoteLine("Backup of settings", K.BULLET)),
+            Updates.noteLines(r.notes),
+        )
+        // A plain sentence is text, not a heading.
+        assertEquals(K.TEXT, Updates.noteLines("Install the APK (updates in place).").single().kind)
     }
 
     @Test

@@ -252,7 +252,9 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             floatingActionButton = {
               Box(contentAlignment = Alignment.BottomCenter) {
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = tipReady && tipKey != null && !active.selectionMode && dialog == null && !searching && clip == null,
+                    // The other-pane tip only makes sense with two panes on screen.
+                    visible = tipReady && tipKey != null && (tipKey != com.filex.app.ui.common.Hints.OTHER_PANE || dual) &&
+                        !active.selectionMode && dialog == null && !searching && clip == null,
                     enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 380f)) { it } +
                         androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
                     exit = androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(220)) { it / 2 } +
