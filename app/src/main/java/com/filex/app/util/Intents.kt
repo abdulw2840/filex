@@ -105,11 +105,8 @@ object Intents {
 
     fun share(context: Context, paths: List<String>) {
         if (paths.isEmpty()) return
-        // Android hands the whole list over in one go, limited to about 1 MB: past that the share fails.
-        if (paths.size > MAX_SHARE) {
-            toast(context, "Too many files to share at once (${paths.size}). Share up to $MAX_SHARE, or compress them into one archive first.")
-            return
-        }
+        // Android hands the whole list over in one go, limited to about 1 MB (a few thousand files): past that
+        // startActivity fails, and the catch below says so.
         try {
             val uris = ArrayList(paths.map { uri(context, it) })
             val intent = if (uris.size == 1) {
@@ -127,8 +124,6 @@ object Intents {
             toast(context, if (tooLarge(e)) "Too many files to share at once. Share fewer, or compress them into one archive first." else "Cannot share: ${e.message}")
         }
     }
-
-    private const val MAX_SHARE = 500
 
     /** Android's limit for what one call can carry (about 1 MB), however it is reported. */
     private fun tooLarge(e: Throwable): Boolean =
