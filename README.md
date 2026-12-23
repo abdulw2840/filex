@@ -128,3 +128,9 @@ Android 8.0 or newer. Root or Shizuku are optional: they unlock restricted folde
 ## Build
 
 Built in GitHub Actions (`testDebugUnitTest assembleRelease`); the signed APK is attached to every [release](https://github.com/abdulw2840/filex/releases).
+
+## License
+
+filex is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License v3.0** as published by the Free Software Foundation. Any modified version you distribute must also be released under GPL-3.0, with its full source code. See [LICENSE](LICENSE).
+
+Copyright © 2026 abdulw2840
