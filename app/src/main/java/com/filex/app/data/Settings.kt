@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /** Quick-access folders shown in the drawer until the user edits the list. */
@@ -90,6 +91,40 @@ class SettingsRepository(private val context: Context) {
         rightPath = this[K.right],
         bookmarks = (this[K.bookmarks] ?: DEFAULT_FOLDERS).sortedBy { it.substringAfterLast('/').lowercase() },
     )
+
+    /**
+     * Settings → Backup. Only plain choices travel: never the background picture (a private copy), the open
+     * folders or the root switch (that depends on the phone).
+     */
+    internal suspend fun backupValues(): Map<String, Any> {
+        val p = context.store.data.first()
+        return p.asMap().mapKeys { it.key.name }.filterKeys { it in BACKUP_TYPES }
+    }
+
+    /** Writes values already checked against [BACKUP_TYPES]; returns how many were written. */
+    internal suspend fun restoreValues(values: Map<String, Any>): Int {
+        var n = 0
+        context.store.edit { p ->
+            for ((k, v) in values) {
+                when (BACKUP_TYPES[k]) {
+                    'b' -> if (v is Boolean) { p[booleanPreferencesKey(k)] = v; n++ }
+                    'f' -> if (v is Float) { p[androidx.datastore.preferences.core.floatPreferencesKey(k)] = v; n++ }
+                    's' -> if (v is String) { p[stringPreferencesKey(k)] = v; n++ }
+                    'S' -> if (v is Set<*>) { p[stringSetPreferencesKey(k)] = v.filterIsInstance<String>().toSet(); n++ }
+                }
+            }
+        }
+        return n
+    }
+
+    companion object {
+        /** Settings that go into a backup, with their type: b = on/off, f = number, s = text, S = list. */
+        internal val BACKUP_TYPES: Map<String, Char> = mapOf(
+            "theme" to 's', "dynamic_color" to 'b', "dual_pane" to 'b', "show_hidden" to 'b', "thumbnails" to 'b',
+            "confirm_delete" to 'b', "remember_folders" to 'b', "colors_from_picture" to 'b', "wallpaper_alpha" to 'f',
+            "sort_by" to 's', "sort_asc" to 'b', "folders_first" to 'b', "bookmarks" to 'S',
+        )
+    }
 
     private inline fun <reified E : Enum<E>> enumOr(v: String?, def: E): E =
         v?.let { runCatching { enumValueOf<E>(it) }.getOrNull() } ?: def

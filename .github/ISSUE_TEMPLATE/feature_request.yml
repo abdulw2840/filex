@@ -1,0 +1,20 @@
+name: Feature idea
+description: Suggest something filex could do better
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: Describe what you're trying to get done, not only the button you'd like.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could filex help?
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots, examples, links.

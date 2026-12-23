@@ -151,6 +151,8 @@ dependencies {
     implementation(libs.telephoto.zoomable)
 
     testImplementation(libs.junit)
+    // Android's org.json is only a stub in unit tests: the real library, for the update-check tests.
+    testImplementation("org.json:json:20240303")
     // Desktop build of the same engine so the unit tests can really create and read 7z archives.
     testImplementation("net.sf.sevenzipjbinding:sevenzipjbinding:26.06-2.3")
     testImplementation("net.sf.sevenzipjbinding:sevenzipjbinding-all-platforms:26.06-2.3")

@@ -159,7 +159,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) routeIncomingIntent(intent)
+        if (savedInstanceState == null) {
+            routeIncomingIntent(intent)
+            com.filex.app.ui.common.Hints.countStart(this)
+        }
         lifecycleScope.launch {
             (application as FilexApp).graph.settings.settings.collect { s ->
                 com.filex.app.ui.common.WallpaperState.path = s.wallpaper
@@ -223,7 +226,10 @@ class MainActivity : ComponentActivity() {
                     }
                 } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool) {
                     com.filex.app.ui.common.InterruptedWorkDialog()
-                    com.filex.app.ui.common.JoinChannelDialog()
+                    com.filex.app.ui.common.SetupDoneDialog()
+                    // Update reminder: at most one check a day, only after the user has seen that choice.
+                    LaunchedEffect(Unit) { com.filex.app.core.update.Updates.checkIfDue(applicationContext) }
+                    com.filex.app.ui.common.UpdatePrompt { apk -> stack.clear(); vm.openScreen(Screen.Downloader(apk)) }
                     androidx.activity.compose.BackHandler(enabled = stack.isNotEmpty()) { pop() }
                     when (val top = stack.lastOrNull()) {
                     null -> BrowserScreen(vm) { push(Screen.Settings) }

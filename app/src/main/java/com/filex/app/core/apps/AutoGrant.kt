@@ -30,15 +30,4 @@ object AutoGrant {
             r.ok && (r.out + r.err).none { it.contains("Error", true) || it.contains("Failure", true) || it.contains("Exception", true) }
         }.getOrDefault(false)
     }
-
-    /** Which permission an onboarding row stands for. */
-    fun keyFor(title: String): Key? = when (title) {
-        "All files access" -> Key.ALL_FILES
-        "Install apps" -> Key.INSTALL_APPS
-        "Usage access" -> Key.USAGE_ACCESS
-        "Run in background" -> Key.BATTERY
-        "Notifications" -> Key.NOTIFICATIONS
-        "Microphone" -> Key.MICROPHONE
-        else -> null
-    }
 }

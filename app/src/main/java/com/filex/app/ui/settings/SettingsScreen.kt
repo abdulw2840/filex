@@ -41,6 +41,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.filex.app.BuildConfig
+import com.filex.app.R
+import androidx.compose.ui.res.stringResource
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.SettingsBackupRestore
+import androidx.compose.material.icons.rounded.SystemUpdate
 import com.filex.app.data.ThemeMode
 import com.filex.app.ui.browser.BrowserViewModel
 
@@ -87,6 +96,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
             RecycleBinSettings()
             VaultSettings()
             TempFilesSettings()
+            BackupSettings()
             TourSettings()
             com.filex.app.ui.common.FxCard("Advanced") {
                 Toggle(
@@ -96,13 +106,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
                 )
                 ShizukuStatus()
             }
-            com.filex.app.ui.common.FxCard("About") {
-                Text("filex ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
-                val ctx = androidx.compose.ui.platform.LocalContext.current
-                com.filex.app.ui.common.GridAction("Updates & support on Telegram · @AGitLord", {
-                    com.filex.app.util.Intents.start(ctx, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(com.filex.app.util.Links.TELEGRAM)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                }, Modifier.fillMaxWidth(), icon = Icons.AutoMirrored.Rounded.Send)
-            }
+            AboutSettings()
             Spacer(Modifier.size(12.dp))
         }
     }
@@ -254,20 +258,156 @@ private fun WallpaperSettings(path: String, alpha: Float, vm: com.filex.app.ui.b
 }
 
 
-/** Shows the swipe-through welcome tour again (it only appears by itself on the very first start). */
+/** The welcome tour and the tips: both can be brought back. */
 @Composable
 private fun TourSettings() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    com.filex.app.ui.common.FxCard("Welcome tour") {
-        com.filex.app.ui.common.FxLabel("The pages that introduce filex and its permissions. Nothing you've set up is changed.")
-        com.filex.app.ui.common.GridAction("Show the tips again", {
-            com.filex.app.ui.common.Hints.reset(ctx)
-            com.filex.app.util.Intents.toast(ctx, "Tips will show again")
-        }, Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome)
-        com.filex.app.ui.common.GridAction("Show the welcome tour again", {
-            ctx.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE).edit().putBoolean("done", false).commit()
-            (ctx as? android.app.Activity)?.recreate()
-        }, Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome)
+    var done by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    com.filex.app.ui.common.FxCard(stringResource(R.string.tour_settings_title)) {
+        com.filex.app.ui.common.FxLabel(stringResource(R.string.tour_settings_text))
+        com.filex.app.ui.common.BalancedGrid {
+            com.filex.app.ui.common.GridAction(stringResource(R.string.tour_settings_tips), {
+                com.filex.app.ui.common.Hints.reset(ctx); done = true
+            }, icon = Icons.Rounded.Lightbulb)
+            com.filex.app.ui.common.GridAction(stringResource(R.string.tour_settings_tour), {
+                ctx.getSharedPreferences("onboarding", android.content.Context.MODE_PRIVATE).edit().putBoolean("done", false).commit()
+                (ctx as? android.app.Activity)?.recreate()
+            }, icon = Icons.Rounded.AutoAwesome)
+        }
+        if (done) Text(stringResource(R.string.tour_settings_tips_done), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** Version, update check and reminders, the channel, bug reports and the source. */
+@Composable
+private fun AboutSettings() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val release by com.filex.app.core.update.Updates.available.collectAsState()
+    var auto by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(com.filex.app.core.update.Updates.autoCheck(ctx)) }
+    var checking by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var result by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var report by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var lastCheck by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(com.filex.app.core.update.Updates.lastCheck(ctx)) }
+    fun view(url: String) = com.filex.app.util.Intents.start(
+        ctx, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+    com.filex.app.ui.common.FxCard(stringResource(R.string.about_title)) {
+        Text("filex ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium)
+        val status = when {
+            checking -> stringResource(R.string.about_checking)
+            result != null -> result!!
+            release != null -> stringResource(R.string.about_update_available, release!!.version)
+            lastCheck > 0 -> stringResource(
+                R.string.about_up_to_date_checked,
+                android.text.format.DateUtils.getRelativeTimeSpanString(lastCheck, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString(),
+            )
+            else -> stringResource(R.string.about_not_checked)
+        }
+        Text(status, style = MaterialTheme.typography.bodySmall, color = if (release != null && !checking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        val upToDate = stringResource(R.string.about_up_to_date)
+        val newer = stringResource(R.string.about_update_available)
+        val failed = stringResource(R.string.about_check_failed)
+        com.filex.app.ui.common.BalancedGrid {
+            release?.let { r ->
+                com.filex.app.ui.common.GridAction(stringResource(R.string.about_get_update, r.version), {
+                    com.filex.app.ui.common.UpdateUi.open.value = true
+                }, icon = Icons.Rounded.SystemUpdate)
+            }
+            com.filex.app.ui.common.GridAction(stringResource(R.string.about_check_now), {
+                scope.launch {
+                    checking = true; result = null
+                    val r = com.filex.app.core.update.Updates.check(ctx)
+                    checking = false
+                    lastCheck = com.filex.app.core.update.Updates.lastCheck(ctx)
+                    result = when (r) {
+                        is com.filex.app.core.update.Updates.Result.Newer -> newer.format(r.release.version)
+                        is com.filex.app.core.update.Updates.Result.UpToDate -> upToDate.format(BuildConfig.VERSION_NAME)
+                        is com.filex.app.core.update.Updates.Result.Failed -> failed.format(r.reason)
+                    }
+                    if (r is com.filex.app.core.update.Updates.Result.Newer) com.filex.app.ui.common.UpdateUi.open.value = true
+                }
+            }, icon = Icons.Rounded.Refresh, enabled = !checking)
+        }
+        Toggle(stringResource(R.string.about_reminders), stringResource(R.string.about_reminders_text), auto) {
+            auto = it
+            com.filex.app.core.update.Updates.setAutoCheck(ctx, it)
+            com.filex.app.core.update.Updates.markChoiceShown(ctx)
+        }
+        com.filex.app.ui.common.GridAction(stringResource(R.string.about_channel), { view(com.filex.app.util.Links.TELEGRAM) }, Modifier.fillMaxWidth(), icon = Icons.AutoMirrored.Rounded.Send)
+        com.filex.app.ui.common.BalancedGrid {
+            com.filex.app.ui.common.GridAction(stringResource(R.string.about_report), { report = true }, icon = Icons.Rounded.BugReport)
+            com.filex.app.ui.common.GridAction(stringResource(R.string.about_source), { view("https://github.com/" + com.filex.app.core.update.Updates.REPO) }, icon = Icons.Rounded.Code)
+        }
+        com.filex.app.ui.common.FxLabel(stringResource(R.string.about_license))
+    }
+    if (report) ReportProblemDialog { report = false }
+}
+
+/** Save filex's choices to a file, or bring them back from one. */
+@Composable
+private fun BackupSettings() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val repo = (ctx.applicationContext as com.filex.app.FilexApp).graph.settings
+    var msg by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var pending by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.filex.app.data.SettingsBackup.Contents?>(null) }
+    var restoring by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val save = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) scope.launch {
+            msg = runCatching { com.filex.app.data.SettingsBackup.export(ctx, repo, uri) }
+                .fold({ n -> ctx.resources.getQuantityString(R.plurals.backup_saved, n, n) }, { e -> ctx.getString(R.string.backup_failed, e.message ?: e.javaClass.simpleName) })
+        }
+    }
+    val open = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) scope.launch {
+            runCatching { com.filex.app.data.SettingsBackup.read(ctx, uri) }
+                .onSuccess { c -> if (c.count == 0) msg = ctx.getString(R.string.backup_empty) else { msg = null; pending = c } }
+                .onFailure { e -> msg = e.message ?: ctx.getString(R.string.backup_not_a_backup) }
+        }
+    }
+    com.filex.app.ui.common.FxCard(stringResource(R.string.backup_title)) {
+        com.filex.app.ui.common.FxLabel(stringResource(R.string.backup_text))
+        com.filex.app.ui.common.BalancedGrid {
+            com.filex.app.ui.common.GridAction(stringResource(R.string.backup_save), { save.launch(com.filex.app.data.SettingsBackup.suggestedName()) }, icon = Icons.Rounded.SaveAlt)
+            com.filex.app.ui.common.GridAction(stringResource(R.string.backup_restore), {
+                open.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+            }, icon = Icons.Rounded.SettingsBackupRestore)
+        }
+        msg?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+    }
+    pending?.let { c ->
+        val date = androidx.compose.runtime.remember(c) {
+            runCatching {
+                val f = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(f.parse(c.saved)!!)
+            }.getOrDefault(c.saved)
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { if (!restoring) pending = null },
+            icon = { Icon(Icons.Rounded.SettingsBackupRestore, null) },
+            title = { Text(androidx.compose.ui.res.pluralStringResource(R.plurals.backup_confirm_title, c.count, c.count)) },
+            text = { Text(stringResource(R.string.backup_confirm_text, c.version.ifEmpty { "?" }, date)) },
+            confirmButton = {
+                androidx.compose.material3.Button(enabled = !restoring, onClick = {
+                    restoring = true
+                    scope.launch {
+                        runCatching { com.filex.app.data.SettingsBackup.restore(ctx, repo, c) }
+                            .onSuccess { n ->
+                                com.filex.app.util.Intents.toast(ctx, ctx.resources.getQuantityString(R.plurals.backup_restored, n, n))
+                                // Screens read some choices when they open: start fresh so every one of them applies.
+                                (ctx as? android.app.Activity)?.recreate()
+                            }
+                            .onFailure { e -> restoring = false; pending = null; msg = ctx.getString(R.string.backup_failed, e.message ?: e.javaClass.simpleName) }
+                    }
+                }) { Text(stringResource(R.string.backup_restore_button)) }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(enabled = !restoring, onClick = { pending = null }) { Text(stringResource(R.string.backup_cancel)) } },
+        )
     }
 }
 

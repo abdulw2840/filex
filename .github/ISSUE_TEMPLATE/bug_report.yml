@@ -1,0 +1,61 @@
+name: Bug report
+description: Something in filex doesn't work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time! Tip: in filex, **Settings → About → Report a problem → Open an issue** fills in the version and phone for you and copies a report you can paste below.
+  - type: input
+    id: version
+    attributes:
+      label: filex version
+      description: Settings → About shows it.
+      placeholder: "0.1.190"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Phone
+      placeholder: "Google Pixel 8"
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Android version
+      placeholder: "Android 15"
+    validations:
+      required: true
+  - type: input
+    id: access
+    attributes:
+      label: Root / Shizuku
+      placeholder: "Root: connected · Shizuku: not connected"
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: The steps that lead to the problem.
+      placeholder: |
+        1. Open …
+        2. Tap …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report or crash log
+      description: Paste the report from Settings → About → Report a problem, if you have it.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else

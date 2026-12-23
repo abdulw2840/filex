@@ -111,6 +111,11 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - Detects and blocks tracker SDKs inside apps, with one-tap restore
 - Private DNS presets (Cloudflare, Quad9, AdGuard, Mullvad…) and saved Wi-Fi passwords
 
+### ⚙️ Everyday
+- Update reminders: once a day filex reads the newest version number from GitHub, nothing else (can be turned off)
+- Settings backup to a single file, without vault, logins or passwords
+- Built-in bug report with device info and the last crash, made on the phone and shared only by you
+
 ## Credits
 
 - **[MeowDump (Mona)](https://github.com/MeowDump)**: the Android ID (SSAID) changer in the App manager is based on her module
@@ -128,6 +133,14 @@ Android 8.0 or newer. Root or Shizuku are optional: they unlock restricted folde
 ## Build
 
 Built in GitHub Actions (`testDebugUnitTest assembleRelease`); the signed APK is attached to every [release](https://github.com/abdulw2840/filex/releases).
+
+## Contributing
+
+- **Bugs:** use the [bug report form](https://github.com/abdulw2840/filex/issues/new?template=bug_report.yml), or in the app go to Settings → About → Report a problem
+- **Ideas:** [suggest a feature](https://github.com/abdulw2840/filex/issues/new?template=feature_request.yml)
+- **Translations:** see [TRANSLATING.md](TRANSLATING.md)
+- **Security problems:** report them privately, see [SECURITY.md](SECURITY.md)
+- **Questions:** [t.me/filexFM](https://t.me/filexFM)
 
 ## License
 

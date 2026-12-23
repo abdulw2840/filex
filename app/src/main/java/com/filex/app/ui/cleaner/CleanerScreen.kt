@@ -637,11 +637,6 @@ private fun AnalyzerOverview(
                         "${Format.size(used)}/${Format.size(ui.total)} occupied  |  ${Format.size(ui.free)} available",
                         style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2,
                     )
-                    com.filex.app.ui.common.HintCard(
-                        com.filex.app.ui.common.Hints.CYLINDER, "Slide over the cylinder",
-                        "Put a finger on the cylinder and slide it up or down: each layer pulls out and shows what it holds.", com.filex.app.ui.common.HintDemo.SWIPE,
-                        Modifier.padding(top = 8.dp),
-                    )
                     // Cylinder stacks from the bottom: system first, then the biggest types; the empty top is free space.
                     // While a finger rests or slides on it, the stack opens a gap around the layer under the finger,
                     // that layer slides out, and a thin line points to its legend row. Lifting the finger closes it again.

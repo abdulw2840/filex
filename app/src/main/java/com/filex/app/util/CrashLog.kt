@@ -16,6 +16,8 @@ import java.util.Locale
  */
 object CrashLog {
     private fun file(c: Context) = File(c.filesDir, "last_crash.txt")
+    /** A copy that stays after the one-time dialog, for Settings → About → Report a problem. */
+    private fun kept(c: Context) = File(c.filesDir, "crash_kept.txt")
 
     fun install(context: Context) {
         val app = context.applicationContext
@@ -24,11 +26,11 @@ object CrashLog {
             runCatching {
                 val sw = StringWriter()
                 e.printStackTrace(PrintWriter(sw))
-                file(app).writeText(
-                    "filex ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
-                        "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
-                        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) + " · thread ${thread.name}\n\n" + sw,
-                )
+                val report = "filex ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
+                    "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
+                    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) + " · thread ${thread.name}\n\n" + sw
+                file(app).writeText(report)
+                kept(app).writeText(report)
             }
             previous?.uncaughtException(thread, e)
         }
@@ -37,4 +39,8 @@ object CrashLog {
     /** The last crash report, or null. */
     fun pending(c: Context): String? = file(c).takeIf { it.exists() }?.readText()
     fun clear(c: Context) { file(c).delete() }
+
+    /** The last crash, kept until the next one replaces it or the user forgets it. */
+    fun lastKept(c: Context): String? = kept(c).takeIf { it.exists() }?.readText()
+    fun forget(c: Context) { kept(c).delete(); file(c).delete() }
 }

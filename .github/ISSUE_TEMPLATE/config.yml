@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and support
+    url: https://t.me/filexFM
+    about: Ask on the filex Telegram channel.
+  - name: Report a security problem
+    url: https://github.com/abdulw2840/filex/security/advisories/new
+    about: Please report security problems privately, not as a public issue.

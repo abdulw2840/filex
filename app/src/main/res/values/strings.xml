@@ -1,4 +1,189 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">filex</string>
+    <string name="app_name" translatable="false">filex</string>
+
+    <!-- Tips in the file browser -->
+    <string name="tip_got_it">Got it</string>
+    <string name="tip_hold_title">Press and hold a file</string>
+    <string name="tip_hold_text">Quick actions pop up: share, send, compress, vault and more. Tap other files to add them.</string>
+    <string name="tip_other_pane_title">Two panes, one move</string>
+    <string name="tip_other_pane_text">Copy, move, extract and compress save into the other pane, so you see the result right away.</string>
+
+    <!-- Update reminder -->
+    <string name="update_title">filex %1$s is out</string>
+    <string name="update_you_have">You have %1$s.</string>
+    <string name="update_you_have_size">You have %1$s · download %2$s</string>
+    <string name="update_release_page">Full release notes</string>
+    <string name="update_download">Download</string>
+    <string name="update_later">Later</string>
+    <string name="update_drawer_title">Update ready</string>
+    <string name="update_drawer_text">filex %1$s · tap to see what\'s new</string>
+
+    <!-- Prompt after the welcome tour -->
+    <string name="setup_title">You\'re all set</string>
+    <string name="setup_title_returning">New: update reminders</string>
+    <string name="setup_intro">filex is ready. Two ways to stay up to date:</string>
+    <string name="setup_intro_returning">filex can now tell you when a new version is out. Pick what suits you:</string>
+    <string name="setup_reminders">Update reminders</string>
+    <string name="setup_reminders_text">Once a day, while filex is open, it reads the newest version number from GitHub. No account, ID or anything about your files is sent.</string>
+    <string name="setup_channel">Telegram channel</string>
+    <string name="setup_channel_text">News, tips and support at @filexFM.</string>
+    <string name="setup_join">Join</string>
+    <string name="setup_change_later">You can change this any time in Settings → About.</string>
+    <string name="setup_start">Start using filex</string>
+    <string name="setup_done">Done</string>
+
+    <!-- Settings → About → Report a problem -->
+    <string name="report_title">Report a problem</string>
+    <string name="report_intro">This report is made on your phone and only leaves it if you copy or share it. It holds the filex and Android versions, the phone model, root and Shizuku status, and the last crash if there was one. Nothing about your files.</string>
+    <string name="report_building">Putting the report together…</string>
+    <string name="report_no_crash">No crash recorded.</string>
+    <string name="report_copy">Copy</string>
+    <string name="report_share">Share</string>
+    <string name="report_open_issue">Open an issue</string>
+    <string name="report_forget_crash">Forget the crash</string>
+    <string name="report_copied">Copied.</string>
+    <string name="report_copied_open">Copied. Paste it into the issue on GitHub.</string>
+    <string name="report_crash_forgotten">The saved crash is deleted.</string>
+    <string name="report_close">Close</string>
+
+    <!-- Settings → About -->
+    <string name="about_title">About</string>
+    <string name="about_checking">Checking for updates…</string>
+    <string name="about_update_available">filex %1$s is available</string>
+    <string name="about_up_to_date_checked">Up to date · checked %1$s</string>
+    <string name="about_not_checked">Not checked for updates yet</string>
+    <string name="about_up_to_date">You have the newest version (%1$s)</string>
+    <string name="about_check_failed">Couldn\'t check: %1$s</string>
+    <string name="about_get_update">Get %1$s</string>
+    <string name="about_check_now">Check for updates</string>
+    <string name="about_reminders">Update reminders</string>
+    <string name="about_reminders_text">Once a day, while filex is open, it reads the newest version number from GitHub. No account, ID or anything about your files is sent.</string>
+    <string name="about_channel">Telegram channel · @filexFM</string>
+    <string name="about_report">Report a problem</string>
+    <string name="about_source">Source code</string>
+    <string name="about_license">Free and open source under the GPL-3.0 license.</string>
+
+    <!-- Settings → Backup -->
+    <string name="backup_title">Backup</string>
+    <string name="backup_text">Save your filex choices to a file and bring them back after a reset or on a new phone: look, panes, sorting, bookmarks, tool order, compression, downloader, LocalSend and more. Never included: the vault, the TeleDrive login, the LocalSend PIN, passwords and browser history.</string>
+    <string name="backup_save">Save to file</string>
+    <string name="backup_restore">Restore</string>
+    <string name="backup_failed">That didn\'t work: %1$s</string>
+    <string name="backup_empty">This backup holds no settings filex can use.</string>
+    <string name="backup_not_a_backup">This isn\'t a filex settings backup.</string>
+    <string name="backup_confirm_text">Saved from filex %1$s on %2$s. Your current choices for these settings are replaced, then filex reopens so every one of them applies.</string>
+    <string name="backup_restore_button">Restore</string>
+    <string name="backup_cancel">Cancel</string>
+    <plurals name="backup_saved">
+        <item quantity="one">Saved %d setting to the file.</item>
+        <item quantity="other">Saved %d settings to the file.</item>
+    </plurals>
+    <plurals name="backup_confirm_title">
+        <item quantity="one">Restore %d setting?</item>
+        <item quantity="other">Restore %d settings?</item>
+    </plurals>
+    <plurals name="backup_restored">
+        <item quantity="one">Restored %d setting</item>
+        <item quantity="other">Restored %d settings</item>
+    </plurals>
+
+    <!-- Settings → Tour & tips -->
+    <string name="tour_settings_title">Tour &amp; tips</string>
+    <string name="tour_settings_text">The welcome tour introduces filex and its permissions. Tips show a small trick now and then, one per start. Nothing you\'ve set up is changed.</string>
+    <string name="tour_settings_tips">Show tips again</string>
+    <string name="tour_settings_tour">Show the tour</string>
+    <string name="tour_settings_tips_done">Done. The first tip shows when you go back to your files.</string>
+
+    <!-- Welcome tour and first-run permissions -->
+    <string name="onb_no_settings_screen">This phone has no screen for that setting</string>
+    <string name="onb_last_step">Last step</string>
+    <string name="onb_page_of">%1$d of %2$d</string>
+    <string name="onb_skip">Skip</string>
+    <string name="onb_take_tour">Take the tour</string>
+    <string name="onb_get_started">Get started</string>
+    <string name="onb_next">Next</string>
+    <string name="onb_welcome_tagline">Total control over every file.</string>
+    <string name="onb_welcome_text">A root-grade file manager with an encrypted vault, a cloud drive and a complete creative studio, all in one app.</string>
+    <string name="onb_chip_root">Root &amp; Shizuku</string>
+    <string name="onb_chip_open_source">Open source</string>
+    <string name="onb_chip_no_ads">No ads, no trackers</string>
+    <string name="onb_access_eyebrow">DEEP ACCESS</string>
+    <string name="onb_access_headline">No folder off-limits.</string>
+    <string name="onb_access_tagline">Root and Shizuku open the folders Android hides, and step in only when a task needs them.</string>
+    <string name="onb_access_p1">Dual pane or single pane: switch with one tap</string>
+    <string name="onb_access_p2">Press and hold any file for quick actions</string>
+    <string name="onb_access_p3">Create 7z and ZIP with AES-256 passwords. Open ZIP, RAR, 7z and ROM payloads without extracting</string>
+    <string name="onb_access_p4">A built-in terminal with tabs, a root shell and the keys your keyboard lacks</string>
+    <string name="onb_vault_eyebrow">VAULT</string>
+    <string name="onb_vault_headline">Locked. Encrypted. Invisible.</string>
+    <string name="onb_vault_tagline">Your private files, sealed with AES-256. Hide the vault from the side menu if you like: pressing and holding “filex” there still opens it.</string>
+    <string name="onb_vault_p1">AES-256-GCM encryption. Even file and folder names are encrypted</string>
+    <string name="onb_vault_p2">Your PIN, strengthened with 210,000 rounds of PBKDF2-SHA256</string>
+    <string name="onb_vault_p3">Optional Hardened mode locks the vault to this phone\'s security chip</string>
+    <string name="onb_cloud_eyebrow">CLOUD &amp; TRANSFER</string>
+    <string name="onb_cloud_headline">Your files, everywhere.</string>
+    <string name="onb_cloud_tagline">Unlimited cloud, fast downloads and instant sharing, all built in.</string>
+    <string name="onb_cloud_p1">TeleDrive: your Telegram account becomes a private cloud drive with real folders</string>
+    <string name="onb_cloud_p2">Downloader: up to 16 connections per file, with pause and resume</string>
+    <string name="onb_cloud_p3">LocalSend built in: files and text to phones and PCs running the official LocalSend app</string>
+    <string name="onb_docs_eyebrow">DOCUMENTS &amp; STUDIO</string>
+    <string name="onb_docs_headline">Read it. Edit it. Share it.</string>
+    <string name="onb_docs_tagline">A complete document reader and creative studio. Everything is processed on your phone.</string>
+    <string name="onb_docs_p1">PDF, Word, Excel, PowerPoint, OpenDocument, EPUB, Markdown and CSV</string>
+    <string name="onb_docs_p2">PDF studio: merge, split, sign and watermark</string>
+    <string name="onb_docs_p3">Media studio: trim, compress, convert and strip photo metadata</string>
+    <string name="onb_docs_p4">Voice recorder and QR studio, ready when you are</string>
+    <string name="onb_clean_eyebrow">CLEAN &amp; CONTROL</string>
+    <string name="onb_clean_headline">Space back. Trackers out.</string>
+    <string name="onb_clean_tagline">See what fills your phone, clear what you don\'t need and decide what your apps may do.</string>
+    <string name="onb_clean_p1">A live map of your storage, then one tap clears caches, junk, empty folders and leftovers of removed apps</string>
+    <string name="onb_clean_p2">Finds duplicates and large files for you to review</string>
+    <string name="onb_clean_p3">With root, switch off the tracker SDKs built into your apps, undone in one tap</string>
+    <string name="onb_clean_p4">Freeze, hide, export or uninstall any app</string>
+    <string name="onb_access_title">Set up your access</string>
+    <string name="onb_access_text">Connect root or Shizuku and filex grants the rest by itself. Everything can be changed later in Settings.</string>
+    <string name="onb_access_optional">Optional: without them filex still works, and Android asks you for each permission below.</string>
+    <string name="onb_root">Root</string>
+    <string name="onb_root_waiting">Waiting for your root manager…</string>
+    <string name="onb_root_connected">Connected: full access</string>
+    <string name="onb_not_connected">Not connected</string>
+    <string name="onb_checking">Checking…</string>
+    <string name="onb_verify">Verify</string>
+    <string name="onb_shizuku">Shizuku</string>
+    <string name="onb_shizuku_on">Connected</string>
+    <string name="onb_shizuku_ask">Running: allow filex to use it</string>
+    <string name="onb_shizuku_off">Installed, not running: start it in Shizuku</string>
+    <string name="onb_shizuku_missing">Not installed (optional)</string>
+    <string name="onb_open">Open</string>
+    <string name="onb_allow">Allow</string>
+    <string name="onb_allowed">Allowed</string>
+    <string name="onb_required">Required</string>
+    <string name="onb_permissions_count">Permissions · %1$d of %2$d allowed</string>
+    <string name="onb_perm_files">All files access</string>
+    <string name="onb_perm_files_why">Browse, copy, move and delete your files. filex can\'t work without it.</string>
+    <string name="onb_perm_notifications">Notifications</string>
+    <string name="onb_perm_notifications_why">Progress of copies, downloads and transfers, with Pause and Cancel.</string>
+    <string name="onb_perm_install">Install apps</string>
+    <string name="onb_perm_install_why">Install APK, APKS and APKM files from the file browser.</string>
+    <string name="onb_perm_usage">Usage access</string>
+    <string name="onb_perm_usage_why">Only needed without root or Shizuku: shows how much data and cache each app uses in App manager.</string>
+    <string name="onb_perm_mic">Microphone</string>
+    <string name="onb_perm_mic_why">Voice recorder.</string>
+    <string name="onb_perm_background">Run in background</string>
+    <string name="onb_perm_background_why">Lets long copies, downloads and LocalSend keep going with the screen off.</string>
+    <string name="onb_deleting">Deleting files</string>
+    <string name="onb_bin">Recycle bin</string>
+    <string name="onb_bin_text">Deleted files can be restored for 30 days</string>
+    <string name="onb_delete_now">Delete right away</string>
+    <string name="onb_delete_now_text">Deleted files are gone immediately</string>
+    <string name="onb_vault_security">Vault security</string>
+    <string name="onb_standard">Standard</string>
+    <string name="onb_standard_text">Encrypted with your PIN. Survives reinstalling filex.</string>
+    <string name="onb_hardened">Hardened</string>
+    <string name="onb_hardened_text">Also locked to this phone\'s security chip: copied vault files are useless elsewhere.</string>
+    <string name="onb_hardened_risk">Risky: if filex is uninstalled, its data cleared or the phone reset, a Hardened vault can never be opened again, not even with the right PIN.</string>
+    <string name="onb_vault_default">This is the default for new vaults; you\'ll be asked again when you create one.</string>
+    <string name="onb_need_files">Allow All files access to continue</string>
+
 </resources>

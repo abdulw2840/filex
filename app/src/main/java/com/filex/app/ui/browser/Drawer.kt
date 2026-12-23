@@ -55,6 +55,8 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -194,12 +196,28 @@ fun BrowserDrawer(
                     androidx.compose.material3.Icon(Icons.Rounded.Settings, "Settings")
                 }
             }
-            // Tip: the Vault has no menu entry; this shows once how to reach it.
-            if (vaultHidden) com.filex.app.ui.common.HintCard(
-                com.filex.app.ui.common.Hints.VAULT, "Where is the Vault?",
-                "It's hidden on purpose. Press and hold the word “filex” above to open it.", com.filex.app.ui.common.HintDemo.HOLD,
-                Modifier.padding(bottom = 8.dp),
-            )
+            // A newer filex is out: one quiet row until it's installed.
+            val update by com.filex.app.core.update.Updates.available.collectAsState()
+            update?.let { u ->
+                val cs = MaterialTheme.colorScheme
+                androidx.compose.material3.Surface(
+                    onClick = { com.filex.app.ui.common.UpdateUi.open.value = true },
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), color = cs.primaryContainer,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                ) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.SystemUpdate, null, tint = cs.onPrimaryContainer)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(androidx.compose.ui.res.stringResource(com.filex.app.R.string.update_drawer_title), style = MaterialTheme.typography.titleSmall, color = cs.onPrimaryContainer)
+                            Text(
+                                androidx.compose.ui.res.stringResource(com.filex.app.R.string.update_drawer_text, u.version),
+                                style = MaterialTheme.typography.bodySmall, color = cs.onPrimaryContainer.copy(alpha = 0.85f),
+                            )
+                        }
+                    }
+                }
+            }
             Section("Storage")
             roots.forEach { r ->
                 VolumeItem(
@@ -235,11 +253,6 @@ fun BrowserDrawer(
             }
 
             Section("Tools")
-            com.filex.app.ui.common.HintCard(
-                com.filex.app.ui.common.Hints.REORDER, "Make the list yours",
-                "Press and hold a tool, then drag it up or down. The order is remembered.", com.filex.app.ui.common.HintDemo.DRAG,
-                Modifier.padding(bottom = 8.dp),
-            )
             // Hold and drag a tool to reorder; the order is remembered.
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val prefs = remember { ctx.getSharedPreferences("drawer", android.content.Context.MODE_PRIVATE) }

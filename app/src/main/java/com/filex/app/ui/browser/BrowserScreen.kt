@@ -119,6 +119,24 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     var dialog by remember { mutableStateOf<BrowserDialog?>(null) }
     var quick by remember { mutableStateOf(false) }
     LaunchedEffect(active.selectionMode) { if (!active.selectionMode) quick = false }
+    // Tips: at most one per start, never on the first one; each retires once the user does what it explains.
+    var tipKey by remember { mutableStateOf(com.filex.app.ui.common.Hints.forThisStart(context, dual)) }
+    var lastTip by remember { mutableStateOf(tipKey) }
+    var tipReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(1200); tipReady = true }
+    LaunchedEffect(tipKey) { if (tipKey != null) lastTip = tipKey }
+    LaunchedEffect(quick) {
+        if (quick) {
+            com.filex.app.ui.common.Hints.markSeen(context, com.filex.app.ui.common.Hints.QUICK_ACTIONS)
+            if (tipKey == com.filex.app.ui.common.Hints.QUICK_ACTIONS) tipKey = null
+        }
+    }
+    LaunchedEffect(dialog) {
+        if (dialog is BrowserDialog.Transfer) {
+            com.filex.app.ui.common.Hints.markSeen(context, com.filex.app.ui.common.Hints.OTHER_PANE)
+            if (tipKey == com.filex.app.ui.common.Hints.OTHER_PANE) tipKey = null
+        }
+    }
     val shareSel: () -> Unit = {
                 val chosen = active.selectedItems.filter { !it.isDirectory }
                 scope.launch {
@@ -232,6 +250,23 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             },
             floatingActionButtonPosition = androidx.compose.material3.FabPosition.Center,
             floatingActionButton = {
+              Box(contentAlignment = Alignment.BottomCenter) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = tipReady && tipKey != null && !active.selectionMode && dialog == null && !searching && clip == null,
+                    enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 380f)) { it } +
+                        androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
+                    exit = androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(220)) { it / 2 } +
+                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180)),
+                ) {
+                    val k = lastTip
+                    val other = k == com.filex.app.ui.common.Hints.OTHER_PANE
+                    com.filex.app.ui.common.FloatingTip(
+                        title = androidx.compose.ui.res.stringResource(if (other) com.filex.app.R.string.tip_other_pane_title else com.filex.app.R.string.tip_hold_title),
+                        text = androidx.compose.ui.res.stringResource(if (other) com.filex.app.R.string.tip_other_pane_text else com.filex.app.R.string.tip_hold_text),
+                        demo = if (other) com.filex.app.ui.common.HintDemo.OTHER_PANE else com.filex.app.ui.common.HintDemo.HOLD,
+                        onDismiss = { k?.let { com.filex.app.ui.common.Hints.markSeen(context, it) }; tipKey = null },
+                    )
+                }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = quick && active.selectionMode,
                     enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 500f)) { it / 2 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)),
@@ -256,6 +291,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         }
                     }
                 }
+              }
             },
             bottomBar = {
                 Column {
