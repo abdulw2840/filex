@@ -183,4 +183,17 @@
     <string name="onb_vault_default">This is the default for new vaults; you\'ll be asked again when you create one.</string>
     <string name="onb_need_files">Allow All files access to continue</string>
 
+    <!-- Fuzzy search: the question on the first search, the search chip, Settings -->
+    <string name="search_fuzzy_title">Try fuzzy search?</string>
+    <string name="search_fuzzy_intro">Find a file without remembering its exact name. Fuzzy search forgives skipped letters and small typos, ignores accents, and lists the closest matches first.</string>
+    <string name="search_fuzzy_skipped">Skipped letters</string>
+    <string name="search_fuzzy_typos">Typos</string>
+    <string name="search_fuzzy_initials">First letters</string>
+    <string name="search_fuzzy_off">Off: only names that contain exactly what you type. Switch any time with the Fuzzy chip under the search bar, or in Settings.</string>
+    <string name="search_fuzzy_on">Turn on</string>
+    <string name="search_fuzzy_no">No thanks</string>
+    <string name="search_fuzzy_chip">Fuzzy</string>
+    <string name="settings_fuzzy">Fuzzy search</string>
+    <string name="settings_fuzzy_hint">Finds names with skipped letters or small typos, closest matches first. Off: names that contain exactly what you type.</string>
+
 </resources>

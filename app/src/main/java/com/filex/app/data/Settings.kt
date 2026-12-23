@@ -41,6 +41,13 @@ data class Settings(
     val leftPath: String? = null,
     val rightPath: String? = null,
     val bookmarks: List<String> = emptyList(),
+    /** Search forgives skipped letters and small typos, best matches first (off = names containing the text). */
+    val fuzzySearch: Boolean = false,
+    /**
+     * The first tap on search asked about [fuzzySearch]. True until the stored settings are read, so the
+     * question never shows for a moment on a slow start.
+     */
+    val fuzzyAsked: Boolean = true,
 )
 
 private val Context.store by preferencesDataStore("settings")
@@ -64,6 +71,8 @@ class SettingsRepository(private val context: Context) {
         val left = stringPreferencesKey("left_path")
         val right = stringPreferencesKey("right_path")
         val bookmarks = stringSetPreferencesKey("bookmarks")
+        val fuzzy = booleanPreferencesKey("fuzzy_search")
+        val fuzzyAsked = booleanPreferencesKey("fuzzy_asked")
     }
 
     val settings: Flow<Settings> = context.store.data
@@ -90,6 +99,8 @@ class SettingsRepository(private val context: Context) {
         leftPath = this[K.left],
         rightPath = this[K.right],
         bookmarks = (this[K.bookmarks] ?: DEFAULT_FOLDERS).sortedBy { it.substringAfterLast('/').lowercase() },
+        fuzzySearch = this[K.fuzzy] ?: false,
+        fuzzyAsked = this[K.fuzzyAsked] ?: false,
     )
 
     /**
@@ -113,6 +124,8 @@ class SettingsRepository(private val context: Context) {
                     'S' -> if (v is Set<*>) { p[stringSetPreferencesKey(k)] = v.filterIsInstance<String>().toSet(); n++ }
                 }
             }
+            // A restored search choice is a choice made: the first search doesn't ask again.
+            if (values["fuzzy_search"] is Boolean) p[K.fuzzyAsked] = true
         }
         return n
     }
@@ -122,7 +135,7 @@ class SettingsRepository(private val context: Context) {
         internal val BACKUP_TYPES: Map<String, Char> = mapOf(
             "theme" to 's', "dynamic_color" to 'b', "dual_pane" to 'b', "show_hidden" to 'b', "thumbnails" to 'b',
             "confirm_delete" to 'b', "remember_folders" to 'b', "colors_from_picture" to 'b', "wallpaper_alpha" to 'f',
-            "sort_by" to 's', "sort_asc" to 'b', "folders_first" to 'b', "bookmarks" to 'S',
+            "sort_by" to 's', "sort_asc" to 'b', "folders_first" to 'b', "bookmarks" to 'S', "fuzzy_search" to 'b',
         )
     }
 
@@ -140,6 +153,11 @@ class SettingsRepository(private val context: Context) {
     suspend fun setWallpaper(v: String) = context.store.edit { it[K.wallpaper] = v }
     suspend fun setWallpaperAlpha(v: Float) = context.store.edit { it[K.wallpaperAlpha] = v }
     suspend fun setColorsFromPicture(v: Boolean) = context.store.edit { it[K.colorsFromPicture] = v }
+    /** Any change (prompt, search chip, Settings) answers the first-search question too. */
+    suspend fun setFuzzySearch(v: Boolean) = context.store.edit {
+        it[K.fuzzy] = v
+        it[K.fuzzyAsked] = true
+    }
     suspend fun setSort(v: SortOptions) = context.store.edit {
         it[K.sortBy] = v.by.name
         it[K.sortAsc] = v.ascending

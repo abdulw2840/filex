@@ -65,6 +65,8 @@ fun FileRow(
     highlighted: Boolean = false,
     /** Shown instead of the date (subfolder search: where the item is). */
     location: String? = null,
+    /** Letters of the name that matched the search, highlighted. */
+    matched: IntArray? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     // Three soft pulses, then it settles back.
@@ -101,8 +103,11 @@ fun FileRow(
         }
         Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
         Column(Modifier.weight(1f)) {
+            val hl = cs.primary
+            val name = if (matched == null || matched.isEmpty()) androidx.compose.ui.text.AnnotatedString(item.name)
+            else androidx.compose.runtime.remember(item.name, matched, hl) { highlighted(item.name, matched, hl) }
             Text(
-                item.name,
+                name,
                 style = if (compact) MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp) else MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis,
@@ -124,6 +129,22 @@ fun FileRow(
         }
     }
 }
+
+/** [name] with the letters at [at] (ascending) in [color] and bold; runs of neighbours share one style. */
+internal fun highlighted(name: String, at: IntArray, color: Color): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        append(name)
+        val style = androidx.compose.ui.text.SpanStyle(color = color, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        var i = 0
+        while (i < at.size) {
+            var j = i
+            while (j + 1 < at.size && at[j + 1] == at[j] + 1) j++
+            val from = at[i]
+            val to = at[j] + 1
+            if (from >= 0 && to <= name.length) addStyle(style, from, to)
+            i = j + 1
+        }
+    }
 
 private fun iconFor(kind: FileKind): ImageVector = when (kind) {
     FileKind.FOLDER -> Icons.Rounded.Folder

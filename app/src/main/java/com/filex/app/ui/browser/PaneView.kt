@@ -142,6 +142,10 @@ private fun FileList(
             listState.scrollToItem((row - 3).coerceAtLeast(0))
         }
     }
+    // The letters that matched the search are highlighted on each row (worked out only for rows on screen).
+    val matcher = remember(state.filter, state.fuzzy) {
+        state.filter.trim().takeIf { it.isNotEmpty() }?.let { com.filex.app.core.search.NameMatcher.compile(it, state.fuzzy) }
+    }
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
         if (parent != null) {
             item(key = "..") { UpRow(dual) { controller.up() } }  // stays put in selection mode (no list jump)
@@ -165,6 +169,7 @@ private fun FileList(
                 onLongClick = { val first = !state.selectionMode; controller.toggleSelect(item); if (first) onLongPress() },
                 highlighted = item.path == state.highlight,
                 location = if (state.deep) (PathUtils.parent(item.path) ?: "").removePrefix(state.path).trimStart('/').ifEmpty { "this folder" } else null,
+                matched = matcher?.let { m -> remember(item.name, m) { m.positions(item.name) } },
             )
         }
     }

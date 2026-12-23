@@ -158,6 +158,13 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     var searchingPanes by remember { mutableStateOf(emptySet<Int>()) }
     val searching = activeIndex in searchingPanes
     fun closeSearch() { searchingPanes = searchingPanes - activeIndex; vm.activePane.setFilter(""); vm.activePane.setDeep(false) }
+    // The first tap on search asks once whether search should be fuzzy; the search bar opens after the answer.
+    var askFuzzy by remember { mutableStateOf(false) }
+    if (askFuzzy) FuzzySearchPrompt { on ->
+        askFuzzy = false
+        vm.setFuzzySearch(on)
+        searchingPanes = searchingPanes + activeIndex
+    }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(Unit) {
@@ -236,7 +243,13 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         bookmarked = active.path in settings.bookmarks,
                         onMenu = { scope.launch { drawer.open() } },
                         onJump = { vm.jumpTo(it) },
-                        onSearch = { if (searching) closeSearch() else searchingPanes = searchingPanes + activeIndex },
+                        onSearch = {
+                            when {
+                                searching -> closeSearch()
+                                !settings.fuzzyAsked -> askFuzzy = true
+                                else -> searchingPanes = searchingPanes + activeIndex
+                            }
+                        },
                         onToggleDual = { vm.setDualPane(!dual) },
                         onTasks = { showTasks = true },
                         onSort = { dialog = BrowserDialog.Sort },
@@ -373,28 +386,39 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         onValueChange = { vm.activePane.setFilter(it) },
                         placeholder = { Text(if (active.deep) "Search here and in subfolders" else "Filter this folder", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         singleLine = true,
-                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                        // A subfolder search still running shows here, where the eyes are.
+                        leadingIcon = {
+                            if (active.deep && active.deepRunning) com.filex.app.ui.common.BusyIndicator(Modifier.size(24.dp))
+                            else Icon(Icons.Rounded.Search, null)
+                        },
+                        // The count sits in the field, so both chips below fit on one line.
+                        suffix = if (active.filter.isNotBlank()) ({
+                            Text(
+                                "${active.items.size}${if (active.items.size >= 5000) "+" else ""} found",
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                            )
+                        }) else null,
                         trailingIcon = if (active.filter.isNotEmpty()) ({
                             IconButton(onClick = { vm.activePane.setFilter("") }) { Icon(Icons.Rounded.Close, "Clear") }
                         }) else null,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                         shape = MaterialTheme.shapes.extraLarge,
                     )
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Wraps onto a second line instead of cutting a chip off (narrow phones, big fonts).
+                    androidx.compose.foundation.layout.FlowRow(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    ) {
                         androidx.compose.material3.FilterChip(
                             active.deep, { vm.activePane.setDeep(!active.deep) },
                             label = { Text("Include subfolders", maxLines = 1) },
                             leadingIcon = if (active.deep) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
                         )
-                        Spacer(Modifier.weight(1f))
-                        if (active.filter.isNotBlank()) {
-                            if (active.deepRunning) com.filex.app.ui.common.BusyIndicator(Modifier.size(28.dp))
-                            Text(
-                                "${active.items.size}${if (active.items.size >= 5000) "+" else ""} found",
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 6.dp),
-                            )
-                        }
+                        androidx.compose.material3.FilterChip(
+                            settings.fuzzySearch, { vm.setFuzzySearch(!settings.fuzzySearch) },
+                            label = { Text(androidx.compose.ui.res.stringResource(com.filex.app.R.string.search_fuzzy_chip), maxLines = 1) },
+                            leadingIcon = if (settings.fuzzySearch) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
+                        )
                     }
                 }
                 if (dual) {

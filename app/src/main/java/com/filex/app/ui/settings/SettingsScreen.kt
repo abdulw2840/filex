@@ -88,6 +88,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
             com.filex.app.ui.common.FxCard("Browser") {
                 Toggle("Dual pane", "Two folders side by side. Turn off for one full-width pane.", s.dualPane, vm::setDualPane)
                 Toggle("Show hidden files", "Files and folders starting with a dot", s.showHidden, vm::setShowHidden)
+                Toggle(stringResource(R.string.settings_fuzzy), stringResource(R.string.settings_fuzzy_hint), s.fuzzySearch, vm::setFuzzySearch)
                 Toggle("Thumbnails", "Previews for images and videos", s.thumbnails, vm::setThumbnails)
                 Toggle("Confirm before deleting", null, s.confirmDelete, vm::setConfirmDelete)
                 Toggle("Reopen last folders", "Off: filex always starts in internal storage", s.rememberFolders, vm::setRememberFolders)

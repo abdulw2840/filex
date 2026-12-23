@@ -24,7 +24,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class ViewOptions(val sort: SortOptions = SortOptions(), val showHidden: Boolean = false)
+/** [fuzzy]: search forgives skipped letters and small typos and lists the best matches first. */
+data class ViewOptions(val sort: SortOptions = SortOptions(), val showHidden: Boolean = false, val fuzzy: Boolean = false)
 
 data class PaneState(
     val path: String,
@@ -47,6 +48,8 @@ data class PaneState(
     val deep: Boolean = false,
     /** A subfolder search is still running. */
     val deepRunning: Boolean = false,
+    /** Search is fuzzy (for highlighting the letters that matched). */
+    val fuzzy: Boolean = false,
 ) {
     val selectionMode: Boolean get() = selection.isNotEmpty()
     val selectedItems: List<FileItem> get() = items.filter { it.path in selection }
@@ -77,7 +80,8 @@ class PaneController(
     fun setOptions(o: ViewOptions) {
         if (o == options) return
         options = o
-        // Subfolder results are re-collected with the new sort / hidden setting (rebuild leaves them alone).
+        _state.update { it.copy(fuzzy = o.fuzzy) }
+        // Subfolder results are re-collected with the new sort / hidden / search setting (rebuild leaves them alone).
         if (_state.value.deep) runDeepSearch(clear = false) else _state.update { rebuild(it) }
     }
 
@@ -224,24 +228,30 @@ class PaneController(
     private var deepJob: Job? = null
 
     /**
-     * Walks every folder below the current one and lists matching names (* and ? work as wildcards).
-     * Results stream in while it runs; capped so a search for "a" on the whole storage stays usable.
+     * Walks every folder below the current one and lists matching names (* and ? work as wildcards; fuzzy
+     * search ranks the best matches first). Results stream in while it runs; capped so a search for "a" on the
+     * whole storage stays usable.
      */
     private fun runDeepSearch(clear: Boolean = true) {
         deepJob?.cancel()
         val q = _state.value.filter.trim()
         val root = path
         if (q.isEmpty()) { _state.update { it.copy(items = emptyList(), deepRunning = false, folderCount = 0, fileCount = 0, selection = emptySet()) }; return }
-        val match = nameMatcher(q)
+        val match = com.filex.app.core.search.NameMatcher.compile(q, options.fuzzy)
         val showHidden = options.showHidden
         _state.update { if (clear) it.copy(deepRunning = true, items = emptyList()) else it.copy(deepRunning = true) }
         deepJob = scope.launch {
             kotlinx.coroutines.delay(250) // wait for typing to pause
             val found = ArrayList<FileItem>()
-            val foundPaths = HashSet<String>()
+            // Path -> score, for ranking fuzzy results.
+            val scores = HashMap<String, Int>()
             var lastPush = 0L
             fun push(done: Boolean) {
-                val list = synchronized(found) { found.toList() }.sortedWith(comparator(options.sort))
+                val byOrder = comparator(options.sort)
+                val list = synchronized(found) {
+                    if (match.ranked) found.sortedWith(compareByDescending<FileItem> { scores[it.path] ?: 0 }.then(byOrder))
+                    else found.sortedWith(byOrder)
+                }
                 val folders = list.count { it.isDirectory }
                 // When finished, selections of results that are gone (or no longer match) are dropped: actions only touch what's shown.
                 _state.update { s ->
@@ -266,7 +276,10 @@ class PaneController(
                         if (found.size >= 5000) break
                         if (!showHidden && c.isHidden) continue
                         if (c.name in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS) continue
-                        if (match(c.name) && foundPaths.add(c.path)) synchronized(found) { found += c }
+                        if (c.path !in scores) {
+                            val s = match.score(c.name)
+                            if (s >= 0) synchronized(found) { scores[c.path] = s; found += c }
+                        }
                         // Kernel / device pseudo folders are endless or huge: never walked.
                         if (c.isDirectory && !c.isSymlink && c.path !in pseudoDirs) queue.add(c.path)
                     }
@@ -279,12 +292,6 @@ class PaneController(
     }
 
     private val pseudoDirs = setOf("/proc", "/sys", "/dev", "/acct", "/d", "/config")
-
-    private fun nameMatcher(q: String): (String) -> Boolean =
-        if ('*' in q || '?' in q) {
-            val rx = Regex(q.split('*').joinToString(".*") { part -> part.split('?').joinToString(".") { Regex.escape(it) } }, RegexOption.IGNORE_CASE)
-            ({ rx.matches(it) })
-        } else ({ it.contains(q, ignoreCase = true) })
 
     fun toggleSelect(item: FileItem) = _state.update {
         it.copy(selection = if (item.path in it.selection) it.selection - item.path else it.selection + item.path)
@@ -300,19 +307,32 @@ class PaneController(
     private fun rebuild(s: PaneState): PaneState {
         if (s.deep) return s
         val q = s.filter.trim()
-        val key = raw to options
-        val sorted = sortedCache?.takeIf { it.first.first === raw && it.first.second == options }?.second
+        // Switching fuzzy search on or off doesn't need a re-sort.
+        val key = raw to options.copy(fuzzy = false)
+        val sorted = sortedCache?.takeIf { it.first.first === raw && it.first.second == key.second }?.second
             ?: raw.asSequence()
                 .filter { options.showHidden || !it.isHidden }
                 // filex's own recycle bin and vault folders are never shown as folders.
                 .filter { it.name !in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS }
                 .sortedWith(comparator(options.sort))
                 .toList().also { sortedCache = key to it }
-        val visible = if (q.isEmpty()) sorted else nameMatcher(q).let { m -> sorted.filter { m(it.name) } }
+        val visible = if (q.isEmpty()) sorted else filtered(sorted, com.filex.app.core.search.NameMatcher.compile(q, options.fuzzy))
         val folders = visible.count { it.isDirectory }
         // Selection follows what's shown: items hidden by the filter or the hidden-files setting are never acted on.
         val sel = if (s.selection.isEmpty()) s.selection else visible.mapTo(HashSet()) { it.path }.let { shown -> s.selection.filterTo(HashSet()) { it in shown } }
         return s.copy(items = visible, folderCount = folders, fileCount = visible.size - folders, selection = sel)
+    }
+
+    /** Exact and wildcard search keep the folder's order; fuzzy lists the best matches first (ties keep the order). */
+    private fun filtered(sorted: List<FileItem>, m: com.filex.app.core.search.NameMatcher): List<FileItem> {
+        if (!m.ranked) return sorted.filter { m.score(it.name) >= 0 }
+        val hits = ArrayList<Pair<FileItem, Int>>()
+        for (f in sorted) {
+            val sc = m.score(f.name)
+            if (sc >= 0) hits += f to sc
+        }
+        hits.sortByDescending { it.second }  // stable
+        return hits.map { it.first }
     }
 
     private fun comparator(o: SortOptions): Comparator<FileItem> {

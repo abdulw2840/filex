@@ -93,7 +93,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch { Installer.results.collect { _messages.tryEmit(it) } }
         viewModelScope.launch {
-            settings.collect { s -> panes.forEach { it.setOptions(ViewOptions(s.sort, s.showHidden)) } }
+            settings.collect { s -> panes.forEach { it.setOptions(ViewOptions(s.sort, s.showHidden, s.fuzzySearch)) } }
         }
         viewModelScope.launch {
             operations.finished.collect { task ->
@@ -1180,6 +1180,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setDualPane(v: Boolean) = saveSetting { it.setDualPane(v) }
     fun setShowHidden(v: Boolean) = saveSetting { it.setShowHidden(v) }
+    fun setFuzzySearch(v: Boolean) = saveSetting { it.setFuzzySearch(v) }
     fun setSort(v: SortOptions) = saveSetting { it.setSort(v) }
     fun setTheme(v: ThemeMode) = saveSetting { it.setTheme(v) }
     fun setDynamicColor(v: Boolean) = saveSetting { it.setDynamicColor(v); if (v) it.setColorsFromPicture(false) }
