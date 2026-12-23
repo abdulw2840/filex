@@ -157,6 +157,8 @@ class PaneController(
                     Result.failure(e)
                 } catch (e: Exception) {
                     Result.failure(FsException(e.message ?: "Cannot open folder", e))
+                } catch (e: OutOfMemoryError) {
+                    Result.failure(FsException("This folder has too many items to show in the memory available", e))
                 }
             }
             if (target != path) return@launch

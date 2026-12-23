@@ -136,7 +136,14 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
             _auth.value = DriveAuth.Starting
             runCatching { Client.execute(TdApi.SetLogVerbosityLevel(1)) }
             val gen = ++generation
-            client = Client.create({ onUpdate(gen, it) }, null, null)
+            // A broken install can lack TDLib's native library: say so on the screen instead of closing filex.
+            client = try {
+                Client.create({ onUpdate(gen, it) }, null, null)
+            } catch (e: LinkageError) {
+                android.util.Log.w("filex", "TDLib didn't load", e)
+                _auth.value = DriveAuth.Failed("TeleDrive can't start on this phone: Android couldn't load its Telegram library. Reinstalling filex usually fixes this.")
+                null
+            }
         }
     }
 

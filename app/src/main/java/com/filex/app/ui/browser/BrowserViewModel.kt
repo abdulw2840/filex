@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -55,7 +56,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         graph.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
 
     val panes: List<PaneController> = List(2) { index ->
-        PaneController(fs, viewModelScope, StorageRoots.internal) { path ->
+        // With the failure handler: an unexpected error in a pane shows a message instead of closing filex.
+        PaneController(fs, viewModelScope + failed, StorageRoots.internal) { path ->
             viewModelScope.launch(failed) { graph.settings.setPanePath(index, path) }
         }
     }
