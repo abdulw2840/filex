@@ -67,8 +67,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         intent?.getStringExtra(com.filex.app.ui.browser.EXTRA_SHORTCUT)?.let { p ->
+            val sig = intent.getStringExtra(com.filex.app.util.Shortcuts.EXTRA_SIG)
             intent.removeExtra(com.filex.app.ui.browser.EXTRA_SHORTCUT)
-            vm.openShortcut(p)
+            intent.removeExtra(com.filex.app.util.Shortcuts.EXTRA_SIG)
+            vm.openShortcut(p, sig)
             return
         }
         val action = intent?.action
@@ -171,6 +173,8 @@ class MainActivity : ComponentActivity() {
         }
         keepScreenOnWhileBusy()
         hideVaultFromRecents()
+        // Shortcuts pinned by older versions get signed once, so they keep opening their file.
+        Thread { runCatching { com.filex.app.util.Shortcuts.signOldPinned(applicationContext) } }.apply { priority = Thread.MIN_PRIORITY }.start()
         setContent {
             val settings by vm.settings.collectAsState()
             FilexTheme(settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }) {

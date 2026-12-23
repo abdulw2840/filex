@@ -136,6 +136,8 @@ import kotlinx.coroutines.withContext
 private sealed interface Confirm {
     data class ClearData(val apps: List<AppEntry>) : Confirm
     data class Uninstall(val apps: List<AppEntry>) : Confirm
+    /** Freezing or hiding a system app: other features can depend on it, so it's asked first. */
+    data class Freeze(val apps: List<AppEntry>, val hide: Boolean) : Confirm
 }
 
 /** What an action row in the details sheet shows: working, or what happened. */
@@ -293,10 +295,17 @@ fun AppManagerScreen(onClose: () -> Unit) {
                 SelectionToolbar(
                     apps = vm.selectedApps(),
                     onExport = { vm.export(it) },
-                    onFreeze = { if (it.all { a -> a.frozen }) vm.unfreeze(it) else vm.freeze(it) },
+                    onFreeze = {
+                        when {
+                            it.all { a -> a.frozen } -> vm.unfreeze(it)
+                            it.any { a -> a.system } -> confirm = Confirm.Freeze(it, hide = false)
+                            else -> vm.freeze(it)
+                        }
+                    },
                     onClearCache = { vm.clearCache(it) },
                     onUninstall = { confirm = Confirm.Uninstall(it) },
-                    onHide = { vm.hide(it) }, onRestore = { vm.restore(it) },
+                    onHide = { if (it.any { a -> a.system }) confirm = Confirm.Freeze(it, hide = true) else vm.hide(it) },
+                    onRestore = { vm.restore(it) },
                     onForceStop = { vm.forceStop(it) }, onClearData = { confirm = Confirm.ClearData(it) },
                 )
             }
@@ -328,13 +337,19 @@ fun AppManagerScreen(onClose: () -> Unit) {
             onClearData = { if (ui.root) confirm = Confirm.ClearData(listOf(app)) else { Intents.toast(context, "Open Storage, then Clear data"); openInfo(app.pkg) } },
             onFreeze = {
                 val a = com.filex.app.core.apps.AppActions
-                if (app.frozen) runRow("freeze", app) { a.outcome(a.unfreeze(app.pkg), "Unfrozen") }
-                else runRow("freeze", app) { a.outcome(a.freeze(app.pkg), "Frozen") }
+                when {
+                    app.frozen -> runRow("freeze", app) { a.outcome(a.unfreeze(app.pkg), "Unfrozen") }
+                    app.system -> confirm = Confirm.Freeze(listOf(app), hide = false)
+                    else -> runRow("freeze", app) { a.outcome(a.freeze(app.pkg), "Frozen") }
+                }
             },
             onHide = {
                 val a = com.filex.app.core.apps.AppActions
-                if (app.state == AppState.HIDDEN) runRow("hide", app) { a.outcome(a.unhide(app.pkg), "Visible again") }
-                else runRow("hide", app) { a.outcome(a.hide(app.pkg), "Hidden") }
+                when {
+                    app.state == AppState.HIDDEN -> runRow("hide", app) { a.outcome(a.unhide(app.pkg), "Visible again") }
+                    app.system -> confirm = Confirm.Freeze(listOf(app), hide = true)
+                    else -> runRow("hide", app) { a.outcome(a.hide(app.pkg), "Hidden") }
+                }
             },
             onUninstall = { if (!ui.root && !app.system) uninstallNoRoot(app) else confirm = Confirm.Uninstall(listOf(app)) },
             onRestore = {
@@ -346,6 +361,34 @@ fun AppManagerScreen(onClose: () -> Unit) {
 
     when (val c = confirm) {
         null -> Unit
+        is Confirm.Freeze -> AlertDialog(
+            onDismissRequest = { confirm = null },
+            icon = { Icon(if (c.hide) Icons.Rounded.VisibilityOff else Icons.Rounded.AcUnit, null) },
+            title = { Text("${if (c.hide) "Hide" else "Freeze"} ${names(c.apps)}?", maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
+            text = {
+                Text(
+                    if (c.hide) "A hidden app can't run, and it disappears from your home screen and from Android's Settings. " +
+                        "Other features can depend on a system app: if something stops working, bring it back from the Hidden tab here."
+                    else "A frozen app can't run until you unfreeze it. " +
+                        "Other features can depend on a system app: if something stops working, unfreeze it from the Frozen tab here.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = null
+                    val a = com.filex.app.core.apps.AppActions
+                    // From an app's sheet: the result shows on its own row.
+                    val one = c.apps.singleOrNull()
+                    when {
+                        one != null && details == one.pkg && c.hide -> runRow("hide", one) { a.outcome(a.hide(one.pkg), "Hidden") }
+                        one != null && details == one.pkg -> runRow("freeze", one) { a.outcome(a.freeze(one.pkg), "Frozen") }
+                        c.hide -> vm.hide(c.apps)
+                        else -> vm.freeze(c.apps)
+                    }
+                }) { Text(if (c.hide) "Hide" else "Freeze") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+        )
         is Confirm.ClearData -> AlertDialog(
             onDismissRequest = { confirm = null },
             icon = { Icon(Icons.Rounded.DeleteSweep, null, tint = cs.error) },

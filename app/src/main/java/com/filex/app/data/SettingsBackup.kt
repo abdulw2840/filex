@@ -16,9 +16,11 @@ import java.util.TimeZone
  * Settings → Backup: filex's choices in one small JSON file, to keep before a reset or take to a new phone.
  *
  * Only a fixed list of plain choices is saved and restored. Never in a backup: the vault (keys, PIN, files),
- * TeleDrive's Telegram login, the LocalSend PIN and device identity, passwords, browser history and tabs,
- * the recycle bin's contents, the background picture, and whether root is switched on. A file that claims
- * more is ignored beyond that list, and every value is type-checked before it's written.
+ * TeleDrive's Telegram login, the LocalSend PIN, device identity, auto-accept and trusted devices, passwords,
+ * browser history and tabs, the recycle bin's contents, the background picture, and whether root is switched on.
+ * A backup file can come from anyone, so security choices are never taken from one: a shared "my setup" file
+ * used to be able to make LocalSend accept files from every phone nearby. A file that claims more is ignored
+ * beyond that list, every value is type-checked, numbers must be in range, and folders must be on phone storage.
  */
 object SettingsBackup {
     private const val APP = "com.filex.app"
@@ -34,10 +36,47 @@ object SettingsBackup {
         "adblock" to mapOf("enabled" to 'b', "auto" to 'b', "allow" to 'S'),
         "recorder" to mapOf("format" to 'i', "quality" to 'i'),
         "epub" to mapOf("zoom" to 'i', "theme" to 's'),
-        "localsend" to mapOf("alias" to 's', "dir" to 's', "auto" to 's', "fav" to 'S'),
+        "localsend" to mapOf("alias" to 's', "dir" to 's'),
         "vault" to mapOf("hardenedDefault" to 'b', "hidden" to 'b'),
         "updates" to mapOf("auto" to 'b'),
     )
+
+    /** Whole numbers with a fixed range (what the settings screens offer); anything else is left out. */
+    private val RANGES: Map<String, IntRange> = mapOf(
+        "zip/levelValue" to 0..9,
+        "trash/days" to 1..30,
+        "downloader/conns" to 1..16,
+        "recorder/format" to 0..20,
+        "recorder/quality" to 0..20,
+        "epub/zoom" to 70..200,
+    )
+
+    /** Values that name a folder: only restored when it's a plain folder on phone storage. */
+    private val FOLDERS = setOf("downloader/dir", "localsend/dir")
+
+    /**
+     * [raw] as a folder on phone storage ("/storage/…", "/sdcard/…"), or null: no "." or ".." steps, no control
+     * characters, and never filex's own folders (its Android/data, where TeleDrive keeps its files).
+     */
+    internal fun storageFolder(raw: String, internal: String, ownFolder: (String) -> Boolean): String? {
+        val t = raw.trim()
+        val p = (if (t == "/sdcard" || t.startsWith("/sdcard/")) internal + t.removePrefix("/sdcard") else t).trimEnd('/')
+        if (!p.startsWith("/storage/") || p.length > 1024) return null
+        if (p.any { it < ' ' || it == '\u007f' }) return null
+        if (p.split('/').drop(1).any { it.isEmpty() || it == "." || it == ".." }) return null
+        if (ownFolder(p)) return null
+        return p
+    }
+
+    /** One restored value after its extra checks, or null when it must be left out. */
+    private fun checked(c: Context, store: String, key: String, v: Any): Any? {
+        val id = "$store/$key"
+        RANGES[id]?.let { r -> return (v as? Int)?.takeIf { it in r } }
+        if (id in FOLDERS) return (v as? String)?.let { s ->
+            storageFolder(s, com.filex.app.core.fs.StorageRoots.internal) { com.filex.app.util.Intents.isOwnAppFolder(c, it) }
+        }
+        return v
+    }
 
     class Contents(val version: String, val saved: String, val settings: Map<String, Any>, val prefs: Map<String, Map<String, Any>>) {
         val count get() = settings.size + prefs.values.sumOf { it.size }
@@ -102,7 +141,7 @@ object SettingsBackup {
             for ((store, keys) in PREFS) {
                 val so = o.optJSONObject(store) ?: continue
                 val m = LinkedHashMap<String, Any>()
-                for ((k, type) in keys) untyped(so.optJSONObject(k), type)?.let { m[k] = it }
+                for ((k, type) in keys) untyped(so.optJSONObject(k), type)?.let { v -> checked(c, store, k, v)?.let { m[k] = it } }
                 if (m.isNotEmpty()) prefs[store] = m
             }
         }

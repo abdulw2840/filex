@@ -21,6 +21,7 @@ class FilexApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         com.filex.app.util.CrashLog.install(this)
+        com.filex.app.core.apps.CorePackages.init(this)
         graph = AppGraph(this)
         // Temporary copies from earlier sessions and PdfBox resource setup run off the main thread for faster start.
         Thread {

@@ -137,7 +137,12 @@ object AppActions {
     }
     private const val ODD = "Odd package name"
 
-    fun freeze(pkg: String) = if (!safe(pkg)) ODD else cmd("pm disable-user --user 0 ${q(pkg)}", "Frozen")
+    /** "Not frozen: …" when [pkg] is one the phone can't do without (see [CorePackages]). */
+    private fun refused(pkg: String, action: CorePackages.Action, verb: String): String? =
+        CorePackages.reason(pkg, action)?.let { "$verb: $it" }
+
+    fun freeze(pkg: String) = if (!safe(pkg)) ODD
+        else refused(pkg, CorePackages.Action.FREEZE, "Not frozen") ?: cmd("pm disable-user --user 0 ${q(pkg)}", "Frozen")
     fun unfreeze(pkg: String) = if (!safe(pkg)) ODD else cmd("pm enable --user 0 ${q(pkg)}", "Unfrozen")
     /**
      * Hides an app the way Amarok does: disabled first (so it can't run, and Settings doesn't list it
@@ -145,6 +150,7 @@ object AppActions {
      */
     fun hide(pkg: String): String {
         if (!safe(pkg)) return ODD
+        refused(pkg, CorePackages.Action.HIDE, "Not hidden")?.let { return it }
         val p = q(pkg)
         val disable = if (RootShell.mode() == RootShell.Mode.ROOT) "pm disable $p 2>/dev/null || pm disable-user --user 0 $p" else "pm disable-user --user 0 $p"
         val d = RootShell.run(disable)
@@ -167,7 +173,8 @@ object AppActions {
         return if (e.ok) "Visible again" else e.message
     }
     fun forceStop(pkg: String) = if (!safe(pkg)) ODD else cmd("am force-stop ${q(pkg)}", "Stopped")
-    fun clearData(pkg: String) = if (!safe(pkg)) ODD else cmd("pm clear ${q(pkg)}", "Data cleared")
+    fun clearData(pkg: String) = if (!safe(pkg)) ODD
+        else refused(pkg, CorePackages.Action.CLEAR_DATA, "Data kept") ?: cmd("pm clear ${q(pkg)}", "Data cleared")
 
     fun clearCache(pkg: String): String = clearCacheChecked(null, pkg).text
 
@@ -246,6 +253,7 @@ object AppActions {
     /** User app: full uninstall. System app: removed for user 0 only (restorable with [restore]). */
     fun uninstall(app: AppEntry, keepData: Boolean = false): String {
         if (!safe(app.pkg)) return ODD
+        refused(app.pkg, CorePackages.Action.REMOVE, "Not removed")?.let { return it }
         val k = if (keepData) "-k " else ""
         return if (app.system) cmd("pm uninstall $k--user 0 ${q(app.pkg)}", "Removed for this user (restorable)")
         else cmd("pm uninstall $k${q(app.pkg)}", "Uninstalled")

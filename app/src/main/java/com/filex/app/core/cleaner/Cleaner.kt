@@ -23,6 +23,9 @@ enum class CleanCategory(val title: String, val description: String, val selectB
     LARGE("Large files", "Files over 100 MB, for review", false),
 }
 
+/** A duplicate as it is now, compared with what the scan saw. */
+enum class CopyCheck { SAME, CHANGED, GONE }
+
 data class CleanItem(
     val path: String,
     val size: Long,
@@ -305,6 +308,35 @@ class Cleaner(private val context: Context) {
     companion object {
         /** Marker path of the one "clear every app's cache" item (Shizuku). */
         const val TRIM_ALL = "pm:trim-caches"
+
+        /**
+         * Duplicates: never the last copy, and never a copy that changed since the scan. Ticking every copy of a set
+         * (the kept one too), or a kept copy moved, deleted or edited after the scan, used to delete the last one left.
+         * Each set keeps at least one copy that is still the file the scan found; if none of the unticked ones is,
+         * one ticked copy stays (the scan's kept copy first). A ticked copy that changed stays too: it may not be a
+         * duplicate any more. Copies already gone are simply dropped. Returns what may go, and what was kept back.
+         */
+        fun keepLastCopies(selected: List<CleanItem>, all: List<CleanItem>, check: (CleanItem) -> CopyCheck): Pair<List<CleanItem>, List<CleanItem>> {
+            val ticked = selected.filter { it.category == CleanCategory.DUPLICATES }
+            if (ticked.isEmpty()) return selected to emptyList()
+            val chosen = ticked.mapTo(HashSet()) { it.path }
+            val sets = all.filter { it.category == CleanCategory.DUPLICATES }.groupBy { it.group }
+            val drop = HashSet<String>()
+            val keptBack = ArrayList<CleanItem>()
+            for ((group, inSet) in ticked.groupBy { it.group }) {
+                val state = inSet.associateWith(check)
+                state.forEach { (item, s) -> if (s != CopyCheck.SAME) drop += item.path }
+                keptBack += inSet.filter { state[it] == CopyCheck.CHANGED }
+                val stillSame = inSet.filter { state[it] == CopyCheck.SAME }
+                if (stillSame.isEmpty()) continue
+                val staying = sets[group].orEmpty().filter { it.path !in chosen }
+                if (staying.any { check(it) == CopyCheck.SAME }) continue
+                val keep = stillSame.sortedWith(compareByDescending<CleanItem> { it.keep }.thenBy { it.path.length }.thenBy { it.path }).first()
+                drop += keep.path
+                keptBack += keep
+            }
+            return selected.filter { it.path !in drop } to keptBack
+        }
 
         /** Deletes the chosen items as a task. Root-only paths go through `rm -rf`. */
         /**

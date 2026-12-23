@@ -127,7 +127,11 @@ data class CleanerUi(
 )
 
 /** [count]/[freed]: really deleted. [binned]: only moved to the recycle bin (nothing freed yet). */
-data class CleanResult(val freed: Long, val count: Int, val usedBefore: Long, val usedAfter: Long, val total: Long, val binned: Int = 0)
+data class CleanResult(
+    val freed: Long, val count: Int, val usedBefore: Long, val usedAfter: Long, val total: Long, val binned: Int = 0,
+    /** Duplicates left in place: the last copy of a file, or a copy that changed since the scan (file names). */
+    val kept: List<String> = emptyList(),
+)
 
 class CleanerViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = (app as FilexApp).graph
@@ -184,6 +188,9 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clean() {
         val items = selectedItems().ifEmpty { return }
+        // Every duplicate the scan found (ticked or not): needed to know whether a set still keeps a copy.
+        val allDupes = _ui.value.results?.get(CleanCategory.DUPLICATES).orEmpty()
+        val keptBack = java.util.Collections.synchronizedList(ArrayList<String>())
         val f = File(StorageRoots.internal)
         val usedBefore = f.totalSpace - f.usableSpace
         // Counted as they really go: checking afterwards whether a path still exists got app caches (the folder
@@ -191,7 +198,17 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
         val gone = java.util.Collections.synchronizedList(ArrayList<CleanItem>())
         val binned = java.util.concurrent.atomic.AtomicInteger(0)
         val id = graph.operations.custom(OpKind.CLEAN, "${items.size} items", null, origin = "analyzer") {
-            Cleaner.clean(items, this, graph.recycleBin) { item, toBin -> if (toBin) binned.incrementAndGet() else gone += item }
+            // Checked again right before deleting: the scan may be minutes old.
+            val (toClean, kept) = Cleaner.keepLastCopies(items, allDupes) { c ->
+                val file = File(c.path)
+                when {
+                    !file.exists() -> com.filex.app.core.cleaner.CopyCheck.GONE
+                    !file.isFile || file.length() != c.size || (c.modified > 0 && file.lastModified() != c.modified) -> com.filex.app.core.cleaner.CopyCheck.CHANGED
+                    else -> com.filex.app.core.cleaner.CopyCheck.SAME
+                }
+            }
+            keptBack += kept.map { File(it.path).name }
+            Cleaner.clean(toClean, this, graph.recycleBin) { item, toBin -> if (toBin) binned.incrementAndGet() else gone += item }
         }
         _ui.value = _ui.value.copy(results = null, selected = emptySet(), cleaning = true, done = null)
         viewModelScope.launch {
@@ -200,7 +217,10 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
             val u = _ui.value
             _ui.value = u.copy(
                 cleaning = false,
-                done = CleanResult(synchronized(gone) { gone.sumOf { it.size } }, gone.size, usedBefore, (u.total - u.free).coerceAtMost(usedBefore), u.total, binned.get()),
+                done = CleanResult(
+                    synchronized(gone) { gone.sumOf { it.size } }, gone.size, usedBefore, (u.total - u.free).coerceAtMost(usedBefore), u.total, binned.get(),
+                    synchronized(keptBack) { keptBack.toList() },
+                ),
             )
         }
     }
@@ -481,7 +501,7 @@ private fun CleanDone(r: CleanResult, modifier: Modifier, onScan: () -> Unit, on
         }
         Text(
             when {
-                r.count == 0 && r.binned == 0 -> "Nothing could be deleted"
+                r.count == 0 && r.binned == 0 && r.kept.isEmpty() -> "Nothing could be deleted"
                 r.count == 0 -> "Nothing deleted"
                 else -> "Cleaned ${r.count} item${if (r.count == 1) "" else "s"}"
             },
@@ -490,6 +510,12 @@ private fun CleanDone(r: CleanResult, modifier: Modifier, onScan: () -> Unit, on
         if (r.binned > 0) Text(
             "${r.binned} item${if (r.binned == 1) "" else "s"} moved to the recycle bin. Empty it to free the space.",
             style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+        )
+        if (r.kept.isNotEmpty()) Text(
+            "Kept ${r.kept.size} duplicate${if (r.kept.size == 1) "" else "s"} (${r.kept.take(3).joinToString()}${if (r.kept.size > 3) "…" else ""}): " +
+                "${if (r.kept.size == 1) "it was" else "each was"} the last copy left, or changed since the scan.",
+            style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         Text(
             "${Format.size(r.total - r.usedAfter)} free of ${Format.size(r.total)}",

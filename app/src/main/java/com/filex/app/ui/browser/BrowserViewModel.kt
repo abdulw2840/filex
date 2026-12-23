@@ -39,7 +39,7 @@ import java.io.File
 
 data class Clip(val paths: List<String>, val cut: Boolean)
 
-const val EXTRA_SHORTCUT = "filex.shortcut"
+const val EXTRA_SHORTCUT = com.filex.app.util.Shortcuts.EXTRA_PATH
 
 class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = (app as FilexApp).graph
@@ -1073,6 +1073,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val intent = android.content.Intent(context, com.filex.app.MainActivity::class.java)
             .setAction(android.content.Intent.ACTION_MAIN)
             .putExtra(EXTRA_SHORTCUT, path)
+            // Signed: any app can start filex, only a shortcut filex made itself may open a file.
+            .putExtra(com.filex.app.util.Shortcuts.EXTRA_SIG, com.filex.app.util.Shortcuts.sign(context, path))
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val info = androidx.core.content.pm.ShortcutInfoCompat.Builder(context, "path:" + path.hashCode())
             .setShortLabel(f.name.ifEmpty { "filex" })
@@ -1086,17 +1088,33 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (!ok) _messages.tryEmit("Your home screen doesn't accept shortcuts")
     }
 
-    /** A home-screen shortcut was tapped: folders open in the active pane, files open in their viewer. */
-    fun openShortcut(path: String) {
+    /**
+     * A home-screen shortcut was tapped: folders open in the active pane, files open in their viewer.
+     * Any app can send filex these extras, so a file only opens when [sig] proves filex made the shortcut;
+     * otherwise it's only shown in its folder (nothing is opened, run or handed to another app), and filex's
+     * own private files aren't even shown.
+     */
+    fun openShortcut(path: String, sig: String?) {
         viewModelScope.launch {
             // Wait for the saved folders to be restored, or they'd replace the shortcut's folder on a cold start.
             kotlinx.coroutines.withTimeoutOrNull(15_000) { restored.await() }
+            val ctx = getApplication<Application>()
+            val trusted = withContext(Dispatchers.IO) { runCatching { com.filex.app.util.Shortcuts.verify(ctx, path, sig) }.getOrDefault(false) }
+            if (!trusted && withContext(Dispatchers.IO) { Intents.isPrivateIncoming(ctx, path) }) {
+                _messages.tryEmit("Couldn't open that shortcut")
+                return@launch
+            }
             // Through the file layer: root, Android/data and archive shortcuts work too.
             val st = withContext(Dispatchers.IO) { runCatching { fs.stat(path) }.getOrNull() }
             when {
                 st == null -> _messages.tryEmit("\"${PathUtils.name(path)}\" no longer exists")
                 st.isDirectory -> { _home.trySend(Unit); navigateActive(path) }
-                else -> openFile(st)
+                trusted -> openFile(st)
+                else -> {
+                    _home.trySend(Unit)
+                    locate(path)
+                    _messages.tryEmit("Shown in its folder: tap it to open")
+                }
             }
         }
     }
