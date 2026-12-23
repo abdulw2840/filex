@@ -82,8 +82,14 @@ class Cleaner(private val context: Context) {
         val root = RootShell.privileged()
         if (root) {
             onProgress("App caches")
-            // /data/data needs real root; Shizuku (shell user) can only try Android/data.
-            out.getValue(CleanCategory.APP_CACHE) += appCaches(RootShell.available())
+            if (RootShell.available()) out.getValue(CleanCategory.APP_CACHE) += appCaches(true)
+            else {
+                // Shizuku can't reach /data/data, but Android's own "trim caches" clears every app's cache.
+                val total = runCatching { com.filex.app.core.apps.AppStorage.shizukuTotalCache() }.getOrNull()
+                if (total != null && total >= 64 * 1024) {
+                    out.getValue(CleanCategory.APP_CACHE) += CleanItem(TRIM_ALL, total, CleanCategory.APP_CACHE, "All apps' caches", isDir = true, root = true)
+                } else out.getValue(CleanCategory.APP_CACHE) += appCaches(false)
+            }
         }
         onProgress("Leftovers")
         out.getValue(CleanCategory.LEFTOVERS) += leftovers(root)
@@ -120,7 +126,8 @@ class Cleaner(private val context: Context) {
     }.getOrDefault(pkg)
 
     private fun appCaches(realRoot: Boolean): List<CleanItem> =
-        du((if (realRoot) "/data/data/*/cache /data/data/*/code_cache " else "") + "/sdcard/Android/data/*/cache")
+        // Real root also reaches: other users / work profiles, device-protected storage, and SD cards.
+        du((if (realRoot) "/data/data/*/cache /data/data/*/code_cache /data/user/[1-9]*/*/cache /data/user/[1-9]*/*/code_cache /data/user_de/*/*/cache /data/user_de/*/*/code_cache /storage/[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]-*/Android/data/*/cache " else "") + "/sdcard/Android/data/*/cache")
             .filter { it.first >= 64 * 1024 }
             .groupBy { pkgOf(it.second) }
             .map { (pkg, entries) ->
@@ -128,7 +135,8 @@ class Cleaner(private val context: Context) {
                 CleanItem(entries.joinToString("\n") { it.second }, entries.sumOf { it.first }, CleanCategory.APP_CACHE, label(pkg), isDir = true, root = true)
             }
 
-    private fun pkgOf(path: String) = path.removePrefix("/data/data/").removePrefix("/sdcard/Android/data/").substringBefore('/')
+    private val pkgRoots = Regex("^(?:/data/data/|/data/user(?:_de)?/\\d+/|/sdcard/Android/data/|/storage/[^/]+/Android/data/)([^/]+)")
+    private fun pkgOf(path: String) = pkgRoots.find(path)?.groupValues?.get(1) ?: path.substringBefore('/')
 
     @Suppress("DEPRECATION")
     private fun leftovers(root: Boolean): List<CleanItem> {
@@ -290,6 +298,9 @@ class Cleaner(private val context: Context) {
     }
 
     companion object {
+        /** Marker path of the one "clear every app's cache" item (Shizuku). */
+        const val TRIM_ALL = "pm:trim-caches"
+
         /** Deletes the chosen items as a task. Root-only paths go through `rm -rf`. */
         /**
          * [onDone]: each item that really went (so the "freed" total only counts those). The second value is true
@@ -303,6 +314,20 @@ class Cleaner(private val context: Context) {
                 var movedToBin = false
                 var doneItem = item
                 val ok = when {
+                    // Shizuku: Android clears every app's cache. Freed = how much more free space there is afterwards.
+                    item.path == TRIM_ALL -> {
+                        val st = android.os.StatFs(StorageRoots.internal)
+                        val before = st.availableBytes
+                        val r = RootShell.run("pm trim-caches 999999999999")
+                        st.restat(StorageRoots.internal)
+                        val freed = (st.availableBytes - before).coerceAtLeast(0L)
+                        doneItem = item.copy(size = freed)
+                        when {
+                            !r.ok -> { task.warn("${item.label}: ${r.message}"); false }
+                            freed == 0L -> { task.warn("${item.label}: nothing was freed (the caches were already small or in use)"); false }
+                            else -> true
+                        }
+                    }
                     // Measured before and after, and unreadable folders are not counted as empty.
                     item.category == CleanCategory.APP_CACHE -> {
                         val dirs = item.path.lines().filter { it.isNotBlank() }

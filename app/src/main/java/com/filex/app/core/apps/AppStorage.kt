@@ -60,6 +60,16 @@ object AppStorage {
         return Sizes(list("App Size List", "App Sizes")?.getOrNull(i)?.toLongOrNull() ?: 0L, data + cache, cache)
     }
 
+    /** Sum of every app's cache, from the same disk statistics (Shizuku). Null when Android doesn't list them. */
+    fun shizukuTotalCache(): Long? {
+        val out = RootShell.shizukuExec("dumpsys diskstats").out.joinToString("\n")
+        val body = listOf("App Cache Size List", "Cache Sizes", "App Cache Sizes").firstNotNullOfOrNull { l ->
+            Regex("$l: \\[(.*?)\\]", RegexOption.DOT_MATCHES_ALL).find(out)?.groupValues?.get(1)
+        } ?: return null
+        val nums = body.split(',').mapNotNull { it.trim().trim('"').toLongOrNull() }
+        return if (nums.isEmpty()) null else nums.sum()
+    }
+
     fun granted(ctx: Context): Boolean = runCatching {
         val ops = ctx.getSystemService(AppOpsManager::class.java)
         @Suppress("DEPRECATION")

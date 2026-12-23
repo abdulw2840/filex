@@ -1,5 +1,6 @@
 package com.filex.app.ui.cleaner
 
+import android.content.Intent
 import com.filex.app.ui.common.wallpaper
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -368,6 +369,23 @@ private fun IdleCleaner(ui: CleanerUi, modifier: Modifier, onScan: () -> Unit) {
                 StatTile("Used", Format.size(used), cs.primaryContainer, cs.onPrimaryContainer, Modifier.weight(1f))
                 StatTile("Free", Format.size(ui.free), cs.tertiaryContainer, cs.onTertiaryContainer, Modifier.weight(1f))
                 StatTile("Total", Format.size(ui.total), cs.secondaryContainer, cs.onSecondaryContainer, Modifier.weight(1f))
+            }
+            if (!ui.root) {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("App caches", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Without root or Shizuku, filex can't delete other apps' caches. Android can do it itself: it opens its own screen, and filex can't see how much it frees.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                        )
+                        OutlinedButton(onClick = {
+                            val clear = Intent("android.os.storage.action.CLEAR_APP_CACHE")
+                            val ok = runCatching { context.startActivity(clear.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+                            if (!ok) com.filex.app.util.Intents.start(context, Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), "Couldn't open Android's storage settings")
+                        }) { Text("Clear app caches with Android") }
+                    }
+                }
             }
             Text("What gets scanned", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
             CleanCategory.entries.chunked(2).forEach { pair ->
