@@ -657,6 +657,13 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         var ok = false
         var written = 0L
         try {
+            // Room first: the size was announced with the offer.
+            val room = parent.usableSpace
+            if (f.size > 0 && room > 0 && f.size > room) {
+                throw java.io.IOException("Not enough space: needs ${com.filex.app.util.Format.size(f.size)}, only ${com.filex.app.util.Format.size(room)} free")
+            }
+            // No size announced: nothing up front could check the space, so it stops before the storage fills.
+            val guard = com.filex.app.core.fs.SpaceGuard { parent.usableSpace }
             FileOutputStream(part).use { o ->
                 val buf = ByteArray(256 * 1024)
                 var left = len
@@ -666,6 +673,9 @@ class LocalSend(context: Context, private val ops: OperationManager) {
                     if (n < 0) break
                     o.write(buf, 0, n); left -= n; written += n
                     a.task?.progressBytes(n.toLong())
+                    // Never more than announced: the rest could only fill this phone.
+                    if (f.size > 0 && written > f.size) throw java.io.IOException("The other device sent more than it announced")
+                    if (f.size == 0L) guard.wrote(n.toLong())
                 }
                 if (!chunked && left > 0) throw java.io.IOException("Connection lost")
                 if (f.size > 0 && written != f.size) throw java.io.IOException("Incomplete: got ${written} of ${f.size} bytes")

@@ -660,6 +660,9 @@ class OperationManager(
                     } else fs.openRead(item.path).use { input ->
                         fs.openWrite(dest).also { created = true }.use { out ->
                             var sinceSync = 0L
+                            // Past the size this item said it holds (a single .gz, or an archive entry with a false
+                            // size), the space check before the copy no longer covers it: stop before the storage fills.
+                            val guard = com.filex.app.core.fs.SpaceGuard { fs.freeSpace(PathUtils.parent(dest) ?: "/") }
                             while (true) {
                                 currentCoroutineContext().ensureActive()
                                 val n = input.read(buf)
@@ -669,6 +672,7 @@ class OperationManager(
                                 sinceSync += n
                                 addBytes(n.toLong())
                                 if (removable && sinceSync >= 64L * 1024 * 1024) { forceToDisk(out, full = false); sinceSync = 0 }
+                                if (written > item.size) guard.wrote(n.toLong())
                             }
                             out.flush()
                             if (fullSync) forceToDisk(out, full = true)
@@ -685,7 +689,9 @@ class OperationManager(
                     state = state.copy(doneBytes = state.doneBytes - written)
                     publish()
                     val retry = e is IOException && e !is FsException && attempt < 3 && !isFatal(e)
-                    if (!retry) throw e
+                    if (!retry) throw if (e is IOException && com.filex.app.core.fs.SpaceGuard.isFull(e)) {
+                        FsException("${item.name}: your storage is full. Free some space and try again.", e)
+                    } else e
                     state = state.copy(currentName = "${item.name} (retry ${attempt + 1}/3)")
                     publish(force = true)
                     delay(1500L * attempt)

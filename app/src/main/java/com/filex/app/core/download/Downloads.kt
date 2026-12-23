@@ -4,10 +4,13 @@ import android.content.Context
 import android.media.MediaScannerConnection
 import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
+import com.filex.app.core.fs.FsException
+import com.filex.app.core.fs.SpaceGuard
 import com.filex.app.core.ops.OpKind
 import com.filex.app.core.ops.OperationManager
 import com.filex.app.core.ops.TaskContext
 import com.filex.app.core.teledrive.DriveTasks
+import com.filex.app.util.Format
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -204,6 +207,11 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         }
         File(d.dir).mkdirs()
         if (!d.resumable && d.done > 0) d.part.delete()
+        // A new download that can't fit stops now, with the reason, instead of filling the storage first.
+        if (d.total > 0 && !d.part.exists()) {
+            val free = File(d.dir).usableSpace
+            if (free > 0 && d.total > free) throw FsException("Not enough space: this file needs ${Format.size(d.total)} and only ${Format.size(free)} is free. Free some space and try again.")
+        }
         RandomAccessFile(d.part, "rw").use { raf -> if (d.total > 0 && raf.length() < d.total && multi) raf.setLength(d.total) }
         task.setTotals(1, d.total.coerceAtLeast(0))
         // Live parts. A connection that finishes its part takes over half of the largest part still running
@@ -292,13 +300,16 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                     if (isPage(c.contentType?.substringBefore(';')?.trim(), d.name)) throw NotAFile()
                     RandomAccessFile(d.part, "rw").use { raf ->
                         raf.seek(from)
+                        // No size from the server (a live stream, or one that never says): nothing up front could
+                        // check the space, so the download stops before the storage fills.
+                        val guard = if (s.end < 0) SpaceGuard { File(d.dir).usableSpace } else null
                         c.inputStream.use { input ->
                             // The network hands over small pieces (often 8–16 KB); they're gathered into
                             // 512 KB before each disk write instead of one write per piece.
                             val buf = ByteArray(512 * 1024)
                             var pos = from
                             var filled = 0
-                            fun flush() { if (filled > 0) { raf.write(buf, 0, filled); pos += filled; got.addAndGet(filled.toLong()); filled = 0 } }
+                            fun flush() { if (filled > 0) { raf.write(buf, 0, filled); pos += filled; got.addAndGet(filled.toLong()); guard?.wrote(filled.toLong()); filled = 0 } }
                             while (true) {
                                 currentCoroutineContext().ensureActive()
                                 val room = buf.size - filled
@@ -318,6 +329,8 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                 throw IOException("Connection closed early")
             } catch (e: IOException) {
                 currentCoroutineContext().ensureActive()
+                // A full storage won't fix itself: stop with the reason instead of retrying it as a network error.
+                if (SpaceGuard.isFull(e)) throw FsException("Your storage is full. Free some space and try again.", e)
                 // Only failures in a row count: a patchy connection that keeps making progress isn't given up on.
                 if (got.get() > before) attempt = 0
                 if (++attempt > 8) throw IOException("Network error: ${e.message}")
