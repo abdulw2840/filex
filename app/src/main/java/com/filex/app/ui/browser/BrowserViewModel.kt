@@ -832,6 +832,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     operations.compress(sources, dest.path, o.password, o.level, true, o.zipEncryption)
                 else -> operations.custom(com.filex.app.core.ops.OpKind.COMPRESS, name, dir) {
                     if (dest.exists()) throw FsException("\"$name\" already exists")
+                    // An archive saved inside a folder being compressed would be deleted with it ("Delete the originals").
+                    for (src in sources) if (com.filex.app.core.ops.SamePlace.inside(dest.path, src)) {
+                        throw FsException("Can't save \"$name\" inside \"${File(src).name}\", which is being compressed. Choose another folder.")
+                    }
                     val files = sources.map(::File)
                     requireReadable(files)
                     when (o.format) {

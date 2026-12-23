@@ -140,8 +140,13 @@ class Cleaner(private val context: Context) {
 
     @Suppress("DEPRECATION")
     private fun leftovers(root: Boolean): List<CleanItem> {
-        val installed = context.packageManager.getInstalledPackages(PackageManager.MATCH_UNINSTALLED_PACKAGES).mapTo(HashSet()) { it.packageName }
+        val installed = runCatching {
+            context.packageManager.getInstalledPackages(PackageManager.MATCH_UNINSTALLED_PACKAGES).mapTo(HashSet()) { it.packageName }
+        }.getOrDefault(HashSet())
         val result = ArrayList<CleanItem>()
+        // A broken or cut-short app list (an error, a hidden-apps restriction) would make every app's data look like
+        // a leftover. Only trust it when it clearly is the full list.
+        if (context.packageName !in installed || "android" !in installed || installed.size < 30) return result
         // Android/media is left out on purpose: it's where apps keep things meant for you that stay after
         // uninstalling (WhatsApp's photos and videos, recordings). Calling that "leftover junk" deleted them.
         for (sub in listOf("Android/obb", "Android/data")) {
@@ -334,7 +339,8 @@ class Cleaner(private val context: Context) {
                         val q = dirs.joinToString(" ") { RootShell.q(it) }
                         fun used(): Long = RootShell.run("du -sk $q 2>/dev/null").out.sumOf { line -> (line.substringBefore('\t').trim().toLongOrNull() ?: 0L) * 1024 }
                         val before = used()
-                        RootShell.run("( " + dirs.joinToString("; ") { "rm -rf ${RootShell.q(it)}/* ${RootShell.q(it)}/.[!.]* ${RootShell.q(it)}/..?* 2>/dev/null" } + "; exit 0 )")
+                        // A cache folder that is a link is skipped: "rm -rf link/*" would empty whatever it points to.
+                        RootShell.run("( " + dirs.joinToString("; ") { "[ -L ${RootShell.q(it)} ] || rm -rf ${RootShell.q(it)}/* ${RootShell.q(it)}/.[!.]* ${RootShell.q(it)}/..?* 2>/dev/null" } + "; exit 0 )")
                         // U: = folder couldn't be read, L: = something is still inside.
                         val check = RootShell.run(
                             "( for d in $q; do [ -d \"\$d\" ] || continue; l=\$(ls -A \"\$d\" 2>/dev/null); " +
@@ -353,7 +359,8 @@ class Cleaner(private val context: Context) {
                     }
                     item.root -> RootShell.run("rm -rf ${RootShell.q(item.path)}").ok
                     // Your own files (duplicates, big files) go to the recycle bin when it's on.
-                    bin != null && bin.enabled == true && (item.category == CleanCategory.DUPLICATES || item.category == CleanCategory.LARGE) &&
+                    // Junk is found by name only (.log, .tmp…), so those files can be brought back too.
+                    bin != null && bin.enabled == true && (item.category == CleanCategory.DUPLICATES || item.category == CleanCategory.LARGE || (item.category == CleanCategory.JUNK && !item.isDir)) &&
                         bin.canBin(item.path) -> bin.moveOne(item.path).also { movedToBin = it }
                     else -> com.filex.app.util.FileTrees.delete(File(item.path))
                 }

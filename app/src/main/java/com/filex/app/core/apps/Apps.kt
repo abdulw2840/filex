@@ -189,7 +189,7 @@ object AppActions {
             val before = ctx?.let { AppStorage.sizes(it, pkg)?.cache }
             val dirs = listOf("/data/user/$u/$pkg/cache", "/data/user/$u/$pkg/code_cache", "/data/user_de/$u/$pkg/cache", "/data/user_de/$u/$pkg/code_cache", "/data/media/$u/Android/data/$pkg/cache")
             // A folder that doesn't exist is fine; an rm that fails is not.
-            val r = RootShell.run("( ok=0; for d in ${dirs.joinToString(" ") { q(it) }}; do [ -d \"${'$'}d\" ] || continue; rm -rf \"${'$'}d\"/* \"${'$'}d\"/.[!.]* \"${'$'}d\"/..?* || ok=1; done; exit ${'$'}ok )")
+            val r = RootShell.run("( ok=0; for d in ${dirs.joinToString(" ") { q(it) }}; do [ -d \"${'$'}d\" ] && [ ! -L \"${'$'}d\" ] || continue; rm -rf \"${'$'}d\"/* \"${'$'}d\"/.[!.]* \"${'$'}d\"/..?* || ok=1; done; exit ${'$'}ok )")
             if (!r.ok) return Outcome(false, r.message)
             val after = ctx?.let { AppStorage.sizes(it, pkg)?.cache }
             return when {

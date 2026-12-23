@@ -177,7 +177,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
     fun willGoToBin(): (CleanItem) -> Boolean {
         val bin = graph.recycleBin
         return { it.category != CleanCategory.APP_CACHE && !it.root && bin.enabled == true &&
-            (it.category == CleanCategory.DUPLICATES || it.category == CleanCategory.LARGE) && bin.canBin(it.path) }
+            (it.category == CleanCategory.DUPLICATES || it.category == CleanCategory.LARGE || (it.category == CleanCategory.JUNK && !it.isDir)) && bin.canBin(it.path) }
     }
 
     fun selectedItems(): List<CleanItem> = _ui.value.results.orEmpty().values.flatten().filter { it.path in _ui.value.selected }
