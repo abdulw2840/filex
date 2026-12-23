@@ -79,3 +79,13 @@ fun MoreMenu(path: String?, items: List<MoreItem>) {
         }
     }
 }
+
+/**
+ * "Saved …" message with a Show button that jumps to [target] in the browser (the file is highlighted).
+ * Without a target or a way to show it, it is a plain message.
+ */
+suspend fun androidx.compose.material3.SnackbarHostState.showSaved(message: String, target: String?, show: ((String) -> Unit)?) {
+    val can = target != null && show != null
+    val r = showSnackbar(message, actionLabel = if (can) "Show" else null, duration = androidx.compose.material3.SnackbarDuration.Long)
+    if (r == androidx.compose.material3.SnackbarResult.ActionPerformed && can) show!!(target!!)
+}

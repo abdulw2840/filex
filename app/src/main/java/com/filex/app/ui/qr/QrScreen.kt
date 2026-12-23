@@ -1,5 +1,6 @@
 package com.filex.app.ui.qr
 
+import com.filex.app.ui.common.showSaved
 import com.filex.app.ui.common.wallpaper
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
@@ -156,6 +157,7 @@ fun QrScreen(onClose: () -> Unit) {
     }
 
     fun say(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
+    val locate = com.filex.app.ui.common.LocalLocate.current
 
     /** Renders at full size off the main thread; every failure becomes a message, never a crash. */
     fun export(svg: Boolean, share: Boolean) {
@@ -184,7 +186,7 @@ fun QrScreen(onClose: () -> Unit) {
                     file
                 }
             }
-            res.onSuccess { file -> if (share) Intents.share(context, listOf(file.path)) else say("Saved ${file.name} in ${file.parent}") }
+            res.onSuccess { file -> if (share) Intents.share(context, listOf(file.path)) else scope.launch { snackbar.showSaved("Saved ${file.name} in ${file.parent}", file.path, locate) } }
                 .onFailure { say(it.message ?: "Couldn't save") }
         }
     }

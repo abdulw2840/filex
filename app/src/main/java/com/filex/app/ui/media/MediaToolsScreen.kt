@@ -169,11 +169,11 @@ private fun OutputRow(dir: String?, onPick: () -> Unit) {
 }
 
 /** Waits for a task and reports how it went, with a "Show" action. */
-private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String?, ok: String, onShowFolder: (String) -> Unit, ctxApp: FilexApp) =
-    report(id, snackbar, folder, { ok }, onShowFolder, ctxApp)
+private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String?, ok: String, onShowFolder: (String) -> Unit, ctxApp: FilexApp, file: String? = null, locate: ((String) -> Unit)? = null) =
+    report(id, snackbar, folder, { ok }, onShowFolder, ctxApp, file, locate)
 
 /** [ok] is worked out once the task has finished (so it can count what was really saved). */
-private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String?, ok: () -> String, onShowFolder: (String) -> Unit, ctxApp: FilexApp) {
+private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String?, ok: () -> String, onShowFolder: (String) -> Unit, ctxApp: FilexApp, file: String? = null, locate: ((String) -> Unit)? = null) {
     val ops = ctxApp.graph.operations
     val t = ops.tasks.first { l -> l.none { it.id == id && it.isActive } }.firstOrNull { it.id == id }
     val msg = when {
@@ -183,7 +183,10 @@ private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String
         else -> "Finished with ${t.errors.size} problem(s): ${t.errors.first()}"
     }
     val r = snackbar.showSnackbar(msg, actionLabel = if (folder != null) "Show" else null, duration = SnackbarDuration.Long)
-    if (r == SnackbarResult.ActionPerformed && folder != null) onShowFolder(folder)
+    // One saved file: jump to it (highlighted); several: open their folder.
+    if (r == SnackbarResult.ActionPerformed && folder != null) {
+        if (file != null && locate != null && File(file).exists()) locate(file) else onShowFolder(folder)
+    }
 }
 
 // ---------------------------------------------------------------------------------------- images
@@ -344,6 +347,7 @@ private enum class VideoAction(val label: String) { TRIM("Trim"), COMPRESS("Comp
 
 @Composable
 private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder: (String) -> Unit) {
+    val locate = com.filex.app.ui.common.LocalLocate.current
     val context = LocalContext.current
     val app = context.applicationContext as FilexApp
     val scope = rememberCoroutineScope()
@@ -480,7 +484,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     step(dest.name)
                 }
                 MediaJobs.started.tryEmit(id)
-                scope.launch { report(id, snackbar, folder.path, "Saved ${dest.name}", onShowFolder, app) }
+                scope.launch { report(id, snackbar, folder.path, "Saved ${dest.name}", onShowFolder, app, dest.path, locate) }
             },
         ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(action.label) }
     }
@@ -520,6 +524,7 @@ private enum class AudioAction(val label: String) { TRIM("Trim"), CONVERT("Conve
 
 @Composable
 private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder: (String) -> Unit) {
+    val locate = com.filex.app.ui.common.LocalLocate.current
     val context = LocalContext.current
     val app = context.applicationContext as FilexApp
     val scope = rememberCoroutineScope()
@@ -641,7 +646,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     step(dest.name)
                 }
                 MediaJobs.started.tryEmit(id)
-                scope.launch { report(id, snackbar, folder.path, "Saved ${dest.name}", onShowFolder, app) }
+                scope.launch { report(id, snackbar, folder.path, "Saved ${dest.name}", onShowFolder, app, dest.path, locate) }
             },
         ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(action.label) }
     }

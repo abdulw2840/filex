@@ -1,5 +1,6 @@
 package com.filex.app.ui.download
 
+import com.filex.app.ui.common.showSaved
 import androidx.compose.ui.focus.onFocusChanged
 import android.annotation.SuppressLint
 import android.content.Intent
@@ -112,6 +113,15 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     val seenRequests = remember { java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Map<String, String>>>() }
     /** A pop-up the page tried to open by itself: shown as an offer, not opened. */
     var popupOffer by remember { mutableStateOf<String?>(null) }
+    // Files the page made and filex saved: a message with a Show button.
+    val snackbar = remember { SnackbarHostState() }
+    var savedFile by remember { mutableStateOf<java.io.File?>(null) }
+    val locate = com.filex.app.ui.common.LocalLocate.current
+    LaunchedEffect(savedFile) {
+        val f = savedFile ?: return@LaunchedEffect
+        savedFile = null
+        snackbar.showSaved("Saved to Download/${f.name}", f.path, locate)
+    }
     var showFound by remember { mutableStateOf(false) }
     val blobJobs = remember { BlobJobs(context.applicationContext) }
     DisposableEffect(Unit) { onDispose { blobJobs.abortAll() } }
@@ -211,7 +221,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 @JavascriptInterface fun done(key: String) {
                     if (!blobJobs.has(key)) return
                     val f = blobJobs.done(key)
-                    post { Intents.toast(ctx, if (f != null) "Saved to Download/${f.name}" else "Couldn't save the file") }
+                    post { if (f != null) savedFile = f else Intents.toast(ctx, "Couldn't save the file") }
                 }
                 @JavascriptInterface fun fail(key: String, why: String) {
                     if (blobJobs.fail(key)) post { Intents.toast(ctx, "Couldn't save: ${why.take(100)}") }
@@ -392,6 +402,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     if (adDialog) AdBlockDialog(adBlock, tab.host, { adDialog = false }) { tab.web?.reload() }
     // The address bar sits at the top with the tab counter and the menu; nothing else on screen.
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Surface(color = cs.surfaceContainer) {
                 Column(Modifier.statusBarsPadding()) {
@@ -589,7 +600,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     pageFile = null
                     if (pf.url.startsWith("data:")) scope.launch {
                         val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { saveDataUrl(context, pf.url, pf.name) } }
-                        Intents.toast(context, r.fold({ "Saved to Download/${it.name}" }, { "Couldn't save: ${it.message}" }))
+                        r.fold({ savedFile = it }, { Intents.toast(context, "Couldn't save: ${it.message}") })
                     } else {
                         val key = blobJobs.start(pf.name)
                         pf.web.evaluateJavascript(blobFetchJs(pf.url, key), null)

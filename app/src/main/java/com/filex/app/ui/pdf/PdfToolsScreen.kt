@@ -335,7 +335,16 @@ private fun ResultDialog(
                     com.filex.app.ui.common.BalancedGrid {
                         if (single != null) com.filex.app.ui.common.GridAction("Open", { Intents.open(context, single.path); onDismiss() }, icon = Icons.AutoMirrored.Rounded.OpenInNew)
                         if (files.isNotEmpty()) com.filex.app.ui.common.GridAction("Share", { Intents.share(context, files.map { it.path }) }, icon = Icons.Rounded.Share)
-                        results.firstOrNull()?.let { f -> com.filex.app.ui.common.GridAction("Show in folder", { onShowFolder(if (facts?.firstIsDir == true) f.path else f.parent ?: "/") }, icon = Icons.Rounded.FolderOpen) }
+                        results.firstOrNull()?.let { f ->
+                            val locate = com.filex.app.ui.common.LocalLocate.current
+                            com.filex.app.ui.common.GridAction("Show", {
+                                when {
+                                    facts?.firstIsDir == true -> onShowFolder(f.path)
+                                    results.size == 1 && locate != null -> { onDismiss(); locate(f.path) }
+                                    else -> onShowFolder(f.parent ?: "/")
+                                }
+                            }, icon = Icons.Rounded.FolderOpen)
+                        }
                     }
                 }
             }

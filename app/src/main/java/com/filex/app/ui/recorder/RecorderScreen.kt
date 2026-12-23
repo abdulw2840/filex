@@ -10,6 +10,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,6 +40,7 @@ import com.filex.app.core.recorder.RecordFormat
 import com.filex.app.core.recorder.RecordQuality
 import com.filex.app.core.recorder.RecorderService
 import com.filex.app.ui.browser.NameDialog
+import com.filex.app.ui.common.showSaved
 import com.filex.app.util.Format
 import com.filex.app.util.Intents
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +57,10 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
     var files by remember { mutableStateOf(listOf<File>()) }
     var reload by remember { mutableIntStateOf(0) }
     var renaming by remember { mutableStateOf<File?>(null) }
-    var deleting by remember { mutableStateOf<File?>(null) }
+    var deleting by remember { mutableStateOf<List<File>?>(null) }
+    // Long-press starts selecting; taps then add or remove recordings.
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    val selecting = selected.isNotEmpty()
     val snackbar = remember { SnackbarHostState() }
     // Where new recordings really go (read off the main thread: it creates the folder).
     val recordingsLabel by androidx.compose.runtime.produceState("FileX/Recordings") {
@@ -71,6 +77,8 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
                 .flatMap { d -> d.listFiles { f -> f.isFile && !f.name.startsWith(".") }.orEmpty().toList() }
                 .sortedByDescending { it.lastModified() }
         }
+        // Drop selections of recordings that are gone.
+        selected = selected.filterTo(HashSet()) { p -> files.any { it.path == p } }
     }
     val msgScope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(state.saved, state.error) {
@@ -78,7 +86,7 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
         val saved = state.saved; val err = state.error
         if (saved != null || err != null) {
             RecorderService.clearMessages()
-            saved?.let { msgScope.launch { snackbar.showSnackbar("Saved ${PathUtils.name(it)}") } }
+            saved?.let { msgScope.launch { snackbar.showSaved("Saved ${PathUtils.name(it)}", it, onLocate) } }
             err?.let { msgScope.launch { snackbar.showSnackbar(it) } }
         }
     }
@@ -108,12 +116,24 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
         }
     }
 
-    BackHandler(onBack = onClose)
+    BackHandler { if (selecting) selected = emptySet() else onClose() }
     Scaffold(
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            TopAppBar(
+            if (selecting) TopAppBar(
+                title = { Text("${selected.size} selected") },
+                navigationIcon = { IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Rounded.Close, "Clear selection") } },
+                actions = {
+                    val all = selected.size >= files.size
+                    IconButton(onClick = { selected = if (all) emptySet() else files.mapTo(HashSet()) { it.path } }) {
+                        Icon(if (all) Icons.Rounded.Deselect else Icons.Rounded.SelectAll, if (all) "Deselect all" else "Select all")
+                    }
+                    IconButton(onClick = { Intents.share(context, files.filter { it.path in selected }.map { it.path }) }) { Icon(Icons.Rounded.Share, "Share") }
+                    IconButton(onClick = { deleting = files.filter { it.path in selected } }) { Icon(Icons.Rounded.Delete, "Delete") }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = cs.secondaryContainer),
+            ) else TopAppBar(
                 title = { Text("Voice recorder") },
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 actions = {
@@ -193,12 +213,22 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
             run {
                 items(files, key = { it.path }) { f ->
                     var menu by remember { mutableStateOf(false) }
+                    val isSel = f.path in selected
+                    fun toggle() { selected = if (isSel) selected - f.path else selected + f.path }
                     Row(
-                        Modifier.fillMaxWidth().clickable { onPlay(files.map { it.path }, files.indexOf(f)) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth()
+                            .background(if (isSel) cs.secondaryContainer.copy(alpha = 0.6f) else androidx.compose.ui.graphics.Color.Transparent)
+                            .combinedClickable(
+                                onClick = { if (selecting) toggle() else onPlay(files.map { it.path }, files.indexOf(f)) },
+                                onLongClick = { toggle() },
+                            ).padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Surface(shape = CircleShape, color = cs.secondaryContainer, modifier = Modifier.size(42.dp)) {
-                            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.PlayArrow, "Play", tint = cs.onSecondaryContainer) }
+                        Surface(shape = CircleShape, color = if (isSel) cs.primary else cs.secondaryContainer, modifier = Modifier.size(42.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isSel) Icon(Icons.Rounded.Check, "Selected", tint = cs.onPrimary)
+                                else Icon(Icons.Rounded.PlayArrow, "Play", tint = cs.onSecondaryContainer)
+                            }
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
@@ -208,13 +238,13 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
                                 style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                             )
                         }
-                        Box {
+                        if (!selecting) Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
                             DropdownMenu(menu, { menu = false }) {
                                 DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Rounded.Share, null) }, onClick = { menu = false; Intents.share(context, listOf(f.path)) })
                                 DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, null) }, onClick = { menu = false; renaming = f })
                                 DropdownMenuItem(text = { Text("Show in folder") }, leadingIcon = { Icon(Icons.Rounded.FolderOpen, null) }, onClick = { menu = false; onLocate(f.path) })
-                                DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Rounded.Delete, null) }, onClick = { menu = false; deleting = f })
+                                DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Rounded.Delete, null) }, onClick = { menu = false; deleting = listOf(f) })
                             }
                         }
                     }
@@ -234,19 +264,26 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
             renaming = null
         }
     }
-    deleting?.let { f ->
+    deleting?.let { list ->
         AlertDialog(
             onDismissRequest = { deleting = null },
             icon = { Icon(Icons.Rounded.DeleteForever, null) },
-            title = { Text("Delete recording?") },
-            text = { Text("\"${f.nameWithoutExtension}\" will be deleted for good.") },
+            title = { Text(if (list.size == 1) "Delete recording?" else "Delete ${list.size} recordings?") },
+            text = { Text(if (list.size == 1) "\"${list[0].nameWithoutExtension}\" will be deleted for good." else "${list.size} recordings (${Format.size(list.sumOf { it.length() })}) will be deleted for good.") },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
                     msgScope.launch {
-                        val gone = withContext(Dispatchers.IO) { f.delete() || !f.exists() }
+                        val failed = withContext(Dispatchers.IO) { list.filterNot { it.delete() || !it.exists() } }
+                        selected = emptySet()
                         reload++
-                        snackbar.showSnackbar(if (gone) "Deleted ${f.name}" else "Couldn't delete ${f.name}")
+                        snackbar.showSnackbar(
+                            when {
+                                failed.isEmpty() -> if (list.size == 1) "Deleted ${list[0].name}" else "Deleted ${list.size} recordings"
+                                failed.size == list.size -> "Couldn't delete ${if (list.size == 1) list[0].name else "them"}"
+                                else -> "Deleted ${list.size - failed.size} of ${list.size}; couldn't delete ${failed.first().name}"
+                            },
+                        )
                     }
                 }) { Text("Delete", color = cs.error) }
             },
