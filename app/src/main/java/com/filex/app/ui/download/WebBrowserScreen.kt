@@ -170,7 +170,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         }
         fun has(k: String) = out.keys.any { it.equals(k, true) }
         (ua ?: w?.settings?.userAgentString)?.let { if (!has("User-Agent")) out["User-Agent"] = it }
-        CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { out["Cookie"] = it }
+        runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { out["Cookie"] = it }
         if (!has("Referer")) {
             val tabOf = tabs.firstOrNull { it.web === w }
             (w?.originalUrl?.takeIf { it.startsWith("http") && it != url } ?: tabOf?.openedBy ?: w?.url?.takeIf { it.startsWith("http") && it != url })
@@ -392,7 +392,8 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         }
         t.url = url
         t.gone = null
-        (t.web ?: makeWeb(context, t).also { t.web = it }).loadUrl(url)
+        // Without the web engine the address is kept: the page area explains, and loads it on Try again.
+        (t.web ?: if (com.filex.app.ui.common.WebEngine.ready()) makeWeb(context, t).also { t.web = it } else null)?.loadUrl(url)
         editing = false
         focus.clearFocus()
     }
@@ -510,16 +511,18 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab.home) HomePage()
             else if (tab.gone != null) com.filex.app.ui.common.PageStopped(crashed = tab.gone == true, onReload = { tab.gone = null })
-            else key(tab.id) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        val w = tab.web ?: makeWeb(ctx, tab).also { tab.web = it; it.loadUrl(tab.url) }
-                        (w.parent as? android.view.ViewGroup)?.removeView(w)
-                        w
-                    },
-                    onRelease = { (it.parent as? android.view.ViewGroup)?.removeView(it) },
-                )
+            else com.filex.app.ui.common.NeedsWebEngine {
+                key(tab.id) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            val w = tab.web ?: makeWeb(ctx, tab).also { tab.web = it; it.loadUrl(tab.url) }
+                            (w.parent as? android.view.ViewGroup)?.removeView(w)
+                            w
+                        },
+                        onRelease = { (it.parent as? android.view.ViewGroup)?.removeView(it) },
+                    )
+                }
             }
             // Files the page loaded or linked: one tap away, with the page's login cookies.
             if (!tab.home && tab.found.isNotEmpty() && popupOffer == null) ExtendedFloatingActionButton(
@@ -600,12 +603,16 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 tabs.clear(); tabs.add(BrowserTab(System.nanoTime(), "")); current = 0
                 seenRequests.clear()
                 graph.downloads.clearSavedLogins()
-                CookieManager.getInstance().removeAllCookies(null); CookieManager.getInstance().flush()
-                android.webkit.WebStorage.getInstance().deleteAllData()
-                android.webkit.WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
+                // Cookies and site data live in Android's web engine: say so if it can't be reached right now.
+                val siteData = runCatching {
+                    CookieManager.getInstance().removeAllCookies(null); CookieManager.getInstance().flush()
+                    android.webkit.WebStorage.getInstance().deleteAllData()
+                    android.webkit.WebViewDatabase.getInstance(context).clearHttpAuthUsernamePassword()
+                }.isSuccess
                 history = emptyList(); prefs.edit().remove("history").remove("recent").remove("tabs").apply()
                 save()
-                Intents.toast(context, "Browsing data cleared")
+                Intents.toast(context, if (siteData) "Browsing data cleared"
+                    else "History and tabs cleared. Cookies and site data weren't: Android's web engine isn't available right now")
             }) { Text("Clear") }
         },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },

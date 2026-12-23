@@ -144,5 +144,11 @@ object Intents {
     fun start(ctx: Context, intent: android.content.Intent, failure: String = "No app on this phone can open this"): Boolean =
         runCatching { ctx.startActivity(intent) }.onFailure { toast(ctx, failure) }.isSuccess
 
-    fun toast(context: Context, msg: String) = Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    /** Safe from any thread: a toast made off the main thread would close the app, so it's posted there. */
+    fun toast(context: Context, msg: String) {
+        val app = context.applicationContext ?: context
+        val show = Runnable { runCatching { Toast.makeText(app, msg, Toast.LENGTH_SHORT).show() } }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) show.run()
+        else android.os.Handler(android.os.Looper.getMainLooper()).post(show)
+    }
 }

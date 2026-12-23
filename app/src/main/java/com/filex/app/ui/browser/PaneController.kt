@@ -149,7 +149,8 @@ class PaneController(
         loadJob = scope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    Result.success(Triple(fs.list(target), fs.freeSpace(target), fs.totalSpace(target)))
+                    // The same path twice (an odd root listing) would crash the list, which needs one row per path.
+                    Result.success(Triple(fs.list(target).distinctBy { it.path }, fs.freeSpace(target), fs.totalSpace(target)))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: FsException) {

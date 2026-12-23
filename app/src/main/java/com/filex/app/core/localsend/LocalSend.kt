@@ -101,7 +101,7 @@ data class HistoryItem(val name: String, val path: String?, val size: Long, val 
 class LocalSend(context: Context, private val ops: OperationManager) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("localsend", Context.MODE_PRIVATE)
-    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("filex", "LocalSend failed", e) })
 
     private val _scanning = MutableStateFlow(false)
     val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
@@ -158,7 +158,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
     @Synchronized
     fun start() {
         if (_running.value) return
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("filex", "LocalSend failed", e) })
         val wifi = app.getSystemService(Context.WIFI_SERVICE) as WifiManager
         lock = wifi.createMulticastLock("filex-localsend").apply { setReferenceCounted(false); acquire() }
         _running.value = true

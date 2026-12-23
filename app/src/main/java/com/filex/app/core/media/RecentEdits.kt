@@ -22,8 +22,8 @@ object RecentEdits {
         p.edit().putString("list", JSONArray(read(context, category).filter { it != path }).toString()).apply()
     }
 
-    /** Only files that still exist. */
-    fun list(context: Context, category: String = "media"): List<String> = read(context, category).filter { File(it).exists() }
+    /** Only files that still exist, each once (the gallery needs one tile per path). */
+    fun list(context: Context, category: String = "media"): List<String> = read(context, category).distinct().filter { File(it).exists() }
 
     private fun prefs(context: Context, category: String) =
         context.getSharedPreferences(if (category == "media") "media_recent" else "${category}_recent", Context.MODE_PRIVATE)

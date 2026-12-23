@@ -330,17 +330,19 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
             r == null -> Centered(m) { LoadingIndicator() }
             r.isFailure -> ErrorPane(m, path, failMessage(r.exceptionOrNull()!!))
             gone != null -> com.filex.app.ui.common.PageStopped(crashed = gone == true, what = "book", onReload = { gone = null }, modifier = m)
-            book != null -> AndroidView(
-                modifier = m.fillMaxSize(),
-                factory = { ctx ->
-                    docWebView(ctx, book.root, theme.bg.toInt(), onGone = { gone = it }) { file, frag ->
-                        val real = File(file.parentFile, file.name.removePrefix(".filex_"))
-                        val idx = book.chapterOf(real)
-                        if (idx >= 0) { fragment = frag; chapter = idx; true } else false
-                    }.also { web = it }
-                },
-                onRelease = { it.destroy(); web = null },
-            )
+            book != null -> com.filex.app.ui.common.NeedsWebEngine(m) {
+                AndroidView(
+                    modifier = m.fillMaxSize(),
+                    factory = { ctx ->
+                        docWebView(ctx, book.root, theme.bg.toInt(), onGone = { gone = it }) { file, frag ->
+                            val real = File(file.parentFile, file.name.removePrefix(".filex_"))
+                            val idx = book.chapterOf(real)
+                            if (idx >= 0) { fragment = frag; chapter = idx; true } else false
+                        }.also { web = it }
+                    },
+                    onRelease = { it.destroy(); web = null },
+                )
+            }
         }
     }
 

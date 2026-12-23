@@ -70,7 +70,7 @@ data class RecorderState(
  * that looks complete but isn't.
  */
 class RecorderService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("filex", "Recorder failed", e) })
     private var media: MediaRecorder? = null
     private var audio: AudioRecord? = null
     private var encodeJob: Job? = null
@@ -256,15 +256,22 @@ class RecorderService : Service() {
         part = null; target = null
         scope.launch {
             var saved: String? = null
-            kotlinx.coroutines.withContext(Dispatchers.IO) {
-                runCatching { mr?.stop() }
-                runCatching { mr?.release() }
-                runCatching { ar?.stop() }
-                job?.join()
-                runCatching { ar?.release() }
-                if (p != null && t != null && p.exists()) {
-                    if (keep && p.length() > 0 && p.renameTo(t)) saved = t.path else p.delete()
+            try {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching { mr?.stop() }
+                    runCatching { mr?.release() }
+                    runCatching { ar?.stop() }
+                    job?.join()
+                    runCatching { ar?.release() }
+                    if (p != null && t != null && p.exists()) {
+                        if (keep && p.length() > 0 && p.renameTo(t)) saved = t.path else p.delete()
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Never leave the screen saying "Recording" after a failed finish; the partial file stays where it was.
+                if (failure == null) failure = "Couldn't finish the recording: ${e.message}"
             }
             runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
             wakeLock = null

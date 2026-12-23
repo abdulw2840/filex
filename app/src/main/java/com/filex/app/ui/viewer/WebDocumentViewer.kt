@@ -88,94 +88,96 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
 
     Box(Modifier.fillMaxSize().background(cs.surface).systemBarsPadding().imePadding()) {
         gone?.let { crashed -> com.filex.app.ui.common.PageStopped(crashed = crashed, what = "document", onReload = { gone = null }) }
-        if (gone == null) AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                val file = File(path)
-                val loader = WebViewAssetLoader.Builder()
-                    .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
-                    .addPathHandler("/doc/") { p ->
-                        if (p == token && file.canRead()) WebResourceResponse("application/octet-stream", null, FileInputStream(file))
-                        else WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), "".byteInputStream())
-                    }
-                    .build()
-                val main = Handler(Looper.getMainLooper())
-                WebView(ctx).apply {
-                    // Must be MATCH_PARENT: AndroidView defaults to WRAP_CONTENT, and a wrap-content WebView
-                    // reports 0 for CSS viewport heights (100vh / 100dvh), which collapsed the viewer's
-                    // menus and sheets to nothing (only the dimmed backdrop showed).
-                    layoutParams = android.view.ViewGroup.LayoutParams(
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                    setBackgroundColor(cs.surface.toArgb())
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        // The page sizes text itself; Android's font-size setting would only enlarge
-                        // the text (not the layout) and push it out of place.
-                        textZoom = 100
-                        setSupportZoom(false)
-                        builtInZoomControls = false
-                        mediaPlaybackRequiresUserGesture = true
-                    }
-                    addJavascriptInterface(object {
-                        @JavascriptInterface fun close() { main.post { exit() } }
-                        @JavascriptInterface fun share() { main.post { Intents.share(ctx, listOf(path)) } }
-                        @JavascriptInterface fun openWith() { main.post { Intents.open(ctx, path, forceChooser = true) } }
-                        @JavascriptInterface fun failed(message: String) { /* the page shows the message itself */ }
+        if (gone == null) com.filex.app.ui.common.NeedsWebEngine {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    val file = File(path)
+                    val loader = WebViewAssetLoader.Builder()
+                        .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
+                        .addPathHandler("/doc/") { p ->
+                            if (p == token && file.canRead()) WebResourceResponse("application/octet-stream", null, FileInputStream(file))
+                            else WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), "".byteInputStream())
+                        }
+                        .build()
+                    val main = Handler(Looper.getMainLooper())
+                    WebView(ctx).apply {
+                        // Must be MATCH_PARENT: AndroidView defaults to WRAP_CONTENT, and a wrap-content WebView
+                        // reports 0 for CSS viewport heights (100vh / 100dvh), which collapsed the viewer's
+                        // menus and sheets to nothing (only the dimmed backdrop showed).
+                        layoutParams = android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        setBackgroundColor(cs.surface.toArgb())
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            allowFileAccess = false
+                            allowContentAccess = false
+                            // The page sizes text itself; Android's font-size setting would only enlarge
+                            // the text (not the layout) and push it out of place.
+                            textZoom = 100
+                            setSupportZoom(false)
+                            builtInZoomControls = false
+                            mediaPlaybackRequiresUserGesture = true
+                        }
+                        addJavascriptInterface(object {
+                            @JavascriptInterface fun close() { main.post { exit() } }
+                            @JavascriptInterface fun share() { main.post { Intents.share(ctx, listOf(path)) } }
+                            @JavascriptInterface fun openWith() { main.post { Intents.open(ctx, path, forceChooser = true) } }
+                            @JavascriptInterface fun failed(message: String) { /* the page shows the message itself */ }
 
-                        /** Print the page (the viewer's print stylesheet leaves only the document) with Android's print service. */
-                        @JavascriptInterface fun printPage(jobName: String): Boolean {
-                            main.post {
-                                val w = web ?: return@post
-                                val pm = ctx.getSystemService(android.content.Context.PRINT_SERVICE) as? android.print.PrintManager ?: return@post
-                                val name = jobName.ifBlank { PathUtils.name(path) }
-                                runCatching { pm.print(name, w.createPrintDocumentAdapter(name), android.print.PrintAttributes.Builder().build()) }
+                            /** Print the page (the viewer's print stylesheet leaves only the document) with Android's print service. */
+                            @JavascriptInterface fun printPage(jobName: String): Boolean {
+                                main.post {
+                                    val w = web ?: return@post
+                                    val pm = ctx.getSystemService(android.content.Context.PRINT_SERVICE) as? android.print.PrintManager ?: return@post
+                                    val name = jobName.ifBlank { PathUtils.name(path) }
+                                    runCatching { pm.print(name, w.createPrintDocumentAdapter(name), android.print.PrintAttributes.Builder().build()) }
+                                }
+                                return true
                             }
-                            return true
-                        }
 
-                        /** "Show in folder" is offered only for real files (not temporary copies). */
-                        @JavascriptInterface fun canLocate(): Boolean = locatable && locateFn != null
-                        @JavascriptInterface fun locate() { main.post { locateFn?.invoke(path) } }
+                            /** "Show in folder" is offered only for real files (not temporary copies). */
+                            @JavascriptInterface fun canLocate(): Boolean = locatable && locateFn != null
+                            @JavascriptInterface fun locate() { main.post { locateFn?.invoke(path) } }
 
-                        /** Viewer full screen / slide show: hide or restore the status and navigation bars. */
-                        @JavascriptInterface fun immersive(on: Boolean) { main.post { setImmersive(on) } }
-                    }, "filexHost")
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                            val u = request.url
-                            if (u.host == WebViewAssetLoader.DEFAULT_DOMAIN) return loader.shouldInterceptRequest(u)
-                            if (u.scheme == "blob" || u.scheme == "data") return null
-                            // Offline sandbox: nothing outside the app is ever fetched.
-                            return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), "".byteInputStream())
-                        }
-
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                            val u = request.url
-                            // On the app's own domain only the viewer itself may be (re)loaded.
-                            if (u.host == WebViewAssetLoader.DEFAULT_DOMAIN) return u.path?.startsWith("/assets/viewer/") != true
-                            if (u.scheme in setOf("http", "https", "mailto", "tel")) {
-                                com.filex.app.util.Intents.start(ctx, Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            /** Viewer full screen / slide show: hide or restore the status and navigation bars. */
+                            @JavascriptInterface fun immersive(on: Boolean) { main.post { setImmersive(on) } }
+                        }, "filexHost")
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                val u = request.url
+                                if (u.host == WebViewAssetLoader.DEFAULT_DOMAIN) return loader.shouldInterceptRequest(u)
+                                if (u.scheme == "blob" || u.scheme == "data") return null
+                                // Offline sandbox: nothing outside the app is ever fetched.
+                                return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), "".byteInputStream())
                             }
-                            return true
-                        }
 
-                        // Not handled, a renderer crash (or Android taking its memory back) would close the whole app.
-                        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
-                            gone = detail.didCrash()
-                            return true
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                val u = request.url
+                                // On the app's own domain only the viewer itself may be (re)loaded.
+                                if (u.host == WebViewAssetLoader.DEFAULT_DOMAIN) return u.path?.startsWith("/assets/viewer/") != true
+                                if (u.scheme in setOf("http", "https", "mailto", "tel")) {
+                                    com.filex.app.util.Intents.start(ctx, Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }
+                                return true
+                            }
+
+                            // Not handled, a renderer crash (or Android taking its memory back) would close the whole app.
+                            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                                gone = detail.didCrash()
+                                return true
+                            }
                         }
+                        loadUrl(url)
+                        loadedUrl = url
+                        web = this
                     }
-                    loadUrl(url)
-                    loadedUrl = url
-                    web = this
-                }
-            },
-            onRelease = { it.removeJavascriptInterface("filexHost"); it.destroy(); web = null },
-        )
+                },
+                onRelease = { it.removeJavascriptInterface("filexHost"); it.destroy(); web = null },
+            )
+        }
     }
 }
 
