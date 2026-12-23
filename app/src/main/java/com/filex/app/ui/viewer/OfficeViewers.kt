@@ -128,7 +128,12 @@ private fun inside(root: File, f: File): Boolean {
 
 /** Script-free, offline WebView for rendered documents. Links: in-document anchors stay, web links open outside. */
 @SuppressLint("SetJavaScriptEnabled")
-private fun docWebView(context: Context, root: File, background: Int, onLocalLink: ((File, String?) -> Boolean)? = null) =
+private fun docWebView(
+    context: Context, root: File, background: Int,
+    /** Android ended the renderer (true = it crashed): the view is dead and must be replaced. */
+    onGone: (Boolean) -> Unit,
+    onLocalLink: ((File, String?) -> Boolean)? = null,
+) =
     WebView(context).apply {
         // MATCH_PARENT, not AndroidView's default WRAP_CONTENT (which zeroes CSS vh units and grows the view to its content).
         layoutParams = android.view.ViewGroup.LayoutParams(
@@ -175,6 +180,12 @@ private fun docWebView(context: Context, root: File, background: Int, onLocalLin
                 if (url.scheme in setOf("http", "https", "mailto")) {
                     com.filex.app.util.Intents.start(context, Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
+                return true
+            }
+
+            // Not handled, a renderer crash (or Android taking its memory back) would close the whole app.
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                onGone(detail.didCrash())
                 return true
             }
         }
@@ -276,6 +287,7 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
     var showToc by remember { mutableStateOf(false) }
     var showLook by remember { mutableStateOf(false) }
     var web by remember { mutableStateOf<WebView?>(null) }
+    var gone by remember { mutableStateOf<Boolean?>(null) }
     val book = result?.getOrNull()
 
     // Load the current chapter (a themed copy next to the original, so relative images/CSS still resolve).
@@ -317,10 +329,11 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
         when {
             r == null -> Centered(m) { LoadingIndicator() }
             r.isFailure -> ErrorPane(m, path, failMessage(r.exceptionOrNull()!!))
+            gone != null -> com.filex.app.ui.common.PageStopped(crashed = gone == true, what = "book", onReload = { gone = null }, modifier = m)
             book != null -> AndroidView(
                 modifier = m.fillMaxSize(),
                 factory = { ctx ->
-                    docWebView(ctx, book.root, theme.bg.toInt()) { file, frag ->
+                    docWebView(ctx, book.root, theme.bg.toInt(), onGone = { gone = it }) { file, frag ->
                         val real = File(file.parentFile, file.name.removePrefix(".filex_"))
                         val idx = book.chapterOf(real)
                         if (idx >= 0) { fragment = frag; chapter = idx; true } else false

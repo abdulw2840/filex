@@ -398,22 +398,69 @@ class Vault(private val context: Context) {
 
     private fun loadIndex() {
         val a = aead ?: return
-        val list = ArrayList<VaultItem>()
-        val bytes = sequenceOf(indexFile, File(dir, "index.bak")).firstNotNullOfOrNull { f ->
-            runCatching { a.decrypt(f.readBytes(), AD_INDEX) }.getOrNull()
+        val backup = File(dir, "index.bak")
+        val read = sequenceOf(indexFile, backup).firstNotNullOfOrNull { f ->
+            if (!f.isFile) null else runCatching { parseIndex(String(a.decrypt(f.readBytes(), AD_INDEX))) }.getOrNull()
         }
-        if (bytes != null) {
-            val arr = JSONArray(String(bytes))
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                list += VaultItem(
-                    o.getString("id"), o.getString("name"), o.optString("origin"), o.optLong("size"),
-                    runCatching { VaultCategory.valueOf(o.getString("cat")) }.getOrDefault(VaultCategory.OTHER),
-                    o.optLong("added"), o.optLong("modified"), o.optBoolean("thumb"),
-                )
+        val list = read ?: recoverFromData(listOf(indexFile, backup))
+        synchronized(this) { all = list.filter { File(dataDir, it.id).isFile } }
+    }
+
+    private fun parseIndex(json: String): List<VaultItem> {
+        val arr = JSONArray(json)
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            VaultItem(
+                o.getString("id"), o.getString("name"), o.optString("origin"), o.optLong("size"),
+                runCatching { VaultCategory.valueOf(o.getString("cat")) }.getOrDefault(VaultCategory.OTHER),
+                o.optLong("added"), o.optLong("modified"), o.optBoolean("thumb"),
+            )
+        }
+    }
+
+    /**
+     * Neither copy of the list could be read (both damaged or gone) while encrypted files are still here. An empty
+     * vault would be the worst answer: the next save would bury those files for good. Every file that really
+     * decrypts with this vault's keys comes back as "Recovered file N" (type from its first bytes, size counted).
+     * The unreadable lists are kept aside, renamed, never overwritten.
+     */
+    private fun recoverFromData(lists: List<File>): List<VaultItem> {
+        val sa = files ?: return emptyList()
+        val found = dataDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }.orEmpty().sortedBy { it.lastModified() }
+        if (found.isEmpty()) return emptyList()
+        val out = ArrayList<VaultItem>()
+        for (f in found) {
+            runCatching {
+                var size = 0L
+                val head = ByteArray(64)
+                var headLen = 0
+                f.inputStream().use { input ->
+                    sa.newDecryptingStream(input, f.name.toByteArray()).use { dec ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = dec.read(buf)
+                            if (n < 0) break
+                            if (headLen < head.size) { val k = minOf(n, head.size - headLen); System.arraycopy(buf, 0, head, headLen, k); headLen += k }
+                            size += n
+                        }
+                    }
+                }
+                val cat = when (com.filex.app.core.fs.FileSniffer.kindOf(head, headLen)) {
+                    FileKind.IMAGE -> VaultCategory.PHOTOS
+                    FileKind.VIDEO -> VaultCategory.VIDEOS
+                    FileKind.AUDIO -> VaultCategory.AUDIO
+                    FileKind.ARCHIVE, FileKind.APK -> VaultCategory.ARCHIVES
+                    FileKind.PDF, FileKind.DOCUMENT, FileKind.TEXT, FileKind.CODE -> VaultCategory.DOCUMENTS
+                    else -> VaultCategory.OTHER
+                }
+                out += VaultItem(f.name, "Recovered file ${out.size + 1}", "", size, cat, f.lastModified(), f.lastModified(), File(thumbDir, f.name).isFile)
             }
         }
-        synchronized(this) { all = list.filter { File(dataDir, it.id).isFile } }
+        // Nothing decrypts: these aren't this vault's files (or its keys), so nothing is touched.
+        if (out.isEmpty()) return emptyList()
+        val stamp = System.currentTimeMillis()
+        lists.filter { it.exists() }.forEach { it.renameTo(File(dir, "${it.name}.unreadable-$stamp")) }
+        return out
     }
 
     @Synchronized

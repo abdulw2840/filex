@@ -68,6 +68,8 @@ private class BrowserTab(val id: Long, start: String) {
     var blocked by mutableIntStateOf(0)
     @Volatile var host: String? = null
     var web: WebView? = null
+    /** Android ended this page's renderer while it was on screen: true = it crashed, false = memory was needed. */
+    var gone by mutableStateOf<Boolean?>(null)
     /** Opened by a page (window.open / target=_blank): closed automatically if it turns out to be an ad. */
     var popup = false
     /** For a tab a page opened: that page's address (the referrer its downloads need). */
@@ -291,6 +293,19 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     if (url.startsWith("http")) t.url = url
                     t.canBack = view.canGoBack(); t.canForward = view.canGoForward()
                 }
+                // The renderer crashed or Android ended it for memory (all tabs share it). Not handling this closes
+                // the whole app. The dead view goes; a tab in the background quietly reloads when opened, the one on
+                // screen says what happened and reloads on a tap.
+                override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                    if (t.web === view) {
+                        t.web = null
+                        t.progress = 0
+                        if (tabs.getOrNull(current) === t) t.gone = detail.didCrash()
+                    }
+                    if (pageFile?.web === view) pageFile = null
+                    destroyWeb(view)
+                    return true
+                }
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, newProgress: Int) { t.progress = newProgress }
@@ -317,6 +332,10 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                         probe.webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { take(r.url.toString()); return true }
                             override fun onPageStarted(v: WebView, url: String, f: Bitmap?) { take(url) }
+                            override fun onRenderProcessGone(v: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean {
+                                if (!taken) { taken = true; android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { probe.destroy() } } }
+                                return true
+                            }
                         }
                         probe.setDownloadListener { u, _, _, _, _ -> take(u) }
                         // A pop-up that never leaves about:blank: drop the hidden view instead of keeping it forever.
@@ -372,6 +391,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             else -> SEARCH + Uri.encode(s)
         }
         t.url = url
+        t.gone = null
         (t.web ?: makeWeb(context, t).also { t.web = it }).loadUrl(url)
         editing = false
         focus.clearFocus()
@@ -449,7 +469,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                                     IconButton(onClick = { menu = false; back() }, enabled = !tab.home) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                                     IconButton(onClick = { menu = false; tab.web?.goForward() }, enabled = tab.canForward && !tab.home) { Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Forward") }
                                     if (tab.progress in 1..99 && !tab.home) IconButton(onClick = { menu = false; tab.web?.stopLoading() }) { Icon(Icons.Rounded.Close, "Stop") }
-                                    else IconButton(onClick = { menu = false; tab.web?.reload() }, enabled = !tab.home) { Icon(Icons.Rounded.Refresh, "Reload") }
+                                    else IconButton(onClick = { menu = false; if (tab.gone != null) tab.gone = null else tab.web?.reload() }, enabled = !tab.home) { Icon(Icons.Rounded.Refresh, "Reload") }
                                     IconButton(onClick = { menu = false; tab.web?.stopLoading(); tab.url = ""; editing = false }) { Icon(Icons.Rounded.Home, "Home") }
                                 }
                                 HorizontalDivider()
@@ -489,6 +509,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab.home) HomePage()
+            else if (tab.gone != null) com.filex.app.ui.common.PageStopped(crashed = tab.gone == true, onReload = { tab.gone = null })
             else key(tab.id) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),

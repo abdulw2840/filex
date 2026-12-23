@@ -354,10 +354,13 @@ class RecorderService : Service() {
         fun oldRecordingsDir(): File = File(StorageRoots.internal, "Recordings/filex")
 
         fun start(context: Context, f: RecordFormat, q: RecordQuality) {
-            ContextCompat.startForegroundService(
-                context, Intent(context, RecorderService::class.java).setAction(ACTION_START)
-                    .putExtra(EXTRA_FORMAT, f.ordinal).putExtra(EXTRA_QUALITY, q.ordinal),
-            )
+            // Android refuses when filex has just gone to the background: say so on the screen instead of crashing.
+            runCatching {
+                ContextCompat.startForegroundService(
+                    context, Intent(context, RecorderService::class.java).setAction(ACTION_START)
+                        .putExtra(EXTRA_FORMAT, f.ordinal).putExtra(EXTRA_QUALITY, q.ordinal),
+                )
+            }.onFailure { _state.value = RecorderState(error = "Android didn't let the recording start. Try again with filex open.") }
         }
 
         fun send(context: Context, action: String) {

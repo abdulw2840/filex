@@ -50,7 +50,12 @@ data class Settings(
     val fuzzyAsked: Boolean = true,
 )
 
-private val Context.store by preferencesDataStore("settings")
+// A damaged settings file (cut off by a crash or a full disk) starts over with the defaults instead of failing
+// every read and every change from then on.
+private val Context.store by preferencesDataStore(
+    "settings",
+    corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler { androidx.datastore.preferences.core.emptyPreferences() },
+)
 
 class SettingsRepository(private val context: Context) {
     private object K {

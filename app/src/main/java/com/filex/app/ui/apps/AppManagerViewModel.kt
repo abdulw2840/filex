@@ -49,6 +49,11 @@ data class AppListUi(
 )
 
 class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
+    /** A failure nobody caught (a full disk, a file that vanished) becomes a message instead of closing filex. */
+    private val failed = kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        android.util.Log.w("filex", "Unhandled error", e)
+        _messages.tryEmit("Something went wrong: ${e.message ?: e.javaClass.simpleName}")
+    }
     private val graph = (app as FilexApp).graph
     private val all = MutableStateFlow<List<AppEntry>>(emptyList())
     private val opts = MutableStateFlow(AppListUi())
@@ -114,7 +119,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Root first; without it, Shizuku (asking for its permission once if it's running). */
     fun refreshAccess(askShizuku: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val (mode, canBlock) = withContext(Dispatchers.IO) {
                 if (askShizuku && !RootShell.available() && RootShell.shizukuNeedsPermission()) RootShell.requestShizuku()
                 RootShell.mode() to com.filex.app.core.apps.Trackers.canBlock()
@@ -125,7 +130,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun reload() {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             opts.value = opts.value.copy(loading = true)
             val started = System.currentTimeMillis()
             all.value = withContext(Dispatchers.IO) { runCatching { AppRepository.load(getApplication()) }.getOrDefault(all.value) }
@@ -138,7 +143,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Counts trackers in every installed app, several at once, off the main thread. */
     private fun scanTrackers() {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val ctx: android.content.Context = getApplication()
             trackerCounts.value = withContext(Dispatchers.IO) {
                 val rec = com.filex.app.core.apps.Trackers.records(ctx)
@@ -152,7 +157,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** One app's tracker count after its trackers were changed. */
     fun refreshTrackers(pkg: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val ctx: android.content.Context = getApplication()
             val c = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.apps.Trackers.count(ctx, pkg, com.filex.app.core.apps.Trackers.records(ctx)[pkg]) }.getOrNull() }
             if (c != null) trackerCounts.value = trackerCounts.value.orEmpty() + (pkg to c)
@@ -163,7 +168,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun blockSafeTrackersEverywhere() {
         if (_busy.value) return
         _busy.value = true
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             try {
                 // Checked off the main thread: it may open the root shell.
                 if (!withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.canBlock() }) { _messages.tryEmit("Blocking trackers needs root"); return@launch }
@@ -182,7 +187,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun restoreAllTrackers() {
         if (_busy.value) return
         _busy.value = true
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             try {
                 if (!withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.canBlock() }) { _messages.tryEmit("Needs root"); return@launch }
                 val ctx: android.content.Context = getApplication()
@@ -213,7 +218,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     /** Runs a root action on each app, then reloads. */
     fun act(apps: List<AppEntry>, name: String, action: (AppEntry) -> String) {
         if (!opts.value.root) { _messages.tryEmit("\"$name\" needs root or Shizuku"); return }
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             _busy.value = true
             val results = withContext(Dispatchers.IO) { apps.map { a -> a.label to runCatching { action(a) }.getOrElse { e -> e.message ?: "Failed" } } }
             _busy.value = false
@@ -237,7 +242,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun refreshOnly(pkgs: List<String>) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val fresh = withContext(Dispatchers.IO) { pkgs.associateWith { runCatching { AppRepository.get(getApplication(), it) }.getOrNull() } }
             all.value = all.value.mapNotNull { e -> if (e.pkg in fresh) fresh[e.pkg]?.let { n -> n.copy(apkSize = if (n.apkSize > 0) n.apkSize else e.apkSize) } else e }
         }
@@ -250,7 +255,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     /** Several apps: one message with the total freed. */
     fun clearCache(apps: List<AppEntry>) {
         if (!opts.value.root) { _messages.tryEmit("\"Clear cache\" needs root or Shizuku"); return }
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             _busy.value = true
             val ctx: android.content.Context = getApplication()
             val results = withContext(Dispatchers.IO) { apps.map { a -> runCatching { AppActions.clearCacheChecked(ctx, a.pkg) }.getOrElse { AppActions.Outcome(false, it.message ?: "Failed") } } }
@@ -273,7 +278,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
      * (a message at the bottom of the screen would be hidden behind the sheet).
      */
     fun runOne(app: AppEntry, work: () -> AppActions.Outcome, onResult: (AppActions.Outcome) -> Unit) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val o = withContext(Dispatchers.IO) { runCatching(work).getOrElse { AppActions.Outcome(false, it.message ?: "Failed") } }
             onResult(o)
             refreshOnly(listOf(app.pkg))

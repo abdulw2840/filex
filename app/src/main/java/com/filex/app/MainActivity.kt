@@ -52,7 +52,19 @@ class MainActivity : ComponentActivity() {
         routeIncomingIntent(intent)
     }
 
+    /**
+     * Another app's intent can carry extras filex can't even unpack (a class it doesn't know): reading any extra then
+     * throws. Such an intent is ignored (filex just opens) instead of crashing on start.
+     */
     private fun routeIncomingIntent(intent: android.content.Intent?) {
+        try {
+            route(intent)
+        } catch (e: RuntimeException) {
+            android.util.Log.w("filex", "Ignored an intent filex couldn't read", e)
+        }
+    }
+
+    private fun route(intent: android.content.Intent?) {
         if (intent?.getBooleanExtra(com.filex.app.core.localsend.LocalSendService.EXTRA_OPEN, false) == true) {
             intent.removeExtra(com.filex.app.core.localsend.LocalSendService.EXTRA_OPEN)
             vm.openScreen(com.filex.app.ui.Screen.LocalSend())

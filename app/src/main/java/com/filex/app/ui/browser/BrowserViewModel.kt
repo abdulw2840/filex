@@ -42,6 +42,11 @@ data class Clip(val paths: List<String>, val cut: Boolean)
 const val EXTRA_SHORTCUT = com.filex.app.util.Shortcuts.EXTRA_PATH
 
 class BrowserViewModel(app: Application) : AndroidViewModel(app) {
+    /** A failure nobody caught (a full disk, a file that vanished) becomes a message instead of closing filex. */
+    private val failed = kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        android.util.Log.w("filex", "Unhandled error", e)
+        _messages.tryEmit("Something went wrong: ${e.message ?: e.javaClass.simpleName}")
+    }
     private val graph = (app as FilexApp).graph
     private val fs = graph.fs
     val operations = graph.operations
@@ -51,7 +56,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     val panes: List<PaneController> = List(2) { index ->
         PaneController(fs, viewModelScope, StorageRoots.internal) { path ->
-            viewModelScope.launch { graph.settings.setPanePath(index, path) }
+            viewModelScope.launch(failed) { graph.settings.setPanePath(index, path) }
         }
     }
 
@@ -79,7 +84,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun start() {
         if (started) { refreshAll(); return }
         started = true
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val s = graph.settings.settings.first()
             graph.rootEnabled = s.rootEnabled
             val initial = (if (s.rememberFolders) listOf(s.leftPath, s.rightPath) else listOf(null, null)).map { p ->
@@ -91,11 +96,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { File(getApplication<Application>().cacheDir, "open").deleteRecursively() }
             refreshRoots()
         }
-        viewModelScope.launch { Installer.results.collect { _messages.tryEmit(it) } }
-        viewModelScope.launch {
+        viewModelScope.launch(failed) { Installer.results.collect { _messages.tryEmit(it) } }
+        viewModelScope.launch(failed) {
             settings.collect { s -> panes.forEach { it.setOptions(ViewOptions(s.sort, s.showHidden, s.fuzzySearch)) } }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             operations.finished.collect { task ->
                 // Cheap enough to always refresh both panes; covers deleted/moved current folders too.
                 panes.forEach { it.refresh() }
@@ -126,7 +131,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshRoots() {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             _roots.value = withContext(Dispatchers.IO) { StorageRoots.list(getApplication()) }
         }
     }
@@ -149,7 +154,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             item.extension == "apk" || ApkBundle.isBundleName(item.name) -> openInstaller(item.path)
             // payload.bin of a ROM / OTA update opens like a zip of its partition images; any other .bin opens as before.
             // Also from inside a zip: it's read in place, nothing is unpacked first.
-            item.extension == "bin" -> viewModelScope.launch {
+            item.extension == "bin" -> viewModelScope.launch(failed) {
                 val isPayload = withContext(Dispatchers.IO) {
                     runCatching { fs.openRead(item.path).use { s -> val b = ByteArray(4); s.read(b) == 4 && String(b, Charsets.ISO_8859_1) == "CrAU" } }.getOrDefault(false)
                 }
@@ -163,7 +168,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openInstaller(path: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val local = if (withContext(Dispatchers.IO) { isDirectlyReadable(path) }) path else cacheCopy(path) ?: return@launch
             _nav.send(Screen.Installer(local))
         }
@@ -223,7 +228,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     /** PDF tools, optionally pre-filled with the selected PDFs / images (copied out of archives if needed). */
     fun openPdfTools(paths: List<String> = emptyList()) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val local = paths.mapNotNull { p -> if (withContext(Dispatchers.IO) { isDirectlyReadable(p) }) p else cacheCopy(p) }
             _nav.send(Screen.PdfTools(local, realDir(paths.firstOrNull())))
         }
@@ -376,7 +381,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Files shared into Media tools / PDF tools / Locate in folder from another app. */
     fun openShared(uris: List<android.net.Uri>, mode: SharedMode) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val ctx = getApplication<Application>()
             kotlinx.coroutines.withTimeoutOrNull(15_000) { restored.await() }
             val paths = withContext(Dispatchers.IO) {
@@ -444,7 +449,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }.getOrNull()
 
     fun openIncoming(uri: android.net.Uri, mode: IncomingMode = IncomingMode.OPEN) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val ctx = getApplication<Application>()
             // Storage permission granted and startup restore done (a few ms normally).
             kotlinx.coroutines.withTimeoutOrNull(15_000) { restored.await() }
@@ -503,7 +508,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             else if (!p.startsWith(getApplication<Application>().cacheDir.path)) locate(p)
             else Intents.toast(getApplication(), "filex can't open this kind of file")
         }
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             // No / unknown extension: look at the content so e.g. a PDF named "vscodes" isn't opened as text.
             val kind = FileTypes.kindOf(item).let { k ->
                 if (k != FileKind.OTHER) k
@@ -592,7 +597,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Hand the file to another app (copying it to cache first if they couldn't read it). */
     fun openExternal(path: String, chooser: Boolean = false) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val ctx = getApplication<Application>()
             val readable = withContext(Dispatchers.IO) { isDirectlyReadable(path) }
             val target = if (readable) path else cacheCopy(path) ?: return@launch
@@ -632,7 +637,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val p = _passwordPrompt.value ?: return
         val shown = p.copy(checking = true, error = null)
         _passwordPrompt.value = shown
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val ok = withContext(Dispatchers.IO) { runCatching { graph.archives.checkPassword(p.archive, password) }.getOrDefault(false) }
             // Cancelled meanwhile, or another archive's prompt is up now: this late answer must not touch it.
             if (_passwordPrompt.value !== shown) return@launch
@@ -668,7 +673,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         activePane.clearSelection()
         val folder = if (intoFolder) archiveBaseName(item.name) else null
         val start = { show(operations.extract(ArchivePaths.root(item.path), dest, folder)); Unit }
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val locked = withContext(Dispatchers.IO) { graph.archives.needsPassword(item.path) }
             if (locked) askPassword(item.path, onUnlocked = start) else start()
         }
@@ -685,7 +690,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val id = operations.extract(ArchivePaths.root(item.path), dest, folder)
             show(id)
             // "Delete the archive afterwards": only when everything came out without problems and nothing was skipped.
-            if (watch != null) viewModelScope.launch {
+            if (watch != null) viewModelScope.launch(failed) {
                 val (t, conflicted) = watch.await(id)
                 when {
                     t.status !is TaskStatus.Done || t.errors.isNotEmpty() -> _messages.tryEmit("Kept ${item.name}: extraction didn't finish cleanly")
@@ -699,7 +704,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             }
             Unit
         }
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val locked = withContext(Dispatchers.IO) { graph.archives.needsPassword(item.path) }
             if (locked) askPassword(item.path, onUnlocked = start) else start()
         }
@@ -713,8 +718,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         private val ended = kotlinx.coroutines.channels.Channel<com.filex.app.core.ops.TaskState>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         private val conflicted: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
         private val jobs = listOf(
-            viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { operations.finished.collect { ended.trySend(it) } },
-            viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            viewModelScope.launch(failed, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { operations.finished.collect { ended.trySend(it) } },
+            viewModelScope.launch(failed, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 operations.tasks.collect { l -> l.forEach { if (it.status is TaskStatus.Conflict) conflicted += it.id } }
             },
         )
@@ -853,7 +858,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             show(id)
-            if (watch != null) viewModelScope.launch {
+            if (watch != null) viewModelScope.launch(failed) {
                 val (t, conflicted) = watch.await(id)
                 if (t.status is TaskStatus.Done && t.errors.isEmpty() && !conflicted) {
                     var links = 0
@@ -883,7 +888,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** "Jump to path": folders open, files are shown highlighted in their folder. */
     fun jumpTo(raw: String) {
         val path = raw.trim().removePrefix("file://").let { if (it.startsWith("/sdcard")) StorageRoots.internal + it.removePrefix("/sdcard") else it }.trimEnd('/').ifEmpty { "/" }
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             // Through the file layer: folders only root or Shizuku can see (Android/data…) are found too.
             val st = withContext(Dispatchers.IO) { runCatching { fs.stat(path) }.getOrNull() }
             when {
@@ -929,7 +934,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun quickOp(success: String?, block: suspend () -> Unit) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             try {
                 withContext(Dispatchers.IO) { block() }
                 success?.let { _messages.tryEmit(it) }
@@ -973,7 +978,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val c = _clip.value ?: return
         val dest = activePane.path
         if (readOnlyGuard(dest) || (c.cut && readOnlyGuard(*c.paths.toTypedArray()))) return
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             // Items deleted, renamed or moved since they were copied are left out (and said so).
             val present = withContext(Dispatchers.IO) { c.paths.filter { p -> runCatching { fs.exists(p) }.getOrDefault(false) } }
             _clip.value = null
@@ -1002,7 +1007,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun batchRename(items: List<com.filex.app.core.rename.RenamePreview>) {
         panes.forEach { it.clearSelection() }
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val (done, errors) = withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(items, fs = fs) }
             panes.forEach { it.refresh() }
             if (errors.isNotEmpty()) _messages.tryEmit("Renamed ${done.size}, ${errors.size} failed: ${errors.first()}")
@@ -1042,7 +1047,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun swapNames(a: String, b: String) = viewModelScope.launch {
+    fun swapNames(a: String, b: String) = viewModelScope.launch(failed) {
         if (readOnlyGuard(a, b)) return@launch
         panes.forEach { it.clearSelection() }
         val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.swapNames(File(a), File(b)) } }
@@ -1050,7 +1055,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         _messages.tryEmit(r.exceptionOrNull()?.message ?: "Names swapped")
     }
 
-    fun createSymlink(target: String, name: String) = viewModelScope.launch {
+    fun createSymlink(target: String, name: String) = viewModelScope.launch(failed) {
         val dir = activePane.path
         if (readOnlyGuard(dir)) return@launch
         panes.forEach { it.clearSelection() }
@@ -1059,7 +1064,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         _messages.tryEmit(r.exceptionOrNull()?.message ?: "Link created")
     }
 
-    fun exportFileList(paths: List<String>) = viewModelScope.launch {
+    fun exportFileList(paths: List<String>) = viewModelScope.launch(failed) {
         val dir = File(paths.first()).parentFile ?: return@launch
         if (readOnlyGuard(dir.path)) return@launch
         panes.forEach { it.clearSelection() }
@@ -1095,7 +1100,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
      * own private files aren't even shown.
      */
     fun openShortcut(path: String, sig: String?) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             // Wait for the saved folders to be restored, or they'd replace the shortcut's folder on a cold start.
             kotlinx.coroutines.withTimeoutOrNull(15_000) { restored.await() }
             val ctx = getApplication<Application>()
@@ -1120,7 +1125,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun undoRename(done: List<Pair<String, String>>) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             val back = done.map { (now, before) -> com.filex.app.core.rename.RenamePreview(now, java.io.File(before).name, null) }
             val (restored, errors) = withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(back, fs = fs) }
             panes.forEach { it.refresh() }
@@ -1175,7 +1180,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------- settings
 
     private fun saveSetting(block: suspend (com.filex.app.data.SettingsRepository) -> Unit) {
-        viewModelScope.launch { block(graph.settings) }
+        viewModelScope.launch(failed) { block(graph.settings) }
     }
 
     fun setDualPane(v: Boolean) = saveSetting { it.setDualPane(v) }
@@ -1192,7 +1197,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setColorsFromPicture(v: Boolean) = saveSetting { it.setColorsFromPicture(v); if (v) it.setDynamicColor(false) }
 
     /** Copies the picked picture into app storage (new name each time so it reloads) and uses it as the background. */
-    fun setWallpaper(uri: android.net.Uri?) = viewModelScope.launch {
+    fun setWallpaper(uri: android.net.Uri?) = viewModelScope.launch(failed) {
         val app = getApplication<Application>()
         val dir = File(app.filesDir, "wallpaper")
         val path = withContext(Dispatchers.IO) {
@@ -1211,7 +1216,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Turning root on first asks the root manager; the setting only sticks if granted. */
     fun setRootEnabled(v: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             if (v) {
                 val ok = withContext(Dispatchers.IO) { graph.root.isAvailable() }
                 if (!ok) {

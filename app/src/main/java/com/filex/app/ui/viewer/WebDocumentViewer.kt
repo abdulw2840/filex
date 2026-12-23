@@ -53,6 +53,8 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
     val locateFn by rememberUpdatedState(com.filex.app.ui.common.LocalLocate.current)
     val locatable = com.filex.app.ui.common.rememberLocatable(path)
     var web by remember { mutableStateOf<WebView?>(null) }
+    /** Android ended the viewer's renderer (true = crashed, false = memory): show that instead of a dead page. */
+    var gone by remember { mutableStateOf<Boolean?>(null) }
     val token = remember(path) { UUID.randomUUID().toString() }
     val url = remember(path, cs) { viewerUrl(path, token, cs) }
     // The colours are baked into the URL: when the theme changes, reload the viewer with the new ones.
@@ -85,7 +87,8 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
     }
 
     Box(Modifier.fillMaxSize().background(cs.surface).systemBarsPadding().imePadding()) {
-        AndroidView(
+        gone?.let { crashed -> com.filex.app.ui.common.PageStopped(crashed = crashed, what = "document", onReload = { gone = null }) }
+        if (gone == null) AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 val file = File(path)
@@ -157,6 +160,12 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
                             if (u.scheme in setOf("http", "https", "mailto", "tel")) {
                                 com.filex.app.util.Intents.start(ctx, Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             }
+                            return true
+                        }
+
+                        // Not handled, a renderer crash (or Android taking its memory back) would close the whole app.
+                        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                            gone = detail.didCrash()
                             return true
                         }
                     }

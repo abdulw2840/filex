@@ -124,6 +124,8 @@ data class CleanerUi(
     val cleaning: Boolean = false,
     /** Shown after cleaning finishes. */
     val done: CleanResult? = null,
+    /** The last scan or clean stopped with this error. */
+    val error: String? = null,
 )
 
 /** [count]/[freed]: really deleted. [binned]: only moved to the recycle bin (nothing freed yet). */
@@ -138,10 +140,15 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(CleanerUi())
     val ui = _ui.asStateFlow()
     private var job: Job? = null
+    /** A failure nobody caught ends the scan or clean with a message, instead of a spinner forever (or a crash). */
+    private val failed = kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        android.util.Log.w("filex", "Cleaner failed", e)
+        _ui.update { it.copy(scanning = false, cleaning = false, progress = "", error = "Stopped: ${e.message ?: e.javaClass.simpleName}") }
+    }
 
     init { refreshSpace() }
 
-    private fun refreshSpace() = viewModelScope.launch { updateSpace() }
+    private fun refreshSpace() = viewModelScope.launch(failed) { updateSpace() }
 
     private suspend fun updateSpace() {
         val f = File(StorageRoots.internal)
@@ -153,8 +160,8 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun scan() {
         job?.cancel()
-        _ui.value = _ui.value.copy(scanning = true, results = null, selected = emptySet(), analysis = null, progress = "Starting…")
-        job = viewModelScope.launch {
+        _ui.value = _ui.value.copy(scanning = true, results = null, selected = emptySet(), analysis = null, progress = "Starting…", error = null)
+        job = viewModelScope.launch(failed) {
             val cleaner = Cleaner(getApplication())
             val res = withContext(Dispatchers.IO) {
                 cleaner.scan { p -> _ui.update { it.copy(progress = p) } }
@@ -211,7 +218,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
             Cleaner.clean(toClean, this, graph.recycleBin) { item, toBin -> if (toBin) binned.incrementAndGet() else gone += item }
         }
         _ui.value = _ui.value.copy(results = null, selected = emptySet(), cleaning = true, done = null)
-        viewModelScope.launch {
+        viewModelScope.launch(failed) {
             graph.operations.tasks.first { list -> list.none { it.id == id && it.isActive } }
             updateSpace()
             val u = _ui.value
@@ -297,8 +304,14 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
                         Modifier.weight(1f).fillMaxWidth().padding(32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                     ) {
-                        LoadingIndicator(Modifier.size(64.dp))
-                        Text("Scanning… ${ui.progress}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                        val err = ui.error
+                        if (err != null && !ui.scanning) {
+                            Text(err, style = MaterialTheme.typography.bodyMedium, color = cs.error, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            androidx.compose.material3.Button(onClick = vm::scan) { Text("Scan again", maxLines = 1) }
+                        } else {
+                            LoadingIndicator(Modifier.size(64.dp))
+                            Text("Scanning… ${ui.progress}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                        }
                     }
                     else -> CleanUpList(res, ui, expanded, { expanded = it }, vm, Modifier.weight(1f))
                 }
@@ -831,6 +844,7 @@ private fun AnalyzerOverview(
                         }
                     }
                     }
+                    ui.error?.takeIf { !ui.scanning }?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = cs.error, modifier = Modifier.padding(top = 8.dp)) }
                     if (ui.scanning) {
                         LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp).height(4.dp), gapSize = 0.dp, trackColor = cs.surfaceContainerHighest)
                         Text("Analyzing… ${ui.progress}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,

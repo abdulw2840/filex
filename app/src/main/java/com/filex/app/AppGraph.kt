@@ -21,7 +21,11 @@ import kotlinx.coroutines.launch
  */
 class AppGraph(context: Context) {
     private val app = context.applicationContext
-    val appScope = CoroutineScope(SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+    /** Background work that outlives screens. A stray failure in it (a settings write on a full disk) is logged, not fatal. */
+    val appScope = CoroutineScope(
+        SupervisorJob() + kotlinx.coroutines.Dispatchers.Default +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("filex", "Background work failed", e) },
+    )
     val settings = SettingsRepository(app)
     val root = RootFileSystem()
 

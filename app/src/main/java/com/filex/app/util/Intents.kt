@@ -104,6 +104,12 @@ object Intents {
     }
 
     fun share(context: Context, paths: List<String>) {
+        if (paths.isEmpty()) return
+        // Android hands the whole list over in one go, limited to about 1 MB: past that the share fails.
+        if (paths.size > MAX_SHARE) {
+            toast(context, "Too many files to share at once (${paths.size}). Share up to $MAX_SHARE, or compress them into one archive first.")
+            return
+        }
         try {
             val uris = ArrayList(paths.map { uri(context, it) })
             val intent = if (uris.size == 1) {
@@ -118,13 +124,20 @@ object Intents {
             }
             context.startActivity(Intent.createChooser(intent, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
-            toast(context, "Cannot share: ${e.message}")
+            toast(context, if (tooLarge(e)) "Too many files to share at once. Share fewer, or compress them into one archive first." else "Cannot share: ${e.message}")
         }
     }
 
+    private const val MAX_SHARE = 500
+
+    /** Android's limit for what one call can carry (about 1 MB), however it is reported. */
+    private fun tooLarge(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }.any { it is android.os.TransactionTooLargeException || it.message?.contains("Failure from system") == true }
+
     fun copyText(context: Context, label: String, text: String) {
-        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
-        toast(context, "Copied")
+        // The clipboard takes about 1 MB at most (e.g. the paths of many thousand files): say so instead of crashing.
+        val ok = runCatching { context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text)) }
+        toast(context, if (ok.isSuccess) "Copied" else if (tooLarge(ok.exceptionOrNull()!!)) "Too much text to copy at once" else "Couldn't copy: ${ok.exceptionOrNull()?.message}")
     }
 
     /** Opens [intent]; when no app can, says so instead of silently doing nothing. */
