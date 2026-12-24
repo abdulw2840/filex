@@ -13,6 +13,11 @@ The first root file manager with Telegram cloud built in.</p>
   <a href="https://t.me/filexFM">Updates & support on Telegram</a>
 </p>
 
+<p align="center">
+  <img src="docs/fuzzy-search.gif" width="300" alt="Fuzzy search in filex"><br>
+  <b>Fuzzy search:</b> finds any file, in every folder, even with typos.
+</p>
+
 ## About
 
 I made filex because I wanted a file manager that does the things I need, and skips the things I don't use, like the APK tools MT Manager comes with.
