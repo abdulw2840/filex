@@ -19,7 +19,7 @@ I made filex because I wanted a file manager that does the things I need, and sk
 
 I didn't want to install several apps for several tasks: installing APK, APKM and XAPK files, or turning a split APK into a single APK (which MT Manager keeps behind a paywall). I didn't want a separate library of apps for my everyday tasks either.
 
-- **Hiding apps and files:** I used to use Amarok, so I built the vault to do exactly what Amarok does at the backend.
+- **Hiding apps and files:** I used to use Amarok, so I built the vault to do what Amarok does, with real AES-256-GCM encryption.
 - **LocalSend and storage cleaner:** two more apps gone from my list.
 - **TeleDrive:** cloud storage inside a file manager actually makes sense.
 - **Voice recorder:** it doesn't really fit a file manager, but I had a personal reason for it (you can deny the mic permission).
