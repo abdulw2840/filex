@@ -45,9 +45,32 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 
 ## Screenshots
 
-<i>Swipe sideways to see the next one →</i>
-
-<table><tr><td><img src="docs/screenshots/01.png" width="320"></td><td><img src="docs/screenshots/02.png" width="320"></td><td><img src="docs/screenshots/03.png" width="320"></td><td><img src="docs/screenshots/04.png" width="320"></td><td><img src="docs/screenshots/05.png" width="320"></td><td><img src="docs/screenshots/06.png" width="320"></td><td><img src="docs/screenshots/07.png" width="320"></td><td><img src="docs/screenshots/08.png" width="320"></td><td><img src="docs/screenshots/09.png" width="320"></td><td><img src="docs/screenshots/10.png" width="320"></td><td><img src="docs/screenshots/11.png" width="320"></td><td><img src="docs/screenshots/12.png" width="320"></td><td><img src="docs/screenshots/13.png" width="320"></td><td><img src="docs/screenshots/14.png" width="320"></td><td><img src="docs/screenshots/15.png" width="320"></td><td><img src="docs/screenshots/16.png" width="320"></td><td><img src="docs/screenshots/17.png" width="320"></td></tr></table>
+<table>
+<tr>
+<td align="center" width="50%"><img src="docs/screenshots/01-wallpaper.png" width="100%"><br><sub>Your wallpaper behind your files</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/02-dual-wallpaper.png" width="100%"><br><sub>Dual pane, two folders side by side</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/screenshots/04-single-dark.png" width="100%"><br><sub>Single pane, dark theme</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/03-dual-dark.png" width="100%"><br><sub>Dual pane, dark theme</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/screenshots/09-light.png" width="100%"><br><sub>Light theme</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/10-menu.png" width="100%"><br><sub>Side menu: storage, TeleDrive and every tool</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/screenshots/05-teledrive.png" width="100%"><br><sub>TeleDrive: your Telegram account as cloud storage</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/08-pdf-tools.png" width="100%"><br><sub>PDF tools, fully offline</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/screenshots/06-storage-analyzer.png" width="100%"><br><sub>Storage analyzer: see what takes up space</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/07-clean-up.png" width="100%"><br><sub>Clean up caches, junk, empty folders and duplicates</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/screenshots/11-settings.png" width="100%"><br><sub>Settings: theme, panes and fuzzy search</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/12-settings-more.png" width="100%"><br><sub>Recycle bin, vault lock and backup</sub></td>
+</tr>
+</table>
 
 ## Features
 
