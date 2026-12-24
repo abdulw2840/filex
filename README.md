@@ -45,25 +45,9 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 
 ## Screenshots
 
-<p align="center">
-  <img src="docs/screenshots/01.png" width="24%"> <img src="docs/screenshots/02.png" width="24%">
-  <img src="docs/screenshots/03.png" width="24%"> <img src="docs/screenshots/04.png" width="24%">
-</p>
-<p align="center">
-  <img src="docs/screenshots/05.png" width="24%"> <img src="docs/screenshots/06.png" width="24%">
-  <img src="docs/screenshots/07.png" width="24%"> <img src="docs/screenshots/08.png" width="24%">
-</p>
-<p align="center">
-  <img src="docs/screenshots/09.png" width="24%"> <img src="docs/screenshots/10.png" width="24%">
-  <img src="docs/screenshots/11.png" width="24%"> <img src="docs/screenshots/12.png" width="24%">
-</p>
-<p align="center">
-  <img src="docs/screenshots/13.png" width="24%"> <img src="docs/screenshots/14.png" width="24%">
-  <img src="docs/screenshots/15.png" width="24%"> <img src="docs/screenshots/16.png" width="24%">
-</p>
-<p align="center">
-  <img src="docs/screenshots/17.png" width="24%">
-</p>
+<i>Swipe sideways to see the next one →</i>
+
+<table><tr><td><img src="docs/screenshots/01.png" width="320"></td><td><img src="docs/screenshots/02.png" width="320"></td><td><img src="docs/screenshots/03.png" width="320"></td><td><img src="docs/screenshots/04.png" width="320"></td><td><img src="docs/screenshots/05.png" width="320"></td><td><img src="docs/screenshots/06.png" width="320"></td><td><img src="docs/screenshots/07.png" width="320"></td><td><img src="docs/screenshots/08.png" width="320"></td><td><img src="docs/screenshots/09.png" width="320"></td><td><img src="docs/screenshots/10.png" width="320"></td><td><img src="docs/screenshots/11.png" width="320"></td><td><img src="docs/screenshots/12.png" width="320"></td><td><img src="docs/screenshots/13.png" width="320"></td><td><img src="docs/screenshots/14.png" width="320"></td><td><img src="docs/screenshots/15.png" width="320"></td><td><img src="docs/screenshots/16.png" width="320"></td><td><img src="docs/screenshots/17.png" width="320"></td></tr></table>
 
 ## Features
 
