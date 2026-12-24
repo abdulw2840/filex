@@ -15,6 +15,21 @@ The first root file manager with Telegram cloud built in.</p>
 
 ## About
 
+I made filex because I wanted a file manager that does the things I need, and skips the things I don't use, like the APK tools MT Manager comes with.
+
+I didn't want to install several apps for several tasks: installing APK, APKM and XAPK files, or turning a split APK into a single APK (which MT Manager keeps behind a paywall). I didn't want a separate library of apps for my everyday tasks either.
+
+- **Hiding apps and files:** I used to use Amarok, so I built the vault to do exactly what Amarok does at the backend.
+- **LocalSend and storage cleaner:** two more apps gone from my list.
+- **TeleDrive:** cloud storage inside a file manager actually makes sense.
+- **Voice recorder:** it doesn't really fit a file manager, but I had a personal reason for it (you can deny the mic permission).
+- **Document viewer:** I used to rely on two apps for this, PaperKnife and PaperWren. Now it's built in, right where I manage my files.
+- **Fuzzy search:** finds files wherever they are, even with typos. Most helpful for copying files from WhatsApp to another folder like Downloads or Documents.
+
+filex is something to have in place of MT Manager, which is closed source and uses Alibaba services. In a nutshell, it's made for me and for every other tech enthusiast who loves the Android community and open-source apps.
+
+## What filex does
+
 filex is a file manager for people who want their whole phone within reach. With root or Shizuku it opens every folder Android hides; without them it is still a fast, modern single- or dual-pane file manager.
 
 It is the first root file manager with **Telegram cloud built in**: TeleDrive turns your own Telegram account into an unlimited private drive, with real folders, right next to your local files. No new account, no monthly plan.
