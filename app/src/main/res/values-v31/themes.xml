@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Splash in the icon's navy, so the opening animation carries on from it without a seam. -->
+    <style name="Theme.Filex" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowSplashScreenBackground">#FF0A1428</item>
+    </style>
+</resources>

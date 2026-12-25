@@ -180,13 +180,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // Opening: Android's splash icon grows and fades away while filex settles in underneath.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && motionPrefs.getBoolean("on", true)) {
-            splashScreen.setOnExitAnimationListener { splash ->
-                val ease = android.view.animation.PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
-                splash.iconView?.animate()?.scaleX(1.35f)?.scaleY(1.35f)?.setDuration(380)?.setInterpolator(ease)?.start()
-                splash.animate().alpha(0f).setDuration(380).setInterpolator(ease).withEndAction { splash.remove() }.start()
-            }
+        // Opening: filex draws the same icon in the same spot, so Android's splash just steps aside and
+        // the folder-opening animation carries on from it.
+        val opening = savedInstanceState == null && motionPrefs.getBoolean("opening", true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && opening) {
+            splashScreen.setOnExitAnimationListener { splash -> splash.remove() }
         }
         if (savedInstanceState == null) {
             routeIncomingIntent(intent)
@@ -196,7 +194,9 @@ class MainActivity : ComponentActivity() {
             (application as FilexApp).graph.settings.settings.collect { s ->
                 com.filex.app.ui.common.WallpaperState.path = s.wallpaper
                 com.filex.app.ui.common.WallpaperState.alpha = s.wallpaperAlpha
-                if (motionPrefs.getBoolean("on", true) != s.animations) motionPrefs.edit().putBoolean("on", s.animations).apply()
+                if (motionPrefs.getBoolean("on", true) != s.animations || motionPrefs.getBoolean("opening", true) != s.openingAnimation) {
+                    motionPrefs.edit().putBoolean("on", s.animations).putBoolean("opening", s.openingAnimation).apply()
+                }
             }
         }
         keepScreenOnWhileBusy()
@@ -208,16 +208,8 @@ class MainActivity : ComponentActivity() {
             FilexTheme(settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }, settings.pureBlack) {
             val motion = remember { motionPrefs.getBoolean("on", true) }.let { early -> if (vm.settingsLoaded) settings.animations else early }
             androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.theme.LocalMotion provides motion) {
-            // Opening: the first screen eases up into place (once per launch).
-            val entrance = remember { androidx.compose.animation.core.Animatable(if (motion && savedInstanceState == null) 0f else 1f) }
-            LaunchedEffect(Unit) { entrance.animateTo(1f, androidx.compose.animation.core.tween(520, easing = com.filex.app.ui.theme.Motion.Decelerate)) }
-            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().graphicsLayer {
-                val v = entrance.value
-                alpha = 0.3f + 0.7f * v
-                val sc = 0.94f + 0.06f * v
-                scaleX = sc; scaleY = sc
-                translationY = (1f - v) * 48.dp.toPx()
-            }) {
+            var revealing by remember { mutableStateOf(opening) }
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
               val nowDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
               com.filex.app.ui.theme.ThemeRevealHost(
                   this@MainActivity, MaterialTheme.colorScheme.primary,
@@ -346,8 +338,10 @@ class MainActivity : ComponentActivity() {
                     // Installer is a compact dialog floating over whatever page is open.
                     (stack.lastOrNull() as? Screen.Installer)?.let { inst -> key(inst) { InstallerDialog(inst.path, pop) } }
                 } }
+              // Opening animation on top of the first screen, once per launch.
+              if (revealing) com.filex.app.ui.theme.OpeningReveal { revealing = false }
             }
-              }
+            }
             }
         }
     }

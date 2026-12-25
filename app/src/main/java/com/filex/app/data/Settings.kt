@@ -29,6 +29,8 @@ data class Settings(
     val pureBlack: Boolean = false,
     /** Screen, folder and app-opening animations; off = everything switches instantly. */
     val animations: Boolean = true,
+    /** The folder-opening animation when filex starts (separate from [animations]). */
+    val openingAnimation: Boolean = true,
     val dualPane: Boolean = true,
     val showHidden: Boolean = false,
     val thumbnails: Boolean = true,
@@ -67,6 +69,7 @@ class SettingsRepository(private val context: Context) {
         val dynamic = booleanPreferencesKey("dynamic_color")
         val pureBlack = booleanPreferencesKey("pure_black")
         val animations = booleanPreferencesKey("animations")
+        val opening = booleanPreferencesKey("opening_animation")
         val dual = booleanPreferencesKey("dual_pane")
         val hidden = booleanPreferencesKey("show_hidden")
         val thumbs = booleanPreferencesKey("thumbnails")
@@ -95,6 +98,7 @@ class SettingsRepository(private val context: Context) {
         dynamicColor = this[K.dynamic] ?: true,
         pureBlack = this[K.pureBlack] ?: false,
         animations = this[K.animations] ?: true,
+        openingAnimation = this[K.opening] ?: true,
         dualPane = this[K.dual] ?: true,
         showHidden = this[K.hidden] ?: false,
         thumbnails = this[K.thumbs] ?: true,
@@ -149,7 +153,7 @@ class SettingsRepository(private val context: Context) {
             "theme" to 's', "dynamic_color" to 'b', "dual_pane" to 'b', "show_hidden" to 'b', "thumbnails" to 'b',
             "confirm_delete" to 'b', "remember_folders" to 'b', "colors_from_picture" to 'b', "wallpaper_alpha" to 'f',
             "sort_by" to 's', "sort_asc" to 'b', "folders_first" to 'b', "bookmarks" to 'S', "fuzzy_search" to 'b',
-            "pure_black" to 'b', "animations" to 'b',
+            "pure_black" to 'b', "animations" to 'b', "opening_animation" to 'b',
         )
     }
 
@@ -160,6 +164,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setDynamicColor(v: Boolean) = context.store.edit { it[K.dynamic] = v }
     suspend fun setPureBlack(v: Boolean) = context.store.edit { it[K.pureBlack] = v }
     suspend fun setAnimations(v: Boolean) = context.store.edit { it[K.animations] = v }
+    suspend fun setOpeningAnimation(v: Boolean) = context.store.edit { it[K.opening] = v }
     suspend fun setDualPane(v: Boolean) = context.store.edit { it[K.dual] = v }
     suspend fun setShowHidden(v: Boolean) = context.store.edit { it[K.hidden] = v }
     suspend fun setThumbnails(v: Boolean) = context.store.edit { it[K.thumbs] = v }

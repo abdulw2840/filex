@@ -1195,6 +1195,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setTheme(v: ThemeMode) = saveSetting { it.setTheme(v) }
     fun setPureBlack(v: Boolean) = saveSetting { it.setPureBlack(v) }
     fun setAnimations(v: Boolean) = saveSetting { it.setAnimations(v) }
+    fun setOpeningAnimation(v: Boolean) = saveSetting { it.setOpeningAnimation(v) }
     fun setDynamicColor(v: Boolean) = saveSetting { it.setDynamicColor(v); if (v) it.setColorsFromPicture(false) }
     fun setThumbnails(v: Boolean) = saveSetting { it.setThumbnails(v) }
     fun setConfirmDelete(v: Boolean) = saveSetting { it.setConfirmDelete(v) }

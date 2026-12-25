@@ -78,7 +78,8 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
                 com.filex.app.ui.common.FxLabel("Theme")
                 com.filex.app.ui.common.OptionGrid(ThemeMode.entries.map { it to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.themeMode) { vm.setTheme(it) }
                 Toggle("Pure black", "True black backgrounds in dark mode, for AMOLED screens", s.pureBlack, vm::setPureBlack)
-                Toggle("Animations", "Opening, screen and folder animations. Off: everything switches instantly.", s.animations, vm::setAnimations)
+                Toggle("Opening animation", "The folder opens and filex appears through it when you start the app", s.openingAnimation, vm::setOpeningAnimation)
+                Toggle("Animations", "Screens slide, folders glide, rows move into place. Off: everything switches instantly.", s.animations, vm::setAnimations)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     Toggle("Dynamic color", "Use colors from your phone's wallpaper", s.dynamicColor, vm::setDynamicColor)
                 }
