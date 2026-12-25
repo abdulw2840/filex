@@ -52,8 +52,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private val fs = graph.fs
     val operations = graph.operations
 
+    private val unreadSettings = Settings()
     val settings: StateFlow<Settings> =
-        graph.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
+        graph.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, unreadSettings)
+    /** False until the stored settings have been read (until then [settings] holds the defaults). */
+    val settingsLoaded: Boolean get() = settings.value !== unreadSettings
 
     val panes: List<PaneController> = List(2) { index ->
         // With the failure handler: an unexpected error in a pane shows a message instead of closing filex.
@@ -1190,6 +1193,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setFuzzySearch(v: Boolean) = saveSetting { it.setFuzzySearch(v) }
     fun setSort(v: SortOptions) = saveSetting { it.setSort(v) }
     fun setTheme(v: ThemeMode) = saveSetting { it.setTheme(v) }
+    fun setPureBlack(v: Boolean) = saveSetting { it.setPureBlack(v) }
+    fun setAnimations(v: Boolean) = saveSetting { it.setAnimations(v) }
     fun setDynamicColor(v: Boolean) = saveSetting { it.setDynamicColor(v); if (v) it.setColorsFromPicture(false) }
     fun setThumbnails(v: Boolean) = saveSetting { it.setThumbnails(v) }
     fun setConfirmDelete(v: Boolean) = saveSetting { it.setConfirmDelete(v) }

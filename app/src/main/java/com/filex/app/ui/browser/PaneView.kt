@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -88,8 +89,27 @@ fun PaneView(
     ) {
         PathBar(state.path, isActive && dual) { controller.navigate(it) }
 
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            val waiting = state.loading && state.items.isEmpty() && state.error == null
+        val waiting = state.loading && state.items.isEmpty() && state.error == null
+        // Opening a folder glides its list in from the right, going back up from the left (once it has loaded).
+        val motion = com.filex.app.ui.theme.LocalMotion.current
+        var shownPath by remember { mutableStateOf(state.path) }
+        var direction by remember { mutableStateOf(1f) }
+        val glide = remember { androidx.compose.animation.core.Animatable(1f) }
+        val pending = motion && !waiting && state.path != shownPath
+        LaunchedEffect(state.path, waiting) {
+            if (waiting || state.path == shownPath) return@LaunchedEffect
+            direction = if (state.path.startsWith(shownPath.trimEnd('/') + "/")) 1f else -1f
+            shownPath = state.path
+            if (motion) {
+                glide.snapTo(0f)
+                glide.animateTo(1f, androidx.compose.animation.core.tween(320, easing = com.filex.app.ui.theme.Motion.Decelerate))
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer {
+            val v = if (pending) 0f else glide.value
+            alpha = 0.25f + 0.75f * v
+            translationX = (1f - v) * direction * 56.dp.toPx()
+        }) {
             // Most folders list in a few ms: only show a spinner if loading is actually slow.
             var showSpinner by remember { mutableStateOf(false) }
             LaunchedEffect(waiting) {
@@ -143,6 +163,7 @@ private fun FileList(
         }
     }
     // The letters that matched the search are highlighted on each row (worked out only for rows on screen).
+    val motion = com.filex.app.ui.theme.LocalMotion.current
     val matcher = remember(state.filter, state.fuzzy) {
         state.filter.trim().takeIf { it.isNotEmpty() }?.let { com.filex.app.core.search.NameMatcher.compile(it, state.fuzzy) }
     }
@@ -160,6 +181,8 @@ private fun FileList(
         }
         items(state.items, key = { it.path }, contentType = { if (it.isDirectory) 0 else 1 }) { item ->
             val selected = item.path in state.selection
+            // Deleted, moved or re-sorted rows slide out of the way instead of jumping.
+            Box(if (motion) Modifier.animateItem(fadeInSpec = null) else Modifier) {
             FileRow(
                 item = item,
                 selected = selected,
@@ -171,6 +194,7 @@ private fun FileList(
                 location = if (state.deep) (PathUtils.parent(item.path) ?: "").removePrefix(state.path).trimStart('/').ifEmpty { "this folder" } else null,
                 matched = matcher?.let { m -> remember(item.name, m) { m.positions(item.name) } },
             )
+            }
         }
     }
 }

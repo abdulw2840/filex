@@ -40,6 +40,10 @@ import com.filex.app.ui.settings.SettingsScreen
 import com.filex.app.ui.theme.FilexTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
 
 class MainActivity : ComponentActivity() {
     private val vm: BrowserViewModel by viewModels()
@@ -170,9 +174,20 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) (application as FilexApp).graph.vault.lock()
     }
 
+    /** Settings → Animations, mirrored here so the opening animation knows before the settings file is read. */
+    private val motionPrefs by lazy { getSharedPreferences("filex_motion", MODE_PRIVATE) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Opening: Android's splash icon grows and fades away while filex settles in underneath.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && motionPrefs.getBoolean("on", true)) {
+            splashScreen.setOnExitAnimationListener { splash ->
+                val ease = android.view.animation.PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
+                splash.iconView?.animate()?.scaleX(1.35f)?.scaleY(1.35f)?.setDuration(380)?.setInterpolator(ease)?.start()
+                splash.animate().alpha(0f).setDuration(380).setInterpolator(ease).withEndAction { splash.remove() }.start()
+            }
+        }
         if (savedInstanceState == null) {
             routeIncomingIntent(intent)
             com.filex.app.ui.common.Hints.countStart(this)
@@ -181,6 +196,7 @@ class MainActivity : ComponentActivity() {
             (application as FilexApp).graph.settings.settings.collect { s ->
                 com.filex.app.ui.common.WallpaperState.path = s.wallpaper
                 com.filex.app.ui.common.WallpaperState.alpha = s.wallpaperAlpha
+                if (motionPrefs.getBoolean("on", true) != s.animations) motionPrefs.edit().putBoolean("on", s.animations).apply()
             }
         }
         keepScreenOnWhileBusy()
@@ -189,13 +205,25 @@ class MainActivity : ComponentActivity() {
         Thread { runCatching { com.filex.app.util.Shortcuts.signOldPinned(applicationContext) } }.apply { priority = Thread.MIN_PRIORITY }.start()
         setContent {
             val settings by vm.settings.collectAsState()
-            FilexTheme(settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }) {
+            FilexTheme(settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }, settings.pureBlack) {
+            val motion = remember { motionPrefs.getBoolean("on", true) }.let { early -> if (vm.settingsLoaded) settings.animations else early }
+            androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.theme.LocalMotion provides motion) {
+            // Opening: the first screen eases up into place (once per launch).
+            val entrance = remember { androidx.compose.animation.core.Animatable(if (motion && savedInstanceState == null) 0f else 1f) }
+            LaunchedEffect(Unit) { entrance.animateTo(1f, androidx.compose.animation.core.tween(520, easing = com.filex.app.ui.theme.Motion.Decelerate)) }
+            androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().graphicsLayer {
+                val v = entrance.value
+                alpha = 0.3f + 0.7f * v
+                val sc = 0.94f + 0.06f * v
+                scaleX = sc; scaleY = sc
+                translationY = (1f - v) * 48.dp.toPx()
+            }) {
               val nowDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
               com.filex.app.ui.theme.ThemeRevealHost(
-                  this, MaterialTheme.colorScheme.primary,
+                  this@MainActivity, MaterialTheme.colorScheme.primary,
                   switch = { vm.setTheme(if (nowDark) com.filex.app.data.ThemeMode.LIGHT else com.filex.app.data.ThemeMode.DARK) },
               ) {
-                var granted by remember { mutableStateOf(StoragePermission.granted(this)) }
+                var granted by remember { mutableStateOf(StoragePermission.granted(this@MainActivity)) }
                 // Screens stacked over the browser (settings, editor, viewers). Browser = empty stack.
                 val stack = remember { mutableStateListOf<Screen>() }
                 val pop: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
@@ -233,13 +261,13 @@ class MainActivity : ComponentActivity() {
                     else push(Screen.MediaTools(listOf(p)))
                 }
                 com.filex.app.ui.common.CrashReportDialog()
-                var onboarded by remember { mutableStateOf(com.filex.app.ui.permission.Onboarding.done(this)) }
+                var onboarded by remember { mutableStateOf(com.filex.app.ui.permission.Onboarding.done(this@MainActivity)) }
                 // The tour was already done when filex opened: the post-tour prompt then speaks to a returning user.
                 val onboardedAtStart = remember { onboarded }
                 if (!granted || !onboarded) {
                     com.filex.app.ui.permission.OnboardingScreen {
                         onboarded = true
-                        granted = StoragePermission.granted(this)
+                        granted = StoragePermission.granted(this@MainActivity)
                         if (granted) vm.start()
                     }
                 } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool) {
@@ -249,7 +277,16 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) { com.filex.app.core.update.Updates.checkIfDue(applicationContext) }
                     com.filex.app.ui.common.UpdatePrompt { apk -> stack.clear(); vm.openScreen(Screen.Downloader(apk)) }
                     androidx.activity.compose.BackHandler(enabled = stack.isNotEmpty()) { pop() }
-                    when (val top = stack.lastOrNull()) {
+                    // The page on top (the installer floats over it as a dialog) and how deep it sits, so opening slides
+                    // forward and Back slides back.
+                    val pageIndex = stack.indexOfLast { it !is Screen.Installer }
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = Page(stack.getOrNull(pageIndex), pageIndex + 1),
+                        transitionSpec = { with(com.filex.app.ui.theme.Motion) { screens(forward = targetState.depth >= initialState.depth, on = motion) } },
+                        label = "screens",
+                    ) { shown ->
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    when (val top = shown.screen) {
                     null -> BrowserScreen(vm) { push(Screen.Settings) }
                     Screen.Settings -> SettingsScreen(vm, pop)
                     is Screen.Editor -> key(top) { EditorScreen(fs, top.path, top.dir) { pop(); vm.refreshAll() } }
@@ -302,14 +339,19 @@ class MainActivity : ComponentActivity() {
                             onShowLocal = { p -> if (java.io.File(p).isDirectory) { stack.clear(); vm.navigateActive(p) } else locate(p) },
                         )
                     }
-                    is Screen.Installer -> {
-                        // Installer is a compact dialog floating over the file browser.
-                        BrowserScreen(vm) { push(Screen.Settings) }
-                        key(top) { InstallerDialog(top.path, pop) }
+                    // Never the page itself: it floats over the page below (see after this block).
+                    is Screen.Installer -> Unit
+                    } }
                     }
+                    // Installer is a compact dialog floating over whatever page is open.
+                    (stack.lastOrNull() as? Screen.Installer)?.let { inst -> key(inst) { InstallerDialog(inst.path, pop) } }
                 } }
+            }
               }
             }
         }
     }
 }
+
+/** What the screen area shows: [screen] null = the file browser; [depth] = how many pages are open. */
+private data class Page(val screen: Screen?, val depth: Int)

@@ -48,7 +48,7 @@ private val ExpressiveShapes = Shapes(
 )
 
 @Composable
-fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = null, content: @Composable () -> Unit) {
+fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = null, pureBlack: Boolean = false, content: @Composable () -> Unit) {
     val dark = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
@@ -69,13 +69,14 @@ fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = n
             }
         }
     }
-    val scheme = when {
+    val base = when {
         picture != null && seed != null -> com.materialkolor.dynamicColorScheme(seedColor = androidx.compose.ui.graphics.Color(seed!!), isDark = dark)
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
         dark -> Dark
         else -> Light
     }
+    val scheme = if (dark && pureBlack) base.pureBlack() else base
     MaterialExpressiveTheme(
         colorScheme = scheme,
         motionScheme = MotionScheme.expressive(),
@@ -87,4 +88,22 @@ fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = n
             content = content,
         )
     }
+}
+
+/**
+ * True black behind everything (AMOLED pixels switch off). Cards and sheets keep a faint tint of the theme's
+ * own colour, so the layering stays visible and dynamic / picture colours still show through.
+ */
+private fun androidx.compose.material3.ColorScheme.pureBlack(): androidx.compose.material3.ColorScheme {
+    fun dim(c: Color, keep: Float) = androidx.compose.ui.graphics.lerp(Color.Black, c, keep)
+    return copy(
+        background = Color.Black, surface = Color.Black, surfaceDim = Color.Black,
+        surfaceContainerLowest = Color.Black,
+        surfaceContainerLow = dim(surfaceContainerLow, 0.45f),
+        surfaceContainer = dim(surfaceContainer, 0.55f),
+        surfaceContainerHigh = dim(surfaceContainerHigh, 0.65f),
+        surfaceContainerHighest = dim(surfaceContainerHighest, 0.72f),
+        surfaceBright = dim(surfaceBright, 0.75f),
+        surfaceVariant = dim(surfaceVariant, 0.7f),
+    )
 }
