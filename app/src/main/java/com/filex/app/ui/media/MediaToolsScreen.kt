@@ -343,7 +343,9 @@ private fun Modifier.clickableNoRipple(onClick: () -> Unit) = this.clickable(onC
 
 // ---------------------------------------------------------------------------------------- video
 
-private enum class VideoAction(val label: String) { TRIM("Trim"), COMPRESS("Compress"), AUDIO("Extract audio") }
+private enum class VideoAction(val label: String) {
+    TRIM("Trim"), COMPRESS("Compress"), AUDIO("Extract audio"), SPEED("Change speed"), ROTATE("Rotate"), MUTE("Remove sound")
+}
 
 @Composable
 private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder: (String) -> Unit) {
@@ -364,6 +366,9 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     var rangeFor by rememberSaveable { mutableStateOf(initial) }
     var preset by rememberSaveable { mutableIntStateOf(720) }
     var mp3 by rememberSaveable { mutableStateOf(false) }
+    var speed by rememberSaveable { mutableStateOf(2f) }
+    var turn by rememberSaveable { mutableIntStateOf(90) }
+    var flip by rememberSaveable { mutableStateOf(false) }
     var outDir by rememberSaveable { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.VIDEOS)) }
     var picking by remember { mutableStateOf(false) }
     var pickingDir by remember { mutableStateOf(false) }
@@ -416,6 +421,9 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 com.filex.app.ui.common.TileOption(VideoAction.TRIM, Icons.Rounded.ContentCut, "Trim", "Keep just a part"),
                 com.filex.app.ui.common.TileOption(VideoAction.COMPRESS, Icons.Rounded.Compress, "Compress", "Shrink it for sending"),
                 com.filex.app.ui.common.TileOption(VideoAction.AUDIO, Icons.Rounded.MusicNote, "Extract audio", "Save only the sound"),
+                com.filex.app.ui.common.TileOption(VideoAction.SPEED, Icons.Rounded.Speed, "Speed", "Faster or slow motion"),
+                com.filex.app.ui.common.TileOption(VideoAction.ROTATE, Icons.Rounded.Rotate90DegreesCw, "Rotate", "Turn or mirror it"),
+                com.filex.app.ui.common.TileOption(VideoAction.MUTE, Icons.Rounded.VolumeOff, "Mute", "Remove the sound"),
             ), action) { action = it }
             val i = info
             when (action) {
@@ -438,6 +446,24 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     Choices(listOf(false to "M4A", true to "MP3"), mp3) { mp3 = it }
                     if (i != null && !i.hasAudio) Text("This video has no sound", color = MaterialTheme.colorScheme.error)
                 }
+                VideoAction.SPEED -> {
+                    Choices(listOf(0.25f to "0.25×", 0.5f to "0.5×", 1.5f to "1.5×", 2f to "2×", 4f to "4×"), speed) { speed = it }
+                    Text(
+                        (if (speed < 1f) "Slow motion" else "Faster") + (i?.let { " · new length ${time((it.durationMs / speed).toLong())}" } ?: "") +
+                            ". The sound changes speed with it.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                VideoAction.ROTATE -> {
+                    Choices(listOf(90 to "Right 90°", 180 to "180°", 270 to "Left 90°", 0 to "No turn"), turn) { turn = it }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Mirror left to right", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        androidx.compose.material3.Switch(flip, { flip = it })
+                    }
+                    if (turn == 0 && !flip) Text("Choose a turn or mirror it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                VideoAction.MUTE -> if (i != null && !i.hasAudio) Text("This video already has no sound", color = MaterialTheme.colorScheme.error)
+                    else Text("Saves a copy with no sound; the picture stays as it is.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Card("Save to") { OutputRow(outDir) { pickingDir = true } }
@@ -446,7 +472,8 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     ActionBar {
         Button(
             // "This video has no sound": extracting it would only make an empty file.
-            enabled = file != null && info != null && !(action == VideoAction.AUDIO && info?.hasAudio == false),
+            enabled = file != null && info != null && !((action == VideoAction.AUDIO || action == VideoAction.MUTE) && info?.hasAudio == false) &&
+                !(action == VideoAction.ROTATE && turn == 0 && !flip),
             modifier = Modifier.fillMaxWidth().height(52.dp),
             onClick = go@{
                 val src = File(file!!)
@@ -460,9 +487,12 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     VideoAction.TRIM -> "_trim" to "mp4"
                     VideoAction.COMPRESS -> "_${preset}p" to "mp4"
                     VideoAction.AUDIO -> "" to (if (mp3) "mp3" else "m4a")
+                    VideoAction.SPEED -> "_${speed.toString().removeSuffix(".0")}x" to "mp4"
+                    VideoAction.ROTATE -> (if (turn != 0) "_rotated" else "_mirrored") to "mp4"
+                    VideoAction.MUTE -> "_muted" to "mp4"
                 }
                 val dest = DriveTasks.freeName(folder, src.nameWithoutExtension + suffix + "." + ext)
-                val a = action; val r = range; val p = preset; val toMp3 = mp3
+                val a = action; val r = range; val p = preset; val toMp3 = mp3; val sp = speed; val tn = turn; val fl = flip
                 val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path, origin = "media") {
                     val len = src.length().coerceAtLeast(1)
                     setTotals(1, len)
@@ -478,6 +508,9 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                         VideoAction.AUDIO -> if (toMp3) runInterruptible(Dispatchers.IO) {
                             VideoTools.audioToMp3(src, dest, onProgress = prog, cancelled = { Thread.currentThread().isInterrupted })
                         } else VideoTools.export(context, src, dest, audioOnly = true, onProgress = prog)
+                        VideoAction.SPEED -> VideoTools.export(context, src, dest, speed = sp, onProgress = prog)
+                        VideoAction.ROTATE -> VideoTools.export(context, src, dest, rotateCw = tn, flip = fl, onProgress = prog)
+                        VideoAction.MUTE -> VideoTools.export(context, src, dest, removeAudio = true, onProgress = prog)
                     }
                     com.filex.app.core.media.RecentEdits.add(app, dest.path)
                     touched(folder.path)

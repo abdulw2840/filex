@@ -399,6 +399,14 @@ object VideoTools {
         startMs: Long = 0, endMs: Long = 0, shortSide: Int = 0, bitrate: Int = 0, audioOnly: Boolean = false,
         /** Caps the frame rate (0 = keep). 60 fps screen recordings compress far better at 30. */
         maxFps: Float = 0f,
+        /** Turns the picture clockwise by this many degrees (0, 90, 180, 270). */
+        rotateCw: Int = 0,
+        /** Mirrors the picture left to right. */
+        flip: Boolean = false,
+        /** Playback speed of the result (1 = unchanged); the sound speeds up or slows down with it. */
+        speed: Float = 1f,
+        /** Drops the sound track. */
+        removeAudio: Boolean = false,
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.Main) {
         val tmp = File(dest.parentFile, ".${dest.name}.filex-part.${dest.extension}")
@@ -411,9 +419,17 @@ object VideoTools {
         val video = buildList<androidx.media3.common.Effect> {
             if (maxFps > 0f) add(androidx.media3.effect.FrameDropEffect.createDefaultFrameDropEffect(maxFps))
             if (shortSide > 0) add(Presentation.createForShortSide(shortSide))
+            if (rotateCw % 360 != 0 || flip) add(
+                androidx.media3.effect.ScaleAndRotateTransformation.Builder()
+                    .setScale(if (flip) -1f else 1f, 1f)
+                    // media3 turns counter-clockwise.
+                    .setRotationDegrees(((360 - rotateCw % 360) % 360).toFloat())
+                    .build(),
+            )
         }
         val effects = if (video.isEmpty()) Effects.EMPTY else Effects(emptyList(), video)
-        val edited = EditedMediaItem.Builder(item).setRemoveVideo(audioOnly).setEffects(effects).build()
+        val edited = EditedMediaItem.Builder(item).setRemoveVideo(audioOnly).setRemoveAudio(removeAudio && !audioOnly).setEffects(effects)
+            .apply { if (speed != 1f) setSpeed(ConstantSpeed(speed)) }.build()
         try {
             suspendCancellableCoroutine<Unit> { cont ->
                 val builder = Transformer.Builder(context)
@@ -613,4 +629,10 @@ object VideoTools {
             ex.release()
         }
     }
+}
+
+/** The same speed for the whole video. */
+private class ConstantSpeed(private val speed: Float) : androidx.media3.common.audio.SpeedProvider {
+    override fun getSpeed(timeUs: Long): Float = speed
+    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = androidx.media3.common.C.TIME_UNSET
 }

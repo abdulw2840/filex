@@ -38,7 +38,7 @@ enum class PdfTool(val title: String, val subtitle: String, val suffix: String, 
     SIGN("Sign PDF", "Draw a signature and stamp it on a page", "signed", "Edit"),
     WATERMARK("Watermark", "Text or image stamp with live preview", "watermarked", "Edit"),
     PAGE_NUMBERS("Page numbers", "Add a page counter to every page", "numbered", "Edit"),
-    COMPRESS("Compress PDF", "Shrink with DPI & JPEG quality presets", "compressed", "Optimize"),
+    COMPRESS("Compress PDF", "Smaller files, text kept", "compressed", "Optimize"),
     GRAYSCALE("Grayscale", "Convert pages to black & white", "grayscale", "Optimize"),
     PROTECT("Protect", "Encrypt with a password (AES-256)", "protected", "Secure"),
     UNLOCK("Unlock", "Remove the password", "unlocked", "Secure"),
@@ -87,6 +87,8 @@ sealed interface PdfJob {
     data class Sign(val input: File, val signature: Bitmap, val page: Int, val anchor: Anchor, val scale: Float, val out: File, override val password: String?) : PdfJob
     data class Watermark(val input: File, val spec: WatermarkSpec, val out: File, override val password: String?) : PdfJob
     data class PageNumbers(val input: File, val format: String, val anchor: Anchor, val fontSize: Float, val skipFirst: Boolean, val out: File, override val password: String?) : PdfJob
+    /** Compress that keeps the text: only the pictures inside are made smaller. */
+    data class SmartCompress(val input: File, val preset: CompressPreset, val out: File, override val password: String?) : PdfJob
     data class Rasterize(val input: File, val preset: CompressPreset, val grayscale: Boolean, val out: File, override val password: String?) : PdfJob
     data class Protect(val input: File, val newPassword: String, val ownerPassword: String, val allowPrint: Boolean, val allowCopy: Boolean, val allowEdit: Boolean, val out: File, override val password: String?) : PdfJob
     data class Unlock(val input: File, val out: File, override val password: String?) : PdfJob
@@ -169,6 +171,7 @@ object PdfTools {
         is PdfJob.Merge -> job.copy(out = out); is PdfJob.Extract -> job.copy(out = out); is PdfJob.Organize -> job.copy(out = out)
         is PdfJob.Sign -> job.copy(out = out); is PdfJob.Watermark -> job.copy(out = out); is PdfJob.PageNumbers -> job.copy(out = out)
         is PdfJob.Rasterize -> job.copy(out = out); is PdfJob.Protect -> job.copy(out = out); is PdfJob.Unlock -> job.copy(out = out)
+        is PdfJob.SmartCompress -> job.copy(out = out)
         is PdfJob.Metadata -> job.copy(out = out); is PdfJob.FromImages -> job.copy(out = out); is PdfJob.ToText -> job.copy(out = out)
         else -> job
     }
@@ -189,6 +192,7 @@ object PdfTools {
         is PdfJob.Merge -> job.out; is PdfJob.Extract -> job.out; is PdfJob.Organize -> job.out; is PdfJob.Sign -> job.out
         is PdfJob.Watermark -> job.out; is PdfJob.PageNumbers -> job.out; is PdfJob.Rasterize -> job.out; is PdfJob.Protect -> job.out
         is PdfJob.Unlock -> job.out; is PdfJob.Metadata -> job.out; is PdfJob.FromImages -> job.out; is PdfJob.ToText -> job.out
+        is PdfJob.SmartCompress -> job.out
         else -> null
     }
 
@@ -213,6 +217,7 @@ object PdfTools {
         is PdfJob.Watermark -> listOf(watermark(job, task))
         is PdfJob.PageNumbers -> listOf(pageNumbers(job, task))
         is PdfJob.Rasterize -> listOf(rasterize(job, task))
+        is PdfJob.SmartCompress -> listOf(smartCompress(job, task))
         is PdfJob.Protect -> listOf(protect(job, task))
         is PdfJob.Unlock -> listOf(simpleResave(job.input, job.password, job.out, task) { it.isAllSecurityToBeRemoved = true })
         is PdfJob.Metadata -> listOf(simpleResave(job.input, job.password, job.out, task) { d ->
@@ -434,6 +439,69 @@ object PdfTools {
         if (!j.grayscale && j.out.length() >= j.input.length()) task.warn("Result isn't smaller than the original (${com.filex.app.util.Format.size(j.input.length())} → ${com.filex.app.util.Format.size(j.out.length())}); try a smaller preset")
         return j.out
     }
+
+    /**
+     * Compress that keeps the PDF a real PDF: text stays selectable and searchable, only the pictures inside are
+     * scaled down to the preset's resolution (for the page they sit on) and saved again as JPEG. A picture is
+     * left alone when it wouldn't get clearly smaller, or when re-saving could change how it looks (transparency,
+     * masks, black-and-white scans, CMYK colour, formats Android can't read).
+     */
+    private fun smartCompress(j: PdfJob.SmartCompress, task: TaskContext): File {
+        var shrunk = 0
+        load(j.input, j.password).use { doc ->
+            task.setTotals(doc.numberOfPages, 0)
+            // A picture used on many pages (a logo, a background) is shrunk once and shared again.
+            val seen = java.util.IdentityHashMap<Any, PDImageXObject?>()
+            fun walk(res: com.tom_roush.pdfbox.pdmodel.PDResources?, box: PDRectangle, depth: Int) {
+                if (res == null || depth > 8) return
+                for (name in res.xObjectNames.toList()) {
+                    val x = runCatching { res.getXObject(name) }.getOrNull() ?: continue
+                    when (x) {
+                        is com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject -> walk(x.resources, box, depth + 1)
+                        is PDImageXObject -> {
+                            val key = x.cosObject
+                            val smaller = if (seen.containsKey(key)) seen[key] else smallerImage(doc, x, box, j.preset).also { seen[key] = it }
+                            if (smaller != null) { res.put(name, smaller); shrunk++ }
+                        }
+                    }
+                }
+            }
+            doc.pages.forEachIndexed { i, page -> walk(page.resources, page.mediaBox, 0); task.tick("Page ${i + 1}") }
+            doc.save(j.out)
+        }
+        val before = j.input.length(); val after = j.out.length()
+        if (shrunk == 0 || after >= before) task.warn(
+            "This PDF has no pictures that could be made smaller (${com.filex.app.util.Format.size(before)} → ${com.filex.app.util.Format.size(after)}). " +
+                "\"Flatten pages\" shrinks it further, but its text stops being selectable."
+        )
+        return j.out
+    }
+
+    private fun smallerImage(doc: PDDocument, img: PDImageXObject, box: PDRectangle, preset: CompressPreset): PDImageXObject? = runCatching {
+        val cos = img.cosObject
+        val n = com.tom_roush.pdfbox.cos.COSName.getPDFName("SMask"); val m = com.tom_roush.pdfbox.cos.COSName.getPDFName("Mask")
+        if (img.isStencil || img.bitsPerComponent == 1 || cos.getDictionaryObject(n) != null || cos.getDictionaryObject(m) != null) return null
+        if (img.suffix in setOf("jpx", "jb2", "tiff")) return null
+        if (runCatching { img.colorSpace.numberOfComponents }.getOrDefault(3) == 4) return null
+        val w = img.width; val h = img.height
+        if (w * h < 128 * 128) return null
+        // Never more pixels than the whole page needs at the preset's resolution.
+        val maxSide = (maxOf(box.width, box.height) / 72f * preset.dpi).toInt().coerceAtLeast(400)
+        if (maxOf(w, h) <= maxSide && img.suffix == "jpg" && preset.quality >= 80) return null
+        var sub = 1
+        while (maxOf(w, h) / (sub * 2) >= maxSide) sub *= 2
+        val raw = img.getImage(android.graphics.Rect(0, 0, w, h), sub) ?: return null
+        val scale = minOf(1f, maxSide / maxOf(raw.width, raw.height).toFloat())
+        val sized = if (scale < 0.98f) Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt().coerceAtLeast(1), (raw.height * scale).toInt().coerceAtLeast(1), true)
+            .also { if (it !== raw) raw.recycle() } else raw
+        // JPEG has no transparency: anything see-through is laid on white, as a viewer shows it.
+        val flat = if (sized.hasAlpha()) Bitmap.createBitmap(sized.width, sized.height, Bitmap.Config.ARGB_8888).also { o ->
+            Canvas(o).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(sized, 0f, 0f, null) }; sized.recycle()
+        } else sized
+        val jpg = try { JPEGFactory.createFromImage(doc, flat, preset.quality / 100f) } finally { flat.recycle() }
+        // Only worth it when clearly smaller.
+        if (jpg.cosObject.length >= cos.length * 0.9) null else jpg
+    }.getOrNull()
 
     // ---------------------------------------------------------------- secure
 

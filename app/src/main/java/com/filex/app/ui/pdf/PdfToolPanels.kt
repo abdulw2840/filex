@@ -321,9 +321,19 @@ private fun PageNumbersPanel(ws: PdfWorkspace) {
 @Composable
 private fun RasterizePanel(ws: PdfWorkspace, grayscale: Boolean) {
     var preset by remember { mutableStateOf(if (grayscale) CompressPreset.HIGH else CompressPreset.BALANCED) }
+    // Compress: keep the text (only pictures shrink) or flatten every page into a picture (smallest).
+    var keepText by remember { mutableStateOf(true) }
     val primary = ws.primary
     val originalSize by androidx.compose.runtime.produceState<Long?>(null, primary) {
         value = primary?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { it.length() } }
+    }
+    if (!grayscale) SectionCard("Method") {
+        listOf(true to "Keep text (recommended)", false to "Flatten pages (smallest)").forEach { (v, label) ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.RadioButton(keepText == v, { keepText = v })
+                Text(label, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
     }
     SectionCard(if (grayscale) "Quality" else "Compression") {
         CompressPreset.entries.forEach { p ->
@@ -333,12 +343,18 @@ private fun RasterizePanel(ws: PdfWorkspace, grayscale: Boolean) {
             }
         }
         Text(
-            "Pages are re-rendered as images, so text is no longer selectable in the result." +
+            (if (!grayscale && keepText) "Text, links and fonts stay as they are; only the pictures inside are made smaller."
+            else "Pages are re-rendered as images, so text is no longer selectable in the result.") +
                 (originalSize?.let { "\nOriginal size: ${Format.size(it)}" } ?: ""),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    SideEffect { ws.factory = { o, _, _ -> PdfJob.Rasterize(req(ws), preset, grayscale, o, ws.password.ifEmpty { null }) } }
+    SideEffect {
+        ws.factory = { o, _, _ ->
+            if (!grayscale && keepText) PdfJob.SmartCompress(req(ws), preset, o, ws.password.ifEmpty { null })
+            else PdfJob.Rasterize(req(ws), preset, grayscale, o, ws.password.ifEmpty { null })
+        }
+    }
 }
 
 // ------------------------------------------------------------------ protect
