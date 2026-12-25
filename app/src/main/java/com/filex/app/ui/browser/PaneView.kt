@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -94,21 +95,27 @@ fun PaneView(
         val motion = com.filex.app.ui.theme.LocalMotion.current
         var shownPath by remember { mutableStateOf(state.path) }
         var direction by remember { mutableStateOf(1f) }
-        val glide = remember { androidx.compose.animation.core.Animatable(1f) }
+        // Expressive springs from the theme: the list moves on a spatial spring (it settles with a hint of overshoot)
+        // and fades in on an effects spring.
+        val scheme = MaterialTheme.motionScheme
+        val shift = remember { androidx.compose.animation.core.Animatable(0f) }  // 1 = one step to the side, 0 = in place
+        val shown = remember { androidx.compose.animation.core.Animatable(1f) }
         val pending = motion && !waiting && state.path != shownPath
         LaunchedEffect(state.path, waiting) {
             if (waiting || state.path == shownPath) return@LaunchedEffect
             direction = if (state.path.startsWith(shownPath.trimEnd('/') + "/")) 1f else -1f
             shownPath = state.path
             if (motion) {
-                glide.snapTo(0f)
-                glide.animateTo(1f, androidx.compose.animation.core.tween(320, easing = com.filex.app.ui.theme.Motion.Decelerate))
+                shift.snapTo(1f); shown.snapTo(0f)
+                kotlinx.coroutines.coroutineScope {
+                    launch { shift.animateTo(0f, scheme.defaultSpatialSpec()) }
+                    launch { shown.animateTo(1f, scheme.defaultEffectsSpec()) }
+                }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer {
-            val v = if (pending) 0f else glide.value
-            alpha = 0.25f + 0.75f * v
-            translationX = (1f - v) * direction * 56.dp.toPx()
+            alpha = 0.25f + 0.75f * (if (pending) 0f else shown.value)
+            translationX = (if (pending) 1f else shift.value) * direction * 56.dp.toPx()
         }) {
             // Most folders list in a few ms: only show a spinner if loading is actually slow.
             var showSpinner by remember { mutableStateOf(false) }
@@ -164,6 +171,7 @@ private fun FileList(
     }
     // The letters that matched the search are highlighted on each row (worked out only for rows on screen).
     val motion = com.filex.app.ui.theme.LocalMotion.current
+    val scheme = MaterialTheme.motionScheme
     val matcher = remember(state.filter, state.fuzzy) {
         state.filter.trim().takeIf { it.isNotEmpty() }?.let { com.filex.app.core.search.NameMatcher.compile(it, state.fuzzy) }
     }
@@ -182,7 +190,7 @@ private fun FileList(
         items(state.items, key = { it.path }, contentType = { if (it.isDirectory) 0 else 1 }) { item ->
             val selected = item.path in state.selection
             // Deleted, moved or re-sorted rows slide out of the way instead of jumping.
-            Box(if (motion) Modifier.animateItem(fadeInSpec = null) else Modifier) {
+            Box(if (motion) Modifier.animateItem(fadeInSpec = null, placementSpec = scheme.defaultSpatialSpec(), fadeOutSpec = scheme.fastEffectsSpec()) else Modifier) {
             FileRow(
                 item = item,
                 selected = selected,

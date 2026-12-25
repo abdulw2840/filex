@@ -1,15 +1,25 @@
 package com.filex.app.ui.theme
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -22,7 +32,6 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.hypot
 import kotlin.math.ln
 
 /** The splash background, also set as Android's own splash colour so the hand-over is seamless. */
@@ -46,41 +55,73 @@ private object Icon {
 private fun seg(p: Float, from: Float, to: Float) = ((p - from) / (to - from)).coerceIn(0f, 1f)
 
 /**
- * Opening animation, drawn over the first screen: the folder's front flap swings open towards you, the folder
- * draws back for a breath, then rushes at the screen and filex shows through it as through a window.
- * Starts exactly where Android's splash icon sits (240 dp box, centred), so the hand-over can't be seen.
+ * Opening animation, drawn over the first screen, on the theme's Material 3 Expressive springs: the folder's front
+ * flap swings open towards you (fast spatial spring: it swings a touch past and settles back), the folder draws back
+ * for a breath, then rushes at the screen on the slow spatial spring and filex shows through it as through a window.
+ * Starts exactly where Android's splash icon sits (240 dp box, centred), so the hand-over can't be seen. Taps wait
+ * until it's done (well under a second); it ends itself after 2.5 s whatever happens.
  */
 @Composable
 fun OpeningReveal(onDone: () -> Unit) {
-    val p = remember { Animatable(0f) }
+    val scheme = MaterialTheme.motionScheme
+    val flap = remember { Animatable(0f) }
+    val breath = remember { Animatable(0f) }
+    val rush = remember { Animatable(0f) }
+    var area by remember { mutableStateOf(IntSize.Zero) }
     val done by rememberUpdatedState(onDone)
+    val unit = with(LocalDensity.current) { 240.dp.toPx() } / 108f
     LaunchedEffect(Unit) {
-        p.animateTo(1f, tween(1150, easing = LinearEasing))
-        done()
+        var finished = false
+        fun finish() { if (!finished) { finished = true; done() } }
+        try {
+            withTimeoutOrNull(2500) {
+                val cover = Window.of(snapshotFlow { area }.first { it.width > 0 && it.height > 0 }, unit)
+                delay(60)
+                launch { flap.animateTo(1f, scheme.fastSpatialSpec()) }
+                delay(200)
+                breath.animateTo(1f, scheme.defaultEffectsSpec())
+                // The window holds the whole screen long before the spring settles: done from that moment.
+                rush.animateTo(1f, scheme.slowSpatialSpec()) { if (cover.zoom(breath.value, value) >= cover.needed) finish() }
+            }
+        } finally {
+            finish()
+        }
     }
-    Canvas(Modifier.fillMaxSize()) { reveal(p.value) }
+    Canvas(
+        Modifier.fillMaxSize().onSizeChanged { area = it }
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } },
+    ) { reveal(flap.value, breath.value, rush.value, unit) }
 }
 
-private fun DrawScope.reveal(p: Float) {
-    val unit = 240.dp.toPx() / 108f
+/** How far the folder has to grow before its window holds the whole screen. */
+private class Window(val needed: Float) {
+    /** Where the rush ends: a little past [needed], so the spring's last stretch happens off screen. */
+    private val end = needed * 1.3f
+
+    /** The folder's size (1 = the splash icon): the breath pulls it back 7%, the rush grows it to [end]. */
+    fun zoom(breath: Float, rush: Float): Float = (1f - 0.07f * breath) * exp(ln(end / 0.93f) * rush)
+
+    companion object {
+        fun of(size: IntSize, unit: Float): Window {
+            // The folder body reaches ~29 units across and ~21 up and down from its middle; rounded corners take a little.
+            val acrossX = (size.width / 2f) / (26.6f * unit)
+            val acrossY = (size.height / 2f + 3f * unit) / (18.6f * unit)
+            return Window(maxOf(acrossX, acrossY))
+        }
+    }
+}
+
+private fun DrawScope.reveal(flap: Float, breath: Float, rush: Float, unit: Float) {
     val c = Offset(size.width / 2f, size.height / 2f)
     val pivotScreen = c + (Icon.pivot - Offset(54f, 54f)) * unit
-    // 1. The flap swings open (tips forward around its bottom edge).
-    val open = Motion.Standard.transform(seg(p, 0.06f, 0.42f))
-    // 2. A small draw-back before the rush.
-    val breath = seg(p, 0.30f, 0.44f)
-    val back = 1f - 0.07f * kotlin.math.sin(breath * Math.PI.toFloat())
-    // 3. The rush: speeds up the whole way, until the folder is far bigger than the screen.
-    val z = Motion.Accelerate.transform(seg(p, 0.42f, 1f))
-    val maxZoom = 2.6f * hypot(size.width, size.height) / (58f * unit)
-    val zoom = back * exp(ln(maxZoom) * z)
-    val k = unit * zoom
-    val windowOpen = p >= 0.42f
+    val window = Window.of(IntSize(size.width.toInt(), size.height.toInt()), unit)
+    val k = unit * window.zoom(breath, rush)
+    val open = flap.coerceAtLeast(0f)
 
     // Background with a folder-shaped window cut into it once the rush starts.
     val bg = android.graphics.Path()
     bg.addRect(0f, 0f, size.width, size.height, android.graphics.Path.Direction.CW)
-    if (windowOpen) {
+    if (rush > 0f) {
         val hole = android.graphics.Path(Icon.back.asAndroidPath())
         val m = android.graphics.Matrix()
         m.setTranslate(-Icon.pivot.x, -Icon.pivot.y); m.postScale(k, k); m.postTranslate(pivotScreen.x, pivotScreen.y)
@@ -96,15 +137,15 @@ private fun DrawScope.reveal(p: Float) {
         translate(-Icon.pivot.x, -Icon.pivot.y)
     }) {
         // The folder itself fades as it turns into the window onto filex.
-        val folderAlpha = 1f - seg(z, 0f, 0.3f)
+        val folderAlpha = 1f - seg(rush, 0f, 0.3f)
         if (folderAlpha > 0f) {
-            drawPath(Icon.shadow, Color(0xFF020814), alpha = 0.28f * (1f - open))
+            drawPath(Icon.shadow, Color(0xFF020814), alpha = 0.28f * (1f - open.coerceAtMost(1f)))
             drawPath(Icon.back, Icon.backBrush, alpha = folderAlpha)
         }
-        // The flap with its F, tipping towards you and fading as the folder rushes in.
-        val flapAlpha = 1f - seg(z, 0f, 0.18f)
+        // The flap with its F, tipping towards you (~77°, a little more at the spring's swing) and fading in the rush.
+        val flapAlpha = 1f - seg(rush, 0f, 0.18f)
         if (flapAlpha > 0f) {
-            val angle = open * 1.35f // ~77°
+            val angle = (open * 1.35f).coerceAtMost(1.52f)
             withTransform({ scale(1f, cos(angle), pivot = Offset(54f, 79f)) }) {
                 drawPath(Icon.flap, Icon.flapBrush, alpha = flapAlpha)
                 drawPath(Icon.fLow, Icon.fLowBrush, alpha = flapAlpha)

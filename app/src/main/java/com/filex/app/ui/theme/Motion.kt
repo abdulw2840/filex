@@ -1,42 +1,86 @@
 package com.filex.app.ui.theme
 
+import androidx.activity.BackEventCompat
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.material3.MotionScheme
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
-/** Settings → Animations. Off: screens, folders and the opening switch instantly. */
+/** Settings → Animations. Off: screens, folders and rows switch instantly. */
 val LocalMotion = staticCompositionLocalOf { true }
 
+/**
+ * filex's motion, on Material 3 Expressive springs from the theme's [MotionScheme]: spatial springs move things
+ * (they may overshoot a touch and settle, and pick up smoothly when interrupted), effects springs fade them.
+ * Full-screen movement uses the slow springs, as Material asks for full-screen transitions.
+ */
 object Motion {
-    /** Material 3 emphasized curves: things arriving slow down into place, things leaving speed up. */
-    val Decelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
-    val Accelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
-    val Standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    /** Length of a screen transition while a back swipe drives it (it follows the finger, so it is linear). */
+    private const val SWIPE_MS = 600
+
+    /** How much of that transition the finger drives; the rest (the page fading away) plays after letting go. */
+    const val SWIPE_SHARE = 0.6f
 
     /**
-     * A screen opening slides in from the right over the one below, which drifts left and dims a little;
-     * Back runs the same in reverse with the closing screen on top.
+     * Opening a screen: it slides in from the right over the one below, which drifts left and dims.
+     * Back: the same in reverse with the closing screen on top. During a back swipe ([swipeEdge] set) the
+     * closing screen instead shrinks and leans toward the finger with the screen below showing behind it.
      */
-    fun <S> AnimatedContentTransitionScope<S>.screens(forward: Boolean, on: Boolean): ContentTransform {
+    fun <S> AnimatedContentTransitionScope<S>.screens(forward: Boolean, on: Boolean, scheme: MotionScheme, swipeEdge: Int?): ContentTransform {
         if (!on) return EnterTransition.None togetherWith ExitTransition.None
+        if (!forward && swipeEdge != null) return backSwipe(swipeEdge)
         return if (forward) {
-            (slideInHorizontally(tween(420, easing = Decelerate)) { it } + fadeIn(tween(180))) togetherWith
-                (slideOutHorizontally(tween(420, easing = Decelerate)) { -it / 5 } + fadeOut(tween(420), targetAlpha = 0.4f))
+            slideInHorizontally(scheme.slowSpatialSpec()) { it } togetherWith
+                (slideOutHorizontally(scheme.slowSpatialSpec()) { -it / 5 } + fadeOut(scheme.slowEffectsSpec(), targetAlpha = 0.4f))
         } else {
             ContentTransform(
-                slideInHorizontally(tween(360, easing = Decelerate)) { -it / 5 } + fadeIn(tween(360), initialAlpha = 0.4f),
-                slideOutHorizontally(tween(300, easing = Accelerate)) { it } + fadeOut(tween(300, delayMillis = 120)),
+                slideInHorizontally(scheme.slowSpatialSpec()) { -it / 5 } + fadeIn(scheme.slowEffectsSpec(), initialAlpha = 0.4f),
+                slideOutHorizontally(scheme.slowSpatialSpec()) { it },
                 targetContentZIndex = -1f,
             )
         }
+    }
+
+    private fun <S> AnimatedContentTransitionScope<S>.backSwipe(edge: Int): ContentTransform {
+        val held = (SWIPE_MS * SWIPE_SHARE).toInt()
+        // Swiping from the right edge pulls the page left, from the left edge pulls it right.
+        val lean = if (edge == BackEventCompat.EDGE_RIGHT) -1 else 1
+        val closing = scaleOut(keyframes { durationMillis = SWIPE_MS; 0.9f at held; 0.85f at SWIPE_MS }, targetScale = 0.85f) +
+            slideOutHorizontally(tween(SWIPE_MS, easing = LinearEasing)) { lean * it / 12 } +
+            // Stays solid while held; fades only once the swipe is let go.
+            fadeOut(keyframes { durationMillis = SWIPE_MS; 1f at held; 0f at SWIPE_MS })
+        val below = scaleIn(tween(SWIPE_MS, easing = LinearEasing), initialScale = 0.94f) +
+            fadeIn(tween(SWIPE_MS, easing = LinearEasing), initialAlpha = 0.5f)
+        return ContentTransform(below, closing, targetContentZIndex = -1f)
+    }
+
+    /** A back swipe let go too early: the pages ease back to where they were, then the half-done step is cleared. */
+    suspend fun <S> settleBack(pages: SeekableTransitionState<S>, from: S, toward: S, scheme: MotionScheme) {
+        if (pages.currentState == from && pages.targetState == toward) {
+            val f = Animatable(pages.fraction)
+            coroutineScope {
+                val follow = launch { snapshotFlow { f.value }.collect { pages.seekTo(it.coerceIn(0f, 1f), toward) } }
+                f.animateTo(0f, scheme.defaultEffectsSpec())
+                follow.cancel()
+            }
+        }
+        pages.snapTo(from)
     }
 }

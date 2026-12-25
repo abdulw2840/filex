@@ -6,6 +6,11 @@ import android.os.Bundle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -268,16 +273,73 @@ class MainActivity : ComponentActivity() {
                     // Update reminder: at most one check a day, only after the user has seen that choice.
                     LaunchedEffect(Unit) { com.filex.app.core.update.Updates.checkIfDue(applicationContext) }
                     com.filex.app.ui.common.UpdatePrompt { apk -> stack.clear(); vm.openScreen(Screen.Downloader(apk)) }
-                    androidx.activity.compose.BackHandler(enabled = stack.isNotEmpty()) { pop() }
                     // The page on top (the installer floats over it as a dialog) and how deep it sits, so opening slides
                     // forward and Back slides back.
                     val pageIndex = stack.indexOfLast { it !is Screen.Installer }
-                    androidx.compose.animation.AnimatedContent(
-                        targetState = Page(stack.getOrNull(pageIndex), pageIndex + 1),
-                        transitionSpec = { with(com.filex.app.ui.theme.Motion) { screens(forward = targetState.depth >= initialState.depth, on = motion) } },
-                        label = "screens",
+                    val page = Page(stack.getOrNull(pageIndex), pageIndex + 1)
+                    // Seekable, so a back swipe moves the pages with the finger (predictive back).
+                    val pages = remember { androidx.compose.animation.core.SeekableTransitionState(page) }
+                    val scheme = MaterialTheme.motionScheme
+                    // Edge of the back swipe that is moving the pages; null when none is.
+                    var swipe by remember { mutableStateOf<Int?>(null) }
+                    val backScope = rememberCoroutineScope()
+                    LaunchedEffect(page) {
+                        try {
+                            when {
+                                pages.currentState == page && pages.targetState == page -> Unit
+                                !motion -> pages.snapTo(page)
+                                // A swipe let go past the point of no return: the rest plays out from where the finger left it.
+                                swipe != null && pages.targetState == page -> pages.animateTo(page, scheme.defaultEffectsSpec())
+                                // Opening a screen or Back: the transition's own Expressive springs.
+                                else -> pages.animateTo(page)
+                            }
+                        } finally {
+                            swipe = null
+                        }
+                    }
+                    androidx.activity.compose.PredictiveBackHandler(enabled = stack.isNotEmpty()) { events ->
+                        val from = page
+                        val below = stack.subList(0, pageIndex.coerceAtLeast(0)).indexOfLast { it !is Screen.Installer }
+                        val to = Page(stack.getOrNull(below), below + 1)
+                        // The installer dialog, animations off, or the pages still moving from a tap: an ordinary Back.
+                        if (stack.lastOrNull() is Screen.Installer || !motion || pageIndex < 0 || pages.targetState != from) {
+                            events.collect { }
+                            pop()
+                            return@PredictiveBackHandler
+                        }
+                        try {
+                            events.collect { e ->
+                                // A back button sends no progress: it takes the ordinary spring animation instead.
+                                if (e.progress > 0f) {
+                                    if (swipe == null) swipe = e.swipeEdge
+                                    pages.seekTo(e.progress * com.filex.app.ui.theme.Motion.SWIPE_SHARE, to)
+                                }
+                            }
+                            pop()
+                        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                            // Let go too early: the page eases back into place.
+                            backScope.launch {
+                                try { com.filex.app.ui.theme.Motion.settleBack(pages, from, to, scheme) } finally { swipe = null }
+                            }
+                            throw e
+                        }
+                    }
+                    rememberTransition(pages, label = "screens").AnimatedContent(
+                        transitionSpec = {
+                            with(com.filex.app.ui.theme.Motion) {
+                                screens(forward = targetState.depth >= initialState.depth, on = motion, scheme = scheme, swipeEdge = swipe)
+                            }
+                        },
                     ) { shown ->
-                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    // Held by a back swipe, the page lifts off with rounded corners, like the system's own back preview.
+                    val corner by transition.animateDp(label = "corner") { s ->
+                        if (s == androidx.compose.animation.EnterExitState.PostExit && swipe != null) 28.dp else 0.dp
+                    }
+                    androidx.compose.foundation.layout.Box(
+                        androidx.compose.ui.Modifier.fillMaxSize()
+                            .then(if (corner > 0.dp) androidx.compose.ui.Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(corner)) else androidx.compose.ui.Modifier)
+                            .background(MaterialTheme.colorScheme.background),
+                    ) {
                     when (val top = shown.screen) {
                     null -> BrowserScreen(vm) { push(Screen.Settings) }
                     Screen.Settings -> SettingsScreen(vm, pop)
