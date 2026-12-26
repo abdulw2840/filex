@@ -480,6 +480,27 @@ object VideoTools {
         }
     }
 
+    /** Saves the frame at [atMs] as a full-size JPEG (written aside, then swapped in). */
+    fun frame(src: File, dest: File, atMs: Long) {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(src.path)
+            val bmp = r.getFrameAtTime(atMs.coerceAtLeast(0) * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
+                ?: throw java.io.IOException("Couldn't read a picture at that moment of ${src.name}")
+            val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+            try {
+                tmp.outputStream().use { if (!bmp.compress(Bitmap.CompressFormat.JPEG, 95, it)) throw java.io.IOException("Couldn't save the picture") }
+                swapFile(tmp, dest)
+            } catch (e: Throwable) {
+                tmp.delete(); throw e
+            } finally {
+                bmp.recycle()
+            }
+        } finally {
+            runCatching { r.release() }
+        }
+    }
+
     /**
      * Makes a video from a sound file: [image] shown for the whole length (null = plain black).
      * The picture is scaled to at most 1280 px wide so the video stays small.

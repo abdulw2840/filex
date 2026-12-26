@@ -46,12 +46,14 @@ enum class PdfTool(val title: String, val subtitle: String, val suffix: String, 
     PDF_TO_IMAGES("PDF → images", "Export pages as PNG or JPG (folder or ZIP)", "pages", "Convert"),
     IMAGES_TO_PDF("Images → PDF", "One image per page", "images", "Convert"),
     PDF_TO_TEXT("PDF → text", "Extract all text to a .txt", "text", "Convert"),
+    EXTRACT_IMAGES("Extract images", "Save every picture inside as a file", "images", "Convert"),
+    PAGES_PER_SHEET("Pages per sheet", "Put 2 or 4 pages on one sheet", "per_sheet", "Edit"),
     ;
     val multiInput get() = this == MERGE || this == IMAGES_TO_PDF
     val imageInput get() = this == IMAGES_TO_PDF
     /** Writes several files into a folder instead of one named file. */
-    val folderOutput get() = this == PDF_TO_IMAGES
-    val outputExt get() = when (this) { PDF_TO_TEXT -> "txt"; PDF_TO_IMAGES -> ""; else -> "pdf" }
+    val folderOutput get() = this == PDF_TO_IMAGES || this == EXTRACT_IMAGES
+    val outputExt get() = when (this) { PDF_TO_TEXT -> "txt"; PDF_TO_IMAGES, EXTRACT_IMAGES -> ""; else -> "pdf" }
 }
 
 enum class CompressPreset(val label: String, val dpi: Float, val quality: Int) {
@@ -87,6 +89,10 @@ sealed interface PdfJob {
     data class Sign(val input: File, val signature: Bitmap, val page: Int, val anchor: Anchor, val scale: Float, val out: File, override val password: String?) : PdfJob
     data class Watermark(val input: File, val spec: WatermarkSpec, val out: File, override val password: String?) : PdfJob
     data class PageNumbers(val input: File, val format: String, val anchor: Anchor, val fontSize: Float, val skipFirst: Boolean, val out: File, override val password: String?) : PdfJob
+    /** Every picture inside, saved as files in a new folder (JPEG pictures exactly as stored, others as PNG). */
+    data class ExtractImages(val input: File, val outDir: File, val baseName: String, override val password: String?) : PdfJob
+    /** [perSheet] (2 or 4) pages shrunk onto each sheet, in reading order. */
+    data class PagesPerSheet(val input: File, val perSheet: Int, val out: File, override val password: String?) : PdfJob
     /** Compress that keeps the text: only the pictures inside are made smaller. */
     data class SmartCompress(val input: File, val preset: CompressPreset, val out: File, override val password: String?) : PdfJob
     data class Rasterize(val input: File, val preset: CompressPreset, val grayscale: Boolean, val out: File, override val password: String?) : PdfJob
@@ -172,6 +178,7 @@ object PdfTools {
         is PdfJob.Sign -> job.copy(out = out); is PdfJob.Watermark -> job.copy(out = out); is PdfJob.PageNumbers -> job.copy(out = out)
         is PdfJob.Rasterize -> job.copy(out = out); is PdfJob.Protect -> job.copy(out = out); is PdfJob.Unlock -> job.copy(out = out)
         is PdfJob.SmartCompress -> job.copy(out = out)
+        is PdfJob.PagesPerSheet -> job.copy(out = out)
         is PdfJob.Metadata -> job.copy(out = out); is PdfJob.FromImages -> job.copy(out = out); is PdfJob.ToText -> job.copy(out = out)
         else -> job
     }
@@ -193,12 +200,14 @@ object PdfTools {
         is PdfJob.Watermark -> job.out; is PdfJob.PageNumbers -> job.out; is PdfJob.Rasterize -> job.out; is PdfJob.Protect -> job.out
         is PdfJob.Unlock -> job.out; is PdfJob.Metadata -> job.out; is PdfJob.FromImages -> job.out; is PdfJob.ToText -> job.out
         is PdfJob.SmartCompress -> job.out
+        is PdfJob.PagesPerSheet -> job.out
         else -> null
     }
 
     private fun splitOutputs(job: PdfJob): Set<File>? = when (job) {
         is PdfJob.SplitEvery -> job.outDir.listFiles()?.toSet()
         is PdfJob.ToImages -> job.outDir.listFiles()?.toSet()
+        is PdfJob.ExtractImages -> job.outDir.listFiles()?.toSet()
         else -> null
     }
 
@@ -218,6 +227,8 @@ object PdfTools {
         is PdfJob.PageNumbers -> listOf(pageNumbers(job, task))
         is PdfJob.Rasterize -> listOf(rasterize(job, task))
         is PdfJob.SmartCompress -> listOf(smartCompress(job, task))
+        is PdfJob.ExtractImages -> extractImages(job, task)
+        is PdfJob.PagesPerSheet -> listOf(pagesPerSheet(job, task))
         is PdfJob.Protect -> listOf(protect(job, task))
         is PdfJob.Unlock -> listOf(simpleResave(job.input, job.password, job.out, task) { it.isAllSecurityToBeRemoved = true })
         is PdfJob.Metadata -> listOf(simpleResave(job.input, job.password, job.out, task) { d ->
@@ -502,6 +513,113 @@ object PdfTools {
         // Only worth it when clearly smaller.
         if (jpg.cosObject.length >= cos.length * 0.9) null else jpg
     }.getOrNull()
+
+    /**
+     * Saves every picture inside the PDF once (a logo on every page is one file). JPEG pictures are copied byte for
+     * byte, so nothing is lost; others become PNG. Pictures Android can't read (JPEG 2000, JBIG2) are counted and named.
+     */
+    private fun extractImages(j: PdfJob.ExtractImages, task: TaskContext): List<File> = load(j.input, j.password).use { doc ->
+        val folder = unique(j.outDir, j.baseName)
+        folder.mkdirs()
+        task.setTotals(doc.numberOfPages, 0)
+        val seen = java.util.IdentityHashMap<Any, Boolean>()
+        var saved = 0
+        var skipped = 0
+        fun save(img: PDImageXObject, page: Int) {
+            val name = "${j.baseName}_p${(page + 1).toString().padStart(3, '0')}_${(saved + 1).toString().padStart(3, '0')}"
+            val ok = runCatching {
+                val cmyk = runCatching { img.colorSpace.numberOfComponents }.getOrDefault(3) == 4
+                if (img.suffix == "jpg" && !cmyk) {
+                    val f = File(folder, "$name.jpg")
+                    img.createInputStream(listOf(com.tom_roush.pdfbox.cos.COSName.DCT_DECODE.name)).use { i -> f.outputStream().use { i.copyTo(it) } }
+                } else {
+                    val bmp = img.image ?: error("unreadable")
+                    try { File(folder, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } } finally { bmp.recycle() }
+                }
+            }.isSuccess
+            if (ok) saved++ else skipped++
+        }
+        fun walk(res: com.tom_roush.pdfbox.pdmodel.PDResources?, page: Int, depth: Int) {
+            if (res == null || depth > 8) return
+            for (name in res.xObjectNames.toList()) {
+                when (val x = runCatching { res.getXObject(name) }.getOrNull()) {
+                    is com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject -> walk(x.resources, page, depth + 1)
+                    is PDImageXObject -> if (seen.put(x.cosObject, true) == null) save(x, page)
+                    else -> Unit
+                }
+            }
+        }
+        doc.pages.forEachIndexed { i, p -> walk(p.resources, i, 0); task.tick("Page ${i + 1}") }
+        if (saved == 0) {
+            folder.deleteRecursively()
+            throw IllegalStateException(if (skipped > 0) "The pictures in this PDF are in a format Android can't read" else "This PDF has no pictures inside")
+        }
+        if (skipped > 0) task.warn("$skipped picture${if (skipped == 1) "" else "s"} couldn't be read and were left out")
+        listOf(folder)
+    }
+
+    /**
+     * 2 pages side by side on a turned sheet, or 4 in a grid on a sheet the size of the first page. The pages are
+     * placed as they are (vector, text kept), each scaled to fit its cell with a small margin.
+     */
+    private fun pagesPerSheet(j: PdfJob.PagesPerSheet, task: TaskContext): File = load(j.input, j.password).use { src ->
+        if (j.perSheet != 2 && j.perSheet != 4) throw IllegalArgumentException("Choose 2 or 4 pages per sheet")
+        val n = src.numberOfPages
+        if (n == 0) throw IllegalArgumentException("This PDF has no pages")
+        task.setTotals(n, 0)
+        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dst ->
+            val layers = com.tom_roush.pdfbox.multipdf.LayerUtility(dst)
+            val firstPage = src.getPage(0)
+            val turned = firstPage.rotation % 180 != 0
+            val pw = if (turned) firstPage.cropBox.height else firstPage.cropBox.width
+            val ph = if (turned) firstPage.cropBox.width else firstPage.cropBox.height
+            // Two pages: the sheet turns (portrait pages sit side by side, landscape ones one above the other).
+            val sheetW = if (j.perSheet == 2) ph else pw
+            val sheetH = if (j.perSheet == 2) pw else ph
+            val cols = if (j.perSheet == 4) 2 else if (ph >= pw) 2 else 1
+            val rows = j.perSheet / cols
+            val cellW = sheetW / cols
+            val cellH = sheetH / rows
+            var sheet: PDPage? = null
+            var cs: PDPageContentStream? = null
+            try {
+                for (i in 0 until n) {
+                    val slot = i % j.perSheet
+                    if (slot == 0) {
+                        cs?.close()
+                        sheet = PDPage(PDRectangle(sheetW, sheetH)).also { dst.addPage(it) }
+                        cs = PDPageContentStream(dst, sheet)
+                    }
+                    val form = layers.importPageAsForm(src, i)
+                    // The page's area once its own matrix (rotation, crop offset) is applied.
+                    val m = form.matrix
+                    val bb = form.bBox
+                    val xs = FloatArray(4); val ys = FloatArray(4)
+                    listOf(bb.lowerLeftX to bb.lowerLeftY, bb.upperRightX to bb.lowerLeftY, bb.lowerLeftX to bb.upperRightY, bb.upperRightX to bb.upperRightY)
+                        .forEachIndexed { k, (x, y) ->
+                            xs[k] = m.scaleX * x + m.shearX * y + m.translateX
+                            ys[k] = m.shearY * x + m.scaleY * y + m.translateY
+                        }
+                    val minX = xs.min(); val minY = ys.min()
+                    val fw = (xs.max() - minX).coerceAtLeast(1f); val fh = (ys.max() - minY).coerceAtLeast(1f)
+                    val scale = minOf(cellW / fw, cellH / fh) * 0.95f
+                    val col = slot % cols
+                    val row = slot / cols
+                    val x = col * cellW + (cellW - fw * scale) / 2
+                    val y = sheetH - (row + 1) * cellH + (cellH - fh * scale) / 2
+                    cs!!.saveGraphicsState()
+                    cs.transform(Matrix(scale, 0f, 0f, scale, x - minX * scale, y - minY * scale))
+                    cs.drawForm(form)
+                    cs.restoreGraphicsState()
+                    task.tick("Page ${i + 1}")
+                }
+            } finally {
+                runCatching { cs?.close() }
+            }
+            dst.save(j.out)
+        }
+        j.out
+    }
 
     // ---------------------------------------------------------------- secure
 

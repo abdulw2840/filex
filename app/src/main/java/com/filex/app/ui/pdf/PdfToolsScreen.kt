@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.EditNote
@@ -100,6 +102,8 @@ private fun PdfTool.icon(): ImageVector = when (this) {
     PdfTool.PDF_TO_IMAGES -> Icons.Rounded.PhotoLibrary
     PdfTool.IMAGES_TO_PDF -> Icons.Rounded.Image
     PdfTool.PDF_TO_TEXT -> Icons.Rounded.Description
+    PdfTool.EXTRACT_IMAGES -> Icons.Rounded.Collections
+    PdfTool.PAGES_PER_SHEET -> Icons.Rounded.GridView
 }
 
 private enum class Pick { PRIMARY, MORE, STAMP, FOLDER }

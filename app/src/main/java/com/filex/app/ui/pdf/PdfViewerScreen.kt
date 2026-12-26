@@ -71,6 +71,28 @@ import kotlinx.coroutines.withContext
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
 import java.io.File
+import com.filex.app.core.pdf.PdfLinkTarget
+import com.filex.app.core.pdf.PdfPageLayer
+import com.filex.app.core.pdf.PdfTextLayers
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 
 /** One PdfRenderer per open document; it isn't thread-safe, so every page render takes the lock. */
 private class PdfDoc(file: File) : AutoCloseable {
@@ -139,6 +161,11 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
         }
     }
     DisposableEffect(Unit) { onDispose { doc?.close(); plainCopy?.delete() } }
+    // Text and links of the pages, for selecting, copying and tapping links.
+    val layers = remember(doc) { doc?.let { PdfTextLayers(plainCopy ?: File(path)) } }
+    DisposableEffect(layers) { onDispose { layers?.close() } }
+    var selection by remember { mutableStateOf<TextSelection?>(null) }
+    BackHandler(enabled = selection != null) { selection = null }
     fun unlock(pw: String) {
         checking = true; pwError = null
         scope.launch {
@@ -176,6 +203,33 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
         searching = null
         hits.firstOrNull()?.let { list.animateScrollToItem(it.page) }
     }
+    /** A tapped link: web links open in the browser, links inside the document jump to their page. */
+    fun openLink(t: PdfLinkTarget) {
+        when (t) {
+            is PdfLinkTarget.Page -> scope.launch { list.animateScrollToItem(t.index.coerceIn(0, ((doc?.count ?: 1) - 1).coerceAtLeast(0))) }
+            is PdfLinkTarget.Web -> {
+                val raw = t.uri
+                val uri = runCatching { android.net.Uri.parse(if ("://" !in raw && !raw.startsWith("mailto:", true) && !raw.startsWith("tel:", true)) "https://$raw" else raw) }.getOrNull()
+                // Only links meant for a browser, mail or the phone: a PDF can't start other apps' screens or run scripts.
+                if (uri?.scheme?.lowercase() in setOf("http", "https", "mailto", "tel")) {
+                    Intents.start(
+                        context,
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, uri).addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        "No app on this phone can open $raw",
+                    )
+                } else Intents.toast(context, "This kind of link can't be opened from a PDF: $raw")
+            }
+        }
+    }
+    fun withSelectedText(then: (String) -> Unit) {
+        val sel = selection ?: return
+        scope.launch {
+            val t = layers?.get(sel.page)?.textOf(sel.range).orEmpty()
+            if (t.isEmpty()) Intents.toast(context, "Nothing selected") else then(t)
+        }
+    }
+
     fun go(delta: Int) {
         if (hits.isEmpty()) return
         current = (current + delta + hits.size) % hits.size
@@ -234,6 +288,11 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
                             val bmp by produceState<ImageBitmap?>(null, d, i) { value = runCatching { d.render(i, widthPx) }.getOrNull() }
                             Box(Modifier.fillMaxWidth().aspectRatio(d.ratios[i]).background(Color.White)) {
                                 bmp?.let { Image(it, "Page ${i + 1}", Modifier.fillMaxSize()) }
+                                PageText(
+                                    index = i, layers = layers, selection = selection,
+                                    onSelect = { selection = it }, onLink = ::openLink,
+                                    onNoText = { Intents.toast(context, it) },
+                                )
                                 val onPage = hits.withIndex().filter { it.value.page == i }
                                 if (onPage.isNotEmpty()) androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                                     onPage.forEach { (idx, h) ->
@@ -249,7 +308,155 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
                     }
                 }
             }
+            // Copy / select page / share, floating over the pages while text is selected.
+            if (selection != null) Surface(
+                shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+            ) {
+                Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { withSelectedText { Intents.copyText(context, "PDF text", it); selection = null } }) {
+                        Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp)); androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp)); Text("Copy")
+                    }
+                    TextButton(onClick = {
+                        val sel = selection ?: return@TextButton
+                        scope.launch { layers?.get(sel.page)?.let { l -> if (l.hasText) selection = TextSelection(sel.page, 0, l.lastIndex) } }
+                    }) { Icon(Icons.Rounded.SelectAll, null, Modifier.size(18.dp)); androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp)); Text("Select page") }
+                    IconButton(onClick = {
+                        withSelectedText { t ->
+                            Intents.start(context, android.content.Intent.createChooser(
+                                android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, t), null,
+                            ))
+                        }
+                    }) { Icon(Icons.Rounded.Share, "Share text") }
+                    IconButton(onClick = { selection = null }) { Icon(Icons.Rounded.Close, "Clear selection") }
+                }
+            }
         }
+        }
+    }
+}
+
+/** Text selected on one page, from [anchor] to [focus] (either way round). */
+private data class TextSelection(val page: Int, val anchor: Int, val focus: Int) {
+    val range get() = minOf(anchor, focus)..maxOf(anchor, focus)
+}
+
+/**
+ * The page's text and links over its picture: hold a word to select it (keep holding and drag to select more, or
+ * drag the handles afterwards), tap a link to follow it. Taps elsewhere and pinch-zoom pass through to the page.
+ */
+@Composable
+private fun PageText(
+    index: Int,
+    layers: PdfTextLayers?,
+    selection: TextSelection?,
+    onSelect: (TextSelection?) -> Unit,
+    onLink: (PdfLinkTarget) -> Unit,
+    onNoText: (String) -> Unit,
+) {
+    val layer by produceState<PdfPageLayer?>(null, layers, index) { value = layers?.get(index) }
+    val sel = selection?.takeIf { it.page == index }
+    val now by rememberUpdatedState(layer)
+    val selNow by rememberUpdatedState(selection)
+    val haptic = LocalHapticFeedback.current
+    val tint = MaterialTheme.colorScheme.primary
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val l = layer
+        if (sel != null && l != null) androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            l.highlight(sel.range).forEach { b ->
+                drawRect(tint.copy(alpha = 0.3f), Offset(b.left * size.width, b.top * size.height),
+                    androidx.compose.ui.geometry.Size((b.right - b.left) * size.width, (b.bottom - b.top) * size.height))
+            }
+        }
+        Box(Modifier.fillMaxSize().pointerInput(index) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val w = size.width.toFloat().coerceAtLeast(1f)
+                val h = size.height.toFloat().coerceAtLeast(1f)
+                var moved = false
+                var up: PointerInputChange? = null
+                val ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        if (ev.changes.size > 1) { moved = true; break }
+                        val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!c.pressed) { up = c; break }
+                        if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) { moved = true; break }
+                    }
+                    true
+                } ?: false
+                val page = now
+                val tap = up
+                when {
+                    // Scrolling or zooming: not ours.
+                    moved -> Unit
+                    ended && tap != null -> {
+                        if (selNow != null) { tap.consume(); onSelect(null) }
+                        else page?.linkAt(tap.position.x / w, tap.position.y / h)?.let { link -> tap.consume(); onLink(link.target) }
+                    }
+                    ended -> Unit
+                    page == null -> onNoText("Still reading this page's text, try again in a moment")
+                    !page.hasText -> onNoText("This page has no text to select: it's a picture (a scan or a photo)")
+                    else -> {
+                        val at = page.charAt(down.position.x / w, down.position.y / h, maxDistance = 0.05f) ?: return@awaitEachGesture
+                        val word = page.wordAt(at)
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onSelect(TextSelection(index, word.first, word.last))
+                        down.consume()
+                        // Still holding: the selection follows the finger.
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            c.consume()
+                            if (!c.pressed) break
+                            page.charAt(c.position.x / w, c.position.y / h)?.let { j ->
+                                onSelect(TextSelection(index, if (j < word.first) word.last else word.first, j))
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        // Handles to change the selection after letting go.
+        if (sel != null && l != null) {
+            val lines = l.highlight(sel.range)
+            val first = lines.firstOrNull()
+            val last = lines.lastOrNull()
+            val wPx = constraints.maxWidth.toFloat()
+            val hPx = constraints.maxHeight.toFloat()
+            if (first != null && last != null) {
+                SelectionHandle(Offset(first.left * wPx, first.bottom * hPx), tint) { p ->
+                    l.charAt(p.x / wPx, p.y / hPx)?.let { j -> onSelect(TextSelection(index, j, sel.range.last)) }
+                }
+                SelectionHandle(Offset(last.right * wPx, last.bottom * hPx), tint) { p ->
+                    l.charAt(p.x / wPx, p.y / hPx)?.let { j -> onSelect(TextSelection(index, sel.range.first, j)) }
+                }
+            }
+        }
+    }
+}
+
+/** A round drag handle hanging below [at] (a corner of the selection); [onDrag] gets the line the finger points at. */
+@Composable
+private fun SelectionHandle(at: Offset, color: Color, onDrag: (Offset) -> Unit) {
+    val density = LocalDensity.current
+    val half = with(density) { 18.dp.toPx() }
+    val origin by rememberUpdatedState(Offset(at.x - half, at.y))
+    val drag by rememberUpdatedState(onDrag)
+    Box(
+        Modifier.offset { IntOffset(origin.x.roundToInt(), origin.y.roundToInt()) }.size(36.dp)
+            .pointerInput(Unit) {
+                detectDragGestures { change, _ ->
+                    change.consume()
+                    // The finger is below the text it's moving: aim a little above it.
+                    val p = origin + change.position
+                    drag(Offset(p.x, p.y - half * 1.4f))
+                }
+            },
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            drawLine(color, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height * 0.35f), strokeWidth = 2.dp.toPx())
+            drawCircle(color, radius = size.width * 0.26f, center = Offset(size.width / 2, size.height * 0.55f))
         }
     }
 }

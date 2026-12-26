@@ -344,7 +344,7 @@ private fun Modifier.clickableNoRipple(onClick: () -> Unit) = this.clickable(onC
 // ---------------------------------------------------------------------------------------- video
 
 private enum class VideoAction(val label: String) {
-    TRIM("Trim"), COMPRESS("Compress"), AUDIO("Extract audio"), SPEED("Change speed"), ROTATE("Rotate"), MUTE("Remove sound")
+    TRIM("Trim"), COMPRESS("Compress"), AUDIO("Extract audio"), SPEED("Change speed"), ROTATE("Rotate"), MUTE("Remove sound"), FRAME("Save frame")
 }
 
 @Composable
@@ -369,6 +369,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     var speed by rememberSaveable { mutableStateOf(2f) }
     var turn by rememberSaveable { mutableIntStateOf(90) }
     var flip by rememberSaveable { mutableStateOf(false) }
+    var frameAt by rememberSaveable { mutableStateOf(0f) }
     var outDir by rememberSaveable { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.VIDEOS)) }
     var picking by remember { mutableStateOf(false) }
     var pickingDir by remember { mutableStateOf(false) }
@@ -424,6 +425,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 com.filex.app.ui.common.TileOption(VideoAction.SPEED, Icons.Rounded.Speed, "Speed", "Faster or slow motion"),
                 com.filex.app.ui.common.TileOption(VideoAction.ROTATE, Icons.Rounded.Rotate90DegreesCw, "Rotate", "Turn or mirror it"),
                 com.filex.app.ui.common.TileOption(VideoAction.MUTE, Icons.Rounded.VolumeOff, "Mute", "Remove the sound"),
+                com.filex.app.ui.common.TileOption(VideoAction.FRAME, Icons.Rounded.PhotoCamera, "Frame", "Save a still picture"),
             ), action) { action = it }
             val i = info
             when (action) {
@@ -462,6 +464,29 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     }
                     if (turn == 0 && !flip) Text("Choose a turn or mirror it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
+                VideoAction.FRAME -> if (i != null && i.durationMs > 0) {
+                    val at = (frameAt * i.durationMs).toLong()
+                    // A small preview of the chosen moment (read after the slider settles).
+                    val preview by produceState<ImageBitmap?>(null, file, at / 250) {
+                        kotlinx.coroutines.delay(150)
+                        value = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val path = file ?: return@runCatching null
+                                val r = android.media.MediaMetadataRetriever(); r.setDataSource(path)
+                                try {
+                                    (if (android.os.Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(at * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 640, 640)
+                                    else r.getFrameAtTime(at * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST))?.asImageBitmap()
+                                } finally { r.release() }
+                            }.getOrNull()
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().aspectRatio(if (i.height > 0) i.width.toFloat() / i.height else 16f / 9f).clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                        preview?.let { Image(it, "Frame at ${time(at)}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) } ?: Icon(Icons.Rounded.Movie, null)
+                    }
+                    androidx.compose.material3.Slider(frameAt, { frameAt = it })
+                    Text("At ${time(at)} · saved full size (${i.width}×${i.height}) as JPG", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 VideoAction.MUTE -> if (i != null && !i.hasAudio) Text("This video already has no sound", color = MaterialTheme.colorScheme.error)
                     else Text("Saves a copy with no sound; the picture stays as it is.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -490,9 +515,10 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     VideoAction.SPEED -> "_${speed.toString().removeSuffix(".0")}x" to "mp4"
                     VideoAction.ROTATE -> (if (turn != 0) "_rotated" else "_mirrored") to "mp4"
                     VideoAction.MUTE -> "_muted" to "mp4"
+                    VideoAction.FRAME -> "_frame_" + time((frameAt * i.durationMs).toLong()).replace(':', '-') to "jpg"
                 }
                 val dest = DriveTasks.freeName(folder, src.nameWithoutExtension + suffix + "." + ext)
-                val a = action; val r = range; val p = preset; val toMp3 = mp3; val sp = speed; val tn = turn; val fl = flip
+                val a = action; val r = range; val p = preset; val toMp3 = mp3; val sp = speed; val tn = turn; val fl = flip; val fa = (frameAt * i.durationMs).toLong()
                 val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path, origin = "media") {
                     val len = src.length().coerceAtLeast(1)
                     setTotals(1, len)
@@ -511,6 +537,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                         VideoAction.SPEED -> VideoTools.export(context, src, dest, speed = sp, onProgress = prog)
                         VideoAction.ROTATE -> VideoTools.export(context, src, dest, rotateCw = tn, flip = fl, onProgress = prog)
                         VideoAction.MUTE -> VideoTools.export(context, src, dest, removeAudio = true, onProgress = prog)
+                        VideoAction.FRAME -> runInterruptible(Dispatchers.IO) { VideoTools.frame(src, dest, fa) }.also { prog(1f) }
                     }
                     com.filex.app.core.media.RecentEdits.add(app, dest.path)
                     touched(folder.path)

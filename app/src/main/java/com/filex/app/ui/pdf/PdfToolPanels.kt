@@ -102,6 +102,10 @@ fun ToolPanel(ws: PdfWorkspace, onPickMore: () -> Unit) {
         PdfTool.PDF_TO_TEXT -> SimplePanel(ws, "Extracts the text layer. Scanned PDFs (photos of pages) have no text to extract.") { o, _, _ ->
             PdfJob.ToText(req(ws), o, ws.password.ifEmpty { null })
         }
+        PdfTool.EXTRACT_IMAGES -> SimplePanel(ws, "Saves every picture inside the PDF into a new folder, once each. Photos come out exactly as stored; other pictures as PNG.") { _, dir, base ->
+            PdfJob.ExtractImages(req(ws), dir, base, ws.password.ifEmpty { null })
+        }
+        PdfTool.PAGES_PER_SHEET -> PagesPerSheetPanel(ws)
     }
 }
 
@@ -355,6 +359,23 @@ private fun RasterizePanel(ws: PdfWorkspace, grayscale: Boolean) {
             else PdfJob.Rasterize(req(ws), preset, grayscale, o, ws.password.ifEmpty { null })
         }
     }
+}
+
+// ------------------------------------------------------------------ pages per sheet
+
+@Composable
+private fun PagesPerSheetPanel(ws: PdfWorkspace) {
+    var per by remember { mutableStateOf(2) }
+    SectionCard("Layout") {
+        com.filex.app.ui.common.OptionGrid(listOf(2 to "2 per sheet", 4 to "4 per sheet"), per) { per = it }
+        val pages = ws.info?.pages
+        Text(
+            (if (per == 2) "Two pages side by side on a turned sheet." else "Four pages in a grid.") +
+                (pages?.let { "\n$it pages → ${(it + per - 1) / per} sheets" } ?: "") + "\nText stays selectable.",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    SideEffect { ws.factory = { o, _, _ -> PdfJob.PagesPerSheet(req(ws), per, o, ws.password.ifEmpty { null }) } }
 }
 
 // ------------------------------------------------------------------ protect
