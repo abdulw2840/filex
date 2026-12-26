@@ -85,7 +85,7 @@ class PdfWorkspace(val tool: PdfTool, initial: List<File>, private val fallbackD
 
     /** Internal storage/FileX/PDF unless another folder is picked for this job. */
     fun defaultDir(): String = com.filex.app.util.Outputs.dir(com.filex.app.util.Outputs.PDF).path
-    fun defaultName(): String = (inputs.firstOrNull()?.nameWithoutExtension ?: "document") + "_" + tool.suffix
+    fun defaultName(): String = (inputs.firstOrNull()?.nameWithoutExtension ?: "document") + if (tool.suffix.isEmpty()) "" else "_" + tool.suffix
 
     fun inputsChanged(list: List<File>) {
         inputs = list
@@ -112,7 +112,7 @@ class PdfWorkspace(val tool: PdfTool, initial: List<File>, private val fallbackD
             onDispose { preview?.takeIf { it.name.startsWith("filex_dec_") }?.delete() }
         }
         LaunchedEffect(f, password) {
-            if (f == null || tool.imageInput) {
+            if (f == null || !tool.pdfInput) {
                 preview?.takeIf { it.name.startsWith("filex_dec_") }?.delete()
                 info = null; infoError = null; preview = null; return@LaunchedEffect
             }
@@ -150,7 +150,8 @@ fun SectionCard(title: String, content: @Composable () -> Unit) = com.filex.app.
 /** The chosen PDF with page count / size, a Change button and (when needed) a password field. */
 @Composable
 fun SingleInputCard(ws: PdfWorkspace, onPick: () -> Unit) {
-    SectionCard("Input PDF") {
+    val text = ws.tool.textInput
+    SectionCard(if (text) "Text file" else "Input PDF") {
         val f = ws.primary
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.errorContainer), contentAlignment = Alignment.Center) {
@@ -158,11 +159,12 @@ fun SingleInputCard(ws: PdfWorkspace, onPick: () -> Unit) {
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(f?.name ?: "No PDF chosen", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                Text(f?.name ?: if (text) "No file chosen" else "No PDF chosen", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 val i = ws.info
                 Text(
                     when {
-                        f == null -> "Pick the PDF to work on"
+                        f == null -> if (text) "Pick the text or Markdown file" else "Pick the PDF to work on"
+                        text -> Format.size(f.length())
                         ws.loading -> "Reading…"
                         i != null -> "${i.pages} pages · ${Format.size(f.length())}" + if (i.encrypted) " · password-protected" else ""
                         else -> ws.infoError ?: ""
@@ -176,7 +178,7 @@ fun SingleInputCard(ws: PdfWorkspace, onPick: () -> Unit) {
         if (f == null) androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             androidx.compose.material3.FilledTonalButton(onClick = onPick, modifier = Modifier.height(48.dp)) {
                 androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Add, null)
-                Spacer(Modifier.width(8.dp)); Text("Choose PDF")
+                Spacer(Modifier.width(8.dp)); Text(if (text) "Choose file" else "Choose PDF")
             }
         }
         if (ws.needsPassword || ws.info?.encrypted == true) PasswordField(ws.password, "PDF password") { ws.password = it }

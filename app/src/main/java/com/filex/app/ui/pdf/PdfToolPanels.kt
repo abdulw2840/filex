@@ -106,6 +106,15 @@ fun ToolPanel(ws: PdfWorkspace, onPickMore: () -> Unit) {
             PdfJob.ExtractImages(req(ws), dir, base, ws.password.ifEmpty { null })
         }
         PdfTool.PAGES_PER_SHEET -> PagesPerSheetPanel(ws)
+        PdfTool.INSERT_PAGES -> InsertPagesPanel(ws, onPickMore)
+        PdfTool.PAGE_SIZE -> PageSizePanel(ws)
+        PdfTool.HEADER_FOOTER -> HeaderFooterPanel(ws)
+        PdfTool.ANNOTATE -> AnnotatePanel(ws)
+        PdfTool.FILL_FORM -> FillFormPanel(ws)
+        PdfTool.BOOKMARKS -> BookmarksPanel(ws)
+        PdfTool.REDACT -> RedactPanel(ws)
+        PdfTool.COMPARE -> ComparePanel(ws, onPickMore)
+        PdfTool.TEXT_TO_PDF -> TextToPdfPanel(ws)
     }
 }
 

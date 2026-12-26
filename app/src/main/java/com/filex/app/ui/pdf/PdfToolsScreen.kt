@@ -37,6 +37,15 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.PostAdd
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.HideSource
+import androidx.compose.material.icons.rounded.Compare
+import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.EditNote
@@ -104,9 +113,20 @@ private fun PdfTool.icon(): ImageVector = when (this) {
     PdfTool.PDF_TO_TEXT -> Icons.Rounded.Description
     PdfTool.EXTRACT_IMAGES -> Icons.Rounded.Collections
     PdfTool.PAGES_PER_SHEET -> Icons.Rounded.GridView
+    PdfTool.INSERT_PAGES -> Icons.Rounded.PostAdd
+    PdfTool.PAGE_SIZE -> Icons.Rounded.Crop
+    PdfTool.HEADER_FOOTER -> Icons.Rounded.Title
+    PdfTool.ANNOTATE -> Icons.Rounded.Brush
+    PdfTool.FILL_FORM -> Icons.Rounded.Checklist
+    PdfTool.BOOKMARKS -> Icons.Rounded.Bookmarks
+    PdfTool.REDACT -> Icons.Rounded.HideSource
+    PdfTool.COMPARE -> Icons.Rounded.Compare
+    PdfTool.TEXT_TO_PDF -> Icons.Rounded.Article
 }
 
-private enum class Pick { PRIMARY, MORE, STAMP, FOLDER }
+private enum class Pick { PRIMARY, MORE, STAMP, EXTRA, FOLDER }
+
+private val textExt = setOf("txt", "md", "markdown", "log", "csv", "json", "xml", "ini", "conf", "yaml", "yml")
 
 /**
  * PDF workshop: a grid of tools; each opens a workspace with input, options and "Save as" (name + folder).
@@ -134,11 +154,12 @@ fun PdfToolsScreen(
     fun open(tool: PdfTool) {
         val pre = preselected.map(::File).filter { f ->
             val e = f.extension.lowercase()
-            if (tool.imageInput) e in imageExt else e == "pdf" || (e.isEmpty() && !tool.imageInput)
+            if (tool.imageInput) e in imageExt else if (tool.textInput) e in textExt else e == "pdf" || e.isEmpty()
         }
         val initial = if (tool.multiInput) pre else pre.take(1)
         ws = PdfWorkspace(tool, initial, startDir)
         StampPick.image = null
+        ExtraPdf.file = null
         error = null; runId = null; results = emptyList()
         if (initial.isEmpty()) pick = if (tool.multiInput) Pick.MORE else Pick.PRIMARY
     }
@@ -226,7 +247,7 @@ fun PdfToolsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (!w.tool.multiInput) SingleInputCard(w) { pick = Pick.PRIMARY }
-                ToolPanel(w) { pick = if (w.tool == PdfTool.WATERMARK) Pick.STAMP else Pick.MORE }
+                ToolPanel(w) { pick = when (w.tool) { PdfTool.WATERMARK -> Pick.STAMP; PdfTool.INSERT_PAGES -> Pick.EXTRA; else -> Pick.MORE } }
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -268,11 +289,14 @@ fun PdfToolsScreen(
     when (pick) {
         Pick.PRIMARY, Pick.MORE -> if (w != null) FilePickerDialog(
             fs = graph.fs, start = w.primary?.parent ?: startDir,
-            extensions = if (w.tool.imageInput) imageExt else setOf("pdf"),
+            extensions = if (w.tool.imageInput) imageExt else if (w.tool.textInput) textExt else setOf("pdf"),
             multiple = w.tool.multiInput,
-            title = when { w.tool.imageInput -> "Choose images (tap in order)"; w.tool.multiInput -> "Choose PDFs (tap in order)"; else -> "Choose a PDF" },
+            title = when {
+                w.tool.imageInput -> "Choose images (tap in order)"; w.tool.textInput -> "Choose a text or Markdown file"
+                w.tool == PdfTool.COMPARE -> "Choose the PDFs to compare"; w.tool.multiInput -> "Choose PDFs (tap in order)"; else -> "Choose a PDF"
+            },
             onDismiss = { pick = null; if (w.inputs.isEmpty()) ws = null },
-            memoryKey = if (w.tool.imageInput) "pdf.images" else "pdf.input",
+            memoryKey = if (w.tool.imageInput) "pdf.images" else if (w.tool.textInput) "pdf.text" else "pdf.input",
         ) { paths ->
             val files = paths.map(::File)
             if (w.tool.multiInput) w.inputsChanged((w.inputs + files).distinct()) else w.inputsChanged(files.take(1))
@@ -280,6 +304,9 @@ fun PdfToolsScreen(
         }
         Pick.STAMP -> if (w != null) FilePickerDialog(graph.fs, w.primary?.parent ?: startDir, imageExt, false, "Choose stamp image", onDismiss = { pick = null }, memoryKey = "pdf.stamp") {
             StampPick.image = it.firstOrNull()?.let(::File); pick = null
+        }
+        Pick.EXTRA -> if (w != null) FilePickerDialog(graph.fs, w.primary?.parent ?: startDir, setOf("pdf"), false, "Choose the PDF to insert", onDismiss = { pick = null }, memoryKey = "pdf.insert") {
+            ExtraPdf.file = it.firstOrNull()?.let(::File); pick = null
         }
         Pick.FOLDER -> if (w != null) FolderPickerDialog(graph.fs, w.outDir, onDismiss = { pick = null }) { w.outDir = it; pick = null }
         null -> Unit

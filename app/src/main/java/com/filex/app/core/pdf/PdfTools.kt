@@ -48,12 +48,24 @@ enum class PdfTool(val title: String, val subtitle: String, val suffix: String, 
     PDF_TO_TEXT("PDF → text", "Extract all text to a .txt", "text", "Convert"),
     EXTRACT_IMAGES("Extract images", "Save every picture inside as a file", "images", "Convert"),
     PAGES_PER_SHEET("Pages per sheet", "Put 2 or 4 pages on one sheet", "per_sheet", "Edit"),
+    INSERT_PAGES("Insert pages", "Blank pages or pages from another PDF", "inserted", "Edit"),
+    PAGE_SIZE("Page size & margins", "Crop margins or fit to A4 / Letter", "resized", "Edit"),
+    HEADER_FOOTER("Headers & footers", "Text at the top and bottom of pages", "headers", "Edit"),
+    ANNOTATE("Annotate", "Draw, highlight and write on pages", "annotated", "Edit"),
+    FILL_FORM("Fill form", "Type into a PDF form's fields", "filled", "Edit"),
+    BOOKMARKS("Bookmarks", "Add, rename or remove the contents list", "bookmarked", "Edit"),
+    REDACT("Redact", "Black out words or areas for good", "redacted", "Secure"),
+    COMPARE("Compare", "Find text differences between two PDFs", "compared", "Convert"),
+    TEXT_TO_PDF("Text → PDF", "A text or Markdown file as a PDF", "", "Convert"),
     ;
-    val multiInput get() = this == MERGE || this == IMAGES_TO_PDF
+    val multiInput get() = this == MERGE || this == IMAGES_TO_PDF || this == COMPARE
     val imageInput get() = this == IMAGES_TO_PDF
+    /** Takes a text or Markdown file instead of a PDF. */
+    val textInput get() = this == TEXT_TO_PDF
+    val pdfInput get() = !imageInput && !textInput
     /** Writes several files into a folder instead of one named file. */
     val folderOutput get() = this == PDF_TO_IMAGES || this == EXTRACT_IMAGES
-    val outputExt get() = when (this) { PDF_TO_TEXT -> "txt"; PDF_TO_IMAGES, EXTRACT_IMAGES -> ""; else -> "pdf" }
+    val outputExt get() = when (this) { PDF_TO_TEXT, COMPARE -> "txt"; PDF_TO_IMAGES, EXTRACT_IMAGES -> ""; else -> "pdf" }
 }
 
 enum class CompressPreset(val label: String, val dpi: Float, val quality: Int) {
@@ -180,7 +192,7 @@ object PdfTools {
         is PdfJob.SmartCompress -> job.copy(out = out)
         is PdfJob.PagesPerSheet -> job.copy(out = out)
         is PdfJob.Metadata -> job.copy(out = out); is PdfJob.FromImages -> job.copy(out = out); is PdfJob.ToText -> job.copy(out = out)
-        else -> job
+        else -> PdfEdits.withOut(job, out)
     }
 
     private fun swapIn(tmp: File, dest: File) {
@@ -201,7 +213,7 @@ object PdfTools {
         is PdfJob.Unlock -> job.out; is PdfJob.Metadata -> job.out; is PdfJob.FromImages -> job.out; is PdfJob.ToText -> job.out
         is PdfJob.SmartCompress -> job.out
         is PdfJob.PagesPerSheet -> job.out
-        else -> null
+        else -> PdfEdits.outputOf(job)
     }
 
     private fun splitOutputs(job: PdfJob): Set<File>? = when (job) {
@@ -229,6 +241,8 @@ object PdfTools {
         is PdfJob.SmartCompress -> listOf(smartCompress(job, task))
         is PdfJob.ExtractImages -> extractImages(job, task)
         is PdfJob.PagesPerSheet -> listOf(pagesPerSheet(job, task))
+        is InsertPagesJob, is PageSizeJob, is HeaderFooterJob, is TextToPdfJob, is CompareJob, is BookmarksJob,
+        is FillFormJob, is RedactJob, is AnnotateJob -> PdfEdits.run(job, task)
         is PdfJob.Protect -> listOf(protect(job, task))
         is PdfJob.Unlock -> listOf(simpleResave(job.input, job.password, job.out, task) { it.isAllSecurityToBeRemoved = true })
         is PdfJob.Metadata -> listOf(simpleResave(job.input, job.password, job.out, task) { d ->
