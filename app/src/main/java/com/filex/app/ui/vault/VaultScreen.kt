@@ -80,12 +80,13 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
     var recovering by remember { mutableStateOf(false) }
     val question = remember { vault.recoveryQuestion() }
     val shake = remember { Animatable(0f) }
+    val minLength = if (create) com.filex.app.core.vault.Vault.MIN_NEW_PIN else 4
     val cs = MaterialTheme.colorScheme
 
     LaunchedEffect(waitMs) { if (waitMs > 0) { delay(1000); waitMs = vault.lockoutRemaining() } }
 
     fun submit() {
-        if (busy || pin.length < 4 || waitMs > 0) return
+        if (busy || pin.length < minLength || waitMs > 0) return
         if (create && first == null) { first = pin; pin = ""; return }
         if (create && first != pin) {
             error = "PINs didn't match — start again"; first = null; pin = ""
@@ -98,9 +99,10 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
             try {
                 // unlock() clears the wrong-PIN count itself, before the screen is replaced.
                 withContext(Dispatchers.Default) { if (create) vault.create(entered) else vault.unlock(entered) }
-                if (create) vault.recordAttempt(true)
+            } catch (e: com.filex.app.core.vault.VaultWaitException) {
+                waitMs = e.waitMs
+                pin = ""
             } catch (e: WrongPinException) {
-                vault.recordAttempt(false)
                 waitMs = vault.lockoutRemaining()
                 error = if (waitMs > 0) "Too many wrong PINs" else "Wrong PIN"
                 pin = ""
@@ -146,7 +148,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
                 when {
                     waitMs > 0 -> "Try again in ${(waitMs + 999) / 1000} s"
                     error != null -> error!!
-                    create -> "4 to 12 digits; 6 or more is much safer (a short PIN can be guessed on a computer if someone copies the vault folder). " +
+                    create -> "6 to 12 digits; longer is safer (a short PIN can be guessed on a computer if someone copies the vault folder). " +
                         "If you forget it, nobody can open your files: there's no reset."
                     importing > 0 -> "Unlock to move $importing item${if (importing == 1) "" else "s"} into the vault"
                     else -> "Your files are encrypted until you unlock"
@@ -156,7 +158,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
             )
             Spacer(Modifier.height(24.dp))
             Row(Modifier.graphicsLayer { translationX = shake.value }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val shown = maxOf(4, pin.length)
+                val shown = maxOf(minLength, pin.length)
                 repeat(shown) { i ->
                     val filled = i < pin.length
                     Box(
@@ -172,7 +174,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
             Spacer(Modifier.weight(0.4f))
             PinPad(
                 enabled = !busy && waitMs == 0L,
-                canSubmit = pin.length >= 4,
+                canSubmit = pin.length >= minLength,
                 onDigit = { if (pin.length < 12) { pin += it; error = null } },
                 onBack = { pin = pin.dropLast(1) },
                 onSubmit = ::submit,
@@ -201,7 +203,7 @@ private fun RecoverDialog(question: String, onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(question, style = MaterialTheme.typography.titleSmall)
                 OutlinedTextField(answer, { answer = it }, label = { Text("Your answer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                PinField(pin, "New PIN (4–12 digits)") { pin = it }
+                PinField(pin, "New PIN (6–12 digits)") { pin = it }
                 PinField(again, "New PIN again") { again = it }
                 when {
                     wait > 0 -> Text("Too many wrong tries. Wait ${(wait + 999) / 1000} s.", color = MaterialTheme.colorScheme.error)
@@ -211,14 +213,15 @@ private fun RecoverDialog(question: String, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && wait == 0L && answer.isNotBlank() && pin.length >= 4 && pin == again, onClick = {
+            TextButton(enabled = !busy && wait == 0L && answer.isNotBlank() && pin.length >= com.filex.app.core.vault.Vault.MIN_NEW_PIN && pin == again, onClick = {
                 busy = true; error = null
                 scope.launch {
                     try {
                         withContext(Dispatchers.Default) { vault.recover(answer, pin) }
                         onDismiss()
+                    } catch (e: com.filex.app.core.vault.VaultWaitException) {
+                        wait = e.waitMs
                     } catch (e: WrongPinException) {
-                        vault.recordAttempt(false)
                         wait = vault.lockoutRemaining()
                         error = "That answer isn't right"
                     } catch (e: Exception) {
@@ -289,7 +292,7 @@ private fun RecoverySetupDialog(current: String?, onDismiss: () -> Unit, onDone:
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && question.isNotBlank() && answer.filter { it.isLetterOrDigit() }.length >= 3, onClick = {
+            TextButton(enabled = !busy && question.isNotBlank() && answer.filter { it.isLetterOrDigit() }.length >= com.filex.app.core.vault.Vault.MIN_ANSWER, onClick = {
                 busy = true; error = null
                 scope.launch {
                     try {
@@ -426,8 +429,9 @@ private fun VaultBrowser(importPaths: List<String>, importDone: MutableState<Boo
                     else Column {
                         Text("Vault", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "${items.size} item${if (items.size == 1) "" else "s"} · ${Format.size(items.sumOf { it.size })} · encrypted",
-                            style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+                            if (vault.missingCount > 0) "${vault.missingCount} listed file${if (vault.missingCount == 1) "" else "s"} can't be found in the vault folder"
+                            else "${items.size} item${if (items.size == 1) "" else "s"} · ${Format.size(items.sumOf { it.size })} · encrypted",
+                            style = MaterialTheme.typography.labelSmall, color = if (vault.missingCount > 0) cs.error else cs.onSurfaceVariant,
                         )
                     }
                 },
@@ -645,25 +649,20 @@ private fun ChangePinDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 field(old, "Current PIN") { old = it }
-                field(new, "New PIN (4–12 digits)") { new = it }
+                field(new, "New PIN (6–12 digits)") { new = it }
                 field(again, "New PIN again") { again = it }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && old.length >= 4 && new.length >= 4 && new == again, onClick = {
-                // Same wrong-PIN wait as the PIN pad: this must not be a way to keep guessing.
-                val wait = vault.lockoutRemaining()
-                if (wait > 0) { error = "Too many wrong PINs: try again in ${(wait + 999) / 1000} s"; return@TextButton }
+            TextButton(enabled = !busy && old.length >= 4 && new.length >= com.filex.app.core.vault.Vault.MIN_NEW_PIN && new == again, onClick = {
                 busy = true; error = null
                 scope.launch {
                     try {
                         withContext(Dispatchers.Default) { vault.changePin(old, new) }
-                        vault.recordAttempt(true)
                         onDone("PIN changed")
                     } catch (e: WrongPinException) {
-                        vault.recordAttempt(false)
                         error = "The current PIN is wrong"
                     } catch (e: Exception) {
                         error = e.message

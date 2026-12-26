@@ -32,11 +32,13 @@ object FileTools {
     }
 
     private fun free(f: File): File {
-        if (!f.exists()) return f
+        // A link that leads nowhere counts as taken: writing to it would create a file wherever it points.
+        fun taken(x: File) = x.exists() || java.nio.file.Files.isSymbolicLink(x.toPath())
+        if (!taken(f)) return f
         val base = f.name.substringBeforeLast('.').ifEmpty { f.name }
         val ext = f.name.substringAfterLast('.', "").let { if (it.isEmpty() || it == f.name) "" else ".$it" }
         var i = 2
-        while (true) { val c = File(f.parentFile, "$base ($i)$ext"); if (!c.exists()) return c; i++ }
+        while (true) { val c = File(f.parentFile, "$base ($i)$ext"); if (!taken(c)) return c; i++ }
     }
 
     /** Splits [file] into name.001, name.002, … next to it (or in [dir]); the original stays. */
@@ -45,7 +47,7 @@ object FileTools {
         val count = ((file.length() + partBytes - 1) / partBytes).toInt().coerceAtLeast(1)
         ctx.setTotals(count, file.length())
         val names = (1..count).map { File(dir, "${file.name}.${it.toString().padStart(3, '0')}") }
-        names.firstOrNull { it.exists() }?.let { throw IllegalStateException("\"${it.name}\" already exists") }
+        names.firstOrNull { it.exists() || java.nio.file.Files.isSymbolicLink(it.toPath()) }?.let { throw IllegalStateException("\"${it.name}\" already exists") }
         val parts = ArrayList<File>()
         try {
             file.inputStream().buffered(BUF).use { input ->

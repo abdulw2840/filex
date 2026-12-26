@@ -712,13 +712,35 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun isVaultCopy(p: String) = p.startsWith(graph.vault.viewDir().path + "/")
+
+    /** A file from the vault that filex can't show: another app would get a readable copy, so that's asked first. */
+    private val _vaultExternal = MutableStateFlow<String?>(null)
+    val vaultExternal: StateFlow<String?> = _vaultExternal.asStateFlow()
+    fun answerVaultExternal(open: Boolean) {
+        val p = _vaultExternal.value
+        _vaultExternal.value = null
+        if (open && p != null) openExternal(p)
+    }
+
+    /** An archive from the vault being looked into in the browser: the vault stays open until it's left. */
+    private var vaultArchive: String? = null
+    suspend fun awaitVaultArchiveLeft() {
+        val a = vaultArchive ?: return
+        vaultArchive = null
+        fun inside() = panes.any { it.path.startsWith(a) }
+        kotlinx.coroutines.withTimeoutOrNull(15_000) { while (!inside()) kotlinx.coroutines.delay(200) }
+        while (inside()) kotlinx.coroutines.delay(1_000)
+    }
+
     /**
      * [fromOutside]: opened from another app. Then a type filex can't show is revealed in its folder
      * (or reported) instead of being handed back to Android, which would reopen the chooser.
      */
     fun openFile(item: FileItem, siblings: List<FileItem> = listOf(item), fromOutside: Boolean = false) {
         val external: (String) -> Unit = { p ->
-            if (!fromOutside) openExternal(p)
+            if (isVaultCopy(p)) _vaultExternal.value = p
+            else if (!fromOutside) openExternal(p)
             else if (!p.startsWith(getApplication<Application>().cacheDir.path)) locate(p)
             else Intents.toast(getApplication(), "filex can't open this kind of file")
         }
@@ -733,6 +755,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 FileKind.ARCHIVE -> when {
                     ApkBundle.isBundleName(item.name) -> openInstaller(item.path)
                     ArchivePaths.isArchive(item.name) && !ArchivePaths.isInside(item.path) -> {
+                        if (isVaultCopy(item.path)) vaultArchive = item.path
                         // Opened from the vault, downloads, LocalSend…: show the browser, or "nothing happens".
                         _home.trySend(Unit)
                         activePane.navigate(ArchivePaths.root(item.path))

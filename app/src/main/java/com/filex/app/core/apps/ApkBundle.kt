@@ -36,11 +36,12 @@ class ApkBundle private constructor(val file: File, val parts: List<BundlePart>,
         else {
             val zf = ZipFile(file)
             val h = zf.getFileHeader(part.entry) ?: run { zf.close(); error("Missing ${part.entry}") }
-            // A zip bomb claims small sizes and inflates huge: stop after what one entry may reasonably hold.
+            // A zip bomb claims small sizes and inflates huge: stop as soon as an entry is bigger than it says it is.
+            val limit = h.uncompressedSize.takeIf { it > 0 } ?: MAX_ENTRY
             object : java.io.FilterInputStream(zf.getInputStream(h)) {
                 private var total = 0L
                 private fun count(n: Int): Int {
-                    if (n > 0) { total += n; if (total > MAX_ENTRY) throw java.io.IOException("An entry in ${file.name} is too big (zip bomb?)") }
+                    if (n > 0) { total += n; if (total > limit) throw java.io.IOException("An entry in ${file.name} is too big (zip bomb?)") }
                     return n
                 }
                 override fun read(): Int { val b = super.read(); if (b >= 0) count(1); return b }
@@ -69,7 +70,10 @@ class ApkBundle private constructor(val file: File, val parts: List<BundlePart>,
     fun readMeta(context: Context): ApkMeta? {
         val base = parts.firstOrNull { it.kind == BundlePart.Kind.BASE } ?: return null
         val apk = if (!isBundle) file else File(context.cacheDir, "bundle_base_${System.nanoTime()}.apk").also { tmp ->
-            open(base).use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            if (tmp.parentFile!!.usableSpace < base.size + com.filex.app.core.fs.SpaceGuard.RESERVE) {
+                throw java.io.IOException("Not enough free space to look into ${file.name} (${com.filex.app.util.Format.size(base.size)} needed)")
+            }
+            try { open(base).use { input -> tmp.outputStream().use { input.copyTo(it) } } } catch (e: Throwable) { tmp.delete(); throw e }
         }
         try {
             val pm = context.packageManager

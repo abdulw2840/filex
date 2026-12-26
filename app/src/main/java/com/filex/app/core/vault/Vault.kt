@@ -67,6 +67,9 @@ data class VaultItem(
 
 class WrongPinException : Exception("Wrong PIN")
 
+/** Too many wrong PINs or answers: nothing is tried until [waitMs] have passed. */
+class VaultWaitException(val waitMs: Long) : Exception("Too many wrong tries: wait ${(waitMs + 999) / 1000} s")
+
 /**
  * Encrypted vault.
  *
@@ -144,6 +147,8 @@ class Vault(private val context: Context) {
     /** Creates a new vault protected by [pin]. Blocking (key derivation takes ~0.5 s). */
     fun create(pin: String) {
         check(!exists()) { "A vault already exists" }
+        require(pin.length >= MIN_NEW_PIN) { "Use at least $MIN_NEW_PIN digits" }
+        recordAttempt(true)
         dir.mkdirs(); dataDir.mkdirs(); thumbDir.mkdirs()
         File(dir, ".nomedia").createNewFile()
         val fileKeys = KeysetHandle.generateNew(KeyTemplates.get("AES256_GCM_HKDF_1MB"))
@@ -151,8 +156,24 @@ class Vault(private val context: Context) {
         writeKeys(pin, fileKeys, indexKeys)
         open(fileKeys, indexKeys)
         all = emptyList()
+        missing = emptyList()
         publish()
         saveIndex()
+    }
+
+    /**
+     * Every way of trying a PIN or an answer comes through here, so none of them can be used to keep guessing: refused
+     * while a wait is running, counted when wrong, forgotten when right.
+     */
+    @Synchronized
+    private fun tryKeys(o: JSONObject, secret: String): Pair<KeysetHandle, KeysetHandle> {
+        lockoutRemaining().let { if (it > 0) throw VaultWaitException(it) }
+        return try {
+            unwrap(o, secret).also { recordAttempt(true) }
+        } catch (e: WrongPinException) {
+            recordAttempt(false)
+            throw e
+        }
     }
 
     /** Keys wrapped with a secret (PIN or recovery answer). */
@@ -186,11 +207,15 @@ class Vault(private val context: Context) {
      */
     val boundToDevice: Boolean get() = readKeyFile().optBoolean("bound", false)
 
-    /** Turns the device lock on or off. Works while locked too: no PIN needed, nothing is decrypted. */
+    /**
+     * Turns the device lock on or off. Taking it off makes the vault easier to attack, so that needs the [pin]
+     * (somebody holding the unlocked phone must not be able to). Blocking.
+     */
     @Synchronized
-    fun setBoundToDevice(on: Boolean) {
+    fun setBoundToDevice(on: Boolean, pin: String? = null) {
         val json = readKeyFile()
         if (json.optBoolean("bound", false) == on) return
+        if (!on) tryKeys(json, pin ?: throw IllegalStateException("Enter your PIN first"))
         fun convert(o: JSONObject) {
             for (f in listOf("files", "index")) {
                 val raw = unb64(o.getString(f))
@@ -267,7 +292,8 @@ class Vault(private val context: Context) {
     fun setRecovery(question: String, answer: String) {
         val fk = fileHandle ?: throw IllegalStateException("Unlock the vault first")
         val ik = indexHandle ?: throw IllegalStateException("Unlock the vault first")
-        require(normalize(answer).length >= 3) { "The answer is too short" }
+        // The answer opens the vault just like the PIN does: a three-letter one would be the easy way in.
+        require(normalize(answer).length >= MIN_ANSWER) { "Use an answer of at least $MIN_ANSWER letters or digits" }
         val json = readKeyFile()
         json.put("recovery", wrap(normalize(answer), fk, ik).put("question", question.trim()))
         atomicWrite(keyFile, json.toString().toByteArray())
@@ -281,10 +307,9 @@ class Vault(private val context: Context) {
     /** Opens the vault with the recovery answer and sets [newPin]. Throws [WrongPinException] for a wrong answer. */
     fun recover(answer: String, newPin: String) {
         val r = readKeyFile().optJSONObject("recovery") ?: throw IllegalStateException("No recovery question was set")
-        val (fk, ik) = unwrap(r, normalize(answer))
+        require(newPin.length >= MIN_NEW_PIN) { "Use at least $MIN_NEW_PIN digits" }
+        val (fk, ik) = tryKeys(r, normalize(answer))
         writeKeys(newPin, fk, ik)
-        // Clear the wrong-PIN count before the screen sees "unlocked" (it leaves right then).
-        recordAttempt(true)
         open(fk, ik)
         loadIndex()
         publish()
@@ -292,16 +317,15 @@ class Vault(private val context: Context) {
 
     /** Opens the vault. Throws [WrongPinException] for a wrong PIN. Blocking. */
     fun unlock(pin: String) {
-        val (fileKeys, indexKeys) = unwrap(readKeyFile(), pin)
-        // Clear the wrong-PIN count before the screen sees "unlocked" (it leaves right then).
-        recordAttempt(true)
+        val (fileKeys, indexKeys) = tryKeys(readKeyFile(), pin)
         open(fileKeys, indexKeys)
         loadIndex()
         publish()
     }
 
     fun changePin(old: String, new: String) {
-        val (fileKeys, indexKeys) = unwrap(readKeyFile(), old)
+        require(new.length >= MIN_NEW_PIN) { "Use at least $MIN_NEW_PIN digits" }
+        val (fileKeys, indexKeys) = tryKeys(readKeyFile(), old)
         writeKeys(new, fileKeys, indexKeys)
     }
 
@@ -332,7 +356,7 @@ class Vault(private val context: Context) {
     }
 
     @Synchronized
-    private fun wipeKeys() { files = null; aead = null; fileHandle = null; indexHandle = null; all = emptyList() }
+    private fun wipeKeys() { files = null; aead = null; fileHandle = null; indexHandle = null; all = emptyList(); missing = emptyList() }
 
     /** Wraps a background task that needs the keys. */
     inline fun <T> working(block: () -> T): T {
@@ -349,7 +373,27 @@ class Vault(private val context: Context) {
     @Synchronized
     private fun publish() { _items.value = if (_unlocked.value) all else emptyList() }
 
+    /**
+     * Listed, but their encrypted file can't be seen right now (storage not ready, or somebody deleted it). They stay
+     * in the list on disk: dropping them there would turn a hiccup into a loss.
+     */
+    private var missing: List<VaultItem> = emptyList()
+    val missingCount: Int @Synchronized get() = missing.size
+
     fun viewDir() = File(context.cacheDir, "vault-view")
+
+    /**
+     * Decrypts [item] to [dest] inside [viewDir] for looking at. Locking meanwhile wins: the readable copy is deleted
+     * again and this throws, so nothing opens over a locked vault.
+     */
+    fun extractForView(item: VaultItem, dest: File, onBytes: (Long) -> Unit) {
+        extract(item, dest, onBytes)
+        synchronized(this) {
+            if (_unlocked.value) return
+            dest.parentFile?.deleteRecursively()
+        }
+        throw IllegalStateException("The vault was locked")
+    }
 
     // ------------------------------------------------------------------ wrong-PIN back-off
 
@@ -364,15 +408,18 @@ class Vault(private val context: Context) {
         android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.BOOT_COUNT)
     }.getOrDefault(-1)
 
+    @Synchronized
     private fun loadAttempts(): Attempts {
         val p = Attempts(prefs.getInt("fails", 0), prefs.getLong("lockedUntil", 0), prefs.getLong("lockedUntilElapsed", 0), prefs.getInt("lockBoot", -1))
+        // The higher count of the two: deleting one of them doesn't reset it.
         val f = runCatching { attemptsFile.readText().trim().split(',').let { Attempts(it[0].toInt(), it[1].toLong(), it[2].toLong(), it[3].toInt()) } }.getOrNull()
         return if (f != null && f.fails > p.fails) f else p
     }
 
+    @Synchronized
     private fun saveAttempts(a: Attempts) {
-        prefs.edit().putInt("fails", a.fails).putLong("lockedUntil", a.untilWall).putLong("lockedUntilElapsed", a.untilElapsed).putInt("lockBoot", a.boot).apply()
-        runCatching { if (dir.isDirectory) attemptsFile.writeText("${a.fails},${a.untilWall},${a.untilElapsed},${a.boot}") }
+        prefs.edit().putInt("fails", a.fails).putLong("lockedUntil", a.untilWall).putLong("lockedUntilElapsed", a.untilElapsed).putInt("lockBoot", a.boot).commit()
+        runCatching { if (dir.isDirectory) atomicWrite(attemptsFile, "${a.fails},${a.untilWall},${a.untilElapsed},${a.boot}".toByteArray()) }
     }
 
     /**
@@ -387,7 +434,7 @@ class Vault(private val context: Context) {
         return left.coerceAtLeast(0)
     }
 
-    fun recordAttempt(ok: Boolean) {
+    private fun recordAttempt(ok: Boolean) {
         if (ok) { saveAttempts(Attempts(0, 0, 0, -1)); return }
         val fails = loadAttempts().fails + 1
         val wait = if (fails >= 5) 30_000L shl (fails - 5).coerceAtMost(6) else 0L
@@ -399,11 +446,16 @@ class Vault(private val context: Context) {
     private fun loadIndex() {
         val a = aead ?: return
         val backup = File(dir, "index.bak")
-        val read = sequenceOf(indexFile, backup).firstNotNullOfOrNull { f ->
-            if (!f.isFile) null else runCatching { parseIndex(String(a.decrypt(f.readBytes(), AD_INDEX))) }.getOrNull()
+        fun read(f: File) = if (!f.isFile) null else runCatching { parseIndex(String(a.decrypt(f.readBytes(), AD_INDEX))) }.getOrNull()
+        val main = read(indexFile)
+        // The list is damaged but its backup isn't: kept aside, so saving can't put the damaged one over the good backup.
+        if (main == null && indexFile.isFile && read(backup) != null) indexFile.renameTo(File(dir, "index.bin.unreadable-${System.currentTimeMillis()}"))
+        val list = main ?: read(backup) ?: recoverFromData(listOf(indexFile, backup))
+        synchronized(this) {
+            val (here, gone) = list.partition { File(dataDir, it.id).isFile }
+            all = here
+            missing = gone
         }
-        val list = read ?: recoverFromData(listOf(indexFile, backup))
-        synchronized(this) { all = list.filter { File(dataDir, it.id).isFile } }
     }
 
     private fun parseIndex(json: String): List<VaultItem> {
@@ -467,14 +519,15 @@ class Vault(private val context: Context) {
     private fun saveIndex() {
         val a = aead ?: throw IllegalStateException("Vault is locked")
         val arr = JSONArray()
-        all.forEach {
+        (all + missing).forEach {
             arr.put(
                 JSONObject().put("id", it.id).put("name", it.name).put("origin", it.origin).put("size", it.size)
                     .put("cat", it.category.name).put("added", it.added).put("modified", it.modified).put("thumb", it.hasThumb),
             )
         }
         val enc = a.encrypt(arr.toString().toByteArray(), AD_INDEX)
-        if (indexFile.isFile) indexFile.copyTo(File(dir, "index.bak"), overwrite = true)
+        // Only a list that can be read becomes the backup.
+        if (indexFile.isFile) runCatching { indexFile.readBytes().also { a.decrypt(it, AD_INDEX) } }.getOrNull()?.let { atomicWrite(File(dir, "index.bak"), it) }
         atomicWrite(indexFile, enc)
     }
 
@@ -510,7 +563,8 @@ class Vault(private val context: Context) {
                 sa.newEncryptingStream(keepOpen, id.toByteArray()).use { enc ->
                     src.inputStream().use { copy(it, enc, onBytes) }
                 }
-                runCatching { fos.fd.sync() }
+                // Not on the disk for sure = not stored: the original is deleted right after this.
+                fos.fd.sync()
             } finally {
                 fos.close()
             }
@@ -608,8 +662,14 @@ class Vault(private val context: Context) {
     private fun atomicWrite(f: File, bytes: ByteArray) {
         f.parentFile?.mkdirs()
         val tmp = File(f.parentFile, "${f.name}.tmp")
-        FileOutputStream(tmp).use { it.write(bytes); runCatching { it.fd.sync() } }
-        if (!tmp.renameTo(f)) { f.delete(); if (!tmp.renameTo(f)) throw java.io.IOException("Couldn't write ${f.name}") }
+        FileOutputStream(tmp).use { it.write(bytes); it.fd.sync() }
+        if (tmp.renameTo(f)) return
+        // The old one is moved aside, never deleted before the new one is in place: this can be the only copy of the keys.
+        val old = File(f.parentFile, "${f.name}.old")
+        old.delete()
+        if (f.exists() && !f.renameTo(old)) { tmp.delete(); throw java.io.IOException("Couldn't write ${f.name}") }
+        if (!tmp.renameTo(f)) { old.renameTo(f); tmp.delete(); throw java.io.IOException("Couldn't write ${f.name}") }
+        old.delete()
     }
 
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
@@ -617,6 +677,9 @@ class Vault(private val context: Context) {
 
     companion object {
         private const val ROUNDS = 210_000
+        /** For new PINs. Existing shorter ones keep working until they're changed. */
+        const val MIN_NEW_PIN = 6
+        const val MIN_ANSWER = 6
         private const val DEVICE_KEY = "filex_vault_device_lock"
         private val AD_FILES = "filex-vault-files".toByteArray()
         private val AD_INDEX = "filex-vault-index".toByteArray()

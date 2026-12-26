@@ -281,6 +281,7 @@ object Trackers {
         val pkg = report.pkg
         checkPkg(pkg)
         if (!canBlock()) return "Blocking needs root"
+        if (pkg == context.packageName) return "filex has no trackers, and doesn't block parts of itself"
         val prev = records(context)[pkg] ?: Rec(emptySet(), emptySet())
         val chosen = report.hits.filter { it.cls in block }
         val ifwParts = chosen.filter { it.part != Part.PROVIDER }
@@ -332,7 +333,8 @@ object Trackers {
         var trackers = 0
         pkgs.forEachIndexed { i, pkg ->
             onProgress(i)
-            if (pkg == context.packageName) return@forEachIndexed
+            // Apps the phone can't do without (home screen, keyboard, system, root manager) are left to be decided one by one.
+            if (CorePackages.reason(pkg, CorePackages.Action.FREEZE) != null) return@forEachIndexed
             val rep = runCatching { scan(context, pkg) }.getOrNull() ?: return@forEachIndexed
             val safe = rep.hits.filter { it.risk == null }
             if (safe.isEmpty()) return@forEachIndexed

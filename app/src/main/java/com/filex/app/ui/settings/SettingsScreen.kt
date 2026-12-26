@@ -195,6 +195,8 @@ private fun VaultSettings() {
     var bound by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(boundNow) }
     var ask by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
     var error by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var pin by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     com.filex.app.ui.common.FxCard("Vault") {
         Toggle(
             "Lock vault to this phone",
@@ -210,17 +212,31 @@ private fun VaultSettings() {
             icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Lock, null) },
             title = { Text(if (on) "Lock the vault to this phone?" else "Remove the phone lock?") },
             text = {
+                Column {
                 Text(
                     if (on) "The vault's keys get a second lock that lives in this phone's security chip and can't be copied. " +
                         "Copied vault files become useless elsewhere.\n\nImportant: uninstalling filex, clearing its data or resetting the phone " +
                         "destroys that lock, and then nobody can open the vault, not even with the right PIN. Take your files out first if you plan to do that."
                     else "The vault will open with just your PIN again, also after reinstalling filex. Copied vault files could then be attacked by guessing the PIN.",
                 )
+                if (!on) androidx.compose.material3.OutlinedTextField(
+                    pin, { v -> pin = v.filter(Char::isDigit).take(12) }, label = { Text("Your vault PIN") }, singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                )
+                }
             },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
+                androidx.compose.material3.TextButton(enabled = on || pin.length >= 4, onClick = {
                     ask = null
-                    runCatching { vault.setBoundToDevice(on) }.onSuccess { bound = on; error = null }.onFailure { error = it.message }
+                    val typed = pin
+                    pin = ""
+                    // Working out the key from the PIN takes a moment: not on the main thread.
+                    scope.launch {
+                        val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { runCatching { vault.setBoundToDevice(on, typed) } }
+                        r.onSuccess { bound = on; error = null }.onFailure { error = it.message }
+                    }
                 }) { Text(if (on) "Lock to this phone" else "Remove lock") }
             },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { ask = null }) { Text("Cancel") } },

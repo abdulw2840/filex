@@ -52,6 +52,7 @@ class AppGraph(context: Context) {
     val fs: FileSystem = RoutingFileSystem(LocalFileSystem(), root, archives, { rootEnabled }, shizukuFs, remote = { remoteFs })
 
     init {
+        com.filex.app.core.apps.RootShell.allowed = { rootEnabled }
         appScope.launch { settings.settings.map { it.rootEnabled }.distinctUntilChanged().collect { rootEnabled = it } }
     }
     val operations = OperationManager(fs, appScope) { OperationService.start(app) }

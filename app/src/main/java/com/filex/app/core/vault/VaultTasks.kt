@@ -81,6 +81,8 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
                     try {
                         dir.mkdirs()
                         val dest = DriveTasks.freeName(dir, item.name)
+                        val free = dir.usableSpace
+                        if (free in 1 until item.size + com.filex.app.core.fs.SpaceGuard.RESERVE) throw java.io.IOException("not enough free space there (${com.filex.app.util.Format.size(item.size)} needed)")
                         runInterruptible { vault.extract(item, dest) { progressBytes(it) } }
                         written += dest.path
                         touched(dir.path)
@@ -119,9 +121,9 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
         if (running != null && ops.tasks.value.any { it.id == running && it.isActive }) return null
         val id = ops.custom(OpKind.VAULT_OUT, item.name, null, origin = "vault") {
             setTotals(1, item.size)
-            vault.working { runInterruptible { vault.extract(item, out) { progressBytes(it) } } }
+            vault.working { runInterruptible { vault.extractForView(item, out) { progressBytes(it) } } }
             step(item.name)
-            onReady(out.path)
+            if (vault.unlocked.value) onReady(out.path)
         }
         opening[item.id] = id
         return id

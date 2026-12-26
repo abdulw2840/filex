@@ -166,7 +166,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
             val res = withContext(Dispatchers.IO) {
                 cleaner.scan { p -> _ui.update { it.copy(progress = p) } }
             }
-            val sel = res.flatMap { (cat, items) -> if (cat.selectByDefault) items.filter { !it.keep } else emptyList() }.mapTo(HashSet()) { it.path }
+            val sel = res.flatMap { (cat, items) -> if (cat.selectByDefault) items.filter { !it.keep && !it.review } else emptyList() }.mapTo(HashSet()) { it.path }
             _ui.value = _ui.value.copy(scanning = false, results = res, selected = sel, analysis = cleaner.analysis)
         }
     }
@@ -188,7 +188,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
     fun willGoToBin(): (CleanItem) -> Boolean {
         val bin = graph.recycleBin
         return { it.category != CleanCategory.APP_CACHE && !it.root && bin.enabled == true &&
-            (it.category == CleanCategory.DUPLICATES || it.category == CleanCategory.LARGE || (it.category == CleanCategory.JUNK && !it.isDir)) && bin.canBin(it.path) }
+            (it.category == CleanCategory.DUPLICATES || it.category == CleanCategory.LARGE || (it.category == CleanCategory.JUNK && (!it.isDir || it.review))) && bin.canBin(it.path) }
     }
 
     fun selectedItems(): List<CleanItem> = _ui.value.results.orEmpty().values.flatten().filter { it.path in _ui.value.selected }
@@ -215,7 +215,10 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             keptBack += kept.map { File(it.path).name }
-            Cleaner.clean(toClean, this, graph.recycleBin) { item, toBin -> if (toBin) binned.incrementAndGet() else gone += item }
+            val pm = getApplication<android.app.Application>().packageManager
+            @Suppress("DEPRECATION")
+            val installed = { p: String -> runCatching { pm.getPackageInfo(p, android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES) }.isSuccess }
+            Cleaner.clean(toClean, this, graph.recycleBin, installed) { item, toBin -> if (toBin) binned.incrementAndGet() else gone += item }
         }
         _ui.value = _ui.value.copy(results = null, selected = emptySet(), cleaning = true, done = null)
         viewModelScope.launch(failed) {
@@ -662,7 +665,7 @@ private fun AnalyzerOverview(
     val sweepAnim = remember { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(a) { sweepAnim.snapTo(0f); sweepAnim.animateTo(1f, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
     // Kept duplicate copies are never deleted, so they don't count towards what can be freed.
-    val cleanable = ui.results?.let { r -> r.filterKeys { it.selectByDefault }.values.flatten().filter { !it.keep }.sumOf { it.size } }
+    val cleanable = ui.results?.let { r -> r.filterKeys { it.selectByDefault }.values.flatten().filter { !it.keep && !it.review }.sumOf { it.size } }
     val dupes = ui.results?.get(CleanCategory.DUPLICATES).orEmpty()
     val dupeBytes = dupes.groupBy { it.group }.values.sumOf { g -> g.first().size * (g.size - 1) }
 

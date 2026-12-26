@@ -64,6 +64,15 @@ object CorePackages {
         "com.android.providers.telephony" to "it holds your text messages",
         "com.android.providers.contacts" to "it holds your contacts and call history",
         "com.android.providers.calendar" to "it holds your calendar",
+        "com.android.permissioncontroller" to "it holds which app does what (phone, messages, browser)",
+        "com.google.android.permissioncontroller" to "it holds which app does what (phone, messages, browser)",
+        "com.android.providers.media" to "it holds your albums, favourites and media library",
+        "com.android.providers.media.module" to "it holds your albums, favourites and media library",
+        "com.google.android.providers.media.module" to "it holds your albums, favourites and media library",
+        "com.android.phone" to "it holds your SIM and mobile network settings",
+        "com.android.keychain" to "it holds your certificates",
+        "com.android.providers.blockednumber" to "it holds your blocked numbers",
+        "com.android.providers.userdictionary" to "it holds your own dictionary",
     )
 
     /** Why [pkg] must not get [action], or null when it may. */

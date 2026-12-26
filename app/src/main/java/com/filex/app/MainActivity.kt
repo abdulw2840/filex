@@ -157,11 +157,14 @@ class MainActivity : ComponentActivity() {
      * While the vault is unlocked, its decrypted photos and files must not show up in the recent-apps
      * preview or in screenshots / screen recordings (the same protection banking apps use).
      */
+    private val vaultOnScreen = kotlinx.coroutines.flow.MutableStateFlow(false)
+
     private fun hideVaultFromRecents() {
         val vault = (application as FilexApp).graph.vault
         lifecycleScope.launch {
-            vault.unlocked.collect { open ->
-                if (open) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            // Also on the PIN pad and the recovery question, not only once it's open.
+            kotlinx.coroutines.flow.combine(vault.unlocked, vaultOnScreen) { open, shown -> open || shown }.collect { hide ->
+                if (hide) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
                 else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
             }
         }
@@ -235,6 +238,13 @@ class MainActivity : ComponentActivity() {
                 val push: (Screen) -> Unit = { s -> stack.removeAll { it::class == s::class }; stack.add(s) }
                 LaunchedEffect(Unit) { vm.nav.collect { push(it) } }
                 LaunchedEffect(Unit) { vm.home.collect { stack.clear() } }
+                // Leaving the vault locks it. A viewer opened from it sits on top of it, so the vault stays open for that.
+                val inVault = stack.any { it is Screen.Vault }
+                LaunchedEffect(inVault) {
+                    vaultOnScreen.value = inVault
+                    if (!inVault) vm.awaitVaultArchiveLeft()
+                    if (!inVault) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { (application as FilexApp).graph.vault.lock() }
+                }
                 // Tapping the music notification brings the player back.
                 LaunchedEffect(Unit) {
                     openPlayer.collect { if (it && stack.lastOrNull() !is Screen.Music) push(Screen.Music(emptyList(), 0)); openPlayer.value = false }
@@ -277,6 +287,19 @@ class MainActivity : ComponentActivity() {
                     com.filex.app.ui.common.InterruptedWorkDialog()
                     // A server connection asking to be trusted, for a password or a code: over whatever screen is open.
                     com.filex.app.ui.net.RemotePromptDialog()
+                    val leaving by vm.vaultExternal.collectAsState()
+                    leaving?.let { p ->
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { vm.answerVaultExternal(false) },
+                            title = { androidx.compose.material3.Text("Open outside the vault?") },
+                            text = {
+                                androidx.compose.material3.Text("filex can't show \"${java.io.File(p).name}\" itself. Another app would get a readable copy of it, " +
+                                    "and could keep one. filex deletes its own copy when the vault locks.")
+                            },
+                            confirmButton = { androidx.compose.material3.TextButton(onClick = { vm.answerVaultExternal(true) }) { androidx.compose.material3.Text("Open with an app") } },
+                            dismissButton = { androidx.compose.material3.TextButton(onClick = { vm.answerVaultExternal(false) }) { androidx.compose.material3.Text("Cancel") } },
+                        )
+                    }
                     com.filex.app.ui.common.SetupDoneDialog(justFinishedTour = !onboardedAtStart)
                     // Update reminder: at most one check a day, only after the user has seen that choice.
                     LaunchedEffect(Unit) { com.filex.app.core.update.Updates.checkIfDue(applicationContext) }

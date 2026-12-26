@@ -173,6 +173,8 @@ fun OnboardingScreen(onDone: () -> Unit) {
                                 )
                                 AccessCard(active = pager.currentPage == last) { r, priv ->
                                     rootOk = r; privOk = priv
+                                    // Root was just given to filex here: the setting follows, so the permissions below can use it.
+                                    if (r) graph.rootEnabled = true
                                     tick++
                                 }
                 val allowed = remember(tick) { perms.count { it.granted() } }
@@ -531,7 +533,7 @@ private fun AccessCard(active: Boolean, onChange: (root: Boolean, privileged: Bo
         val (r, z) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val rs = com.filex.app.core.apps.RootShell
             val installed = runCatching { ctx.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0); true }.getOrDefault(false)
-            rs.available() to when {
+            rs.present() to when {
                 rs.hasShizuku() -> "on"
                 rs.shizukuNeedsPermission() -> "ask"
                 installed -> "off"
@@ -555,7 +557,7 @@ private fun AccessCard(active: Boolean, onChange: (root: Boolean, privileged: Bo
                         // A shell opened before root was allowed stays without root: start a fresh one.
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             runCatching { com.topjohnwu.superuser.Shell.getCachedShell()?.let { if (!it.isRoot) it.close() } }
-                            com.filex.app.core.apps.RootShell.available()
+                            com.filex.app.core.apps.RootShell.present()
                         }
                         checkingRoot = false
                         checks++

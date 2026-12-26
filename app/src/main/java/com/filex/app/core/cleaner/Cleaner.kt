@@ -38,6 +38,8 @@ data class CleanItem(
     /** Duplicates: items with the same group id are identical. */
     val group: Int = 0,
     val keep: Boolean = false,
+    /** Shown but never ticked by itself: it may be something you want (LOST.DIR holds files Android rescued). */
+    val review: Boolean = false,
 )
 
 /**
@@ -133,6 +135,8 @@ class Cleaner(private val context: Context) {
         du((if (realRoot) "/data/data/*/cache /data/data/*/code_cache /data/user/[1-9]*/*/cache /data/user/[1-9]*/*/code_cache /data/user_de/*/*/cache /data/user_de/*/*/code_cache /storage/[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]-*/Android/data/*/cache " else "") + "/sdcard/Android/data/*/cache")
             .filter { it.first >= 64 * 1024 }
             .groupBy { pkgOf(it.second) }
+            // filex's own cache holds what it's working with right now (open vault files, an install under way). Settings clears it.
+            .filterKeys { it != context.packageName }
             .map { (pkg, entries) ->
                 // One row per app; path list joined so clean() wipes all of them.
                 CleanItem(entries.joinToString("\n") { it.second }, entries.sumOf { it.first }, CleanCategory.APP_CACHE, label(pkg), isDir = true, root = true)
@@ -206,7 +210,7 @@ class Cleaner(private val context: Context) {
                 if (depth == 0 && c.name in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS) { empty = false; continue }
                 if (c.name.equals(".thumbnails", true) || (depth == 0 && c.name == "LOST.DIR")) {
                     val size = dirSize(c)
-                    if (size > 0) out.getValue(CleanCategory.JUNK) += CleanItem(c.path, size, CleanCategory.JUNK, c.path.removePrefix(home.path + "/"), isDir = true)
+                    if (size > 0) out.getValue(CleanCategory.JUNK) += CleanItem(c.path, size, CleanCategory.JUNK, c.path.removePrefix(home.path + "/"), isDir = true, review = c.name == "LOST.DIR")
                     empty = false
                     continue
                 }
@@ -344,7 +348,18 @@ class Cleaner(private val context: Context) {
          * when the item was only moved to the recycle bin (nothing freed yet). A partly cleaned app cache is
          * reported with the size that really went.
          */
-        suspend fun clean(items: List<CleanItem>, task: TaskContext, bin: com.filex.app.core.trash.RecycleBin? = null, onDone: (CleanItem, Boolean) -> Unit = { _, _ -> }) {
+        /** Deletes a folder only while there's nothing but empty folders in it. False: something is in it by now (nothing of that is touched). */
+        internal fun deleteEmptyTree(dir: File): Boolean {
+            if (java.nio.file.Files.isSymbolicLink(dir.toPath())) return false
+            val inside = dir.listFiles() ?: return !dir.exists()
+            var ok = true
+            for (f in inside) if (!f.isDirectory || !deleteEmptyTree(f)) ok = false
+            // delete() itself refuses a folder that isn't empty, so a file that appears this instant is safe as well.
+            return ok && dir.delete()
+        }
+
+        /** [installed]: whether an app is on the phone right now (it may have come back since the scan). */
+        suspend fun clean(items: List<CleanItem>, task: TaskContext, bin: com.filex.app.core.trash.RecycleBin? = null, installed: (String) -> Boolean = { false }, onDone: (CleanItem, Boolean) -> Unit = { _, _ -> }) {
             task.setTotals(items.size, items.sumOf { it.size })
             for (item in items) {
                 currentCoroutineContext().ensureActive()
@@ -374,25 +389,34 @@ class Cleaner(private val context: Context) {
                         // A cache folder that is a link is skipped: "rm -rf link/*" would empty whatever it points to.
                         RootShell.run("( " + dirs.joinToString("; ") { "[ -L ${RootShell.q(it)} ] || rm -rf ${RootShell.q(it)}/* ${RootShell.q(it)}/.[!.]* ${RootShell.q(it)}/..?* 2>/dev/null" } + "; exit 0 )")
                         // U: = folder couldn't be read, L: = something is still inside.
-                        val check = RootShell.run(
+                        val checked = RootShell.run(
                             "( for d in $q; do [ -d \"\$d\" ] || continue; l=\$(ls -A \"\$d\" 2>/dev/null); " +
                                 "if ! ls -A \"\$d\" >/dev/null 2>&1; then echo \"U:\$d\"; elif [ -n \"\$l\" ]; then echo \"L:\$d\"; fi; done; exit 0 )",
-                        ).out
+                        )
+                        val check = checked.out
                         val unreadable = check.count { it.startsWith("U:") }
                         val left = check.count { it.startsWith("L:") }
                         val freed = (before - used()).coerceIn(0L, item.size)
                         doneItem = item.copy(size = freed)
                         when {
+                            // Root or Shizuku is gone: no answer isn't the same as "nothing left".
+                            !checked.ok -> { task.warn("${item.label}: ${checked.message}"); false }
                             unreadable > 0 -> { task.warn("${item.label}: couldn't read the cache folder"); false }
                             left == 0 -> true
                             freed > 0 -> { task.warn("${item.label}: partly cleaned (${com.filex.app.util.Format.size(freed)} removed, some files are in use)"); true }
                             else -> false
                         }
                     }
-                    item.root -> RootShell.run("rm -rf ${RootShell.q(item.path)}").ok
+                    item.category == CleanCategory.LEFTOVERS && installed(File(item.path).name) -> {
+                        task.warn("${item.label}: the app is installed again, so its data stays")
+                        task.step(item.label)
+                        continue
+                    }
+                    item.category == CleanCategory.EMPTY_DIRS -> deleteEmptyTree(File(item.path)).also { if (!it && File(item.path).exists()) task.warn("${item.label}: it isn't empty any more") }
+                    item.root -> RootShell.run("rm -rf ${RootShell.q(item.path)} && [ ! -e ${RootShell.q(item.path)} ]").ok
                     // Your own files (duplicates, big files) go to the recycle bin when it's on.
                     // Junk is found by name only (.log, .tmp…), so those files can be brought back too.
-                    bin != null && bin.enabled == true && (item.category == CleanCategory.DUPLICATES || item.category == CleanCategory.LARGE || (item.category == CleanCategory.JUNK && !item.isDir)) &&
+                    bin != null && bin.enabled == true && (item.category == CleanCategory.DUPLICATES || item.category == CleanCategory.LARGE || (item.category == CleanCategory.JUNK && (!item.isDir || item.review))) &&
                         bin.canBin(item.path) -> bin.moveOne(item.path).also { movedToBin = it }
                     else -> com.filex.app.util.FileTrees.delete(File(item.path))
                 }
