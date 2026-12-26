@@ -173,7 +173,7 @@ class PdfTextLayers(private val file: File) : AutoCloseable {
     private fun pageOf(doc: PDDocument, dest: PDDestination?): PdfLinkTarget? {
         val p = when (dest) {
             is PDPageDestination -> dest
-            is PDNamedDestination -> runCatching { doc.documentCatalog.findNamedDestinationPageDestination(dest) }.getOrNull()
+            is PDNamedDestination -> runCatching<PDPageDestination?> { doc.documentCatalog.findNamedDestinationPage(dest) }.getOrNull()
             else -> null
         } ?: return null
         val n = runCatching { p.retrievePageNumber() }.getOrDefault(-1)
