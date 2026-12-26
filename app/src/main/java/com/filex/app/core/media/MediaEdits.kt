@@ -92,7 +92,7 @@ object MediaEdits {
      */
     fun watermark(text: String, image: File?, corner: Corner, size: Float, w: Int, h: Int): Effect {
         val bmp = if (image != null) {
-            val src = BitmapFactory.decodeFile(image.path) ?: throw java.io.IOException("Couldn't read ${image.name}")
+            val src = decode(image, 2048)
             val target = (maxOf(w, h) * size).toInt().coerceAtLeast(16)
             val s = target.toFloat() / src.width
             Bitmap.createScaledBitmap(src, target, (src.height * s).toInt().coerceAtLeast(1), true).also { if (it !== src) src.recycle() }
@@ -241,9 +241,35 @@ object MediaEdits {
 
     // ------------------------------------------------------------ images
 
-    /** A photo decoded at most [maxSide] px on its longest side, turned upright from its EXIF orientation. */
-    private fun decode(src: File, maxSide: Int): Bitmap =
-        com.filex.app.core.pdf.PdfTools.decodeSampled(src, maxSide) ?: throw java.io.IOException("Couldn't read ${src.name}")
+    /**
+     * A photo turned upright from its EXIF orientation, at most [maxSide] px on its longest side and never more pixels
+     * than this phone's memory comfortably holds (two photos are edited at once, each needing a copy or two).
+     */
+    private fun decode(src: File, maxSide: Int): Bitmap {
+        val budget = (Runtime.getRuntime().maxMemory() / 4 / 10).coerceIn(4_000_000L, 40_000_000L)
+        val side = minOf(maxSide.toLong(), kotlin.math.sqrt(budget * 1.78).toLong()).toInt()
+        return try {
+            com.filex.app.core.pdf.PdfTools.decodeSampled(src, side) ?: throw java.io.IOException("Couldn't read ${src.name}")
+        } catch (e: OutOfMemoryError) {
+            throw java.io.IOException("${src.name} is too big to edit on this phone")
+        }
+    }
+
+    /** Runs a picture edit; running out of memory becomes a message instead of a crash. */
+    private inline fun <T> roomy(src: File, block: () -> T): T = try {
+        block()
+    } catch (e: OutOfMemoryError) {
+        throw java.io.IOException("${src.name} is too big to edit on this phone")
+    }
+
+    /** The size of a photo as shown (EXIF turns applied), without loading it. */
+    private fun shownSize(f: File): Pair<Int, Int> {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, o)
+        if (o.outWidth <= 0 || o.outHeight <= 0) throw java.io.IOException("Couldn't read ${f.name}")
+        val turned = runCatching { ExifInterface(f.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) in 5..8 }.getOrDefault(false)
+        return if (turned) o.outHeight to o.outWidth else o.outWidth to o.outHeight
+    }
 
     private fun save(bmp: Bitmap, dest: File, format: Bitmap.CompressFormat, quality: Int) {
         val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
@@ -265,7 +291,7 @@ object MediaEdits {
      * Saves [src] as a JPEG of at most [maxBytes]: the best quality that fits, and only when even low quality is too
      * big, a smaller picture. Hidden info (camera, location) isn't kept.
      */
-    fun toSize(src: File, dest: File, maxBytes: Long) {
+    fun toSize(src: File, dest: File, maxBytes: Long): Unit = roomy(src) {
         var bmp = decode(src, 4096)
         try {
             while (true) {
@@ -290,7 +316,7 @@ object MediaEdits {
     }
 
     /** Turns [src] clockwise by [rotate]°, mirrors it when [flip], then cuts it to [ratio] (w/h, null = keep), centred. */
-    fun cropRotate(src: File, dest: File, ratio: Float?, rotate: Int, flip: Boolean) {
+    fun cropRotate(src: File, dest: File, ratio: Float?, rotate: Int, flip: Boolean): Unit = roomy(src) {
         val bmp = decode(src, 8192)
         try {
             val m = android.graphics.Matrix().apply { if (flip) postScale(-1f, 1f); if (rotate % 360 != 0) postRotate(rotate.toFloat()) }
@@ -311,7 +337,7 @@ object MediaEdits {
     }
 
     /** Writes [text] onto [src] (white with a shadow) in [corner]; [size] = text height as a fraction of the shorter side. */
-    fun watermarkImage(src: File, dest: File, text: String, corner: Corner, size: Float, opacity: Float) {
+    fun watermarkImage(src: File, dest: File, text: String, corner: Corner, size: Float, opacity: Float): Unit = roomy(src) {
         val bmp = decode(src, 8192)
         try {
             val out = bmp.copy(Bitmap.Config.ARGB_8888, true) ?: throw java.io.IOException("Not enough memory for ${src.name}")
@@ -335,40 +361,42 @@ object MediaEdits {
         }
     }
 
-    /** Joins [sources] into one picture, one under the other ([vertical]) or side by side, all the same width (or height). */
-    fun stitch(sources: List<File>, dest: File, vertical: Boolean, gap: Int) {
+    /**
+     * Joins [sources] into one picture, one under the other ([vertical]) or side by side, all the same width (or
+     * height). Sizes are read first and each photo is loaded, drawn and let go in turn, so any number fits in memory.
+     */
+    fun stitch(sources: List<File>, dest: File, vertical: Boolean, gap: Int): Unit = roomy(sources.first()) {
         if (sources.size < 2) throw IllegalArgumentException("Choose at least two images to join")
-        // Small enough to fit in memory: about 40 megapixels in all.
         val side = if (vertical) 2000 else 1600
-        val parts = ArrayList<Bitmap>()
+        val lengths = sources.map { f ->
+            val (w, h) = shownSize(f)
+            if (vertical) (h.toLong() * side / w).toInt().coerceAtLeast(1) else (w.toLong() * side / h).toInt().coerceAtLeast(1)
+        }
+        val total = lengths.sum() + gap * (sources.size - 1)
+        val budget = (Runtime.getRuntime().maxMemory() / 4 / 6).coerceIn(4_000_000L, 40_000_000L)
+        val shrink = minOf(1f, budget.toFloat() / side / total)
+        val outW = (if (vertical) side * shrink else total * shrink).toInt().coerceAtLeast(1)
+        val outH = (if (vertical) total * shrink else side * shrink).toInt().coerceAtLeast(1)
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         try {
-            for (f in sources) {
-                val b = decode(f, 4096)
-                val s = side.toFloat() / (if (vertical) b.width else b.height)
-                parts += Bitmap.createScaledBitmap(b, (b.width * s).toInt().coerceAtLeast(1), (b.height * s).toInt().coerceAtLeast(1), true).also { if (it !== b) b.recycle() }
-            }
-            var total = parts.sumOf { if (vertical) it.height else it.width } + gap * (parts.size - 1)
-            val budget = 40_000_000 / side
-            val shrink = if (total > budget) budget.toFloat() / total else 1f
-            val w = if (vertical) (side * shrink).toInt() else (total * shrink).toInt()
-            val h = if (vertical) (total * shrink).toInt() else (side * shrink).toInt()
-            val out = Bitmap.createBitmap(w.coerceAtLeast(1), h.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            try {
-                val c = Canvas(out)
-                c.drawColor(android.graphics.Color.WHITE)
-                c.scale(shrink, shrink)
-                var at = 0f
-                val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-                for (b in parts) {
-                    if (vertical) { c.drawBitmap(b, 0f, at, paint); at += b.height + gap } else { c.drawBitmap(b, at, 0f, paint); at += b.width + gap }
+            val c = Canvas(out)
+            c.drawColor(android.graphics.Color.WHITE)
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+            var at = 0f
+            sources.forEachIndexed { k, f ->
+                val len = lengths[k] * shrink
+                val b = decode(f, (side * shrink * 1.5f).toInt().coerceAtLeast(64))
+                try {
+                    val r = if (vertical) android.graphics.RectF(0f, at, outW.toFloat(), at + len) else android.graphics.RectF(at, 0f, at + len, outH.toFloat())
+                    c.drawBitmap(b, null, r, paint)
+                } finally {
+                    b.recycle()
                 }
-                total = 0
-                save(out, dest, formatFor(dest.name), 92)
-            } finally {
-                out.recycle()
+                at += len + gap * shrink
             }
+            save(out, dest, formatFor(dest.name), 92)
         } finally {
-            parts.forEach { it.recycle() }
+            out.recycle()
         }
     }
 

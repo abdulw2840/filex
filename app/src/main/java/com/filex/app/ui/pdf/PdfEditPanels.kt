@@ -326,7 +326,9 @@ fun BookmarksPanel(ws: PdfWorkspace) {
                 Spacer(Modifier.width((e.level.coerceAtMost(4) * 14).dp))
                 OutlinedTextField(e.title, { items[i] = e.copy(title = it) }, singleLine = true, label = { Text("Title") }, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(6.dp))
-                pageField("${e.page + 1}", { v -> v.toIntOrNull()?.let { items[i] = e.copy(page = (it - 1).coerceAtLeast(0)) } }, "Page", count, Modifier.width(76.dp))
+                // Its own text, so the box can be emptied while a new number is typed.
+                var pageText by remember(i, e.page) { mutableStateOf("${e.page + 1}") }
+                pageField(pageText, { v -> pageText = v; v.toIntOrNull()?.takeIf { it >= 1 }?.let { items[i] = e.copy(page = it - 1) } }, "Page", count, Modifier.width(76.dp))
             }
             Row {
                 Spacer(Modifier.weight(1f))

@@ -511,9 +511,14 @@ internal object PdfEdits {
         val plain = PdfTools.decryptedCopy(j.input, j.password)
         try {
             val boxes = HashMap<Int, MutableList<PdfBox>>()
+            // Found words, kept apart: their boxes only reach the font's text height and get a generous margin below.
+            val words = HashMap<Int, MutableList<PdfBox>>()
             j.boxes.forEach { (p, l) -> if (l.isNotEmpty()) boxes.getOrPut(p) { ArrayList() } += l }
             for (term in j.terms.map { it.trim() }.filter { it.length >= 2 }) {
-                PdfSearch.search(plain, term).forEach { h -> boxes.getOrPut(h.page) { ArrayList() } += PdfBox(h.left, h.top, h.right, h.bottom) }
+                PdfSearch.search(plain, term).forEach { h ->
+                    words.getOrPut(h.page) { ArrayList() } += PdfBox(h.left, h.top, h.right, h.bottom)
+                    boxes.getOrPut(h.page) { ArrayList() }
+                }
             }
             if (boxes.isEmpty()) throw IllegalArgumentException("Nothing to black out: none of the words were found and no areas were marked")
             PdfTools.load(plain, null).use { src ->
@@ -535,6 +540,12 @@ internal object PdfEdits {
                                         val paint = android.graphics.Paint().apply { color = android.graphics.Color.BLACK }
                                         marks.forEach { b ->
                                             c.drawRect(b.left * bmp.width - 2, b.top * bmp.height - 2, b.right * bmp.width + 2, b.bottom * bmp.height + 2, paint)
+                                        }
+                                        // Tall letters and descenders reach past the font's text height: cover well above and below.
+                                        words[i].orEmpty().forEach { b ->
+                                            val hpx = (b.bottom - b.top) * bmp.height
+                                            c.drawRect(b.left * bmp.width - hpx * 0.25f, b.top * bmp.height - hpx * 0.55f,
+                                                b.right * bmp.width + hpx * 0.25f, b.bottom * bmp.height + hpx * 0.45f, paint)
                                         }
                                         val img = JPEGFactory.createFromImage(dst, bmp, 0.9f)
                                         val rect = PDRectangle(p.width.toFloat(), p.height.toFloat())
