@@ -154,6 +154,7 @@ class SftpShare internal constructor(
     private class Guarded(private val guard: ShareGuard, private val folder: String, private val readOnly: Boolean) : SftpFileSystemAccessor {
         /** The file on this phone behind the share's "/a/b". */
         private fun real(p: Path) = File(folder, p.toAbsolutePath().toString().trimStart('/'))
+        private val justListed = ThreadLocal<String?>()
         private fun gone(p: Path?): Nothing = throw NoSuchFileException(p?.toString() ?: "")
         private fun see(p: Path?): Path = if (p != null && guard.allowed(real(p))) p else gone(p)
         private fun change(p: Path?): Path {
@@ -183,10 +184,11 @@ class SftpShare internal constructor(
             val all = super.openDirectory(subsystem, dirHandle, dir, handle, *options)
             return object : DirectoryStream<Path> {
                 override fun iterator(): MutableIterator<Path> {
-                    val seen = all.asSequence().filter { guard.allowed(real(it)) }.iterator()
+                    val ok = guard.entriesOf(real(dir!!))
+                    val seen = all.asSequence().filter { ok(real(it)) }.iterator()
                     return object : MutableIterator<Path> {
                         override fun hasNext() = seen.hasNext()
-                        override fun next() = seen.next()
+                        override fun next() = seen.next().also { justListed.set(it.toString()) }
                         override fun remove() = throw UnsupportedOperationException()
                     }
                 }
@@ -194,7 +196,9 @@ class SftpShare internal constructor(
             }
         }
         override fun readFileAttributes(subsystem: SftpSubsystemProxy?, file: Path?, view: String?, vararg options: LinkOption?): MutableMap<String, *> {
-            see(file)
+            // Right after listing it, on the same thread: it has just been checked.
+            if (file == null || justListed.get() != file.toString()) see(file)
+            justListed.remove()
             return super.readFileAttributes(subsystem, file, view, *options)
         }
         override fun resolveLinkTarget(subsystem: SftpSubsystemProxy?, link: Path?): String { see(link); return super.resolveLinkTarget(subsystem, link) }

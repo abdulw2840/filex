@@ -90,7 +90,9 @@ class AuditFixesTest {
         assertFalse(ArchivePaths.isInside("/~servers/abc/wow.zip!/x"))
         assertTrue(ArchivePaths.isInside("/storage/emulated/0/wow.zip!/x"))
         assertEquals("abc" to "/x", RemotePaths.split("/~servers/abc/a/.././x/"))
-        assertEquals("abc" to "/", RemotePaths.split("/~servers/abc/../../../data"))
+        // ".." stops at the server's own top: this is /data on the server, never this phone's.
+        assertEquals("abc" to "/data", RemotePaths.split("/~servers/abc/../../../data"))
+        assertTrue(RemotePaths.isInside("/~servers/abc/../../../data"))
         assertFalse(RemotePaths.isInside("/~servers/../data/system"))
         assertTrue(RemotePaths.isServerRoot("/~servers/abc/.") && RemotePaths.isServerRoot("/~servers/abc/x/.."))
     }

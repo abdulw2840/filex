@@ -28,9 +28,10 @@ internal class FtpFiles(private val guard: ShareGuard) : FileSystemFactory {
         override fun dispose() = v.dispose()
     }
 
-    private inner class Guarded(private val f: FtpFile) : FtpFile {
+    /** [listed]: already checked while listing its folder. Made anew for every command, so the answer never gets old. */
+    private inner class Guarded(private val f: FtpFile, listed: Boolean = false) : FtpFile {
         private val real: File get() = f.physicalFile as File
-        val visible: Boolean get() = guard.allowed(real)
+        val visible: Boolean by lazy(LazyThreadSafetyMode.NONE) { listed || guard.allowed(real) }
 
         override fun getAbsolutePath(): String = f.absolutePath
         override fun getName(): String = f.name
@@ -54,7 +55,7 @@ internal class FtpFiles(private val guard: ShareGuard) : FileSystemFactory {
             val dest = to as? Guarded ?: return false
             return guard.removable(real) && dest.visible && f.move(dest.f)
         }
-        override fun listFiles(): List<FtpFile>? = if (!visible) null else f.listFiles()?.map { Guarded(it) }?.filter { it.visible }
+        override fun listFiles(): List<FtpFile>? = if (!visible) null else guard.entriesOf(real).let { ok -> f.listFiles()?.filter { ok(it.physicalFile as File) }?.map { Guarded(it, listed = true) } }
         override fun createOutputStream(offset: Long): OutputStream = if (visible) f.createOutputStream(offset) else gone()
         override fun createInputStream(offset: Long): InputStream = if (visible) f.createInputStream(offset) else gone()
         private fun gone(): Nothing = throw IOException("Not available")

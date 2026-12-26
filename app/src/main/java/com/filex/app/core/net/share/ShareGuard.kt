@@ -26,6 +26,15 @@ internal class ShareGuard(folder: String) {
         return real.startsWith(root) && !PrivatePlaces.isPrivate(real.toString())
     }
 
+    /**
+     * For listing [dir]: which of the entries in it may be seen. Where the folder really is gets looked up once; only
+     * links are followed one by one. (Doing that for every file took seconds for a folder with thousands of photos.)
+     */
+    fun entriesOf(dir: File): (File) -> Boolean {
+        val at = real(dir)?.takeIf { it.startsWith(root) && !PrivatePlaces.isPrivate(it.toString()) } ?: return { false }
+        return { f -> if (Files.isSymbolicLink(f.toPath())) allowed(f) else !PrivatePlaces.isPrivate(at.resolve(f.name).toString()) }
+    }
+
     /** True when [file] may be deleted, or moved away: not the shared folder itself, nor a folder with a private place in it. */
     fun removable(file: File): Boolean {
         val real = real(file) ?: return false
