@@ -1,5 +1,6 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
@@ -165,9 +166,9 @@ private fun iconFor(kind: FileKind): ImageVector = when (kind) {
 }
 
 @Composable
-fun FileIcon(item: FileItem, size: Dp, thumbnailsOn: Boolean) {
+fun FileIcon(item: FileItem, size: Dp, thumbnails: Boolean) {
     // Files on a server get no previews: each one would download the whole file while scrolling.
-    val thumbnails = thumbnailsOn && !com.filex.app.core.fs.RemotePaths.isInside(item.path)
+    val thumbs = thumbnails && !com.filex.app.core.fs.RemotePaths.isInside(item.path)
     val server = com.filex.app.core.fs.RemotePaths.isServerRoot(item.path)
     val cs = MaterialTheme.colorScheme
     val kind = androidx.compose.runtime.remember(item.path, item.isDirectory) { FileTypes.kindOf(item) }
@@ -182,7 +183,7 @@ fun FileIcon(item: FileItem, size: Dp, thumbnailsOn: Boolean) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(if (server) androidx.compose.material.icons.Icons.Rounded.Dns else iconFor(kind), null, tint = fg, modifier = Modifier.size(size * 0.55f))
-        if (thumbnails && kind == FileKind.APK && !item.path.contains('!')) {
+        if (thumbs && kind == FileKind.APK && !item.path.contains('!')) {
             AppIcons.forApk(item.path, item.lastModified)?.let {
                 androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize().background(cs.surfaceContainerLowest))
             }
@@ -190,7 +191,7 @@ fun FileIcon(item: FileItem, size: Dp, thumbnailsOn: Boolean) {
         // SVG drawings are never rendered just for a thumbnail (a crafted one can hang or exhaust memory while scrolling).
         val svg = kind == FileKind.IMAGE && com.filex.app.ui.common.isSvg(item.name)
         val zipPicture = kind == FileKind.IMAGE && !svg && item.path.contains('!') && item.size in 1..(12L * 1024 * 1024) && com.filex.app.ui.common.isZipEntry(item.path)
-        if (thumbnails && !svg && (((kind == FileKind.IMAGE || kind == FileKind.VIDEO) && !item.path.contains('!')) || zipPicture)) {
+        if (thumbs && !svg && (((kind == FileKind.IMAGE || kind == FileKind.VIDEO) && !item.path.contains('!')) || zipPicture)) {
             val ctx = LocalContext.current
             // Built once per file (and rebuilt when the file changes, so edited pictures refresh).
             val request = androidx.compose.runtime.remember(item.path, item.lastModified, item.size) {

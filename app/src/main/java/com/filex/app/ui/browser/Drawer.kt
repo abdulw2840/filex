@@ -1,5 +1,7 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.foundation.layout.widthIn
