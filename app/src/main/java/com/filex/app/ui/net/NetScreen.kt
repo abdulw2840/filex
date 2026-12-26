@@ -249,6 +249,9 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
     var passive by remember { mutableStateOf(initial?.passive ?: true) }
     var encoding by remember { mutableStateOf(initial?.encoding ?: "UTF-8") }
     var trusted by remember { mutableStateOf(initial?.trusted) }
+    // The address that identity was confirmed for: another address has to be confirmed on its own.
+    fun address(p: RemoteProtocol, h: String, n: Int) = p.name + "|" + h.lowercase() + "|" + n
+    var trustedFor by remember { mutableStateOf(initial?.let { address(it.protocol, it.host, it.port) }) }
     // The private key: the saved one (kept unless removed) or one picked now.
     var keyBytes by remember { mutableStateOf<ByteArray?>(null) }
     var keyName by remember { mutableStateOf(initial?.keyFile?.let { "Saved key" }) }
@@ -292,20 +295,18 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
 
     fun build(): RemoteServer {
         val h = host.trim().removePrefix("[").removeSuffix("]")
-        val sameIdentity = initial != null && initial.host.equals(h, true) && initial.port == portNo && initial.protocol == protocol
         return RemoteServer(
             id = id, name = name.trim(), protocol = protocol, host = h, port = portNo ?: protocol.defaultPort,
             user = if (guest) "" else user.trim(), password = if (guest) "" else password, savePassword = savePassword,
             anonymous = guest, keyFile = if (protocol == RemoteProtocol.SFTP && !dropKey) initial?.keyFile else null,
             keyPassphrase = if (protocol == RemoteProtocol.SFTP) passphrase else "", startPath = startPath.trim(),
             passive = passive, encoding = encoding,
-            // A trusted identity belongs to that address: a new address is confirmed again.
-            trusted = if (initial == null || sameIdentity) trusted else trusted?.takeIf { test is TestResult.Ok },
+            trusted = trusted?.takeIf { trustedFor == address(protocol, h, portNo ?: protocol.defaultPort) },
         )
     }
 
     fun key(s: RemoteServer): ByteArray? = if (s.protocol != RemoteProtocol.SFTP) null
-        else keyBytes ?: s.keyFile?.let { f -> runCatching { java.io.File(f).readBytes() }.getOrNull() }
+        else keyBytes ?: runCatching { store.key(s) }.getOrNull()
 
     fun runTest() {
         tried = true
@@ -379,7 +380,11 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
             // Lifted above the keyboard; the test result sits here, always in view.
             Surface(color = cs.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AnimatedVisibility(test != null) { TestCard(test, startPath, onTrust = { fp -> trusted = fp; runTest() }) }
+                    AnimatedVisibility(test != null) { TestCard(test, startPath, onTrust = { ask ->
+                        trusted = ask.fingerprint
+                        trustedFor = build().let { address(it.protocol, it.host, it.port) }
+                        runTest()
+                    }) }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedButton(onClick = ::runTest, enabled = test != TestResult.Running, modifier = Modifier.weight(1f)) { Text("Test") }
                         Button(
@@ -550,8 +555,11 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
 }
 
 @Composable
-private fun TestCard(test: TestResult?, startPath: String, onTrust: (String) -> Unit) {
+private fun TestCard(shown: TestResult?, startPath: String, onTrust: (TrustAsk) -> Unit) {
     val cs = MaterialTheme.colorScheme
+    // Keeps the last result while the card slides away.
+    var test by remember { mutableStateOf(shown) }
+    if (shown != null) test = shown
     when (val r = test) {
         TestResult.Running -> Surface(shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -567,11 +575,12 @@ private fun TestCard(test: TestResult?, startPath: String, onTrust: (String) -> 
         is TestResult.Failed -> Surface(shape = RoundedCornerShape(20.dp), color = cs.errorContainer, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.ErrorOutline, null, tint = cs.onErrorContainer); Spacer(Modifier.width(12.dp))
-                Text(r.message, color = cs.onErrorContainer)
+                Text(r.message, Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState()), color = cs.onErrorContainer)
             }
         }
         is TestResult.Trust -> Surface(shape = RoundedCornerShape(20.dp), color = if (r.ask.changed) cs.errorContainer else cs.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Scrolls on its own: with the keyboard open or big text it must not push the buttons off the screen.
+            Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val what = if (r.ask.kind == TrustAsk.Kind.HOST_KEY) "key" else "certificate"
                 Text(
                     if (r.ask.changed) "The server shows a different $what than the one trusted before. Continue only if you know why."
@@ -580,7 +589,7 @@ private fun TestCard(test: TestResult?, startPath: String, onTrust: (String) -> 
                 )
                 SelectionContainer { Text(r.ask.fingerprint, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
                 if (r.ask.detail.isNotBlank()) Text(r.ask.detail, style = MaterialTheme.typography.labelSmall)
-                Button(onClick = { onTrust(r.ask.fingerprint) }) { Text("Trust and test again") }
+                Button(onClick = { onTrust(r.ask) }) { Text("Trust and test again") }
             }
         }
         null -> Unit
@@ -608,12 +617,17 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
     // Networks change (Wi-Fi joined, hotspot on): the addresses shown follow.
     LaunchedEffect(state.running) { while (state.running) { withContext(Dispatchers.IO) { share.refreshAddresses() }; delay(5_000) } }
     fun change(c: ShareConfig) = share.update(c)
+    // Sharing starts either way; the notification is only how it's seen and stopped from outside filex.
+    val askNotifications = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {
+        share.start()?.let(say)
+    }
 
     if (pickFolder) com.filex.app.ui.common.FolderPickerDialog(graph.fs, config.folder, { pickFolder = false }, memoryKey = "share-folder") { dir ->
         pickFolder = false
         when {
             RemotePaths.isInside(dir) || com.filex.app.core.archive.ArchivePaths.isInside(dir) -> say("Choose a folder on this phone")
             // The servers read with filex's own access (not root): system folders can't be shared.
+            com.filex.app.core.fs.PrivatePlaces.isPrivate(dir) -> say("This folder is filex's own: choose another one")
             !java.io.File(dir).let { it.isDirectory && it.canRead() } -> say("This folder can't be shared: choose one in your storage")
             else -> change(config.copy(folder = dir))
         }
@@ -635,7 +649,21 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
                 if (state.running) FilledTonalButton(onClick = { share.stop() }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Rounded.Stop, null); Spacer(Modifier.width(8.dp)); Text("Stop sharing")
                 } else Button(
-                    onClick = { share.start()?.let(say) }, enabled = !state.starting, modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        // What's typed right now counts, not the last value that was valid.
+                        val typed = when {
+                            userText.isBlank() -> "Enter a user name"
+                            config.sftp && sftpPortText.toIntOrNull() != config.sftpPort -> "SFTP port: pick a number from 1024 to 65535"
+                            config.ftp && ftpPortText.toIntOrNull() != config.ftpPort -> "FTP port: pick a number from 1024 to 65535"
+                            else -> null
+                        }
+                        if (typed != null) say(typed) else {
+                            // Without the notification there's no sign that sharing is on once filex is left.
+                            if (android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                            } else share.start()?.let(say)
+                        }
+                    }, enabled = !state.starting, modifier = Modifier.fillMaxWidth(),
                 ) {
                     if (state.starting) { LoadingIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(8.dp)); Text("Starting…") }
                     else { Icon(Icons.Rounded.PlayArrow, null); Spacer(Modifier.width(8.dp)); Text("Start sharing") }
@@ -745,7 +773,7 @@ private fun LoginRows(config: ShareConfig, shown: Boolean, onShown: (Boolean) ->
             Text(if (shown) config.password else "•".repeat(config.password.length.coerceAtMost(12)), style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Monospace)
         }
         IconButton(onClick = { onShown(!shown) }) { Icon(if (shown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (shown) "Hide" else "Show") }
-        IconButton(onClick = { Intents.copyText(context, "password", config.password); say("Password copied") }) { Icon(Icons.Rounded.ContentCopy, "Copy password") }
+        IconButton(onClick = { Intents.copyText(context, "password", config.password, secret = true); say("Password copied") }) { Icon(Icons.Rounded.ContentCopy, "Copy password") }
     }
     if (config.guestsAllowed) Text("Guests can also log in as \"anonymous\" without a password (FTP, read-only).",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

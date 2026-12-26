@@ -45,6 +45,8 @@ data class RemoteServer(
     val trusted: String? = null,
 ) {
     val title get() = name.ifBlank { host }
+    /** Never with the password: this ends up in logs and crash reports. */
+    override fun toString() = "RemoteServer($id, ${protocol.name}, $host:$port)"
     /** "sftp://me@host:2222" (port only when it isn't the usual one). */
     fun baseUrl(): String {
         val who = if (protocol.isFtp && anonymous) "" else if (user.isNotEmpty()) java.net.URLEncoder.encode(user, "UTF-8").replace("+", "%20") + "@" else ""

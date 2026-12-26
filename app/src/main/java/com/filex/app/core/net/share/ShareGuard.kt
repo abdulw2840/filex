@@ -1,35 +1,69 @@
 package com.filex.app.core.net.share
 
+import com.filex.app.core.fs.PrivatePlaces
 import java.io.File
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 
 /**
  * What a device connected to "Share this phone" may reach: only what is really inside the shared folder (a link
- * pointing out of it is refused), and never filex's own private places: the vault, the recycle bin and filex's
- * folders under Android/. Checked on the real path, so a link or "..", or a different spelling can't get around it.
+ * leading out of it is refused), and never filex's own private places (see [PrivatePlaces]).
+ *
+ * Everything is judged by the real place on the storage, so a link, a different spelling or a name that isn't there
+ * yet can't get around it. Anything that can't be judged is refused.
  */
 internal class ShareGuard(folder: String) {
-    private val root: String = File(folder).canonicalPath.trimEnd('/').ifEmpty { "/" }
+    private val root: Path = File(folder).canonicalFile.toPath()
 
-    /** Folder names that are filex's own wherever they appear. */
-    private val privateNames = setOf(".filex_vault", ".filex_trash")
-    private val privateApp = Regex("(^|/)Android/(data|obb|media)/com\\.filex\\.app(/|$)")
-
-    /** True when [file] may be served. A missing file is judged by its real parent (it may be about to be created). */
+    /** True when [file] may be seen, read, written or created. */
     fun allowed(file: File): Boolean {
-        val real = runCatching { real(file) }.getOrNull() ?: return false
-        if (real != root && !real.startsWith(if (root == "/") "/" else "$root/")) return false
-        if (real.split('/').any { it in privateNames }) return false
-        if (privateApp.containsMatchIn(real)) return false
-        return true
+        val real = real(file) ?: return false
+        return real.startsWith(root) && !PrivatePlaces.isPrivate(real.toString())
     }
 
-    private fun real(f: File): String {
-        var cur = f.absoluteFile
-        val tail = ArrayList<String>()
-        // Walk up to the nearest part that exists, resolve that (links included), then add back the rest.
-        while (!cur.exists() && cur.parentFile != null) { tail.add(0, cur.name); cur = cur.parentFile!! }
-        val base = cur.canonicalPath.trimEnd('/')
-        for (t in tail) if (t == ".." || t == ".") throw SecurityException("bad path")
-        return (listOf(base) + tail).joinToString("/").ifEmpty { "/" }
+    /** True when [file] may be deleted, or moved away: not the shared folder itself, nor a folder with a private place in it. */
+    fun removable(file: File): Boolean {
+        val real = real(file) ?: return false
+        return real != root && allowed(file) && !PrivatePlaces.holdsPrivate(real.toFile())
+    }
+
+    /** Where [f] really is. Its part that doesn't exist yet is kept as written. Null: a link that leads nowhere, or "..". */
+    private fun real(f: File): Path? = runCatching {
+        var cur: Path = f.absoluteFile.toPath()
+        if (cur.any { it.toString() == ".." || it.toString() == "." }) return null
+        val missing = ArrayList<Path>()
+        // The nearest part that exists, links counted as existing: writing "through" a dangling link would create its target.
+        while (!Files.exists(cur, LinkOption.NOFOLLOW_LINKS)) {
+            missing.add(0, cur.fileName ?: return null)
+            cur = cur.parent ?: return null
+        }
+        missing.fold(cur.toRealPath()) { at, name -> at.resolve(name) }
+    }.getOrNull()
+}
+
+/** Which networks sharing answers on: Wi-Fi, the hotspot, Ethernet and USB. Never mobile data or a VPN. */
+internal object ShareNetworks {
+    private val away = listOf("rmnet", "ccmni", "seth", "pdp", "dummy", "tun", "tap", "wg", "ppp", "ipsec", "clat", "v4-", "xfrm", "vti")
+
+    fun isNearby(name: String): Boolean = away.none { name.startsWith(it) }
+
+    /** True when a connection that arrived at this phone's address [local] came over a nearby network. */
+    fun accepts(local: InetAddress?): Boolean {
+        if (local == null) return false
+        if (local.isLoopbackAddress) return true
+        val privateAddress = when (local) {
+            is Inet4Address -> local.isSiteLocalAddress || local.isLinkLocalAddress
+            // fc00::/7 and fe80::/10: addresses that only mean something on the local network.
+            is Inet6Address -> local.isLinkLocalAddress || (local.address[0].toInt() and 0xFE) == 0xFC
+            else -> false
+        }
+        if (!privateAddress) return false
+        val n = runCatching { NetworkInterface.getByInetAddress(local) }.getOrNull() ?: return false
+        return isNearby(n.name)
     }
 }

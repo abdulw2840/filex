@@ -13,7 +13,7 @@ package com.filex.app.core.teledrive
 object DrivePaths {
     const val FOLDER_MARKER = "[TeleDrive Folder]"
     private val PATH_TAG = Regex("#td_path:([^\\n]*)")
-    private val NAME_TAG = Regex("#td_name:([^\\n]*)")
+    private val NAME_TAG = Regex("(?m)^\\s*#td_name:([^\\n]*)")
 
     fun normalize(raw: String): String {
         val parts = raw.trim().replace('\\', '/').split('/').filter { it.isNotBlank() && it != "." && it != ".." }

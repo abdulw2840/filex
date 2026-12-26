@@ -114,10 +114,14 @@ class PdfTextLayers(private val file: File) : AutoCloseable {
         }
     }
 
+    /** A page being read has to finish first: closed in the background, once it has. */
     override fun close() {
         closed = true
-        runCatching { doc?.close() }
-        doc = null
+        Thread({
+            kotlinx.coroutines.runBlocking {
+                lock.withLock { runCatching { doc?.close() }; doc = null }
+            }
+        }, "pdf-text-close").start()
     }
 
     private fun build(index: Int): PdfPageLayer {

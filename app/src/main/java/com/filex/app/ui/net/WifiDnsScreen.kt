@@ -271,7 +271,7 @@ private fun WifiRow(w: SavedWifi, onQr: () -> Unit) {
             }
             if (w.password != null) {
                 IconButton(onClick = { shown = !shown }) { Icon(if (shown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (shown) "Hide" else "Show") }
-                IconButton(onClick = { Intents.copyText(ctx, "Wi-Fi password", w.password) }) { Icon(Icons.Rounded.ContentCopy, "Copy password") }
+                IconButton(onClick = { Intents.copyText(ctx, "Wi-Fi password", w.password, secret = true) }) { Icon(Icons.Rounded.ContentCopy, "Copy password") }
             }
             IconButton(onClick = onQr) { Icon(Icons.Rounded.QrCode2, "Share as QR code") }
         }

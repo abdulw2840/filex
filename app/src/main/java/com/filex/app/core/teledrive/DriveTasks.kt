@@ -119,15 +119,45 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
                 setTotals(uris.size + if (uris.isEmpty() && !text.isNullOrBlank()) 1 else 0, uris.sumOf { sizeOf(it).coerceAtLeast(0) })
                 // One file at a time: uploaded straight from where it is when filex can read it, otherwise copied,
                 // uploaded and the copy deleted at once. Copying everything first needed room for all of it.
+                // The right to read them ends with the sharing screen, so they're all opened while it's still there: what is
+                // open stays readable. A few hundred at a time (the phone's limit); the screen goes once the last one is open.
+                val direct = uris.map { directFile(it) }
+                val opened = HashMap<Int, java.io.InputStream?>()
+                var nextToOpen = 0
+                fun openAhead() {
+                    while (nextToOpen < uris.size && opened.size < 200) {
+                        val k = nextToOpen++
+                        if (direct[k] == null) opened[k] = runCatching { app.contentResolver.openInputStream(uris[k]) }.getOrNull()
+                    }
+                    if (nextToOpen >= uris.size) ready()
+                }
+                val guard = com.filex.app.core.fs.SpaceGuard { dir.usableSpace }
                 val jobs = sequence {
-                    for (u in uris) {
-                        val direct = directFile(u)
-                        if (direct != null) { yield(direct to DrivePaths.normalize(folder)); continue }
+                    for ((k, u) in uris.withIndex()) {
+                        val here = direct[k]
+                        if (here != null) { yield(here to DrivePaths.normalize(folder)); continue }
+                        openAhead()
                         val name = unique(displayName(u) ?: "file_${System.currentTimeMillis()}")
                         val out = File(dir, name)
+                        val source = opened.remove(k)
+                        val size = sizeOf(u)
+                        if (size > 0 && size > dir.usableSpace - com.filex.app.core.fs.SpaceGuard.RESERVE) {
+                            runCatching { source?.close() }
+                            warn("$name: not enough free space on this phone to prepare it")
+                            continue
+                        }
                         val ok = runCatching {
-                            app.contentResolver.openInputStream(u)?.use { input -> out.outputStream().use { input.copyTo(it, 256 * 1024) } }
-                                ?: throw IllegalStateException("no data")
+                            (source ?: throw IllegalStateException("no data")).use { input ->
+                                out.outputStream().use { o ->
+                                    val buf = ByteArray(256 * 1024)
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n < 0) break
+                                        o.write(buf, 0, n)
+                                        guard.wrote(n.toLong())
+                                    }
+                                }
+                            }
                         }.isSuccess
                         if (ok) { temps += out; yield(out to DrivePaths.normalize(folder)) }
                         else { out.delete(); warn("Couldn't read $name from the sharing app") }
@@ -140,17 +170,16 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
                         yield(f to DrivePaths.normalize(folder))
                     }
                 }
-                ready()
+                openAhead()
                 // Noted before starting, so files still to go can be offered again if filex gets killed.
                 val jid = PendingUploads.begin()
                 try {
                     // Only files filex can open again later can be offered for a retry; content:// shares end with the sharing screen.
-                    PendingUploads.add(app, uris.mapNotNull { u ->
-                        directFile(u)?.let { direct -> PendingUploads.Item(jid, direct.name, direct.path, DrivePaths.normalize(folder)) }
-                    })
+                    PendingUploads.add(app, direct.filterNotNull().map { PendingUploads.Item(jid, it.name, it.path, DrivePaths.normalize(folder)) })
                     uploadAll(jobs, jid, isTemp = { it in temps }) { f -> if (f in temps) f.delete() }
                 } finally {
                     PendingUploads.finish(app, jid)
+                    opened.values.forEach { runCatching { it?.close() } }
                 }
             } catch (e: Throwable) {
                 ready()
@@ -292,7 +321,9 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
         }
 
     fun renameFolder(folder: String, newName: String): Long {
-        val dest = DrivePaths.join(DrivePaths.parent(folder) ?: "/", DrivePaths.cleanName(newName))
+        // An empty name would put everything into the folder above.
+        val clean = DrivePaths.cleanName(newName).ifEmpty { DrivePaths.name(folder) }
+        val dest = DrivePaths.join(DrivePaths.parent(folder) ?: "/", clean)
         return ops.custom(OpKind.MOVE, DrivePaths.name(folder), label(dest), origin = "teledrive") {
             setTotals(drive.index.value?.filesUnder(folder)?.size ?: 0, 0)
             drive.relocateFolder(folder, dest) { step(it) }
@@ -314,7 +345,8 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
     private fun directFile(u: Uri): File? = runCatching {
         val path = if (u.scheme == "file") u.path else
             app.contentResolver.query(u, arrayOf("_data"), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-        path?.let(::File)?.takeIf { it.isFile && it.canRead() && !com.filex.app.util.Intents.isPrivate(app, it.path) }
+        // The path is the other app's word: one into filex's cache (open vault files), its own folders or the vault is refused.
+        path?.let(::File)?.takeIf { it.isFile && it.canRead() && !com.filex.app.util.Intents.isPrivateIncoming(app, it.path) }
     }.getOrNull()
 
     companion object {

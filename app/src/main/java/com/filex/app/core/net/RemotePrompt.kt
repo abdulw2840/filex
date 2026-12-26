@@ -48,6 +48,16 @@ class RemotePrompt : RemoteFileSystem.Asker {
     override fun question(server: RemoteServer, prompt: String, echo: Boolean): String? =
         wait<String?> { Ask.Question(server.title, prompt, echo, it) }
 
+    /** The user gave up on connecting: the question on screen is answered with "no". */
+    fun dismiss() {
+        when (val a = _current.value) {
+            is Ask.Trust -> a.answer.complete(false)
+            is Ask.Password -> a.answer.complete(null)
+            is Ask.Question -> a.answer.complete(null)
+            null -> Unit
+        }
+    }
+
     private fun <T> wait(make: (CompletableDeferred<T>) -> Ask): T? {
         if (Looper.myLooper() == Looper.getMainLooper()) return null
         synchronized(one) {

@@ -78,12 +78,22 @@ internal object PdfEdits {
         else -> null
     }
 
+    /** The PDF [job] works on; null when what it makes isn't a copy of one. */
+    fun inputOf(job: PdfJob): File? = when (job) {
+        is InsertPagesJob -> job.input; is PageSizeJob -> job.input; is HeaderFooterJob -> job.input; is BookmarksJob -> job.input
+        is FillFormJob -> job.input; is RedactJob -> job.input; is AnnotateJob -> job.input
+        else -> null
+    }
+
     fun withOut(job: PdfJob, out: File): PdfJob = when (job) {
         is InsertPagesJob -> job.copy(out = out); is PageSizeJob -> job.copy(out = out); is HeaderFooterJob -> job.copy(out = out)
         is TextToPdfJob -> job.copy(out = out); is CompareJob -> job.copy(out = out); is BookmarksJob -> job.copy(out = out)
         is FillFormJob -> job.copy(out = out); is RedactJob -> job.copy(out = out); is AnnotateJob -> job.copy(out = out)
         else -> job
     }
+
+    /** A protected PDF can only be saved again without its protection (the runner then says so); saving would fail otherwise. */
+    private fun edit(f: File, password: String?): PDDocument = PdfTools.load(f, password).also { it.isAllSecurityToBeRemoved = true }
 
     fun run(job: PdfJob, task: TaskContext): List<File> = listOf(
         when (job) {
@@ -107,7 +117,7 @@ internal object PdfEdits {
 
     // ------------------------------------------------------------ insert pages
 
-    private fun insertPages(j: InsertPagesJob, task: TaskContext): File = PdfTools.load(j.input, j.password).use { doc ->
+    private fun insertPages(j: InsertPagesJob, task: TaskContext): File = edit(j.input, j.password).use { doc ->
         if (j.blank <= 0 && j.from == null) throw IllegalArgumentException("Add blank pages or choose a PDF to insert")
         val n = doc.numberOfPages
         val at = j.before.coerceIn(0, n)
@@ -145,7 +155,7 @@ internal object PdfEdits {
 
     // ------------------------------------------------------------ page size
 
-    private fun pageSize(j: PageSizeJob, task: TaskContext): File = PdfTools.load(j.input, j.password).use { src ->
+    private fun pageSize(j: PageSizeJob, task: TaskContext): File = edit(j.input, j.password).use { src ->
         val n = src.numberOfPages
         task.setTotals(n, 0)
         val m = j.crop
@@ -217,7 +227,7 @@ internal object PdfEdits {
 
     // ------------------------------------------------------------ headers & footers
 
-    private fun headerFooter(j: HeaderFooterJob, task: TaskContext): File = PdfTools.load(j.input, j.password).use { doc ->
+    private fun headerFooter(j: HeaderFooterJob, task: TaskContext): File = edit(j.input, j.password).use { doc ->
         if (j.header.isBlank() && j.footer.isBlank()) throw IllegalArgumentException("Type a header or a footer")
         val font = PdfFont(doc)
         val n = doc.numberOfPages
@@ -233,6 +243,7 @@ internal object PdfEdits {
             }
             task.tick("Page ${i + 1}")
         }
+        font.tell(task)
         doc.save(j.out)
         j.out
     }
@@ -305,6 +316,7 @@ internal object PdfEdits {
             } finally {
                 runCatching { cs?.close() }
             }
+            font.tell(task)
             doc.save(j.out)
         }
         return j.out
@@ -355,9 +367,23 @@ internal object PdfEdits {
                 report.append("Comparing the text of\n  A: ${j.a.name} ($na page${if (na == 1) "" else "s"})\n  B: ${j.b.name} ($nb page${if (nb == 1) "" else "s"})\n")
                 report.append("Only the text is compared, not pictures or layout.  − = only in A   + = only in B\n\n")
                 val same = ArrayList<Int>()
+                val unread = ArrayList<Int>()
                 for (p in 0 until pages) {
                     val la = if (p < na) pageLines(da, p) else emptyList()
                     val lb = if (p < nb) pageLines(db, p) else emptyList()
+                    if (la == null || lb == null) {
+                        unread += p + 1
+                        report.append("Page ${p + 1}\n  The text in ${if (la == null && lb == null) "both PDFs" else if (la == null) "A" else "B"} couldn't be read, so it wasn't compared.\n\n")
+                        task.warn("Page ${p + 1}: its text couldn't be read")
+                        task.tick("Page ${p + 1}")
+                        continue
+                    }
+                    if (la.isEmpty() && lb.isEmpty() && p < na && p < nb && (hasPictures(da.getPage(p)) || hasPictures(db.getPage(p)))) {
+                        unread += p + 1
+                        report.append("Page ${p + 1}\n  Only pictures, no text to compare.\n\n")
+                        task.tick("Page ${p + 1}")
+                        continue
+                    }
                     val diff = diff(la, lb)
                     if (diff.isEmpty()) same += p + 1
                     else {
@@ -367,7 +393,13 @@ internal object PdfEdits {
                     }
                     task.tick("Page ${p + 1}")
                 }
-                report.append(if (same.size == pages) "The text is the same on every page." else if (same.isEmpty()) "Every page differs." else "Same text on pages: ${ranges(same)}")
+                report.append(when {
+                    same.size == pages -> "The text is the same on every page."
+                    same.size + unread.size == pages && same.isNotEmpty() -> "The text is the same on pages ${ranges(same)}. Not compared: ${ranges(unread)}."
+                    same.isEmpty() && unread.size == pages -> "No page had text that could be compared."
+                    same.isEmpty() && unread.isEmpty() -> "Every page differs."
+                    else -> "Same text on pages: ${if (same.isEmpty()) "none" else ranges(same)}" + if (unread.isEmpty()) "" else ". Not compared: ${ranges(unread)}"
+                })
                 report.append('\n')
             }
         }
@@ -375,17 +407,26 @@ internal object PdfEdits {
         return j.out
     }
 
-    private fun pageLines(doc: PDDocument, p: Int): List<String> = runCatching {
-        PDFTextStripper().apply { sortByPosition = true; startPage = p + 1; endPage = p + 1 }.getText(doc)
-            .split('\n').map { it.trim().replace(Regex("\\s+"), " ") }.filter { it.isNotEmpty() }
-    }.getOrDefault(emptyList())
+    /** Null when the page's text can't be read: that isn't the same as a page without text. */
+    private fun pageLines(doc: PDDocument, p: Int): List<String>? {
+        for (sorted in listOf(true, false)) runCatching {
+            return PDFTextStripper().apply { sortByPosition = sorted; startPage = p + 1; endPage = p + 1 }.getText(doc)
+                .split('\n').map { it.trim().replace(Regex("\\s+"), " ") }.filter { it.isNotEmpty() }
+        }
+        return null
+    }
 
     /** Lines only in [a] (−) and only in [b] (+), in order (longest common subsequence). */
     private fun diff(a: List<String>, b: List<String>): List<String> {
         if (a == b) return emptyList()
-        if (a.size * b.size > 4_000_000) {
-            val sa = a.toHashSet(); val sb = b.toHashSet()
-            return a.filter { it !in sb }.map { "− $it" } + b.filter { it !in sa }.map { "+ $it" }
+        if (a.size.toLong() * b.size > 4_000_000) {
+            // Too long to line up: counted instead, so a line that's there twice in one and once in the other still shows.
+            fun extra(from: List<String>, other: List<String>): List<String> {
+                val left = HashMap<String, Int>()
+                other.forEach { left.merge(it, 1) { x, y -> x + y } }
+                return from.filter { l -> val k = left[l] ?: 0; if (k > 0) left[l] = k - 1; k == 0 }
+            }
+            return extra(a, b).map { "− $it" } + extra(b, a).map { "+ $it" }
         }
         val dp = Array(a.size + 1) { IntArray(b.size + 1) }
         for (i in a.indices.reversed()) for (k in b.indices.reversed()) {
@@ -430,7 +471,7 @@ internal object PdfEdits {
         out
     }
 
-    private fun bookmarks(j: BookmarksJob, task: TaskContext): File = PdfTools.load(j.input, j.password).use { doc ->
+    private fun bookmarks(j: BookmarksJob, task: TaskContext): File = edit(j.input, j.password).use { doc ->
         val n = doc.numberOfPages
         task.setTotals(j.items.size.coerceAtLeast(1), 0)
         if (j.items.isEmpty()) {
@@ -477,7 +518,7 @@ internal object PdfEdits {
         out
     }
 
-    private fun fillForm(j: FillFormJob, task: TaskContext): File = PdfTools.load(j.input, j.password).use { doc ->
+    private fun fillForm(j: FillFormJob, task: TaskContext): File = edit(j.input, j.password).use { doc ->
         val form = doc.documentCatalog.acroForm ?: throw IllegalArgumentException("This PDF has no form to fill")
         task.setTotals(j.values.size.coerceAtLeast(1), 0)
         var failed = 0
@@ -486,8 +527,8 @@ internal object PdfEdits {
             val ok = runCatching {
                 when (f) {
                     is PDCheckBox -> if (v == "true") f.check() else f.unCheck()
-                    is PDRadioButton -> if (v.isNotEmpty()) f.setValue(v)
-                    is PDChoice -> if (v.isNotEmpty()) f.setValue(v)
+                    is PDRadioButton -> f.setValue(v.ifEmpty { "Off" })
+                    is PDChoice -> if (v.isNotEmpty()) f.setValue(v) else f.setValue(emptyList<String>())
                     is PDTextField -> f.setValue(v)
                     else -> Unit
                 }
@@ -505,63 +546,65 @@ internal object PdfEdits {
 
     /**
      * Every page with something to hide is re-drawn as a picture with black boxes over it, so the hidden text is
-     * really gone (not just covered); the other pages stay exactly as they were.
+     * really gone (not just covered). Then the rest of the file is cleaned of it ([PdfScrub]), and the saved file is
+     * searched once more: if a word is still there, nothing is kept.
      */
     private fun redact(j: RedactJob, task: TaskContext): File {
+        val terms = j.terms.map { it.trim() }.filter { PdfSearch.squash(it).length >= 2 }
+        if (terms.isEmpty() && j.terms.any { it.isNotBlank() }) throw IllegalArgumentException("Each word to black out needs at least 2 letters")
         val plain = PdfTools.decryptedCopy(j.input, j.password)
         try {
-            val boxes = HashMap<Int, MutableList<PdfBox>>()
-            // Found words, kept apart: their boxes only reach the font's text height and get a generous margin below.
-            val words = HashMap<Int, MutableList<PdfBox>>()
-            j.boxes.forEach { (p, l) -> if (l.isNotEmpty()) boxes.getOrPut(p) { ArrayList() } += l }
-            for (term in j.terms.map { it.trim() }.filter { it.length >= 2 }) {
-                PdfSearch.search(plain, term).forEach { h ->
-                    words.getOrPut(h.page) { ArrayList() } += PdfBox(h.left, h.top, h.right, h.bottom)
-                    boxes.getOrPut(h.page) { ArrayList() }
+            PdfTools.load(plain, null).use { doc ->
+                val n = doc.numberOfPages
+                val scrub = PdfScrub(doc, terms)
+                val boxes = HashMap<Int, MutableList<PdfBox>>()
+                j.boxes.forEach { (p, l) -> if (l.isNotEmpty() && p in 0 until n) boxes.getOrPut(p) { ArrayList() } += l }
+                task.setTotals(n, 0)
+                task.status("Looking for the words…")
+                // Fields and comments are looked at while they still are fields and comments.
+                for (p in 0 until n) scrub.notes(doc.getPage(p)).takeIf { it.isNotEmpty() }?.let { boxes.getOrPut(p) { ArrayList() } += it }
+                val withFields = (0 until n).filter { scrub.hasFields(doc.getPage(it)) }
+                // A form that can't be made part of the page: its pages are saved as pictures too.
+                if (!scrub.flattenForm()) withFields.forEach { boxes.getOrPut(it) { ArrayList() } }
+                val unread = ArrayList<Int>()
+                if (terms.isNotEmpty()) for (p in 0 until n) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                    val glyphs = pageText(doc, p)
+                    if (glyphs == null || !glyphs.any { PdfSearch.readable(it) }) { if (hasPictures(doc.getPage(p)) || glyphs == null) unread += p }
+                    val found = glyphs.orEmpty().flatMap { g -> terms.flatMap { PdfSearch.findLoose(g, it) } }
+                    if (found.isNotEmpty()) boxes.getOrPut(p) { ArrayList() } += found.flatMap { g -> PdfPageLayer.lines(g.map { it.cover }) }
                 }
-            }
-            if (boxes.isEmpty()) throw IllegalArgumentException("Nothing to black out: none of the words were found and no areas were marked")
-            PdfTools.load(plain, null).use { src ->
-                PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dst ->
-                    ParcelFileDescriptor.open(plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                        PdfRenderer(pfd).use { r ->
-                            val n = src.numberOfPages
-                            task.setTotals(n, 0)
-                            for (i in 0 until n) {
-                                val marks = boxes[i]
-                                if (marks == null) dst.importPage(src.getPage(i))
-                                else r.openPage(i).use { p ->
-                                    val scale = (200f / 72f).coerceAtMost(3000f / maxOf(p.width, p.height))
-                                    val bmp = Bitmap.createBitmap((p.width * scale).toInt().coerceAtLeast(1), (p.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-                                    try {
-                                        bmp.eraseColor(android.graphics.Color.WHITE)
-                                        p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                        val c = android.graphics.Canvas(bmp)
-                                        val paint = android.graphics.Paint().apply { color = android.graphics.Color.BLACK }
-                                        marks.forEach { b ->
-                                            c.drawRect(b.left * bmp.width - 2, b.top * bmp.height - 2, b.right * bmp.width + 2, b.bottom * bmp.height + 2, paint)
-                                        }
-                                        // Tall letters and descenders reach past the font's text height: cover well above and below.
-                                        words[i].orEmpty().forEach { b ->
-                                            val hpx = (b.bottom - b.top) * bmp.height
-                                            c.drawRect(b.left * bmp.width - hpx * 0.25f, b.top * bmp.height - hpx * 0.55f,
-                                                b.right * bmp.width + hpx * 0.25f, b.bottom * bmp.height + hpx * 0.45f, paint)
-                                        }
-                                        val img = JPEGFactory.createFromImage(dst, bmp, 0.9f)
-                                        val rect = PDRectangle(p.width.toFloat(), p.height.toFloat())
-                                        val page = PDPage(rect)
-                                        dst.addPage(page)
-                                        PDPageContentStream(dst, page).use { it.drawImage(img, 0f, 0f, rect.width, rect.height) }
-                                    } finally {
-                                        bmp.recycle()
-                                    }
-                                }
-                                task.tick("Page ${i + 1}")
-                            }
+                val unreadText = if (unread.isEmpty()) null else "Page${if (unread.size == 1) "" else "s"} ${ranges(unread.map { it + 1 })}: " +
+                    "a picture or unreadable text, so the words can't be looked for there. Check ${if (unread.size == 1) "it" else "them"} and mark areas by hand."
+                if (boxes.isEmpty()) throw IllegalArgumentException("Nothing to black out: none of the words were found. " + unreadText.orEmpty())
+                unreadText?.let(task::warn)
+
+                scrub.separateResources()
+                task.status("Blacking out…")
+                ParcelFileDescriptor.open(plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { r ->
+                        for (i in boxes.keys.sorted()) {
+                            r.openPage(i).use { p -> blackOut(doc, scrub, doc.getPage(i), p, boxes.getValue(i)) }
+                            task.tick("Page ${i + 1}")
+                        }
+                        // Pages that stay may list pictures of the replaced ones. When it can't be told which, they become pictures too.
+                        for (i in 0 until n) if (i !in boxes) {
+                            runCatching { scrub.dropUnused(doc.getPage(i)) }.onFailure { r.openPage(i).use { p -> blackOut(doc, scrub, doc.getPage(i), p, emptyList()) } }
+                            task.tick("Page ${i + 1}")
                         }
                     }
-                    dst.save(j.out)
                 }
+                val files = (0 until n).sumOf { scrub.dropAttachments(doc.getPage(it)) }
+                if (files > 0) task.warn("$files attachment${if (files == 1) "" else "s"} removed: filex can't look inside them for the words")
+                scrub.rest()
+                doc.isAllSecurityToBeRemoved = true
+                task.status("Saving…")
+                doc.save(j.out)
+            }
+            task.status("Checking the result…")
+            PdfTools.load(j.out, null).use { doc ->
+                val left = (0 until doc.numberOfPages).filter { p -> pageText(doc, p).orEmpty().any { g -> terms.any { PdfSearch.findLoose(g, it).isNotEmpty() } } }
+                if (left.isNotEmpty()) throw IllegalStateException("A word was still readable on page ${ranges(left.map { it + 1 })} afterwards, so nothing was saved. Mark it by hand and try again.")
             }
         } finally {
             if (plain != j.input) plain.delete()
@@ -569,9 +612,33 @@ internal object PdfEdits {
         return j.out
     }
 
+    /** The page's text read twice, as seen and as stored: a phrase over two columns or lines is whole in one of them. Null: unreadable. */
+    private fun pageText(doc: PDDocument, p: Int): List<List<PdfSearch.Glyph?>>? =
+        listOf(true, false).mapNotNull { sorted -> runCatching { PdfSearch.glyphs(doc, p, sorted) }.getOrNull() }.takeIf { it.isNotEmpty() }
+
+    private fun hasPictures(page: PDPage): Boolean = runCatching { page.resources?.xObjectNames?.any() == true }.getOrDefault(true)
+
+    private fun blackOut(doc: PDDocument, scrub: PdfScrub, target: PDPage, p: PdfRenderer.Page, marks: List<PdfBox>) {
+        val scale = (200f / 72f).coerceAtMost(3000f / maxOf(p.width, p.height).coerceAtLeast(1))
+        val bmp = Bitmap.createBitmap((p.width * scale).toInt().coerceAtLeast(1), (p.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        try {
+            bmp.eraseColor(android.graphics.Color.WHITE)
+            // As shown on the screen: a comment that only appears in print would come up unseen, and uncovered.
+            p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            val c = android.graphics.Canvas(bmp)
+            val paint = android.graphics.Paint().apply { color = android.graphics.Color.BLACK }
+            for (b in marks) c.drawRect(b.left * bmp.width - 2, b.top * bmp.height - 2, b.right * bmp.width + 2, b.bottom * bmp.height + 2, paint)
+            val img = JPEGFactory.createFromImage(doc, bmp, 0.9f)
+            scrub.empty(target, p.width.toFloat(), p.height.toFloat())
+            PDPageContentStream(doc, target).use { it.drawImage(img, 0f, 0f, p.width.toFloat(), p.height.toFloat()) }
+        } finally {
+            bmp.recycle()
+        }
+    }
+
     // ------------------------------------------------------------ annotate
 
-    private fun annotate(j: AnnotateJob, task: TaskContext): File = PdfTools.load(j.input, j.password).use { doc ->
+    private fun annotate(j: AnnotateJob, task: TaskContext): File = edit(j.input, j.password).use { doc ->
         val marks = j.marks.filterValues { it.isNotEmpty() }
         if (marks.isEmpty()) throw IllegalArgumentException("Draw or write something on a page first")
         val font = PdfFont(doc)
@@ -610,6 +677,7 @@ internal object PdfEdits {
             }
             task.tick("Page ${p + 1}")
         }
+        font.tell(task)
         doc.save(j.out)
         j.out
     }
@@ -631,6 +699,14 @@ internal class PageGeometry(page: PDPage) {
         return (box.lowerLeftX + u * box.width) to (box.lowerLeftY + v * box.height)
     }
 
+    /** From the page as shown (origin bottom left, sizes [shownW] × [shownH]) to the PDF's own coordinates: draw with this set. */
+    fun upright(): Matrix = when (rot) {
+        90 -> Matrix(0f, 1f, -1f, 0f, box.lowerLeftX + shownH, box.lowerLeftY)
+        180 -> Matrix(-1f, 0f, 0f, -1f, box.lowerLeftX + shownW, box.lowerLeftY + shownH)
+        270 -> Matrix(0f, -1f, 1f, 0f, box.lowerLeftX, box.lowerLeftY + shownW)
+        else -> Matrix(1f, 0f, 0f, 1f, box.lowerLeftX, box.lowerLeftY)
+    }
+
     /** A text matrix that writes upright (as the page is shown) with its baseline starting at (a, b). */
     fun textAt(a: Float, b: Float): Matrix {
         val (x, y) = toPdf(a, b)
@@ -648,6 +724,12 @@ internal class PdfFont(doc: PDDocument) {
         .mapNotNull { f -> runCatching { PDType0Font.load(doc, f) }.getOrNull() }
         .firstOrNull() ?: PDType1Font.HELVETICA
     private val ok = HashMap<Int, Boolean>()
+    private val missing = LinkedHashSet<String>()
+
+    /** Letters the font doesn't have (Arabic, Hindi, Chinese, emoji…) came out as "?": said, not left to be found later. */
+    fun tell(task: TaskContext) {
+        if (missing.isNotEmpty()) task.warn("The PDF font has no ${missing.take(12).joinToString(" ")}${if (missing.size > 12) " …" else ""}: shown as \"?\"")
+    }
 
     fun safe(s: String): String {
         val sb = StringBuilder()
@@ -657,7 +739,9 @@ internal class PdfFont(doc: PDDocument) {
             val ch = String(Character.toChars(cp))
             i += ch.length
             if (cp < 0x20) continue
-            sb.append(if (ok.getOrPut(cp) { runCatching { font.encode(ch); true }.getOrDefault(false) }) ch else "?")
+            val has = ok.getOrPut(cp) { runCatching { font.encode(ch); true }.getOrDefault(false) }
+            if (!has) missing += ch
+            sb.append(if (has) ch else "?")
         }
         return sb.toString()
     }

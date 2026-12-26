@@ -45,7 +45,18 @@ interface FileSystem {
         }
         if (aside.isEmpty()) return false
         if (!rename(to, aside)) return false
-        if (rename(from, to)) {
+        val moved = try {
+            rename(from, to)
+        } catch (e: FsException) {
+            // The connection may have dropped after it was done: look before deciding.
+            val there = runCatching { exists(to) }.getOrDefault(false)
+            if (!there && !runCatching { rename(aside, to) }.getOrDefault(false)) {
+                throw FsException("Couldn't replace \"${PathUtils.name(to)}\" (${e.message}); the original is safe at ${PathUtils.name(aside)}")
+            }
+            if (!there) throw e
+            true
+        }
+        if (moved) {
             val gone = runCatching { deleteSingle(aside) }.isSuccess && !exists(aside)
             if (!gone) throw FsException("\"${PathUtils.name(to)}\" was replaced, but its old version couldn't be removed: it's still at ${PathUtils.name(aside)}")
             return true

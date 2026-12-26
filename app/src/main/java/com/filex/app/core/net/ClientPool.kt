@@ -27,6 +27,8 @@ internal class ClientPool<T : Any>(
     private val permits = Semaphore(max, true)
     private val idle = ConcurrentLinkedDeque<Idle<T>>()
     private val inUse = AtomicInteger()
+    /** Lent out right now: closing the pool hangs these up too, so "Disconnect" stops a running transfer. */
+    private val lent = java.util.concurrent.ConcurrentHashMap.newKeySet<T>()
     @Volatile private var closed = false
 
     /** True while a connection is lent out (a listing, a transfer): the session isn't idle. */
@@ -42,10 +44,10 @@ internal class ClientPool<T : Any>(
                 if (closed) throw IOException("Disconnected")
                 val i = idle.pollLast() ?: break
                 val ok = runCatching { healthy(i.client, System.currentTimeMillis() - i.since) }.getOrDefault(false)
-                if (ok) return i.client
+                if (ok) return lend(i.client)
                 runCatching { dispose(i.client) }
             }
-            return open()
+            return lend(open())
         } catch (t: Throwable) {
             inUse.decrementAndGet()
             permits.release()
@@ -53,14 +55,22 @@ internal class ClientPool<T : Any>(
         }
     }
 
+    private fun lend(client: T): T {
+        lent += client
+        // Closed meanwhile: close() may already have gone through the lent ones.
+        if (closed) { lent -= client; runCatching { dispose(client) }; throw IOException("Disconnected") }
+        return client
+    }
+
     /** A connection opened outside [borrow] (the first login) joins the idle ones; nothing was lent out. */
     fun adopt(client: T) {
-        if (closed) { runCatching { dispose(client) }; return }
         idle.addLast(Idle(client, System.currentTimeMillis()))
+        if (closed) drain()
     }
 
     /** [reusable] false: the connection is closed (it failed, or is in an unknown state). */
     fun giveBack(client: T, reusable: Boolean) {
+        lent -= client
         try {
             if (reusable && !closed) idle.addLast(Idle(client, System.currentTimeMillis()))
             else runCatching { dispose(client) }
@@ -99,6 +109,7 @@ internal class ClientPool<T : Any>(
     override fun close() {
         closed = true
         drain()
+        for (c in lent.toList()) runCatching { dispose(c) }
     }
 }
 

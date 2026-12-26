@@ -9,13 +9,16 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.filex.app.FilexApp
 import com.filex.app.MainActivity
+import java.util.concurrent.Executors
 
 /**
  * Runs "Share this phone" (FTP / SFTP servers) while it's on: a notification says where to connect and stops it.
@@ -24,9 +27,12 @@ import com.filex.app.MainActivity
 class ShareService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    @Volatile private var worker: Thread? = null
-    /** Stop was asked for: servers still starting are closed as soon as they're up. */
-    @Volatile private var stopped = false
+    private val main = Handler(Looper.getMainLooper())
+    /** Servers start and stop here, one after the other: never on the main thread, never at the same time. */
+    private val work = Executors.newSingleThreadExecutor { Thread(it, "filex-share").apply { isDaemon = true } }
+    /** Which start is the current one; 0 = stopped. Set on the main thread, so a stop always beats a start still under way. */
+    @Volatile private var current = 0
+    private var starts = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -34,7 +40,7 @@ class ShareService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            shutDown()
+            stopSelf()
             return START_NOT_STICKY
         }
         if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java)?.createNotificationChannel(
@@ -46,21 +52,24 @@ class ShareService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        stopped = false
-        worker = Thread({
-            try {
-                share.startServers()
-                if (stopped) { share.stopServers(); return@Thread }
+        val me = ++starts
+        current = me
+        work.execute {
+            if (current != me) return@execute
+            val ok = runCatching { share.startServers() }.isSuccess
+            main.post {
+                // Stopped (or started again) meanwhile: onDestroy closes the servers, nothing is held.
+                if (current != me) return@post
+                if (!ok) { stopSelf(); return@post }
                 val st = share.state.value
                 val where = st.addresses.firstOrNull()
-                val text = if (where == null) "Connect this phone to Wi-Fi or turn on its hotspot"
-                    else listOfNotNull(st.sftpPort?.let { "sftp://$where:$it" }, st.ftpPort?.let { "ftp://$where:$it" }).joinToString("  ·  ")
-                foreground(text)
+                foreground(
+                    if (where == null) "Connect this phone to Wi-Fi or turn on its hotspot"
+                    else listOfNotNull(st.sftpPort?.let { "sftp://$where:$it" }, st.ftpPort?.let { "ftp://$where:$it" }).joinToString("  ·  "),
+                )
                 hold()
-            } catch (e: Exception) {
-                shutDown()
             }
-        }, "filex-share").apply { isDaemon = true; start() }
+        }
         return START_NOT_STICKY
     }
 
@@ -85,6 +94,7 @@ class ShareService : Service() {
     }
 
     private fun hold() {
+        release()
         runCatching {
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             @Suppress("DEPRECATION")
@@ -97,21 +107,22 @@ class ShareService : Service() {
         }
     }
 
-    private fun shutDown() {
-        stopped = true
-        runCatching { share.stopServers() }
+    private fun release() {
         runCatching { wifiLock?.release() }
         runCatching { wakeLock?.release() }
         wifiLock = null
         wakeLock = null
-        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
-        stopSelf()
     }
 
+    /** Every way of stopping ends here (the button, the notification, Android itself). */
     override fun onDestroy() {
-        runCatching { share.stopServers() }
-        runCatching { wifiLock?.release() }
-        runCatching { wakeLock?.release() }
+        current = 0
+        release()
+        val share = share
+        share.stopping()
+        // After a start still under way, so its servers are closed too.
+        work.execute { share.stopServers() }
+        work.shutdown()
         super.onDestroy()
     }
 
@@ -120,6 +131,7 @@ class ShareService : Service() {
         private const val ACTION_STOP = "com.filex.app.share.STOP"
         const val EXTRA_OPEN = "filex.openShare"
         fun start(c: Context): Boolean = runCatching { ContextCompat.startForegroundService(c, Intent(c, ShareService::class.java)) }.isSuccess
-        fun stop(c: Context) { runCatching { c.startService(Intent(c, ShareService::class.java).setAction(ACTION_STOP)) } }
+        /** Allowed at any time, also with filex in the background. */
+        fun stop(c: Context) { runCatching { c.stopService(Intent(c, ShareService::class.java)) } }
     }
 }

@@ -10,7 +10,8 @@ object FileNames {
     fun fit(name: String, maxBytes: Int = 200): String {
         if (utf8Bytes(name) <= maxBytes) return name
         val dot = name.lastIndexOf('.')
-        val ext = if (dot > 0 && name.length - dot <= 16) name.substring(dot) else ""
+        // An "extension" that takes up (nearly) the whole allowance isn't one worth keeping.
+        val ext = if (dot > 0 && name.length - dot <= 16) name.substring(dot).takeIf { utf8Bytes(it) <= maxBytes / 2 }.orEmpty() else ""
         val base = if (ext.isEmpty()) name else name.substring(0, dot)
         val budget = (maxBytes - utf8Bytes(ext)).coerceAtLeast(1)
         val out = StringBuilder()
@@ -24,7 +25,9 @@ object FileNames {
             used += n
             i += Character.charCount(cp)
         }
-        return out.toString().trimEnd() + ext
+        // Cutting can leave nothing, "." or "..": those would mean a folder.
+        val cut = out.toString().trimEnd() + ext
+        return if (cut.isEmpty() || cut == "." || cut == "..") "_" else cut
     }
 
     private fun utf8Bytes(s: String): Int {

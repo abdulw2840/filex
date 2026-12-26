@@ -4,7 +4,6 @@ import org.apache.ftpserver.ConnectionConfigFactory
 import org.apache.ftpserver.DataConnectionConfigurationFactory
 import org.apache.ftpserver.FtpServer
 import org.apache.ftpserver.FtpServerFactory
-import org.apache.ftpserver.filesystem.nativefs.NativeFileSystemFactory
 import org.apache.ftpserver.ftplet.Authentication
 import org.apache.ftpserver.ftplet.AuthenticationFailedException
 import org.apache.ftpserver.ftplet.Authority
@@ -29,7 +28,13 @@ import java.io.IOException
  * The FTP half of "Share this phone": [ShareConfig.folder] as the top folder (nothing above it can be reached),
  * one user, read-only when asked. FTP isn't encrypted: the screen says so and offers SFTP next to it.
  */
-class FtpShare(private val config: ShareConfig, private val event: (String) -> Unit) : Closeable {
+class FtpShare internal constructor(
+    private val config: ShareConfig,
+    private val logins: LoginGuard,
+    private val event: (String) -> Unit,
+) : Closeable {
+    constructor(config: ShareConfig, event: (String) -> Unit) : this(config, LoginGuard(), event)
+
     private val server: FtpServer
     /** The port it really listens on (the configured one; a free one when that was 0, in tests). */
     val port: Int
@@ -55,9 +60,9 @@ class FtpShare(private val config: ShareConfig, private val event: (String) -> U
                 loginFailureDelay = 1500
                 maxThreads = 0
             }.createConnectionConfig()
-            userManager = Users(config)
-            fileSystem = NativeFileSystemFactory().apply { isCreateHome = false; isCaseInsensitive = false }
-            ftplets = mapOf<String, org.apache.ftpserver.ftplet.Ftplet>("filex" to Events(event, ShareGuard(config.folder)))
+            userManager = Users(config, logins)
+            fileSystem = FtpFiles(ShareGuard(config.folder))
+            ftplets = mapOf<String, org.apache.ftpserver.ftplet.Ftplet>("filex" to Events(event))
         }
         server = factory.createServer()
         try {
@@ -76,9 +81,7 @@ class FtpShare(private val config: ShareConfig, private val event: (String) -> U
     override fun close() { runCatching { server.stop() } }
 
     /** The single user (and, when allowed, read-only guests). */
-    private class Users(private val config: ShareConfig) : UserManager {
-        private val guard = LoginGuard()
-
+    private class Users(private val config: ShareConfig, private val guard: LoginGuard) : UserManager {
         private fun user(name: String, write: Boolean): User = BaseUser().apply {
             this.name = name
             homeDirectory = config.folder
@@ -111,6 +114,7 @@ class FtpShare(private val config: ShareConfig, private val event: (String) -> U
                     throw AuthenticationFailedException("Wrong user name or password")
                 }
                 is AnonymousAuthentication -> {
+                    if (guard.locked(a.userMetadata?.inetAddress)) throw AuthenticationFailedException("Too many wrong passwords; try again in a few minutes")
                     if (config.guestsAllowed) return user(UserManager.ANONYMOUS, false)
                     throw AuthenticationFailedException("Guests aren't allowed")
                 }
@@ -127,30 +131,7 @@ class FtpShare(private val config: ShareConfig, private val event: (String) -> U
     }
 
     /** What the share screen's activity list shows: only what really happened (the server's answer was a success). */
-    private class Events(private val event: (String) -> Unit, private val guard: ShareGuard) : DefaultFtplet() {
-        private val pathCommands = setOf(
-            "RETR", "STOR", "STOU", "APPE", "DELE", "RMD", "XRMD", "MKD", "XMKD", "RNFR", "RNTO", "CWD", "XCWD",
-            "LIST", "NLST", "MLSD", "MLST", "SIZE", "MDTM", "MFMT", "STAT", "REST",
-        )
-
-        /** Links out of the folder and filex's private places are refused before the server acts on them. */
-        override fun beforeCommand(session: FtpSession, request: FtpRequest): FtpletResult? {
-            val cmd = request.command?.uppercase() ?: return FtpletResult.DEFAULT
-            if (cmd !in pathCommands || cmd == "REST") return FtpletResult.DEFAULT
-            // LIST -la: the options aren't a path.
-            var arg = request.argument?.trim().orEmpty()
-            if (cmd in setOf("LIST", "NLST", "STAT")) arg = arg.split(' ').filterNot { it.startsWith("-") }.joinToString(" ")
-            if (cmd == "MFMT") arg = arg.substringAfter(' ', "")
-            val view = session.fileSystemView ?: return FtpletResult.DEFAULT
-            val f = runCatching { if (arg.isEmpty()) view.workingDirectory else view.getFile(arg) }.getOrNull()
-            val physical = (f as? org.apache.ftpserver.filesystem.nativefs.impl.NativeFtpFile)?.physicalFile as? java.io.File
-            if (physical == null || !guard.allowed(physical)) {
-                session.write(org.apache.ftpserver.ftplet.DefaultFtpReply(550, "Not available"))
-                return FtpletResult.SKIP
-            }
-            return FtpletResult.DEFAULT
-        }
-
+    private class Events(private val event: (String) -> Unit) : DefaultFtplet() {
         private fun who(s: FtpSession) = s.clientAddress?.address?.hostAddress ?: "?"
         private fun name(r: FtpRequest) = r.argument?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { r.argument } ?: ""
 
@@ -168,6 +149,10 @@ class FtpShare(private val config: ShareConfig, private val event: (String) -> U
             }
             return FtpletResult.DEFAULT
         }
+
+        /** Only over Wi-Fi, the hotspot, Ethernet or USB: anything arriving over mobile data or a VPN is hung up on. */
+        override fun onConnect(session: FtpSession): FtpletResult? =
+            if (ShareNetworks.accepts(session.serverAddress?.address)) FtpletResult.DEFAULT else FtpletResult.DISCONNECT
 
         override fun onDisconnect(session: FtpSession): FtpletResult? {
             if (session.user != null) event("${who(session)} disconnected (FTP)")

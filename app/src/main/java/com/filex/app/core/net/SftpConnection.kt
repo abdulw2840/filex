@@ -46,6 +46,7 @@ class SftpConnection(
 ) : RemoteSession {
 
     @Volatile private var ask: TrustAsk? = null
+    @Volatile private var questionCancelled = false
 
     private val client: SshClient = SshClient.setUpDefaultClient().apply {
         // Nothing from a ~/.ssh folder: only what this server's settings say.
@@ -97,6 +98,8 @@ class SftpConnection(
                 session.auth().verify(Duration.ofSeconds(60))
             } catch (e: IOException) {
                 ask?.let { throw UntrustedServerException(it) }
+                // The one-time code was cancelled: that isn't a wrong password, and asking for one again helps nobody.
+                if (questionCancelled) throw RemoteLoginCancelled("Not connected: the server's question wasn't answered")
                 val m = e.message.orEmpty()
                 if (m.contains("authentication", ignoreCase = true) || m.contains("auth fail", ignoreCase = true)) {
                     throw RemoteAuthException(if (key != null) "The server didn't accept the key or the password" else "Wrong user name or password")
@@ -215,15 +218,20 @@ class SftpConnection(
         val c = pool.borrow()
         try {
             val input = c.read(path, BUFFER)
-            if (offset > 0) {
+            if (offset > 0) try {
                 var left = offset
                 while (left > 0) {
                     val n = input.skip(left)
                     if (n <= 0) { if (input.read() < 0) break else left-- } else left -= n
                 }
+            } catch (t: Throwable) {
+                // The file stays open on the server otherwise.
+                runCatching { input.close() }
+                throw t
             }
             return object : FilterInputStream(input) {
                 private var closed = false
+                override fun read(): Int = try { super.read() } catch (e: SftpException) { throw refusal(e) }
                 override fun read(b: ByteArray, off: Int, len: Int): Int = try { super.read(b, off, len) } catch (e: SftpException) { throw refusal(e) }
                 override fun close() {
                     if (closed) return
@@ -247,6 +255,7 @@ class SftpConnection(
             val out = c.write(path, BUFFER)
             return object : FilterOutputStream(out) {
                 private var closed = false
+                override fun write(b: Int) = try { out.write(b) } catch (e: SftpException) { throw refusal(e) }
                 override fun write(b: ByteArray, off: Int, len: Int) = try { out.write(b, off, len) } catch (e: SftpException) { throw refusal(e) }
                 override fun close() {
                     if (closed) return
@@ -307,7 +316,7 @@ class SftpConnection(
                     gavePassword = true
                     answers += password
                 } else {
-                    answers += question?.invoke(p.trim().ifEmpty { "Answer" }, shown) ?: return null
+                    answers += question?.invoke(p.trim().ifEmpty { "Answer" }, shown) ?: run { questionCancelled = true; return null }
                 }
             }
             return answers.toTypedArray()
@@ -356,6 +365,10 @@ class SftpConnection(
                     ?.toList().orEmpty()
             } catch (e: Exception) {
                 val m = e.message.orEmpty()
+                // PKCS#8 with a passphrase needs a crypto library Android doesn't have.
+                if (String(bytes, Charsets.ISO_8859_1).contains("BEGIN ENCRYPTED PRIVATE KEY") && passphrase.isNotEmpty()) {
+                    throw RemoteKeyException("This way of protecting a key isn't supported. Convert it to an OpenSSH key (ssh-keygen -p -f key), then choose it again.")
+                }
                 throw RemoteKeyException(
                     if (passphrase.isEmpty() && (m.contains("password", true) || m.contains("passphrase", true) || m.contains("encrypted", true))) "The key is protected: enter its passphrase"
                     else if (m.contains("password", true) || m.contains("passphrase", true) || m.contains("decrypt", true) || m.contains("pad", true)) "Couldn't unlock the key: wrong passphrase?"

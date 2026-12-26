@@ -308,16 +308,21 @@ fun ComparePanel(ws: PdfWorkspace, onPick: () -> Unit) {
 
 @Composable
 fun BookmarksPanel(ws: PdfWorkspace) {
+    var unread by remember { mutableStateOf<String?>(null) }
     val items = remember { mutableStateListOf<BookmarkEntry>() }
     var loaded by remember { mutableStateOf(false) }
     val count = ws.info?.pages ?: 0
     LaunchedEffect(ws.preview) {
+        loaded = false; unread = null; items.clear()
         val f = ws.preview ?: return@LaunchedEffect
-        val list = withContext(Dispatchers.IO) { runCatching { PdfEdits.readBookmarks(f, null) }.getOrDefault(emptyList()) }
-        items.clear(); items.addAll(list); loaded = true
+        withContext(Dispatchers.IO) { runCatching { PdfEdits.readBookmarks(f, null) } }
+            .onSuccess { items.addAll(it); loaded = true }
+            // Shown as "no bookmarks", saving would have removed the ones that are there.
+            .onFailure { unread = "This PDF's bookmarks couldn't be read, so they can't be changed here" }
     }
     SectionCard("Bookmarks (${items.size})") {
         when {
+            unread != null -> Hint(unread!!)
             !loaded -> Hint("Reading the bookmarks…")
             items.isEmpty() -> Hint("No bookmarks yet. Add one, or one for every page.")
         }
@@ -339,7 +344,12 @@ fun BookmarksPanel(ws: PdfWorkspace) {
                 IconButton(onClick = { items[i] = e.copy(level = e.level + 1) }, enabled = i > 0 && e.level <= items[i - 1].level) {
                     Icon(Icons.AutoMirrored.Rounded.FormatIndentIncrease, "Move in under the one above")
                 }
-                IconButton(onClick = { items.removeAt(i) }) { Icon(Icons.Rounded.Delete, "Remove") }
+                IconButton(onClick = {
+                    items.removeAt(i)
+                    // The ones under it move up a level, instead of ending up under the bookmark before it.
+                    var k = i
+                    while (k < items.size && items[k].level > e.level) { items[k] = items[k].let { it.copy(level = it.level - 1) }; k++ }
+                }) { Icon(Icons.Rounded.Delete, "Remove") }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -354,6 +364,7 @@ fun BookmarksPanel(ws: PdfWorkspace) {
     SideEffect {
         ws.factory = { o, _, _ ->
             val f = req(ws)
+            unread?.let { need(it) }
             if (!loaded) need("Still reading the bookmarks…")
             BookmarksJob(f, items.map { it.copy(page = it.page.coerceIn(0, (count - 1).coerceAtLeast(0))) }, o, ws.password.ifEmpty { null })
         }
@@ -364,19 +375,21 @@ fun BookmarksPanel(ws: PdfWorkspace) {
 
 @Composable
 fun FillFormPanel(ws: PdfWorkspace) {
+    var unread by remember { mutableStateOf<String?>(null) }
     val fields = remember { mutableStateListOf<FormField>() }
     val values = remember { mutableStateMapOf<String, String>() }
     var loaded by remember { mutableStateOf(false) }
     var flatten by remember { mutableStateOf(false) }
     LaunchedEffect(ws.preview) {
+        loaded = false; unread = null; fields.clear(); values.clear()
         val f = ws.preview ?: return@LaunchedEffect
-        val list = withContext(Dispatchers.IO) { runCatching { PdfEdits.readForm(f, null) }.getOrDefault(emptyList()) }
-        fields.clear(); fields.addAll(list)
-        values.clear(); list.forEach { values[it.name] = it.value }
-        loaded = true
+        withContext(Dispatchers.IO) { runCatching { PdfEdits.readForm(f, null) } }
+            .onSuccess { list -> fields.addAll(list); list.forEach { values[it.name] = it.value }; loaded = true }
+            .onFailure { unread = "This PDF's form couldn't be read" }
     }
     SectionCard("Fields (${fields.size})") {
         when {
+            unread != null -> Hint(unread!!)
             !loaded -> Hint("Reading the form…")
             fields.isEmpty() -> Hint("This PDF has no fields to fill. To write on a printed form, use Annotate.")
         }
@@ -392,7 +405,7 @@ fun FillFormPanel(ws: PdfWorkspace) {
                 }
                 FieldKind.RADIO, FieldKind.CHOICE -> if (f.options.isNotEmpty()) {
                     Text(f.label, style = MaterialTheme.typography.labelMedium)
-                    com.filex.app.ui.common.OptionGrid(f.options.map { it to it }, values[f.name] ?: "") { values[f.name] = it }
+                    com.filex.app.ui.common.OptionGrid(listOf("" to "None") + f.options.map { it to it }, values[f.name]?.takeIf { it != "Off" } ?: "") { values[f.name] = it }
                 }
             }
         }
@@ -404,6 +417,7 @@ fun FillFormPanel(ws: PdfWorkspace) {
     SideEffect {
         ws.factory = { o, _, _ ->
             val f = req(ws)
+            unread?.let { need(it) }
             if (!loaded) need("Still reading the form…")
             if (fields.isEmpty()) need("This PDF has no fields to fill")
             val changed = fields.mapNotNull { fl -> values[fl.name]?.takeIf { it != fl.value }?.let { fl.name to it } }.toMap()
@@ -460,12 +474,13 @@ private fun Modifier.drawGesture(onMove: (List<Offset>) -> Unit, onUp: (List<Off
 @Composable
 fun RedactPanel(ws: PdfWorkspace) {
     var terms by remember { mutableStateOf("") }
-    var page by remember { mutableIntStateOf(0) }
-    val boxes = remember { mutableStateMapOf<Int, List<PdfBox>>() }
+    // Another PDF starts clean: areas marked on the last one would land in the wrong places.
+    var page by remember(ws.primary) { mutableIntStateOf(0) }
+    val boxes = remember(ws.primary) { mutableStateMapOf<Int, List<PdfBox>>() }
     var drag by remember { mutableStateOf<PdfBox?>(null) }
     SectionCard("Words to black out") {
         OutlinedTextField(terms, { terms = it }, label = { Text("Words or phrases, separated by commas") }, modifier = Modifier.fillMaxWidth())
-        Hint("Every place they appear is blacked out (not case sensitive).")
+        Hint("Every place they appear is blacked out: in the text, comments, form answers and bookmarks. Capitals, accents, spaces and hyphens don't matter.")
     }
     SectionCard("Areas to black out") {
         Hint("Drag on the page to cover a picture, a signature or anything else.")
@@ -496,7 +511,7 @@ fun RedactPanel(ws: PdfWorkspace) {
             if (total > 0) Text("$total area${if (total == 1) "" else "s"}", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium)
         }
     }
-    Hint("Pages with something blacked out are saved as pictures, so the hidden text is gone for good. The other pages don't change.")
+    Hint("Pages with something blacked out are saved as pictures, so the hidden text is gone for good. The other pages look the same; the file's info, attachments and form fields are removed. Look the result over before you share it.")
     SideEffect {
         ws.factory = { o, _, _ ->
             val f = req(ws)
@@ -519,8 +534,8 @@ fun AnnotatePanel(ws: PdfWorkspace) {
     var tool by remember { mutableStateOf(Pen.PEN) }
     var color by remember { mutableIntStateOf(0xFF1565C0.toInt()) }
     var textSize by remember { mutableFloatStateOf(0.03f) }
-    var page by remember { mutableIntStateOf(0) }
-    val marks = remember { mutableStateMapOf<Int, List<PdfMark>>() }
+    var page by remember(ws.primary) { mutableIntStateOf(0) }
+    val marks = remember(ws.primary) { mutableStateMapOf<Int, List<PdfMark>>() }
     var stroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var noteAt by remember { mutableStateOf<Offset?>(null) }
     val palette = if (tool == Pen.MARKER) listOf(0xFFFFEB3B, 0xFF76FF03, 0xFF40C4FF, 0xFFFF80AB, 0xFFFFAB40) else listOf(0xFF000000, 0xFF1565C0, 0xFFD32F2F, 0xFF2E7D32, 0xFF6A1B9A)

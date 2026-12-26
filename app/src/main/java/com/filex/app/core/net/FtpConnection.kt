@@ -60,6 +60,11 @@ class FtpConnection(
             RemoteProtocol.FTPS_IMPLICIT -> FTPSClient(true, ctx)
             else -> FTPClient()
         }
+        // TLS 1.0 and 1.1 are broken; Android 8 and 9 would still offer them.
+        if (c is FTPSClient) runCatching {
+            val good = ctx!!.supportedSSLParameters.protocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
+            if (good.isNotEmpty()) c.setEnabledProtocols(good.toTypedArray())
+        }
         c.connectTimeout = 15_000
         c.defaultTimeout = 30_000
         c.setDataTimeout(Duration.ofSeconds(60))
@@ -78,6 +83,7 @@ class FtpConnection(
             if (!FTPReply.isPositiveCompletion(c.replyCode)) throw ServerRefusal("The server refused the connection: ${reply(c)}")
             val user = if (server.anonymous) "anonymous" else server.user
             val pass = if (server.anonymous) "anonymous@" else password
+            if ((user + pass).any { it == '\r' || it == '\n' || it == '\u0000' }) throw RemoteAuthException("The user name or password has a line break in it")
             if (!c.login(user, pass)) {
                 val code = c.replyCode
                 throw if (code == 530 || code == 331 || code == 332 || code == 430) RemoteAuthException("Wrong user name or password")
@@ -114,8 +120,12 @@ class FtpConnection(
         } else {
             listPlain(c, dir)
         }
-        raw.mapNotNull { f -> entry(c, dir, f) }
+        // Entries whose kind the short listing doesn't say (often links) are looked up in the long one, once.
+        val plain by lazy { runCatching { listPlain(c, dir) }.getOrNull().orEmpty().associateBy(::nameOf) }
+        raw.mapNotNull { f -> entry(c, dir, f) { plain[it] } }
     }
+
+    private fun nameOf(f: FTPFile): String = f.name?.trimEnd('/')?.substringAfterLast('/').orEmpty()
 
     /** LIST, with hidden files where the server takes "-a"; again without it where it doesn't. */
     private fun listPlain(c: FTPClient, dir: String): Array<FTPFile> {
@@ -145,17 +155,19 @@ class FtpConnection(
     /** Some servers answer an empty folder with "550 No files found" instead of an empty list. */
     private fun isEmptyReply(c: FTPClient) = reply(c).contains("no files", ignoreCase = true)
 
-    private fun entry(c: FTPClient, dir: String, f: FTPFile): RemoteEntry? {
-        val raw = f.rawListing?.lowercase().orEmpty()
+    private fun entry(c: FTPClient, dir: String, f: FTPFile, lookUp: (String) -> FTPFile?): RemoteEntry? {
+        // The facts come first; the name after the space may say anything.
+        val raw = f.rawListing?.lowercase().orEmpty().substringBefore(' ')
         // MLSD also lists the folder itself and its parent.
         if ("type=cdir" in raw || "type=pdir" in raw) return null
-        val name = f.name?.trimEnd('/')?.substringAfterLast('/') ?: return null
+        val name = nameOf(f)
         if (name.isEmpty() || name == "." || name == "..") return null
         // A name with a line break would split into two FTP commands: such entries are left out.
         if (name.any { it == '\r' || it == '\n' || it == '\u0000' }) return null
         val path = join(dir, name)
-        var isDir = f.isDirectory
-        val link = f.isSymbolicLink || f.type == FTPFile.UNKNOWN_TYPE
+        val known = if (f.type == FTPFile.UNKNOWN_TYPE) lookUp(name) ?: f else f
+        var isDir = known.isDirectory
+        val link = known.isSymbolicLink || known.type == FTPFile.UNKNOWN_TYPE
         // A link (or something the listing doesn't explain): it's a folder if the server lets us go into it.
         if (link && !isDir) isDir = runCatching { c.changeWorkingDirectory(path) }.getOrDefault(false)
         return RemoteEntry(
@@ -164,8 +176,7 @@ class FtpConnection(
             isDirectory = isDir,
             size = if (isDir) 0 else f.size.coerceAtLeast(0),
             modified = f.timestamp?.timeInMillis ?: 0L,
-            // Something the listing doesn't explain is treated as a link: deleting or copying it never walks into
-            // whatever it points to.
+            // Something no listing explains counts as a link: deleting it never walks into whatever it points to.
             isLink = link,
             mode = modeOf(f),
         )
@@ -184,7 +195,8 @@ class FtpConnection(
 
     override fun stat(path: String): RemoteEntry? = pool.use { c ->
         safe(path)
-        statWith(c, path) }
+        statWith(c, path)
+    }
 
     private fun statWith(c: FTPClient, path: String): RemoteEntry? {
         if (path == "/") return RemoteEntry("/", "/", true, 0, 0)
@@ -192,24 +204,37 @@ class FtpConnection(
         if (supports(c, "MLST")) {
             val f = c.mlistFile(path)
             if (f != null) {
-                var isDir = f.isDirectory
-                if ((f.isSymbolicLink || f.type == FTPFile.UNKNOWN_TYPE) && !isDir) isDir = runCatching { c.changeWorkingDirectory(path) }.getOrDefault(false)
-                return RemoteEntry(name, path, isDir, if (isDir) 0 else f.size.coerceAtLeast(0), f.timestamp?.timeInMillis ?: 0L, f.isSymbolicLink || f.type == FTPFile.UNKNOWN_TYPE, modeOf(f))
+                val known = if (f.type == FTPFile.UNKNOWN_TYPE) inParent(c, path) ?: f else f
+                val link = known.isSymbolicLink || known.type == FTPFile.UNKNOWN_TYPE
+                var isDir = known.isDirectory
+                if (link && !isDir) isDir = runCatching { c.changeWorkingDirectory(path) }.getOrDefault(false)
+                return RemoteEntry(name, path, isDir, if (isDir) 0 else f.size.coerceAtLeast(0), f.timestamp?.timeInMillis ?: 0L, link, modeOf(f))
             }
             // 550: nothing there. Anything else: the server's MLST is unreliable; ask the other ways.
             if (c.replyCode == 550 && !supports(c, "SIZE")) return null
         }
         // A folder can be entered (asked first: a few servers give folders a size too); a file has a size.
-        if (c.changeWorkingDirectory(path)) return RemoteEntry(name, path, true, 0, modified(c, path))
+        if (c.changeWorkingDirectory(path)) {
+            // A link to a folder can be entered just the same. Only its line in the listing tells them apart, and it
+            // matters: deleting a link must never empty the folder behind it. Not sure = a link.
+            val l = inParent(c, path)
+            val link = l == null || l.isSymbolicLink || l.type == FTPFile.UNKNOWN_TYPE
+            return RemoteEntry(name, path, true, 0, modified(c, path), isLink = link, mode = l?.let(::modeOf))
+        }
         if (supports(c, "SIZE") || !supports(c, "MLST")) {
             val size = c.getSize(path)?.trim()?.toLongOrNull()
             if (size != null) return RemoteEntry(name, path, false, size, modified(c, path), mode = null)
         }
         if (supports(c, "SIZE")) return null
         // An old server without SIZE: look for it in its folder's listing.
-        val parent = path.substringBeforeLast('/').ifEmpty { "/" }
-        val found = runCatching { listPlain(c, parent) }.getOrNull()?.firstOrNull { it.name?.trimEnd('/')?.substringAfterLast('/') == name } ?: return null
-        return entry(c, parent, found)
+        val found = inParent(c, path) ?: return null
+        return entry(c, path.substringBeforeLast('/').ifEmpty { "/" }, found) { null }
+    }
+
+    /** [path]'s own line in the long listing of the folder it's in. */
+    private fun inParent(c: FTPClient, path: String): FTPFile? {
+        val name = path.substringAfterLast('/')
+        return runCatching { listPlain(c, path.substringBeforeLast('/').ifEmpty { "/" }) }.getOrNull()?.firstOrNull { nameOf(it) == name }
     }
 
     private fun modified(c: FTPClient, path: String): Long = runCatching {
@@ -221,25 +246,23 @@ class FtpConnection(
 
     override fun mkdir(path: String) = pool.use { c ->
         safe(path)
-       
         if (!c.makeDirectory(path)) throw refusal(c, "Couldn't create the folder")
     }
 
     override fun deleteFile(path: String) = pool.use { c ->
         safe(path)
-       
         if (!c.deleteFile(path)) throw refusal(c, "Couldn't delete")
     }
 
     override fun rmdir(path: String) = pool.use { c ->
         safe(path)
-       
         if (!c.removeDirectory(path)) throw refusal(c, "Couldn't delete the folder")
     }
 
     override fun rename(from: String, to: String): Boolean = pool.use { c ->
         safe(from); safe(to)
-        c.rename(from, to) }
+        c.rename(from, to)
+    }
 
     override fun setModified(path: String, time: Long) {
         safe(path)
@@ -251,13 +274,11 @@ class FtpConnection(
 
     override fun chmod(path: String, mode: Int): Boolean = pool.use { c ->
         safe(path)
-       
         c.sendSiteCommand("CHMOD " + Integer.toOctalString(mode and 0xFFF) + " " + path)
     }
 
     override fun space(path: String): Pair<Long, Long>? = pool.use { c ->
         safe(path)
-       
         // AVBL (free bytes) is only offered by some servers; total size is never known over FTP.
         if (!supports(c, "AVBL")) return null
         val code = c.sendCommand("AVBL", path)

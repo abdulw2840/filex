@@ -64,6 +64,10 @@ class RemoteFileSystem(
     private val failures = ConcurrentHashMap<String, Failure>()
     private val spaceCache = ConcurrentHashMap<String, Pair<Long, Pair<Long, Long>?>>()
 
+    /** Goes up whenever a server's connection must go: a login still under way for the old settings is dropped. */
+    private val epochs = ConcurrentHashMap<String, Int>()
+    private fun epoch(id: String) = epochs[id] ?: 0
+
     @Volatile private var reaper: ScheduledExecutorService? = null
 
     // ---------------------------------------------------------------- connections
@@ -85,9 +89,10 @@ class RemoteFileSystem(
 
     /** Closes the connection to [id] (its settings changed, it was removed, or the user asked). */
     fun disconnect(id: String) {
+        epochs.merge(id, 1) { a, b -> a + b }
         live.remove(id)?.let { runCatching { it.session.close() } }
         failures.remove(id)
-        spaceCache.remove(id)
+        spaceCache.keys.removeIf { RemotePaths.split(it)?.first == id }
         typed.remove(id)
     }
 
@@ -117,17 +122,27 @@ class RemoteFileSystem(
         synchronized(lock) {
             current(id)?.let { return it }
             failures[id]?.let { f -> if (System.currentTimeMillis() < f.until) throw f.error else failures.remove(id) }
+            val started = epoch(id)
             val server = directory.get(id) ?: throw FsException("This server isn't saved any more")
             val s = try {
-                connect(server)
+                connect(server) { epoch(id) == started }
             } catch (e: Exception) {
+                // Cancelled, or its settings changed: nothing to remember about the settings it has now.
+                if (epoch(id) != started) throw FsException("Not connected", e)
                 val shown = shown(server, e)
                 // Long enough that the files of one copy don't each try again; short enough to retry by hand.
                 val wait = if (e is Cancelled || e is RemoteAuthException) 20_000L else 6_000L
                 failures[id] = Failure(shown, System.currentTimeMillis() + wait)
                 throw shown
             }
-            live[id] = Live(s)
+            val l = Live(s)
+            live[id] = l
+            // Checked after it's in the list, so a disconnect either finds it there or is seen here.
+            if (epoch(id) != started) {
+                live.remove(id, l)
+                runCatching { s.close() }
+                throw FsException("Not connected")
+            }
             startReaper()
             return s
         }
@@ -143,7 +158,8 @@ class RemoteFileSystem(
 
     private class Cancelled(message: String) : Exception(message)
 
-    private fun connect(first: RemoteServer): RemoteSession {
+    /** [wanted]: false once this login was cancelled or the server's settings changed; nothing is asked or saved then. */
+    private fun connect(first: RemoteServer, wanted: () -> Boolean): RemoteSession {
         var server = first
         val anonymous = server.protocol.isFtp && server.anonymous
         var pass: String? = when {
@@ -156,25 +172,29 @@ class RemoteFileSystem(
         var trustRounds = 0
         var authRounds = 0
         while (true) {
+            if (!wanted()) throw Cancelled("Not connected")
             val p = pass ?: asker.password(server, wrong) ?: throw Cancelled("Not connected: no password entered")
+            if (!wanted()) throw Cancelled("Not connected")
             try {
                 val s = open(server, p, directory.key(server))
-                if (!anonymous) {
+                if (!anonymous && wanted()) {
                     if (!server.savePassword) typed[server.id] = p
                     else if (p.isNotEmpty() && p != server.password) runCatching { directory.savePassword(server.id, p) }
                 }
                 return s
             } catch (e: UntrustedServerException) {
                 if (++trustRounds > 2) throw e
+                if (!wanted()) throw Cancelled("Not connected")
                 if (!asker.trust(e.ask)) {
                     throw Cancelled(if (e.ask.changed) "Not connected: the server's identity changed and you didn't accept it" else "Not connected: the server wasn't trusted")
                 }
+                if (!wanted()) throw Cancelled("Not connected")
                 directory.trust(server.id, e.ask.fingerprint)
                 server = server.copy(trusted = e.ask.fingerprint)
                 pass = p
             } catch (e: RemoteAuthException) {
                 if (anonymous) throw RemoteAuthException("The server doesn't accept anonymous logins")
-                if (e is RemoteKeyException || ++authRounds > 3) throw e
+                if (e is RemoteKeyException || e is RemoteLoginCancelled || ++authRounds > 3) throw e
                 typed.remove(server.id)
                 pass = null
                 wrong = true
@@ -323,7 +343,12 @@ class RemoteFileSystem(
         on(path, false) { s, r ->
             val st = s.stat(r) ?: return@on
             // A link is removed as a link, never as the folder it points to.
-            if (st.isDirectory && !st.isLink) s.rmdir(r) else s.deleteFile(r)
+            when {
+                st.isDirectory && !st.isLink -> s.rmdir(r)
+                !st.isDirectory -> s.deleteFile(r)
+                // Maybe a link, maybe a folder the server didn't explain. Removing it as a folder only works when it's empty.
+                else -> try { s.deleteFile(r) } catch (e: ServerRefusal) { runCatching { s.rmdir(r) }.onFailure { throw e } }
+            }
         }
     }
 
@@ -336,9 +361,11 @@ class RemoteFileSystem(
     }
 
     override fun replace(from: String, to: String): Boolean {
-        val a = RemotePaths.split(from)
-        val b = RemotePaths.split(to)
-        if (a != null && b != null && a.first == b.first) {
+        val a = RemotePaths.split(from) ?: return false
+        val b = RemotePaths.split(to) ?: return false
+        // Another server: nothing can be swapped there, so the old file isn't touched.
+        if (a.first != b.first || a.second == "/" || b.second == "/") return false
+        run {
             // The new file keeps the old one's permissions (a script stays runnable), where the server can say and set them.
             runCatching {
                 on(from, false) { s, r ->
@@ -396,9 +423,12 @@ class RemoteFileSystem(
         val (id, _) = RemotePaths.split(path) ?: return null
         if (live[id] == null) return null
         val now = System.currentTimeMillis()
-        spaceCache[id]?.let { (at, v) -> if (now - at < 20_000) return v }
+        // A server can have several drives: remembered per top folder, not for the whole server.
+        val place = path.split('/').take(6).joinToString("/")
+        spaceCache[place]?.let { (at, v) -> if (now - at < 20_000) return v }
         val v = runCatching { on(path, false) { s, r -> s.space(r) } }.getOrNull()
-        spaceCache[id] = now to v
+        if (spaceCache.size > 200) spaceCache.clear()
+        spaceCache[place] = now to v
         return v
     }
 
@@ -424,3 +454,6 @@ class RemoteFileSystem(
 
 /** The private key couldn't be read or unlocked: asking for the password again wouldn't help. */
 class RemoteKeyException(message: String) : RemoteAuthException(message)
+
+/** The user didn't answer the server's question (a one-time code): not a wrong password. */
+class RemoteLoginCancelled(message: String) : RemoteAuthException(message)

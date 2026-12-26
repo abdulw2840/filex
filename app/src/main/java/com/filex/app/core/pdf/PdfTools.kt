@@ -131,6 +131,7 @@ object PdfTools {
     }
 
     fun inspect(file: File, password: String? = null): PdfInfo = load(file, password).use { d ->
+        if (d.numberOfPages == 0) throw IllegalArgumentException("This PDF has no pages")
         val i = d.documentInformation
         PdfInfo(d.numberOfPages, d.isEncrypted, i.title.orEmpty(), i.author.orEmpty(), i.subject.orEmpty(), i.keywords.orEmpty())
     }
@@ -173,6 +174,8 @@ object PdfTools {
         val effective = if (finalOut != null && tmp != null) withOut(job, tmp) else job
         return try {
             val res = runJob(effective, task)
+            if (res.isEmpty()) throw IllegalStateException("Nothing was made from this PDF")
+            sayUnprotected(job, res, task)
             if (finalOut != null && tmp != null) {
                 swapIn(tmp, finalOut)
                 res.map { if (it == tmp) finalOut else it }
@@ -184,6 +187,40 @@ object PdfTools {
             throw e
         }
     }
+
+    /** Working on a protected PDF makes one anybody can open: said, since nothing else shows it. */
+    private fun sayUnprotected(job: PdfJob, made: List<File>, task: TaskContext) {
+        if (job is PdfJob.Unlock || job is PdfJob.Protect) return
+        val input = inputOf(job) ?: return
+        val pdf = made.firstOrNull { it.isFile && !it.name.endsWith(".txt") && !it.name.endsWith(".zip") } ?: return
+        if (isProtected(input) && !isProtected(pdf)) task.warn("The original is password-protected, this copy isn't. Use Protect to lock it.")
+    }
+
+    private fun inputOf(job: PdfJob): File? = when (job) {
+        is PdfJob.Merge -> job.inputs.firstOrNull(); is PdfJob.Extract -> job.input; is PdfJob.SplitEvery -> job.input
+        is PdfJob.Organize -> job.input; is PdfJob.Sign -> job.input; is PdfJob.Watermark -> job.input; is PdfJob.PageNumbers -> job.input
+        is PdfJob.Rasterize -> job.input; is PdfJob.SmartCompress -> job.input; is PdfJob.PagesPerSheet -> job.input
+        else -> PdfEdits.inputOf(job)
+    }
+
+    /** Has an /Encrypt entry. Read from the raw file, so no password is needed. */
+    private fun isProtected(f: File): Boolean = runCatching {
+        val key = "/Encrypt".toByteArray()
+        f.inputStream().buffered(1 shl 16).use { i ->
+            var at = 0
+            while (true) {
+                val b = i.read()
+                if (b < 0) return false
+                if (at == key.size) {
+                    // Not "/EncryptMetadata".
+                    if (!(b.toChar().isLetterOrDigit())) return true
+                    at = 0
+                }
+                at = if (b == key[at].toInt()) at + 1 else if (b == key[0].toInt()) 1 else 0
+            }
+            @Suppress("UNREACHABLE_CODE") false
+        }
+    }.getOrDefault(false)
 
     private fun withOut(job: PdfJob, out: File): PdfJob = when (job) {
         is PdfJob.Merge -> job.copy(out = out); is PdfJob.Extract -> job.copy(out = out); is PdfJob.Organize -> job.copy(out = out)
@@ -332,8 +369,10 @@ object PdfTools {
     private fun sign(j: PdfJob.Sign, task: TaskContext): File = load(j.input, j.password).use { doc ->
         task.setTotals(1, 0)
         doc.isAllSecurityToBeRemoved = true
-        val page = doc.getPage(j.page.coerceIn(0, doc.numberOfPages - 1))
-        val box = page.cropBox
+        val page = doc.getPage(j.page.coerceIn(0, (doc.numberOfPages - 1).coerceAtLeast(0)))
+        // Placed on the page as it's shown, also when the page is turned.
+        val g = PageGeometry(page)
+        val box = PDRectangle(g.shownW, g.shownH)
         val img = LosslessFactory.createFromImage(doc, j.signature)
         val maxW = (box.width - 24f).coerceAtLeast(1f)
         val maxH = (box.height - 24f).coerceAtLeast(1f)
@@ -344,7 +383,7 @@ object PdfTools {
         val cy = box.lowerLeftY + box.height * (1f - j.anchor.ny)
         val x = clampIn(cx - w / 2, box.lowerLeftX + 12f, box.upperRightX - w - 12f)
         val y = clampIn(cy - h / 2, box.lowerLeftY + 12f, box.upperRightY - h - 12f)
-        PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { it.drawImage(img, x, y, w, h) }
+        PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { it.transform(g.upright()); it.drawImage(img, x, y, w, h) }
         doc.save(j.out)
         task.tick(j.out.name)
         j.out
@@ -368,9 +407,11 @@ object PdfTools {
         val font = PDType1Font.HELVETICA_BOLD
         for (idx in targets) {
             val page = doc.getPage(idx)
-            val box = page.cropBox
+            val g = PageGeometry(page)
+            val box = PDRectangle(g.shownW, g.shownH)
             val anchors = if (s.tiled) listOf(0.2f, 0.5f, 0.8f).flatMap { x -> listOf(0.2f, 0.5f, 0.8f).map { y -> x to y } } else listOf(s.nx to s.ny)
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                cs.transform(g.upright())
                 cs.setGraphicsStateParameters(gs)
                 for ((ax, ay) in anchors) {
                     val px = box.lowerLeftX + box.width * ax
@@ -411,13 +452,15 @@ object PdfTools {
             if (j.skipFirst && idx == 0) { task.tick("Page 1"); return@forEachIndexed }
             val label = j.format.replace("{n}", "${idx + 1}").replace("{total}", "$total")
             val safe = label.filter { canEncode(it.toString()) }
-            val box = page.cropBox
+            val g = PageGeometry(page)
+            val box = PDRectangle(g.shownW, g.shownH)
             val tw = font.getStringWidth(safe) / 1000f * j.fontSize
             val cx = box.lowerLeftX + box.width * j.anchor.nx
             val baseY = box.lowerLeftY + box.height * (1f - j.anchor.ny)
             val x = clampIn(cx - tw / 2, box.lowerLeftX + 18f, box.upperRightX - tw - 18f)
             val y = clampIn(baseY, box.lowerLeftY + 18f, box.upperRightY - j.fontSize - 12f)
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                cs.transform(g.upright())
                 cs.beginText(); cs.setFont(font, j.fontSize); cs.setNonStrokingColor(70, 70, 70)
                 cs.newLineAtOffset(x, y); cs.showText(safe); cs.endText()
             }
@@ -474,15 +517,18 @@ object PdfTools {
     private fun smartCompress(j: PdfJob.SmartCompress, task: TaskContext): File {
         var shrunk = 0
         load(j.input, j.password).use { doc ->
+            doc.isAllSecurityToBeRemoved = true
             task.setTotals(doc.numberOfPages, 0)
             // A picture used on many pages (a logo, a background) is shrunk once and shared again.
             val seen = java.util.IdentityHashMap<Any, PDImageXObject?>()
+            // Groups can contain each other: each is looked into once, or a few of them could take hours.
+            val groups = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
             fun walk(res: com.tom_roush.pdfbox.pdmodel.PDResources?, box: PDRectangle, depth: Int) {
                 if (res == null || depth > 8) return
                 for (name in res.xObjectNames.toList()) {
                     val x = runCatching { res.getXObject(name) }.getOrNull() ?: continue
                     when (x) {
-                        is com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject -> walk(x.resources, box, depth + 1)
+                        is com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject -> if (groups.add(x.cosObject)) walk(x.resources, box, depth + 1)
                         is PDImageXObject -> {
                             val key = x.cosObject
                             val smaller = if (seen.containsKey(key)) seen[key] else smallerImage(doc, x, box, j.preset).also { seen[key] = it }
@@ -495,9 +541,13 @@ object PdfTools {
             doc.save(j.out)
         }
         val before = j.input.length(); val after = j.out.length()
-        if (shrunk == 0 || after >= before) task.warn(
-            "This PDF has no pictures that could be made smaller (${com.filex.app.util.Format.size(before)} → ${com.filex.app.util.Format.size(after)}). " +
-                "\"Flatten pages\" shrinks it further, but its text stops being selectable."
+        if (after >= before) {
+            // A bigger "compressed" PDF helps nobody: the result is the original again.
+            if (!isProtected(j.input)) j.input.inputStream().use { i -> j.out.outputStream().use { i.copyTo(it) } }
+            task.warn("This PDF is already as small as it gets this way, so the copy is the same size (${com.filex.app.util.Format.size(before)}). " +
+                "\"Flatten pages\" can shrink it further, but its text stops being selectable.")
+        } else if (shrunk == 0) task.warn(
+            "This PDF has no pictures that could be made smaller; only repacking helped (${com.filex.app.util.Format.size(before)} → ${com.filex.app.util.Format.size(after)})."
         )
         return j.out
     }
@@ -509,7 +559,7 @@ object PdfTools {
         if (img.suffix in setOf("jpx", "jb2", "tiff")) return null
         if (runCatching { img.colorSpace.numberOfComponents }.getOrDefault(3) == 4) return null
         val w = img.width; val h = img.height
-        if (w * h < 128 * 128) return null
+        if (w <= 0 || h <= 0 || w.toLong() * h < 128 * 128) return null
         // Never more pixels than the whole page needs at the preset's resolution.
         val maxSide = (maxOf(box.width, box.height) / 72f * preset.dpi).toInt().coerceAtLeast(400)
         if (maxOf(w, h) <= maxSide && img.suffix == "jpg" && preset.quality >= 80) return null
@@ -541,23 +591,28 @@ object PdfTools {
         var skipped = 0
         fun save(img: PDImageXObject, page: Int) {
             val name = "${j.baseName}_p${(page + 1).toString().padStart(3, '0')}_${(saved + 1).toString().padStart(3, '0')}"
+            val room = com.filex.app.core.fs.SpaceGuard { folder.usableSpace }
+            room.wrote(com.filex.app.core.fs.SpaceGuard.STEP)
             val ok = runCatching {
                 val cmyk = runCatching { img.colorSpace.numberOfComponents }.getOrDefault(3) == 4
                 if (img.suffix == "jpg" && !cmyk) {
                     val f = File(folder, "$name.jpg")
                     img.createInputStream(listOf(com.tom_roush.pdfbox.cos.COSName.DCT_DECODE.name)).use { i -> f.outputStream().use { i.copyTo(it) } }
                 } else {
+                    // About 160 MB unpacked: more than filex may use at once on many phones.
+                    if (img.width.toLong() * img.height > 40_000_000) error("too big")
                     val bmp = img.image ?: error("unreadable")
                     try { File(folder, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } } finally { bmp.recycle() }
                 }
             }.isSuccess
-            if (ok) saved++ else skipped++
+            if (ok) saved++ else { skipped++; File(folder, "$name.jpg").delete(); File(folder, "$name.png").delete() }
         }
+        val groups = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
         fun walk(res: com.tom_roush.pdfbox.pdmodel.PDResources?, page: Int, depth: Int) {
             if (res == null || depth > 8) return
             for (name in res.xObjectNames.toList()) {
                 when (val x = runCatching { res.getXObject(name) }.getOrNull()) {
-                    is com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject -> walk(x.resources, page, depth + 1)
+                    is com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject -> if (groups.add(x.cosObject)) walk(x.resources, page, depth + 1)
                     is PDImageXObject -> if (seen.put(x.cosObject, true) == null) save(x, page)
                     else -> Unit
                 }
@@ -568,7 +623,7 @@ object PdfTools {
             folder.deleteRecursively()
             throw IllegalStateException(if (skipped > 0) "The pictures in this PDF are in a format Android can't read" else "This PDF has no pictures inside")
         }
-        if (skipped > 0) task.warn("$skipped picture${if (skipped == 1) "" else "s"} couldn't be read and were left out")
+        if (skipped > 0) task.warn("$skipped picture${if (skipped == 1) "" else "s"} couldn't be read (or ${if (skipped == 1) "is" else "are"} too big) and ${if (skipped == 1) "was" else "were"} left out")
         listOf(folder)
     }
 
@@ -817,6 +872,9 @@ object PdfTools {
     /** Unicode text (emoji, Arabic, Urdu…) the built-in PDF fonts can't encode is drawn as an image instead. */
     private fun textBitmap(text: String, color: Int, size: Float): Bitmap {
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; textSize = size; typeface = Typeface.DEFAULT_BOLD }
+        val full = p.measureText(text)
+        // A very long text gets smaller letters, not a picture too wide to make.
+        if (full > 6000f) p.textSize = size * 6000f / full
         val w = p.measureText(text).toInt().coerceAtLeast(16) + 8
         val h = (p.fontMetrics.descent - p.fontMetrics.ascent).toInt() + 8
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { Canvas(it).drawText(text, 4f, -p.fontMetrics.ascent + 4, p) }

@@ -14,6 +14,9 @@ data class ServerUrl(
     /** The folder on the server, "" for none. */
     val path: String,
 ) {
+    /** Never with the password: this ends up in logs and crash reports. */
+    override fun toString() = "ServerUrl(${protocol.scheme}://$host:$port$path)"
+
     /** The saved server this address points at: same kind, host (any letter case) and port, and the user when named. */
     fun matches(s: RemoteServer): Boolean =
         s.protocol == protocol && s.host.equals(host, ignoreCase = true) && s.port == port &&
@@ -60,6 +63,8 @@ data class ServerUrl(
             }
             if (host.isBlank() || host.any { it.isWhitespace() } || port !in 1..65535) return null
             val path = rawPath.split('/').joinToString("/") { decode(it) }.trimEnd('/')
+            // %0d%0a would smuggle extra commands into the login.
+            if ((user + password + path + host).any { it.isISOControl() }) return null
             return ServerUrl(protocol, host, port, user, password, path)
         }
 

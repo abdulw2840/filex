@@ -36,6 +36,7 @@ class Share(private val context: Context) {
     private val file = File(dir, "share.json")
     val hostKeyFile = File(dir, "share_host_key")
 
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "filex-share-save").apply { isDaemon = true } }
     private val _config = MutableStateFlow(load())
     val config: StateFlow<ShareConfig> = _config.asStateFlow()
 
@@ -50,7 +51,8 @@ class Share(private val context: Context) {
 
     fun update(c: ShareConfig) {
         _config.value = c
-        save(c)
+        // Encrypting and writing on every typed letter would make typing stutter; the last one wins.
+        writer.execute { if (_config.value === c) save(c) }
     }
 
     /** Asks the service to start the servers with the current settings. */
@@ -73,16 +75,22 @@ class Share(private val context: Context) {
 
     fun stop() = ShareService.stop(context)
 
+    /** The servers are being closed (that can take a moment): the screen already shows it's off. */
+    internal fun stopping() { _state.update { it.copy(running = false, starting = false) } }
+
     /** Run by the service (off the main thread). */
     @Synchronized
     internal fun startServers() {
+        // Started twice in a row (or right after stopping): the old servers free their ports first.
         stopServers()
+        _state.update { it.copy(starting = true) }
         val c = _config.value
         val event: (String) -> Unit = { e -> log(e) }
         try {
-            val f = if (c.ftp) FtpShare(c, event) else null
+            val logins = LoginGuard()
+            val f = if (c.ftp) FtpShare(c, logins, event) else null
             ftp = f
-            val s = if (c.sftp) SftpShare(c, hostKeyFile, event) else null
+            val s = if (c.sftp) SftpShare(c, hostKeyFile, logins, event) else null
             sftp = s
             _state.update { it.copy(running = true, starting = false, ftpPort = f?.port, sftpPort = s?.port, addresses = addresses(), error = null) }
             log("Sharing ${c.folder}" + if (c.readOnly) " (read-only)" else "")
@@ -117,29 +125,31 @@ class Share(private val context: Context) {
     /** IPv4 addresses on Wi-Fi, hotspot, Ethernet or USB tethering (not mobile data: nobody there can reach it). */
     fun addresses(): List<String> = runCatching {
         NetworkInterface.getNetworkInterfaces().toList().filter { n ->
-            n.isUp && !n.isLoopback && !n.isVirtual &&
-                listOf("rmnet", "ccmni", "dummy", "tun", "ppp", "ipsec", "clat", "v4-").none { n.name.startsWith(it) }
+            n.isUp && !n.isLoopback && !n.isVirtual && ShareNetworks.isNearby(n.name)
         }.sortedBy { n -> when { n.name.startsWith("wlan0") -> 0; n.name.startsWith("wlan") || n.name.startsWith("ap") || n.name.startsWith("swlan") -> 1; else -> 2 } }
             .flatMap { n -> n.inetAddresses.toList().filter { it is Inet4Address && it.isSiteLocalAddress }.mapNotNull { it.hostAddress } }
             .distinct()
     }.getOrDefault(emptyList())
 
     private fun load(): ShareConfig {
-        val fresh = ShareConfig(folder = runCatching { StorageRoots.internal }.getOrDefault("/storage/emulated/0"), password = ShareConfig.newPassword())
+        // SFTP only to start with: FTP sends the password and files unencrypted, so it's turned on by choice.
+        val fresh = ShareConfig(folder = runCatching { StorageRoots.internal }.getOrDefault("/storage/emulated/0"), password = ShareConfig.newPassword(), ftp = false)
         return runCatching {
             if (!file.isFile) return@runCatching null
             val o = JSONObject(file.readText())
+            val saved = com.filex.app.core.net.Secrets.open(o.optString("password"))?.takeIf { it.isNotEmpty() }
             ShareConfig(
                 folder = o.optString("folder").ifEmpty { fresh.folder },
                 user = o.optString("user").ifEmpty { "filex" },
-                password = com.filex.app.core.net.Secrets.open(o.optString("password"))?.takeIf { it.isNotEmpty() } ?: fresh.password,
+                password = saved ?: fresh.password,
                 readOnly = o.optBoolean("readOnly", false),
                 anonymous = o.optBoolean("anonymous", false),
                 ftp = o.optBoolean("ftp", true),
                 ftpPort = o.optInt("ftpPort", 2121),
                 sftp = o.optBoolean("sftp", true),
                 sftpPort = o.optInt("sftpPort", 2222),
-            )
+                // The saved password can't be read any more (the phone's key store was reset): the new one is kept, not made anew each time.
+            ).also { if (saved == null) save(it) }
         }.getOrNull() ?: fresh.also { save(it) }
     }
 

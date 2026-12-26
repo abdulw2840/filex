@@ -24,6 +24,7 @@ data class ShareConfig(
     val guestsAllowed get() = anonymous && readOnly
 
     fun checks(): String? = when {
+        com.filex.app.core.fs.PrivatePlaces.isPrivate(folder) -> "This folder is filex's own: choose another one to share"
         user.isBlank() -> "Enter a user name"
         user.any { it.isWhitespace() || it == ':' } -> "The user name can't contain spaces or ':'"
         user.equals("anonymous", ignoreCase = true) || user.equals("ftp", ignoreCase = true) -> "Pick another user name"
@@ -55,15 +56,16 @@ internal fun sameSecret(a: String?, b: String?): Boolean {
 
 /**
  * Slows password guessing to a crawl: after 5 wrong logins from one address within 10 minutes, that address is
- * refused for 5 minutes (even with the right password, so guessing can't continue in the background).
+ * refused for 5 minutes (even with the right password, so guessing can't continue in the background). FTP and SFTP
+ * share one, so trying both doesn't give twice the guesses.
  */
 internal class LoginGuard {
-    private class Record(var failures: Int, var first: Long, var lockedUntil: Long)
+    private class Record(var failures: Int, var first: Long, @Volatile var lockedUntil: Long)
     private val byAddress = ConcurrentHashMap<String, Record>()
 
     fun locked(address: InetAddress?): Boolean {
         val r = byAddress[key(address)] ?: return false
-        return System.currentTimeMillis() < r.lockedUntil
+        return synchronized(r) { System.currentTimeMillis() < r.lockedUntil }
     }
 
     fun failed(address: InetAddress?) {

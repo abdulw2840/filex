@@ -120,12 +120,26 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
     @Volatile private var client: Client? = null
     /** Bumped for every new client, so updates from a closed one are ignored. */
     @Volatile private var generation = 0
-    @Volatile private var phone: String = prefs.getString("phone", "") ?: ""
+    @Volatile private var phone: String = ""
     @Volatile private var premium = false
     private val listeners = CopyOnWriteArrayList<(TdApi.Object) -> Unit>()
     private val scanLock = Mutex()
 
     fun hasKeys() = prefs.getInt("api_id", 0) > 0 && !prefs.getString("api_hash", null).isNullOrBlank()
+
+    /** Saved encrypted with a key that never leaves the phone's key store. One saved plainly before is encrypted on first read. */
+    private fun secret(name: String): String? {
+        val v = prefs.getString(name, null)?.takeIf { it.isNotEmpty() } ?: return null
+        if (v.startsWith(SEALED)) return com.filex.app.core.net.Secrets.open(v.removePrefix(SEALED))
+        runCatching { keep(name, v) }
+        return v
+    }
+
+    private fun keep(name: String, value: String) {
+        // A phone whose key store is broken still has to work: plain, in filex's private folder, as before.
+        val v = runCatching { SEALED + com.filex.app.core.net.Secrets.seal(value) }.getOrDefault(value)
+        prefs.edit().putString(name, v).commit()
+    }
 
     /** Starts TDLib if keys are saved and it isn't running yet. Cheap to call repeatedly. */
     fun ensureStarted() {
@@ -148,15 +162,23 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
     }
 
     fun saveKeys(apiId: Int, apiHash: String) {
-        prefs.edit().putInt("api_id", apiId).putString("api_hash", apiHash.trim()).apply()
+        prefs.edit().putInt("api_id", apiId).apply()
+        keep("api_hash", apiHash.trim())
         restart()
     }
 
+    /** The old client lets go of its database first (its "closed" update starts the new one); two at once can't open it. */
     private fun restart() {
         val old = client
-        client = null
-        old?.send(TdApi.Close()) {}
-        ensureStarted()
+        if (old == null) { ensureStarted(); return }
+        _auth.value = DriveAuth.Starting
+        old.send(TdApi.Close()) {}
+        val gen = generation
+        scope.launch {
+            // It never said it closed: start anyway instead of hanging on "Starting".
+            kotlinx.coroutines.delay(10_000)
+            if (gen == generation && client === old) { client = null; ensureStarted() }
+        }
     }
 
     // ------------------------------------------------------------------ requests
@@ -228,7 +250,7 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
                     useMessageDatabase = true
                     useSecretChats = false
                     apiId = prefs.getInt("api_id", 0)
-                    apiHash = prefs.getString("api_hash", "") ?: ""
+                    apiHash = secret("api_hash").orEmpty()
                     systemLanguageCode = Locale.getDefault().language.ifBlank { "en" }
                     deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}"
                     systemVersion = "Android ${Build.VERSION.RELEASE}"
@@ -243,7 +265,7 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
             }
             is TdApi.AuthorizationStateWaitPhoneNumber -> _auth.value = DriveAuth.WaitPhone
             is TdApi.AuthorizationStateWaitCode -> _auth.value = DriveAuth.WaitCode(
-                s.codeInfo.phoneNumber ?: phone,
+                s.codeInfo.phoneNumber ?: phone.ifEmpty { secret("phone").orEmpty() },
                 when (s.codeInfo.type) {
                     is TdApi.AuthenticationCodeTypeTelegramMessage -> "in your Telegram app"
                     is TdApi.AuthenticationCodeTypeSms -> "by SMS"
@@ -266,7 +288,7 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
                 _chat.value = null
                 if (signingOut) {
                     signingOut = false
-                    runCatching { tdDir.deleteRecursively() }
+                    forgetLocal()
                 }
                 _auth.value = if (hasKeys()) DriveAuth.Starting else DriveAuth.NeedsKeys
                 if (hasKeys()) ensureStarted()
@@ -292,11 +314,11 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
     }
 
     private fun dbKey(): ByteArray {
-        prefs.getString("db_key", null)?.let { k -> runCatching { Base64.decode(k, Base64.NO_WRAP) }.getOrNull()?.takeIf { it.size == 32 }?.let { return it } }
-        // An existing unencrypted database (shouldn't happen) must keep opening with an empty key.
-        if (File(tdDir, "db/td.binlog").exists()) return ByteArray(0)
+        secret("db_key")?.let { k -> runCatching { Base64.decode(k, Base64.NO_WRAP) }.getOrNull()?.takeIf { it.size == 32 }?.let { return it } }
+        // A database whose key is gone can't be opened again: started fresh (sign in again) instead of failing forever.
+        if (File(tdDir, "db/td.binlog").exists()) runCatching { tdDir.deleteRecursively(); File(tdDir, "db").mkdirs(); File(tdDir, "files").mkdirs() }
         val key = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        prefs.edit().putString("db_key", Base64.encodeToString(key, Base64.NO_WRAP)).commit()
+        keep("db_key", Base64.encodeToString(key, Base64.NO_WRAP))
         return key
     }
 
@@ -304,7 +326,7 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
 
     suspend fun submitPhone(number: String) {
         phone = number.trim()
-        prefs.edit().putString("phone", phone).apply()
+        keep("phone", phone)
         send(TdApi.SetAuthenticationPhoneNumber(phone, TdApi.PhoneNumberAuthenticationSettings()))
     }
 
@@ -317,7 +339,7 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
     /** Starts again from the phone number step (e.g. typo in the number). */
     fun startOver() {
         signingOut = true
-        client?.send(TdApi.LogOut()) {} ?: run { signingOut = false; ensureStarted() }
+        client?.send(TdApi.LogOut()) {} ?: run { signingOut = false; forgetLocal(); ensureStarted() }
     }
 
     @Volatile private var signingOut = false
@@ -332,8 +354,17 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
     fun reset() {
         prefs.edit().clear().apply()
         signingOut = true
-        client?.send(TdApi.LogOut()) {} ?: run { signingOut = false; _auth.value = DriveAuth.NeedsKeys }
+        client?.send(TdApi.LogOut()) {} ?: run { signingOut = false; forgetLocal(); _auth.value = DriveAuth.NeedsKeys }
     }
+
+    /** The session, and every copy of a TeleDrive file filex still has in its cache. */
+    private fun forgetLocal() {
+        runCatching { tdDir.deleteRecursively() }
+        runCatching { File(app.cacheDir, "teledrive-open").deleteRecursively() }
+        runCatching { File(app.cacheDir, "teledrive-share").deleteRecursively() }
+    }
+
+    private companion object { const val SEALED = "sealed:" }
 
     fun clearFailure() {
         if (_auth.value is DriveAuth.Failed) restart()

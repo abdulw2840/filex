@@ -203,6 +203,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun connect(paneIndex: Int, id: String, target: String? = null) {
         connectJob?.cancel()
         _connecting.value = RemotePaths.label(id)
+        connectingId = id
         connectJob = viewModelScope.launch(failed) {
             try {
                 val r = withContext(Dispatchers.IO) { runCatching { graph.remoteFs.open(id) } }
@@ -214,7 +215,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 }
                     .onFailure { e -> if (e !is kotlinx.coroutines.CancellationException) _messages.tryEmit(e.message ?: "Couldn't connect") }
             } finally {
-                if (connectJob == coroutineContext[kotlinx.coroutines.Job]) _connecting.value = null
+                if (connectJob == coroutineContext[kotlinx.coroutines.Job]) { _connecting.value = null; connectingId = null }
             }
         }
     }
@@ -225,8 +226,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         connect(paneIndex, id, target = path)
     }
 
-    /** Stops waiting for a connection (one that still succeeds is kept for later, nothing opens). */
-    fun cancelConnect() { connectJob?.cancel(); connectJob = null; _connecting.value = null }
+    /** Gives up on connecting: its question goes away, and a login that still succeeds is dropped. */
+    fun cancelConnect() {
+        connectJob?.cancel(); connectJob = null
+        _connecting.value = null
+        val id = connectingId ?: return
+        connectingId = null
+        graph.remotePrompt.dismiss()
+        // Off the main thread: hanging up may talk to the server.
+        viewModelScope.launch(Dispatchers.IO) { runCatching { graph.remoteFs.disconnect(id) } }
+    }
+    @Volatile private var connectingId: String? = null
 
     /** The Servers entry: the list of saved servers, or the screen to add one when there are none. */
     fun openServers() {

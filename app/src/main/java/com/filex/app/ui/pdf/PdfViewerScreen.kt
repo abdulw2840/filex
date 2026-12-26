@@ -65,8 +65,6 @@ import androidx.compose.ui.unit.dp
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.util.Intents
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.saket.telephoto.zoomable.rememberZoomableState
 import me.saket.telephoto.zoomable.zoomable
@@ -98,8 +96,14 @@ import kotlin.math.roundToInt
 private class PdfDoc(file: File) : AutoCloseable {
     private val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     private val renderer = PdfRenderer(fd)
-    private val lock = Mutex()
+    /** Held while a page is open: closing waits for it, instead of pulling the file away from under it (that crashes Android's renderer). */
+    private val lock = Any()
+    private var closed = false
     private val cache = LruCache<Int, ImageBitmap>(8)
+    private inline fun <R> open(block: () -> R): R = synchronized(lock) {
+        if (closed) throw kotlinx.coroutines.CancellationException("closed")
+        block()
+    }
     val count = renderer.pageCount
     /**
      * width/height per page. Only the first page is read up front (big PDFs used to open every page
@@ -113,26 +117,52 @@ private class PdfDoc(file: File) : AutoCloseable {
     /** Measures the remaining pages a few at a time, letting page renders go first. */
     suspend fun measureAll() {
         for (i in 1 until count) {
-            val r = lock.withLock { withContext(Dispatchers.IO) { runCatching { renderer.openPage(i).use { it.width.toFloat() / it.height.coerceAtLeast(1) } }.getOrNull() } }
+            val r = withContext(Dispatchers.IO) { open { runCatching { renderer.openPage(i).use { it.width.toFloat() / it.height.coerceAtLeast(1) } }.getOrNull() } }
             if (r != null && r != ratios[i]) ratios[i] = r
             kotlinx.coroutines.yield()
         }
     }
 
-    suspend fun render(index: Int, widthPx: Int): ImageBitmap = cache.get(index) ?: lock.withLock {
-        withContext(Dispatchers.IO) {
-            renderer.openPage(index).use { page ->
-                val w = widthPx.coerceIn(200, 2400)
-                val h = (w / (page.width.toFloat() / page.height)).toInt().coerceAtLeast(1)
-                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(AColor.WHITE) }
-                (page.width.toFloat() / page.height.coerceAtLeast(1)).let { r -> if (ratios[index] != r) ratios[index] = r }
-                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                bmp.asImageBitmap().also { cache.put(index, it) }
+    suspend fun render(index: Int, widthPx: Int): ImageBitmap {
+        cache.get(index)?.let { return it }
+        val (bmp, ratio) = withContext(Dispatchers.IO) {
+            open {
+                renderer.openPage(index).use { page ->
+                    val (w, h) = com.filex.app.core.pdf.PdfRender.fit(page.width, page.height, widthPx.coerceIn(200, 2400))
+                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(AColor.WHITE) }
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bmp.asImageBitmap() to page.width.toFloat() / page.height.coerceAtLeast(1)
+                }
             }
         }
+        cache.put(index, bmp)
+        if (ratios[index] != ratio) ratios[index] = ratio
+        return bmp
     }
 
-    override fun close() { runCatching { renderer.close() }; runCatching { fd.close() } }
+    /** Can wait for a page being drawn, so it's done in the background. */
+    override fun close() {
+        Thread({
+            synchronized(lock) {
+                if (closed) return@synchronized
+                closed = true
+                runCatching { renderer.close() }; runCatching { fd.close() }
+            }
+        }, "pdf-close").start()
+    }
+}
+
+/** The document, and the decrypted copy it was opened from when filex had to make one (null: the PDF itself, never to be deleted). */
+private fun openCopy(pdf: File, password: String?): Pair<File?, PdfDoc> {
+    val c = PdfTools.decryptedCopy(pdf, password)
+    val copy = c.takeIf { it != pdf }
+    try {
+        return copy to PdfDoc(c)
+    } catch (e: Throwable) {
+        // A readable copy of a protected PDF isn't left lying around.
+        copy?.delete()
+        throw e
+    }
 }
 
 @Composable
@@ -153,9 +183,9 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
         } catch (e: SecurityException) {
             // Encrypted. Many PDFs only restrict printing/copying and open with an empty password: try that silently.
             val quiet = withContext(Dispatchers.IO) {
-                runCatching { PdfTools.decryptedCopy(File(path), null).let { c -> c to PdfDoc(c) } }
+                runCatching { openCopy(File(path), null) }
             }
-            quiet.onSuccess { (c, d) -> plainCopy = c.takeIf { it.absolutePath != File(path).absolutePath }; doc = d }.onFailure { locked = true }
+            quiet.onSuccess { (c, d) -> plainCopy = c; doc = d }.onFailure { locked = true }
         } catch (e: Throwable) {
             error = "Can't open PDF: ${e.message ?: e.javaClass.simpleName}"
         }
@@ -170,16 +200,12 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
         checking = true; pwError = null
         scope.launch {
             val r = withContext(Dispatchers.IO) {
-                runCatching {
-                    val copy = PdfTools.decryptedCopy(File(path), pw)
-                    copy to PdfDoc(copy)
-                }
+                runCatching { openCopy(File(path), pw) }
             }
             checking = false
             r.onSuccess { (copy, d) ->
-                // Only a decrypted temp copy is ever deleted later; never the PDF itself.
                 plainCopy?.takeIf { it != copy }?.delete()
-                plainCopy = copy.takeIf { it.absolutePath != File(path).absolutePath }; doc = d; locked = false
+                plainCopy = copy; doc?.close(); doc = d; locked = false
             }
                 .onFailure { pwError = if (it is PdfTools.WrongPassword) "Wrong password" else (it.message ?: "Can't open") }
         }
@@ -213,15 +239,8 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
             is PdfLinkTarget.Page -> scope.launch { list.animateScrollToItem(t.index.coerceIn(0, ((doc?.count ?: 1) - 1).coerceAtLeast(0))) }
             is PdfLinkTarget.Web -> {
                 val raw = t.uri
-                // A link with a scheme is judged as written (javascript:, intent:, file: stay refused); only a bare
-                // "example.com" becomes https.
-                val uri = runCatching {
-                    val t = raw.trim()
-                    val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:").find(t)?.value
-                    android.net.Uri.parse(if (scheme == null || (scheme.length > 2 && t.substring(scheme.length).firstOrNull()?.isDigit() == true && !t.contains("//"))) "https://$t" else t)
-                }.getOrNull()
-                // Only links meant for a browser, mail or the phone: a PDF can't start other apps' screens or run scripts.
-                if (uri?.scheme?.lowercase() in setOf("http", "https", "mailto", "tel")) {
+                val uri = com.filex.app.core.pdf.webLink(raw)?.let { android.net.Uri.parse(it) }
+                if (uri != null) {
                     Intents.start(
                         context,
                         android.content.Intent(android.content.Intent.ACTION_VIEW, uri).addCategory(android.content.Intent.CATEGORY_BROWSABLE)

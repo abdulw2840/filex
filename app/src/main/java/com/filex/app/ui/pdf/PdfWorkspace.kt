@@ -73,6 +73,15 @@ class PdfWorkspace(val tool: PdfTool, initial: List<File>, private val fallbackD
     var loading by mutableStateOf(false)
     /** Decrypted copy (or the input itself) that PdfRenderer can draw. */
     var preview by mutableStateOf<File?>(null)
+    /** The decrypted copy filex made for [preview], if it made one: the only file here that is ever deleted. */
+    private var madeCopy: File? = null
+
+    private fun show(f: File?, copy: File?) {
+        val old = madeCopy
+        madeCopy = copy
+        preview = f
+        if (old != null && old != copy) old.delete()
+    }
     var outDir by mutableStateOf(defaultDir())
     var outName by mutableStateOf(defaultName())
     /** True when the tool writes several files (split every N, PDF → images): name is a base name. */
@@ -109,12 +118,12 @@ class PdfWorkspace(val tool: PdfTool, initial: List<File>, private val fallbackD
         val f = primary
         // Decrypted preview copies are temporary: remove the last one when the tool closes.
         androidx.compose.runtime.DisposableEffect(Unit) {
-            onDispose { preview?.takeIf { it.name.startsWith("filex_dec_") }?.delete() }
+            onDispose { show(null, null) }
         }
         LaunchedEffect(f, password) {
             if (f == null || !tool.pdfInput) {
-                preview?.takeIf { it.name.startsWith("filex_dec_") }?.delete()
-                info = null; infoError = null; preview = null; return@LaunchedEffect
+                show(null, null)
+                info = null; infoError = null; return@LaunchedEffect
             }
             loading = true
             val res = withContext(Dispatchers.IO) {
@@ -124,8 +133,8 @@ class PdfWorkspace(val tool: PdfTool, initial: List<File>, private val fallbackD
                 }
             }
             loading = false
-            res.onSuccess { (i, p) -> info = i; infoError = null; preview?.takeIf { it != p && it.name.startsWith("filex_dec_") }?.delete(); preview = p }
-                .onFailure { preview?.takeIf { it.name.startsWith("filex_dec_") }?.delete(); info = null; preview = null; infoError = it.message ?: "Can't read this PDF" }
+            res.onSuccess { (i, p) -> info = i; infoError = null; show(p, p.takeIf { it != f }) }
+                .onFailure { show(null, null); info = null; infoError = it.message ?: "Can't read this PDF" }
         }
     }
 }
