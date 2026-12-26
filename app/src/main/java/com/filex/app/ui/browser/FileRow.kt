@@ -80,7 +80,7 @@ fun FileRow(
             }
         } else pulse.animateTo(0f, androidx.compose.animation.core.tween(600))
     }
-    val base by androidx.compose.animation.animateColorAsState(if (selected) cs.secondaryContainer else Color.Transparent, label = "sel")
+    val base by androidx.compose.animation.animateColorAsState(if (selected) cs.secondaryContainer else Color.Transparent, com.filex.app.ui.theme.motionFastEffects(), label = "sel")
     val flash = cs.tertiaryContainer
     Row(
         Modifier

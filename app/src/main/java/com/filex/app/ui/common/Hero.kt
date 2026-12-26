@@ -83,11 +83,11 @@ fun <T> ActionTiles(options: List<TileOption<T>>, value: T, columns: Int = 2, on
 @Composable
 private fun <T> ActionTile(o: TileOption<T>, selected: Boolean, vertical: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (selected) cs.primaryContainer else cs.surfaceContainerHigh, label = "tile")
-    val fg by animateColorAsState(if (selected) cs.onPrimaryContainer else cs.onSurface, label = "tilefg")
-    val chip by animateColorAsState(if (selected) cs.primary else cs.secondaryContainer, label = "chip")
-    val onChip by animateColorAsState(if (selected) cs.onPrimary else cs.onSecondaryContainer, label = "onchip")
-    val corner by animateDpAsState(if (selected) 16.dp else 22.dp, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "corner")
+    val bg by animateColorAsState(if (selected) cs.primaryContainer else cs.surfaceContainerHigh, com.filex.app.ui.theme.motionFastEffects(), label = "tile")
+    val fg by animateColorAsState(if (selected) cs.onPrimaryContainer else cs.onSurface, com.filex.app.ui.theme.motionFastEffects(), label = "tilefg")
+    val chip by animateColorAsState(if (selected) cs.primary else cs.secondaryContainer, com.filex.app.ui.theme.motionFastEffects(), label = "chip")
+    val onChip by animateColorAsState(if (selected) cs.onPrimary else cs.onSecondaryContainer, com.filex.app.ui.theme.motionFastEffects(), label = "onchip")
+    val corner by animateDpAsState(if (selected) 16.dp else 22.dp, com.filex.app.ui.theme.motionFastSpatial(), label = "corner")
     Surface(onClick = onClick, shape = RoundedCornerShape(corner), color = bg, contentColor = fg, modifier = Modifier.heightIn(min = 64.dp)) {
         if (vertical) Column(Modifier.padding(horizontal = 6.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(chip), contentAlignment = Alignment.Center) {

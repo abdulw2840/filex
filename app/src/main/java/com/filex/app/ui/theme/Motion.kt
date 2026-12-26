@@ -84,3 +84,25 @@ object Motion {
         pages.snapTo(from)
     }
 }
+
+// One set of timings for the whole app, from the theme's Expressive motion; Settings → Animations off = instant.
+
+/** Small things that move or change shape (a selected tile's corners, a dot, a pressed card). */
+@androidx.compose.runtime.Composable
+fun <T> motionFastSpatial(): androidx.compose.animation.core.FiniteAnimationSpec<T> =
+    if (LocalMotion.current) androidx.compose.material3.MaterialTheme.motionScheme.fastSpatialSpec() else androidx.compose.animation.core.snap()
+
+/** Panels and bars that slide or grow into place. */
+@androidx.compose.runtime.Composable
+fun <T> motionSpatial(): androidx.compose.animation.core.FiniteAnimationSpec<T> =
+    if (LocalMotion.current) androidx.compose.material3.MaterialTheme.motionScheme.defaultSpatialSpec() else androidx.compose.animation.core.snap()
+
+/** Colours and quick fades. */
+@androidx.compose.runtime.Composable
+fun <T> motionFastEffects(): androidx.compose.animation.core.FiniteAnimationSpec<T> =
+    if (LocalMotion.current) androidx.compose.material3.MaterialTheme.motionScheme.fastEffectsSpec() else androidx.compose.animation.core.snap()
+
+/** Larger fades. */
+@androidx.compose.runtime.Composable
+fun <T> motionEffects(): androidx.compose.animation.core.FiniteAnimationSpec<T> =
+    if (LocalMotion.current) androidx.compose.material3.MaterialTheme.motionScheme.defaultEffectsSpec() else androidx.compose.animation.core.snap()

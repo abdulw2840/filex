@@ -478,8 +478,10 @@ fun RedactPanel(ws: PdfWorkspace) {
                     if (b.right - b.left > 0.01f && b.bottom - b.top > 0.005f) boxes[page] = boxes[page].orEmpty() + b
                 },
             )) {
-                (boxes[page].orEmpty() + listOfNotNull(drag)).forEach { b ->
-                    drawRect(Color.Black.copy(alpha = 0.85f), Offset(b.left * size.width, b.top * size.height),
+                // Placed areas look exactly as they'll be saved: solid black. The one being dragged stays see-through
+                // until the finger lifts, so you can see what it will cover.
+                boxes[page].orEmpty().map { it to Color.Black }.plus(listOfNotNull(drag?.let { it to Color.Black.copy(alpha = 0.55f) })).forEach { (b, c) ->
+                    drawRect(c, Offset(b.left * size.width, b.top * size.height),
                         Size((b.right - b.left) * size.width, (b.bottom - b.top) * size.height))
                 }
             }

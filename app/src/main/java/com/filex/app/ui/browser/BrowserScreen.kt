@@ -268,10 +268,10 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                     // The other-pane tip only makes sense with two panes on screen.
                     visible = tipReady && tipKey != null && (tipKey != com.filex.app.ui.common.Hints.OTHER_PANE || dual) &&
                         !active.selectionMode && dialog == null && !searching && clip == null,
-                    enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 380f)) { it } +
-                        androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
-                    exit = androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(220)) { it / 2 } +
-                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180)),
+                    enter = androidx.compose.animation.slideInVertically(com.filex.app.ui.theme.motionSpatial()) { it } +
+                        androidx.compose.animation.fadeIn(com.filex.app.ui.theme.motionEffects()),
+                    exit = androidx.compose.animation.slideOutVertically(com.filex.app.ui.theme.motionSpatial()) { it / 2 } +
+                        androidx.compose.animation.fadeOut(com.filex.app.ui.theme.motionFastEffects()),
                 ) {
                     val k = lastTip
                     val other = k == com.filex.app.ui.common.Hints.OTHER_PANE
@@ -284,9 +284,9 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = quick && active.selectionMode,
-                    enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 500f)) { it / 2 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)),
+                    enter = androidx.compose.animation.slideInVertically(com.filex.app.ui.theme.motionFastSpatial()) { it / 2 } + androidx.compose.animation.fadeIn(com.filex.app.ui.theme.motionFastEffects()),
                     // Leaves quickly and in place: the bar underneath changes at the same moment, so a long slide would jump.
-                    exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)),
+                    exit = androidx.compose.animation.fadeOut(com.filex.app.ui.theme.motionFastEffects()),
                 ) {
                     Surface(
                         shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,

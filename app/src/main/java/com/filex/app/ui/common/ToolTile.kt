@@ -46,7 +46,7 @@ fun ToolTile(title: String, hint: String, icon: ImageVector, tone: TileTone, mod
     }
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "tile")
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, com.filex.app.ui.theme.motionFastSpatial(), label = "tile")
     Surface(
         onClick = onClick, interactionSource = source, shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow,
         modifier = modifier.fillMaxWidth().heightIn(min = 124.dp).graphicsLayer { scaleX = scale; scaleY = scale },

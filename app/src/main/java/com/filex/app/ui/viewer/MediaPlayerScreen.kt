@@ -152,7 +152,7 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
             playError?.let {
                 Text(it, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center).padding(24.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp)).padding(16.dp))
             }
-            AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+            AnimatedVisibility(controls, enter = fadeIn(com.filex.app.ui.theme.motionEffects()), exit = fadeOut(com.filex.app.ui.theme.motionEffects()), modifier = Modifier.align(Alignment.TopCenter)) {
                 TopRow(title, current, onClose, { info = true }, Modifier.background(Color.Black.copy(alpha = 0.45f)).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)))
             }
             if (info && current.isNotEmpty()) com.filex.app.ui.common.MediaInfoDialog(current) { info = false }

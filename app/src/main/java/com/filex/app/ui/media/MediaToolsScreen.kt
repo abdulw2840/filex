@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -105,14 +106,19 @@ fun MediaToolsScreen(
     val app = LocalContext.current.applicationContext as FilexApp
     val tasks by app.graph.operations.tasks.collectAsState()
     var shown by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(Unit) { MediaJobs.started.collect { shown = it } }
+    LaunchedEffect(Unit) { MediaJobs.started.collect { shown = it; MediaResult.current = null } }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { MediaResult.current = null } }
     tasks.firstOrNull { it.id == shown && it.isActive }?.let { t ->
         com.filex.app.ui.browser.TaskDialog(t, onBackground = { shown = null }, onCancel = { app.graph.operations.cancel(t.id) })
     }
     Scaffold(
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
         // Lifted above each tab's bottom action button (52 dp + 24 dp padding) so it never hides it.
-        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (tab == 3) 0.dp else 76.dp)) },
+        // Lifted above each tab's bottom bar (measured, so it fits whatever the bar holds).
+        snackbarHost = {
+            val lift = with(androidx.compose.ui.platform.LocalDensity.current) { MediaResult.barHeight.toDp() }
+            SnackbarHost(snackbar, Modifier.padding(bottom = if (tab == 3) 0.dp else lift))
+        },
         // Big bottom tabs: easy to reach with a thumb.
         bottomBar = {
             androidx.compose.material3.NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
@@ -182,12 +188,27 @@ private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String
         t.status is com.filex.app.core.ops.TaskStatus.Cancelled -> "Cancelled"
         else -> "Finished with ${t.errors.size} problem(s): ${t.errors.first()}"
     }
-    val r = snackbar.showSnackbar(msg, actionLabel = if (folder != null) "Show" else null, duration = SnackbarDuration.Long)
-    // One saved file: jump to it (highlighted); several: open their folder.
-    if (r == SnackbarResult.ActionPerformed && folder != null) {
-        if (file != null && locate != null && File(file).exists()) locate(file) else onShowFolder(folder)
+    val done = t?.status !is com.filex.app.core.ops.TaskStatus.Failed && t?.status !is com.filex.app.core.ops.TaskStatus.Cancelled
+    val title = if (done && t?.errors.isNullOrEmpty()) msg else if (done) ok() else msg
+    val detail = when {
+        !done -> null
+        !t?.errors.isNullOrEmpty() -> "${t?.errors?.size} problem(s): ${t?.errors?.first()}"
+        else -> folder?.removePrefix(StorageRoots.internal)?.ifEmpty { "Internal storage" }
     }
+    // Shown in the bottom bar right above the button that started the job (see ActionBar).
+    MediaResult.current = MediaDone(com.filex.app.ui.common.ToolResult(id, done, title, detail), if (done) folder else null, if (done) file else null, onShowFolder, locate)
 }
+
+/** The last finished job of the media tools, and the bottom bar's height (for the snackbar). */
+private object MediaResult {
+    var current by mutableStateOf<MediaDone?>(null)
+    var barHeight by mutableIntStateOf(0)
+}
+
+private class MediaDone(
+    val result: com.filex.app.ui.common.ToolResult, val folder: String?, val file: String?,
+    val onShowFolder: (String) -> Unit, val locate: ((String) -> Unit)?,
+)
 
 // ---------------------------------------------------------------------------------------- images
 
@@ -754,8 +775,30 @@ private fun time(ms: Long): String {
 /** The action button stays at the bottom, the same place on every tab. */
 @Composable
 private fun ActionBar(content: @Composable () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Box(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 12.dp)) { content() }
+    val context = LocalContext.current
+    // Kept while the result panel slides away, so its buttons don't vanish first.
+    var lastDone by remember { mutableStateOf(MediaResult.current) }
+    androidx.compose.runtime.SideEffect { MediaResult.current?.let { lastDone = it } }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.onSizeChanged { MediaResult.barHeight = it.height }) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            com.filex.app.ui.common.ResultStrip(MediaResult.current?.result, onDismiss = { MediaResult.current = null }) { _ ->
+                val d = MediaResult.current ?: lastDone ?: return@ResultStrip
+                val folder = d.folder ?: return@ResultStrip
+                val file = d.file?.takeIf { File(it).isFile }
+                com.filex.app.ui.common.BalancedGrid(columns = if (file != null) 3 else 1) {
+                    com.filex.app.ui.common.GridAction("Show", {
+                        MediaResult.current = null
+                        // One saved file: jump to it (highlighted); several: open their folder.
+                        if (file != null && d.locate != null) d.locate.invoke(file) else d.onShowFolder(folder)
+                    }, icon = Icons.Rounded.FolderOpen)
+                    if (file != null) {
+                        com.filex.app.ui.common.GridAction("Open", { com.filex.app.util.Intents.open(context, file) }, icon = Icons.Rounded.PlayArrow)
+                        com.filex.app.ui.common.GridAction("Share", { com.filex.app.util.Intents.share(context, listOf(file)) }, icon = Icons.Rounded.Share)
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth()) { content() }
+        }
     }
 }
 

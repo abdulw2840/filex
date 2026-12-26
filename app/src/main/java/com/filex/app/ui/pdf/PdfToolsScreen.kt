@@ -150,6 +150,7 @@ fun PdfToolsScreen(
     var shownResult by remember { mutableStateOf<Long?>(null) }
     val tasks by graph.operations.tasks.collectAsState()
     val running = runId?.let { id -> tasks.firstOrNull { it.id == id } }
+    var finished by remember { mutableStateOf<com.filex.app.core.ops.TaskState?>(null) }
 
     fun open(tool: PdfTool) {
         val pre = preselected.map(::File).filter { f ->
@@ -186,6 +187,11 @@ fun PdfToolsScreen(
         bottomBar = { ws?.let { w ->
             Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    // The finished job's result, right above the button that started it.
+                    PdfResult(
+                        finished?.takeIf { it.id == runId && shownResult != it.id && !(running?.isActive ?: false) }, results, context,
+                        onShowFolder = { dir -> shownResult = finished?.id; onShowFolder(dir) },
+                    ) { shownResult = finished?.id }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp)) }
                     val r = running
                     if (r != null && r.isActive) {
@@ -275,17 +281,9 @@ fun PdfToolsScreen(
             error = e.message; askSave = false
         }
     }
+    // Kept once finished, so the result stays even after the task leaves the task list.
     val r = running
-    if (r != null && !r.isActive && shownResult != r.id) {
-        LaunchedEffect(r.id) {
-            android.widget.Toast.makeText(context, when (r.status) {
-                TaskStatus.Done -> "Saved " + (results.singleOrNull()?.name ?: "${results.size} files")
-                is TaskStatus.Failed -> "Failed"
-                else -> "Cancelled"
-            }, android.widget.Toast.LENGTH_SHORT).show()
-        }
-        ResultDialog(r.status, r.errors, results, context, onShowFolder = { dir -> shownResult = r.id; onShowFolder(dir) }) { shownResult = r.id }
-    }
+    LaunchedEffect(r?.id, r?.isActive) { if (r != null && !r.isActive) finished = r }
     when (pick) {
         Pick.PRIMARY, Pick.MORE -> if (w != null) FilePickerDialog(
             fs = graph.fs, start = w.primary?.parent ?: startDir,
@@ -325,12 +323,10 @@ private fun ToolCard(t: PdfTool, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ResultDialog(
-    status: TaskStatus, errors: List<String>, results: List<File>, context: android.content.Context,
+private fun PdfResult(
+    task: com.filex.app.core.ops.TaskState?, results: List<File>, context: android.content.Context,
     onShowFolder: (String) -> Unit, onDismiss: () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
-    val failed = status as? TaskStatus.Failed
     // File checks off the main thread (a split can leave a folder of hundreds of pages).
     val facts by androidx.compose.runtime.produceState<ResultFacts?>(null, results) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -344,44 +340,43 @@ private fun ResultDialog(
         }
     }
     val files = facts?.files.orEmpty()
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(if (failed != null) Icons.Rounded.Error else Icons.Rounded.CheckCircle, null, tint = if (failed != null) cs.error else cs.primary) },
-        title = { Text(when { failed != null -> "Failed"; status == TaskStatus.Done -> "Done"; else -> "Cancelled" }) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (failed != null) Text(failed.message)
-                else if (status == TaskStatus.Done) {
-                    Text(if (results.size == 1) "Saved ${results[0].name}" else "Saved ${facts?.files?.size ?: results.size} files", fontWeight = FontWeight.SemiBold)
-                    results.firstOrNull()?.let { f ->
-                        Text((if (facts?.firstIsDir == true) f.path else f.parent) ?: "", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                        if (facts?.firstIsFile == true) Text(com.filex.app.util.Format.size(facts?.firstSize ?: 0L), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                    }
-                }
-                errors.take(5).forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = cs.error) }
-                // Actions as an even grid (3 = two on top, one wide below) instead of a crammed button row.
-                if (status == TaskStatus.Done) {
-                    val single = results.singleOrNull()?.takeIf { facts?.firstIsFile == true }
-                    androidx.compose.foundation.layout.Spacer(Modifier.height(4.dp))
-                    com.filex.app.ui.common.BalancedGrid {
-                        if (single != null) com.filex.app.ui.common.GridAction("Open", { Intents.open(context, single.path); onDismiss() }, icon = Icons.AutoMirrored.Rounded.OpenInNew)
-                        if (files.isNotEmpty()) com.filex.app.ui.common.GridAction("Share", { Intents.share(context, files.map { it.path }) }, icon = Icons.Rounded.Share)
-                        results.firstOrNull()?.let { f ->
-                            val locate = com.filex.app.ui.common.LocalLocate.current
-                            com.filex.app.ui.common.GridAction("Show", {
-                                when {
-                                    facts?.firstIsDir == true -> onShowFolder(f.path)
-                                    results.size == 1 && locate != null -> { onDismiss(); locate(f.path) }
-                                    else -> onShowFolder(f.parent ?: "/")
-                                }
-                            }, icon = Icons.Rounded.FolderOpen)
-                        }
-                    }
-                }
+    val res = task?.let { t ->
+        val failed = t.status as? TaskStatus.Failed
+        when {
+            failed != null -> com.filex.app.ui.common.ToolResult(t.id, false, "Failed", failed.message)
+            t.status == TaskStatus.Done -> {
+                val first = results.firstOrNull()
+                val where = first?.let { f -> (if (facts?.firstIsDir == true) f.path else f.parent) }
+                    ?.removePrefix(com.filex.app.core.fs.StorageRoots.internal)?.ifEmpty { "Internal storage" }
+                val size = if (facts?.firstIsFile == true && results.size == 1) com.filex.app.util.Format.size(facts?.firstSize ?: 0L) else null
+                com.filex.app.ui.common.ToolResult(
+                    t.id, true,
+                    if (results.size == 1) "Saved ${results[0].name}" else "Saved ${files.size.takeIf { it > 0 } ?: results.size} files",
+                    listOfNotNull(size, where, t.errors.firstOrNull()).joinToString(" · ").ifEmpty { null },
+                )
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(if (status == TaskStatus.Done) "Done" else "OK") } },
-    )
+            else -> com.filex.app.ui.common.ToolResult(t.id, false, "Cancelled", "Nothing was saved")
+        }
+    }
+    val locate = com.filex.app.ui.common.LocalLocate.current
+    com.filex.app.ui.common.ResultStrip(res, onDismiss) { r ->
+        if (!r.ok || task?.status != TaskStatus.Done) return@ResultStrip
+        val single = results.singleOrNull()?.takeIf { facts?.firstIsFile == true }
+        // Actions as an even grid (3 = two on top, one wide below).
+        com.filex.app.ui.common.BalancedGrid(columns = 3) {
+            results.firstOrNull()?.let { f ->
+                com.filex.app.ui.common.GridAction("Show", {
+                    when {
+                        facts?.firstIsDir == true -> onShowFolder(f.path)
+                        results.size == 1 && locate != null -> { onDismiss(); locate(f.path) }
+                        else -> onShowFolder(f.parent ?: "/")
+                    }
+                }, icon = Icons.Rounded.FolderOpen)
+            }
+            if (single != null) com.filex.app.ui.common.GridAction("Open", { Intents.open(context, single.path) }, icon = Icons.AutoMirrored.Rounded.OpenInNew)
+            if (files.isNotEmpty()) com.filex.app.ui.common.GridAction("Share", { Intents.share(context, files.map { it.path }) }, icon = Icons.Rounded.Share)
+        }
+    }
 }
 
 private class ResultFacts(val files: List<File>, val firstIsDir: Boolean, val firstIsFile: Boolean, val firstSize: Long)

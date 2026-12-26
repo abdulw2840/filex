@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun FxCard(title: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = modifier.fillMaxWidth()) {
-        Column(Modifier.animateContentSize().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.animateContentSize(com.filex.app.ui.theme.motionSpatial()).padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (title != null) Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
             content()
         }
@@ -80,16 +80,16 @@ fun FxSwitchRow(title: String, hint: String?, checked: Boolean, enabled: Boolean
 @Composable
 fun IconOption(selected: Boolean, icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (selected) cs.secondaryContainer else cs.surfaceContainerHigh, label = "bg")
-    val fg by animateColorAsState(if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant, label = "fg")
-    val corner by animateDpAsState(if (selected) 14.dp else 24.dp, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "corner")
+    val bg by animateColorAsState(if (selected) cs.secondaryContainer else cs.surfaceContainerHigh, com.filex.app.ui.theme.motionFastEffects(), label = "bg")
+    val fg by animateColorAsState(if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant, com.filex.app.ui.theme.motionFastEffects(), label = "fg")
+    val corner by animateDpAsState(if (selected) 14.dp else 24.dp, com.filex.app.ui.theme.motionFastSpatial(), label = "corner")
     Surface(
         onClick = onClick, shape = RoundedCornerShape(corner), color = bg, contentColor = fg,
         border = if (selected) null else BorderStroke(1.dp, cs.outlineVariant), modifier = modifier.heightIn(min = 48.dp),
     ) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 12.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, label, Modifier.size(22.dp))
-            AnimatedVisibility(selected, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+            AnimatedVisibility(selected, enter = fadeIn(com.filex.app.ui.theme.motionFastEffects()) + expandHorizontally(com.filex.app.ui.theme.motionFastSpatial()), exit = fadeOut(com.filex.app.ui.theme.motionFastEffects()) + shrinkHorizontally(com.filex.app.ui.theme.motionFastSpatial())) {
                 Row {
                     Spacer(Modifier.width(6.dp))
                     Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)

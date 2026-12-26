@@ -66,7 +66,7 @@ fun ImageViewerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
                 onClick = { chrome = !chrome },
             )
         }
-        AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+        AnimatedVisibility(chrome, enter = fadeIn(com.filex.app.ui.theme.motionEffects()), exit = fadeOut(com.filex.app.ui.theme.motionEffects()), modifier = Modifier.align(Alignment.TopCenter)) {
             val current = paths.getOrNull(pager.currentPage) ?: ""
             Row(
                 // Clear of the status bar, display cutout and side navigation bar (landscape).

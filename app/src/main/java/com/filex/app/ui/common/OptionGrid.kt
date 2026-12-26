@@ -84,9 +84,9 @@ fun OptionButton(
     icon: ImageVector? = null, hint: String? = null, showCheck: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (selected) cs.secondaryContainer else cs.surfaceContainerHigh, label = "bg")
-    val fg by animateColorAsState(if (selected) cs.onSecondaryContainer else cs.onSurface, label = "fg")
-    val corner by animateDpAsState(if (selected) 14.dp else 24.dp, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "corner")
+    val bg by animateColorAsState(if (selected) cs.secondaryContainer else cs.surfaceContainerHigh, com.filex.app.ui.theme.motionFastEffects(), label = "bg")
+    val fg by animateColorAsState(if (selected) cs.onSecondaryContainer else cs.onSurface, com.filex.app.ui.theme.motionFastEffects(), label = "fg")
+    val corner by animateDpAsState(if (selected) 14.dp else 24.dp, com.filex.app.ui.theme.motionFastSpatial(), label = "corner")
     Surface(
         onClick = onClick, shape = RoundedCornerShape(corner), color = bg, contentColor = fg,
         border = if (selected) null else BorderStroke(1.dp, cs.outlineVariant),
@@ -96,7 +96,7 @@ fun OptionButton(
             Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
         ) {
-            AnimatedVisibility((selected && showCheck) || icon != null, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+            AnimatedVisibility((selected && showCheck) || icon != null, enter = fadeIn(com.filex.app.ui.theme.motionFastEffects()) + expandHorizontally(com.filex.app.ui.theme.motionFastSpatial()), exit = fadeOut(com.filex.app.ui.theme.motionFastEffects()) + shrinkHorizontally(com.filex.app.ui.theme.motionFastSpatial())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(if ((selected && showCheck) || icon == null) Icons.Rounded.Check else icon, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -158,7 +158,7 @@ fun <T> PositionPicker(spots: Map<Pair<Int, Int>, T>, value: T, label: (T) -> St
                             Box(Modifier.size(36.dp).clip(CircleShape).then(if (spot != null) Modifier.clickable { onPick(spot) } else Modifier),
                                 contentAlignment = Alignment.Center) {
                                 if (spot != null) {
-                                    val d by animateDpAsState(if (selected) 22.dp else 12.dp, spring(Spring.DampingRatioMediumBouncy), label = "dot")
+                                    val d by animateDpAsState(if (selected) 22.dp else 12.dp, com.filex.app.ui.theme.motionFastSpatial(), label = "dot")
                                     Box(Modifier.size(d).clip(CircleShape).background(if (selected) cs.primary else cs.outline))
                                 }
                             }
