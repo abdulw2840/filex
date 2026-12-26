@@ -38,11 +38,13 @@ fun ThemeRevealHost(activity: Activity, accent: Color, switch: () -> Unit, conte
     val radius = remember { Animatable(0f) }
     val currentSwitch by rememberUpdatedState(switch)
     val currentActivity by rememberUpdatedState(activity)
+    // Settings → Animations off: the theme just changes.
+    val motion by rememberUpdatedState(LocalMotion.current)
     val onSwitch: (Offset) -> Unit = remember {
         { center ->
             // A reveal is still running: ignore the extra toggle so no half-drawn frame gets captured.
             if (reveal == null) {
-                val shot = runCatching { currentActivity.window.decorView.drawToBitmap() }.getOrNull()
+                val shot = if (!motion) null else runCatching { currentActivity.window.decorView.drawToBitmap() }.getOrNull()
                 if (shot != null) reveal = Reveal(shot, center)
                 currentSwitch()
             }
@@ -52,11 +54,15 @@ fun ThemeRevealHost(activity: Activity, accent: Color, switch: () -> Unit, conte
     // reveal ends ("trying to use a recycled bitmap"). The GC frees it once nothing refers to it.
     LaunchedEffect(reveal) {
         val r = reveal ?: return@LaunchedEffect
+        try {
         radius.snapTo(0f)
         val max = listOf(Offset.Zero, Offset(r.old.width.toFloat(), 0f), Offset(0f, r.old.height.toFloat()), Offset(r.old.width.toFloat(), r.old.height.toFloat()))
             .maxOf { hypot(it.x - r.center.x, it.y - r.center.y) }
         radius.animateTo(max * 1.05f, tween(850, easing = FastOutSlowInEasing))
-        reveal = null
+        } finally {
+            // Whatever happens: the picture of the old theme must not stay over the app.
+            reveal = null
+        }
     }
     CompositionLocalProvider(LocalThemeSwitch provides onSwitch) {
         Box(Modifier.fillMaxSize()) {

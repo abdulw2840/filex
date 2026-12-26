@@ -42,6 +42,8 @@ object ArchivePaths {
 
     /** Splits "/x/a.zip!/d/f" into ("/x/a.zip", "d/f"); null for normal paths. */
     fun split(path: String): Pair<String, String>? {
+        // On a server a "!" is just part of a name; archives there are downloaded before they're opened.
+        if (com.filex.app.core.fs.RemotePaths.isInside(path)) return null
         var i = path.indexOf('!')
         while (i > 0) {
             val archive = path.substring(0, i)

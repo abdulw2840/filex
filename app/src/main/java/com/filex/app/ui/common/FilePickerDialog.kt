@@ -74,7 +74,7 @@ fun FilePickerDialog(
         },
         text = {
             Column {
-                Text(state.path, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                Text(com.filex.app.core.fs.RemotePaths.shown(state.path), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 if (picked.isNotEmpty()) Text(
                     "${picked.size} selected: " + picked.joinToString { PathUtils.name(it) },
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -83,7 +83,8 @@ fun FilePickerDialog(
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 // Up to 380 dp, less on short / landscape screens so the buttons stay visible.
                 LazyColumn(Modifier.fillMaxWidth().weight(1f).heightIn(max = 380.dp)) {
-                    if (PathUtils.parent(state.path) != null) item {
+                    // The list of servers is a top level of its own: "up" from it isn't the phone's root.
+                    if (PathUtils.parent(state.path) != null && !com.filex.app.core.fs.RemotePaths.isServerList(state.path)) item {
                         Row(Modifier.fillMaxWidth().clickable { pane.up() }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.ArrowUpward, null); Spacer(Modifier.width(12.dp)); Text("..")
                         }

@@ -323,7 +323,8 @@ object MediaEdits {
     fun cropRotate(src: File, dest: File, ratio: Float?, rotate: Int, flip: Boolean): Unit = roomy(src) {
         val bmp = decode(src, 8192)
         try {
-            val m = android.graphics.Matrix().apply { if (flip) postScale(-1f, 1f); if (rotate % 360 != 0) postRotate(rotate.toFloat()) }
+            // Turned first, then mirrored left to right as it's seen: the other way round a quarter turn ends up upside down.
+            val m = android.graphics.Matrix().apply { if (rotate % 360 != 0) postRotate(rotate.toFloat()); if (flip) postScale(-1f, 1f) }
             val turned = if (m.isIdentity) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
             try {
                 val w = turned.width; val h = turned.height
@@ -351,8 +352,11 @@ object MediaEdits {
                     color = android.graphics.Color.WHITE; alpha = (opacity * 255).toInt().coerceIn(20, 255); textSize = px
                     typeface = android.graphics.Typeface.DEFAULT_BOLD; setShadowLayer(px / 8, 0f, px / 16, 0x88000000.toInt())
                 }
-                val tw = p.measureText(text)
                 val margin = minOf(out.width, out.height) * 0.04f
+                // A long text gets smaller letters rather than running off the picture.
+                val room = (out.width - 2 * margin).coerceAtLeast(1f)
+                p.measureText(text).let { if (it > room) p.textSize = (px * room / it).coerceAtLeast(6f) }
+                val tw = p.measureText(text)
                 val x = when (corner) { Corner.BOTTOM_LEFT, Corner.TOP_LEFT -> margin; Corner.CENTER -> (out.width - tw) / 2; else -> out.width - margin - tw }
                 val y = when (corner) { Corner.TOP_LEFT, Corner.TOP_RIGHT -> margin - p.fontMetrics.ascent; Corner.CENTER -> out.height / 2f - (p.fontMetrics.ascent + p.fontMetrics.descent) / 2; else -> out.height - margin - p.fontMetrics.descent }
                 Canvas(out).drawText(text, x, y, p)

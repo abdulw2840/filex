@@ -48,6 +48,26 @@ object DownloadNames {
     }
 
     /** No folders, characters Android/FAT refuse, control characters, or leading dots. */
+    /** "bytes 100-199/5000" → (100, 5000); the total is -1 when the server doesn't say. Null: not a range at all. */
+    fun contentRange(h: String?): Pair<Long, Long>? {
+        val m = Regex("^\\s*bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)\\s*$", RegexOption.IGNORE_CASE).find(h ?: return null) ?: return null
+        val start = m.groupValues[1].toLongOrNull() ?: return null
+        val end = m.groupValues[2].toLongOrNull() ?: return null
+        if (end < start) return null
+        return start to (m.groupValues[3].toLongOrNull() ?: -1L)
+    }
+
+    /**
+     * Whether a file is still the one a download started with. The ETag decides; when it differs but the date is the
+     * same, it's one of several servers giving the same file (they often make up their own ETags). Nothing to compare = yes.
+     */
+    fun sameVersion(etag: String?, modified: String?, etagNow: String?, modifiedNow: String?): Boolean {
+        fun tag(t: String) = t.trim().removePrefix("W/")
+        if (etag != null && etagNow != null && tag(etag) == tag(etagNow)) return true
+        if (modified != null && modifiedNow != null) return modified.trim() == modifiedNow.trim()
+        return etag == null || etagNow == null
+    }
+
     fun clean(name: String): String = name.substringAfterLast('/').substringAfterLast('\\')
         .replace(Regex("[\\u0000-\\u001f\\u007f:*?\"<>|]"), "_").trim().trimStart('.', ' ', '\t').trim()
         .let { if (it.isBlank() || it == "." || it == "..") "" else it }

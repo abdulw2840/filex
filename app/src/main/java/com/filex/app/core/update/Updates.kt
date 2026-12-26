@@ -151,7 +151,7 @@ object Updates {
         val tag = j.optString("tag_name").trim().removePrefix("v").removePrefix("V")
         if (tag.isEmpty() || !tag.first().isDigit()) return null
         val apk = apkAsset(j)
-        val url = apk?.optString("browser_download_url")?.takeIf { it.startsWith("https://") }
+        val url = apk?.optString("browser_download_url")?.takeIf { it.startsWith(RELEASES_PAGE.substringBefore("/releases") + "/releases/download/") }
         return Release(
             version = tag,
             page = j.optString("html_url").takeIf { it.startsWith("https://github.com/") } ?: RELEASES_PAGE,

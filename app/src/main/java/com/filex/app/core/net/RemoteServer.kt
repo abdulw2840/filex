@@ -107,6 +107,8 @@ data class TrustAsk(
     val detail: String,
     /** True when a different identity was trusted before: possibly someone in between. */
     val changed: Boolean,
+    /** The fingerprint trusted until now, when it changed. */
+    val before: String? = null,
 ) {
     enum class Kind { HOST_KEY, CERTIFICATE }
 }

@@ -753,6 +753,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             when (kind) {
                 FileKind.APK -> openInstaller(item.path)
                 FileKind.ARCHIVE -> when {
+                    RemotePaths.isInside(item.path) && ArchivePaths.isArchive(item.name) && !ApkBundle.isBundleName(item.name) -> {
+                        _home.trySend(Unit)
+                        openServerArchive(_active.value, item)
+                    }
                     ApkBundle.isBundleName(item.name) -> openInstaller(item.path)
                     ArchivePaths.isArchive(item.name) && !ArchivePaths.isInside(item.path) -> {
                         if (isVaultCopy(item.path)) vaultArchive = item.path
@@ -1300,6 +1304,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     val renamed = _renamed.asSharedFlow()
 
     fun batchRename(items: List<com.filex.app.core.rename.RenamePreview>) {
+        if (items.any { RemotePaths.isServerRoot(it.from) }) { _messages.tryEmit("Rename saved servers one at a time"); return }
         panes.forEach { it.clearSelection() }
         viewModelScope.launch(failed) {
             val (done, errors) = withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(items, fs = fs) }
@@ -1408,7 +1413,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             // Through the file layer: root, Android/data and archive shortcuts work too.
-            val st = withContext(Dispatchers.IO) { runCatching { fs.stat(path) }.getOrNull() }
+            val st = withContext(Dispatchers.IO) {
+                // A server that can't be reached isn't the same as a file that's gone.
+                runCatching { fs.stat(path) }.onFailure { e -> if (RemotePaths.isInside(path)) { _messages.tryEmit(e.message ?: "Couldn't connect"); return@withContext null to true } }.getOrNull() to false
+            }.let { (found, said) -> if (said) return@launch else found }
             when {
                 st == null -> _messages.tryEmit("\"${PathUtils.name(path)}\" no longer exists")
                 st.isDirectory -> { _home.trySend(Unit); navigateActive(path) }

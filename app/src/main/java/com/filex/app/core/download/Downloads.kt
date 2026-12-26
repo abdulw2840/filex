@@ -23,6 +23,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -65,6 +66,9 @@ data class Download(
     val taskId: Long? = null,
     /** Cookie / User-Agent / Referer from the browser page, for links that need them. */
     val headers: Map<String, String> = emptyMap(),
+    /** Which version of the file this is, in the server's words (ETag, Last-Modified): a resume must get the same one. */
+    val etag: String? = null,
+    val lastModified: String? = null,
 ) {
     val part: File get() = File(dir, ".$name.$id.filex-download")
     val active get() = state == DlState.RUNNING || state == DlState.QUEUED
@@ -72,7 +76,7 @@ data class Download(
 
 /** What a server says about a link before downloading. */
 /** [page]: the link answered with a web page, not a file (it needs its website first: login, countdown, captcha). */
-data class Probe(val url: String, val name: String, val size: Long, val resumable: Boolean, val mime: String?, val page: Boolean = false)
+data class Probe(val url: String, val name: String, val size: Long, val resumable: Boolean, val mime: String?, val page: Boolean = false, val etag: String? = null, val lastModified: String? = null)
 
 /**
  * filex downloader: multi-connection, resumable HTTP(S) downloads. Each running download is a
@@ -104,16 +108,16 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             val size = range?.substringAfter('/')?.toLongOrNull() ?: c.contentLengthLong.takeIf { code == 200 } ?: -1
             val mime = c.contentType?.substringBefore(';')?.trim()
             val name = fileName(c.url.toString(), c.getHeaderField("Content-Disposition"), mime)
-            Probe(c.url.toString(), name, size, code == 206 && range != null, mime, page = isPage(mime, name))
+            Probe(c.url.toString(), name, size, code == 206 && range != null, mime, page = isPage(mime, name), etag = c.getHeaderField("ETag"), lastModified = c.getHeaderField("Last-Modified"))
         } finally { c.disconnect() }
     }
 
     fun add(url: String, name: String, dir: String, connections: Int, probe: Probe?, headers: Map<String, String> = emptyMap()): Long {
-        val id = System.currentTimeMillis()
+        val id = newId()
         val d = Download(
             id, probe?.url ?: url, DriveTasks.freeName(File(dir), DownloadNames.clean(name).ifBlank { "download" }).name, dir,
             total = probe?.size ?: -1, connections = connections.coerceIn(1, 16), resumable = probe?.resumable == true, mime = probe?.mime,
-            headers = headers,
+            headers = headers, etag = probe?.etag, lastModified = probe?.lastModified,
         )
         _items.update { listOf(d) + it }
         save()
@@ -121,18 +125,31 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         return id
     }
 
+    private var lastId = 0L
+    /** The time, but never the same twice: several links added at once each need their own. */
+    @Synchronized
+    private fun newId(): Long = maxOf(System.currentTimeMillis(), lastId + 1, (_items.value.maxOfOrNull { it.id } ?: 0L) + 1).also { lastId = it }
+
     /** Open connections per download, so Pause / Cancel can cut them at once (a blocked read won't notice a cancel). */
     private val conns = ConcurrentHashMap<Long, MutableSet<HttpURLConnection>>()
     private fun hangUp(id: Long) { conns.remove(id)?.forEach { c -> runCatching { c.disconnect() } } }
 
+    @Synchronized
     fun pause(id: Long) {
         val d = find(id) ?: return
         if (d.state == DlState.QUEUED) { set(id) { it.copy(state = DlState.PAUSED) }; return }
         d.taskId?.let { pausing += id; set(id, persist = false) { it.copy(state = DlState.PAUSED) }; ops.pause(it); scope.launch(Dispatchers.IO) { hangUp(id) } }
     }
 
-    fun resume(id: Long) { set(id) { it.copy(state = DlState.QUEUED, error = null) }; schedule() }
+    /** Resumed while it's still winding down from the pause: it starts again once that's over (never two at once on one file). */
+    @Synchronized
+    fun resume(id: Long) {
+        if (find(id)?.state == DlState.RUNNING) return
+        set(id) { it.copy(state = DlState.QUEUED, error = null) }
+        schedule()
+    }
 
+    @Synchronized
     fun cancel(id: Long) {
         val d = find(id) ?: return
         // Shown as cancelled right away; the task winds down (and deletes the partial file) off the main thread.
@@ -142,10 +159,20 @@ class Downloads(context: Context, private val ops: OperationManager, private val
     }
 
     /** Removes from the list; [deleteFile] also deletes the downloaded file (or the partial one). */
+    @Synchronized
     fun remove(id: Long, deleteFile: Boolean) {
         val d = find(id) ?: return
-        if (d.taskId != null) ops.cancel(d.taskId)
-        d.part.delete()
+        if (d.taskId == null) d.part.delete()
+        else {
+            ops.cancel(d.taskId)
+            scope.launch(Dispatchers.IO) {
+                hangUp(id)
+                // Deleted once nothing writes to it any more, or it would come right back.
+                ops.tasks.first { l -> l.none { it.id == d.taskId && it.isActive } }
+                delay(300)
+                d.part.delete()
+            }
+        }
         if (deleteFile) d.path?.let { File(it).delete() }
         _items.update { l -> l.filterNot { it.id == id } }
         save()
@@ -155,7 +182,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
 
     fun redownload(id: Long) {
         val d = find(id) ?: return
-        add(d.url, d.name, d.dir, d.connections, Probe(d.url, d.name, d.total, d.resumable, d.mime), d.headers)
+        add(d.url, d.name, d.dir, d.connections, Probe(d.url, d.name, d.total, d.resumable, d.mime, etag = d.etag, lastModified = d.lastModified), d.headers)
     }
 
     // ------------------------------------------------------------------ queue
@@ -163,7 +190,8 @@ class Downloads(context: Context, private val ops: OperationManager, private val
     @Synchronized
     private fun schedule() {
         val running = _items.value.count { it.state == DlState.RUNNING }
-        _items.value.filter { it.state == DlState.QUEUED }.reversed().take((maxParallel - running).coerceAtLeast(0)).forEach { start(it) }
+        // One still ending its last run waits for that; its end calls this again.
+        _items.value.filter { it.state == DlState.QUEUED && it.taskId == null }.reversed().take((maxParallel - running).coerceAtLeast(0)).forEach { start(it) }
     }
 
     private fun start(d: Download) {
@@ -175,7 +203,8 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             } catch (e: CancellationException) {
                 val paused = pausing.remove(d.id)
                 set(d.id) { cur ->
-                    if (paused) cur.copy(state = DlState.PAUSED, taskId = null)
+                    if (cur.state == DlState.QUEUED) cur.copy(taskId = null)
+                    else if (paused) cur.copy(state = DlState.PAUSED, taskId = null)
                     else { cur.part.delete(); cur.copy(state = DlState.CANCELLED, taskId = null, done = 0, segments = emptyList()) }
                 }
                 scope.launch { schedule() }
@@ -187,8 +216,11 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             }
             scope.launch { schedule() }
         }
-        set(d.id) { it.copy(taskId = taskId) }
+        // It may already be over (a link that fails at once).
+        set(d.id) { if (it.state == DlState.RUNNING) it.copy(taskId = taskId) else it }
     }
+
+    private fun need(id: Long): Download = find(id) ?: throw CancellationException("Removed")
 
     // ------------------------------------------------------------------ engine
 
@@ -196,8 +228,8 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         var d = find(id) ?: return
         // No size yet (added offline, or old entry): ask now.
         if (d.total < 0 && d.done == 0L) runCatching { probe(d.url, d.headers) }.getOrNull()?.let { p ->
-            set(id) { it.copy(total = p.size, resumable = p.resumable, mime = p.mime ?: it.mime) }
-            d = find(id)!!
+            set(id) { it.copy(total = p.size, resumable = p.resumable, mime = p.mime ?: it.mime, etag = p.etag, lastModified = p.lastModified) }
+            d = need(id)
         }
         val multi = d.resumable && d.total > 0 && d.connections > 1 && d.total > 2L * 1024 * 1024
         val segments = when {
@@ -210,7 +242,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         // A new download that can't fit stops now, with the reason, instead of filling the storage first.
         if (d.total > 0 && !d.part.exists()) {
             val free = File(d.dir).usableSpace
-            if (free > 0 && d.total > free) throw FsException("Not enough space: this file needs ${Format.size(d.total)} and only ${Format.size(free)} is free. Free some space and try again.")
+            if (free > 0 && d.total > free - SpaceGuard.RESERVE) throw FsException("Not enough space: this file needs ${Format.size(d.total)} and only ${Format.size(free)} is free. Free some space and try again.")
         }
         RandomAccessFile(d.part, "rw").use { raf -> if (d.total > 0 && raf.length() < d.total && multi) raf.setLength(d.total) }
         task.setTotals(1, d.total.coerceAtLeast(0))
@@ -241,7 +273,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                     suspend fun worker(first: Part?) {
                         var cur = first
                         while (cur != null) {
-                            fetch(find(id)!!, cur)
+                            fetch(need(id), cur)
                             cur = if (multi) steal(parts) else null
                         }
                     }
@@ -261,7 +293,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             runCatching { wifi?.release() }
         }
         // Done: give it its real name.
-        d = find(id)!!
+        d = need(id)
         // Never call it done with bytes missing (the space was reserved up front, so a short download would
         // otherwise look complete with zeros at the end).
         if (d.total > 0 && d.done < d.total) throw IOException("Download incomplete (${d.done} of ${d.total} bytes); resume to finish it")
@@ -291,11 +323,23 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                     val code = c.responseCode
                     // 416 "range not satisfiable" while bytes are still missing means the file changed on the server;
                     // it used to count as finished, leaving a hole of zeros in the file.
-                    if (code == 416) throw IOException("The file changed on the server; restart the download")
+                    if (code == 416) throw changed()
                     if (code !in 200..299) throw IOException("Server answered $code")
                     // Asked for a range but got the whole file: only acceptable for a fresh single stream.
                     if (code == 200 && from > 0) throw IOException("The server no longer supports resuming; restart the download")
-                    if (from > 0 && code == 206 && c.getHeaderField("Content-Range") == null) throw IOException("The server didn't confirm the resumed range; restart the download")
+                    // What's on the disk and what comes now must be parts of the same file, and exactly the part that was asked for.
+                    val version = c.getHeaderField("ETag") to c.getHeaderField("Last-Modified")
+                    if (!DownloadNames.sameVersion(d.etag, d.lastModified, version.first, version.second)) throw changed()
+                    if (d.etag == null && d.lastModified == null && (version.first != null || version.second != null)) {
+                        set(d.id, persist = false) { it.copy(etag = version.first, lastModified = version.second) }
+                    }
+                    val whole = if (code == 206) {
+                        val range = DownloadNames.contentRange(c.getHeaderField("Content-Range"))
+                        if (range == null) { if (from > 0) throw FsException("The server didn't confirm the resumed range; restart the download") }
+                        else if (range.first != from) throw FsException("The server sent another part of the file than asked for; restart the download")
+                        range?.second ?: -1L
+                    } else c.contentLengthLong
+                    if (whole > 0 && d.total > 0 && whole != d.total) throw changed()
                     // A web page instead of the file (login, countdown or an expired link): stop, don't save the page.
                     if (isPage(c.contentType?.substringBefore(';')?.trim(), d.name)) throw NotAFile()
                     RandomAccessFile(d.part, "rw").use { raf ->
@@ -332,12 +376,16 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                 // A full storage won't fix itself: stop with the reason instead of retrying it as a network error.
                 if (SpaceGuard.isFull(e)) throw FsException("Your storage is full. Free some space and try again.", e)
                 // Only failures in a row count: a patchy connection that keeps making progress isn't given up on.
-                if (got.get() > before) attempt = 0
+                // (A server that hands out a few bytes and hangs up, over and over, isn't progress.)
+                if (got.get() - before >= 64 * 1024) attempt = 0
                 if (++attempt > 8) throw IOException("Network error: ${e.message}")
                 delay(1000L shl attempt.coerceAtMost(5)) // 2 s … 32 s
             }
         }
     }
+
+    /** Not an IOException: trying again gets the same answer. */
+    private fun changed() = FsException("The file changed on the server, so the part already here doesn't fit it any more. Restart the download.")
 
     /** A byte range being downloaded right now; [end] can shrink when another connection takes over its second half. */
     private class Part(val start: Long, @Volatile var end: Long, val got: AtomicLong) {
@@ -377,7 +425,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         val p = runCatching { probe(url.trim(), emptyMap()) }.getOrElse { return "Couldn't check the link: ${it.message}" }
         if (p.page) return "That link gives a web page, not the file"
         if (d.total > 0 && p.size > 0 && p.size != d.total) return "That's a different file (${p.size} bytes, this one has ${d.total})"
-        set(id) { it.copy(url = p.url, headers = emptyMap(), resumable = it.resumable && p.resumable, error = null, total = if (it.total > 0) it.total else p.size) }
+        set(id) { it.copy(url = p.url, headers = emptyMap(), resumable = it.resumable && p.resumable, error = null, total = if (it.total > 0) it.total else p.size, etag = p.etag, lastModified = p.lastModified) }
         return null
     }
 
@@ -419,6 +467,10 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                 c.disconnect()
                 val next = URL(u, loc)
                 if (next.protocol != "http" && next.protocol != "https") throw IOException("The link redirected to an address that can't be downloaded")
+                // filex's own updates come from GitHub: never over an open connection, wherever it sends us.
+                if (next.protocol == "http" && origin.protocol == "https" && (origin.host == "github.com" || origin.host.endsWith(".githubusercontent.com"))) {
+                    throw IOException("GitHub's download went to an insecure address, so it was stopped")
+                }
                 u = next
             } else return c
         }
@@ -456,7 +508,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
             arr.put(
                 JSONObject().put("id", d.id).put("url", d.url).put("name", d.name).put("dir", d.dir).put("total", d.total).put("done", d.done)
                     .put("state", d.state.name).put("error", d.error).put("created", d.created).put("finished", d.finished).put("conn", d.connections)
-                    .put("res", d.resumable).put("mime", d.mime).put("path", d.path).put("headers", JSONObject(d.headers))
+                    .put("res", d.resumable).put("mime", d.mime).put("path", d.path).put("headers", JSONObject(d.headers)).put("etag", d.etag).put("lm", d.lastModified)
                     .put("seg", JSONArray(d.segments.map { JSONArray(listOf(it.start, it.end, it.done)) })),
             )
         }
@@ -481,6 +533,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
                 o.optString("error").takeIf { it.isNotBlank() && it != "null" }, o.optLong("created"), o.optLong("finished"), o.optInt("conn", 8),
                 o.optBoolean("res"), segs, o.optString("mime").takeIf { it.isNotBlank() && it != "null" }, o.optString("path").takeIf { it.isNotBlank() && it != "null" },
                 headers = o.optJSONObject("headers")?.let { h -> h.keys().asSequence().associateWith { h.getString(it) } }.orEmpty(),
+                etag = o.optString("etag").takeIf { it.isNotBlank() && it != "null" }, lastModified = o.optString("lm").takeIf { it.isNotBlank() && it != "null" },
             ).let { withoutSecrets(it) }
         }
     }.getOrDefault(emptyList())

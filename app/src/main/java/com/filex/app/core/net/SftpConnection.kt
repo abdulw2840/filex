@@ -66,6 +66,7 @@ class SftpConnection(
                     fingerprint = fp,
                     detail = keyName(serverKey),
                     changed = pinned != null,
+                    before = pinned,
                 )
                 false
             }

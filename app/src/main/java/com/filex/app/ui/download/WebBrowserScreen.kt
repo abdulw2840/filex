@@ -230,6 +230,8 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 }
             }, "FilexBlob")
             webViewClient = object : WebViewClient() {
+                /** The address of what's really shown. A page that replaces itself with one it made up (about:, blob:, data:) must not keep a bank's address and lock above it. */
+                private fun show(url: String) { if (url.isNotBlank()) t.url = url }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val u = request.url
                     if (u.scheme == "http" || u.scheme == "https") {
@@ -255,7 +257,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     t.found.clear()
                     t.host = Uri.parse(url).host
                     if (t.popup && adBlock.blocks(t.host)) { view.post { closeTab(t) }; return }
-                    if (url.startsWith("http")) t.url = url
+                    show(url)
                     t.blocked = 0
                 }
                 // Ad blocker: requests to listed ad/tracker domains get an empty answer.
@@ -276,7 +278,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 }
                 override fun onPageFinished(view: WebView, url: String) {
                     t.host = Uri.parse(url).host
-                    if (url.startsWith("http")) t.url = url
+                    show(url)
                     t.title = view.title.orEmpty()
                     t.canBack = view.canGoBack(); t.canForward = view.canGoForward()
                     if (adBlock.enabled && !adBlock.isAllowedSite(t.host)) view.evaluateJavascript(
@@ -290,7 +292,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 }
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     t.host = Uri.parse(url).host
-                    if (url.startsWith("http")) t.url = url
+                    show(url)
                     t.canBack = view.canGoBack(); t.canForward = view.canGoForward()
                 }
                 // The renderer crashed or Android ended it for memory (all tabs share it). Not handling this closes
@@ -385,6 +387,9 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     fun go(input: String, t: BrowserTab = tab) {
         val s = input.trim()
         if (s.isEmpty()) return
+        // "javascript://…", "file://…", "intent://…" aren't web pages.
+        val scheme = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*)://").find(s)?.groupValues?.get(1)?.lowercase()
+        if (scheme != null && scheme != "http" && scheme != "https") { Intents.toast(context, "Only web addresses (http and https) open here"); return }
         val url = when {
             Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://").containsMatchIn(s) -> s
             !s.contains(' ') && s.contains('.') -> "https://$s"
@@ -725,6 +730,8 @@ private class BlobJobs(private val ctx: android.content.Context) {
     /** False = not a save the user confirmed (or writing failed): the page stops. */
     fun part(key: String, b64: String): Boolean {
         val j = jobs[key] ?: return false
+        // The page sends pieces of about 1 MB; a huge one would fill the memory before its size could be counted.
+        if (b64.length > 24 * 1024 * 1024) { tooBig += key; fail(key); return false }
         return runCatching {
             val o = j.out ?: java.io.BufferedOutputStream(java.io.FileOutputStream(j.tmp), 1 shl 20).also { j.out = it }
             val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)

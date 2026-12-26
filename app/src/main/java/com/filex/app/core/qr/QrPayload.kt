@@ -22,7 +22,7 @@ data class QrFields(
 
 object QrPayload {
     /** Escapes the characters MECARD / Wi-Fi strings treat specially. */
-    private fun esc(s: String) = buildString { s.forEach { c -> if (c in "\\;,:\"") append('\\'); append(c) } }
+    private fun esc(s: String) = buildString { s.filterNot { it.isISOControl() }.forEach { c -> if (c in "\\;,:\"") append('\\'); append(c) } }
     /** vCard text escaping. */
     private fun vc(s: String) = s.replace("\r", "").replace("\\", "\\\\").replace("\n", "\\n").replace(",", "\\,").replace(";", "\\;")
 
@@ -31,6 +31,7 @@ object QrPayload {
 
     /** Why [build] refuses these fields (null when they are fine, or simply empty). */
     fun problem(type: QrType, f: QrFields): String? = when (type) {
+        QrType.URL -> if (Regex("^(javascript|data|vbscript|file|content|intent|about):", RegexOption.IGNORE_CASE).containsMatchIn(f.url.trim())) "This isn't a web link" else null
         QrType.WIFI ->
             if (f.ssid.isNotEmpty() && f.wifiSecurity != "nopass" && f.wifiPassword.isEmpty()) "Enter the Wi-Fi password, or choose \"No password\""
             else null
@@ -52,7 +53,7 @@ object QrPayload {
         QrType.TEXT -> f.text.ifEmpty { null }
         QrType.URL -> line(f.url).ifEmpty { null }?.let { if ("://" in it || it.startsWith("mailto:")) it else "https://$it" }
         QrType.WIFI -> f.ssid.ifEmpty { null }?.let {
-            val sec = if (f.wifiSecurity == "nopass") "nopass" else f.wifiSecurity
+            val sec = f.wifiSecurity.takeIf { s -> s in setOf("nopass", "WPA", "WEP", "SAE") } ?: "WPA"
             "WIFI:T:$sec;S:${esc(it)};" + (if (sec != "nopass") "P:${esc(f.wifiPassword)};" else "") + (if (f.wifiHidden) "H:true;" else "") + ";"
         }
         QrType.CONTACT -> if (f.name.isBlank() && f.phone.isBlank() && f.email.isBlank()) null else buildString {

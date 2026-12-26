@@ -20,7 +20,6 @@ import java.text.Normalizer
 class NameMatcher private constructor(
     private val mode: Int,
     private val exact: String,
-    private val regex: Regex?,
     private val tokens: Array<Token>,
 ) {
     /** Results are listed best match first (fuzzy); otherwise they keep the folder's sort order. */
@@ -29,7 +28,7 @@ class NameMatcher private constructor(
     /** Score for [name], or -1 when it doesn't match. Higher is better; only fuzzy scores differ between names. */
     fun score(name: String): Int = when (mode) {
         EXACT -> if (name.contains(exact, ignoreCase = true)) 0 else -1
-        WILDCARD -> if (regex!!.matches(name)) 0 else -1
+        WILDCARD -> if (glob(name, exact)) 0 else -1
         else -> fuzzy(name, null)
     }
 
@@ -244,16 +243,36 @@ class NameMatcher private constructor(
         private const val WILDCARD = 1
         private const val FUZZY = 2
 
+        /**
+         * The whole of [name] against [pattern]: "*" is any run of characters, "?" exactly one. Steps through both once,
+         * going back only to the last "*", so a pattern like "*a*a*a*b" can't make a search hang on a long name.
+         */
+        internal fun glob(name: String, pattern: String): Boolean {
+            var n = 0
+            var p = 0
+            var star = -1
+            var mark = 0
+            while (n < name.length) {
+                when {
+                    p < pattern.length && pattern[p] == '*' -> { star = p++; mark = n }
+                    p < pattern.length && (pattern[p] == '?' || pattern[p].equals(name[n], ignoreCase = true)) -> { p++; n++ }
+                    star >= 0 -> { p = star + 1; n = ++mark }
+                    else -> return false
+                }
+            }
+            while (p < pattern.length && pattern[p] == '*') p++
+            return p == pattern.length
+        }
+
         /** [query] as typed; blank queries are the caller's to skip. */
         fun compile(query: String, fuzzy: Boolean): NameMatcher {
             val q = query.trim()
             if ('*' in q || '?' in q) {
-                val rx = Regex(q.split('*').joinToString(".*") { part -> part.split('?').joinToString(".") { Regex.escape(it) } }, RegexOption.IGNORE_CASE)
-                return NameMatcher(WILDCARD, q, rx, emptyArray())
+                return NameMatcher(WILDCARD, q.replace(Regex("\\*+"), "*"), emptyArray())
             }
-            if (!fuzzy) return NameMatcher(EXACT, q, null, emptyArray())
+            if (!fuzzy) return NameMatcher(EXACT, q, emptyArray())
             val tokens = q.split(' ', '\t').filter { it.isNotEmpty() }.map(::token).toTypedArray()
-            return if (tokens.isEmpty()) NameMatcher(EXACT, q, null, emptyArray()) else NameMatcher(FUZZY, q, null, tokens)
+            return if (tokens.isEmpty()) NameMatcher(EXACT, q, emptyArray()) else NameMatcher(FUZZY, q, tokens)
         }
 
         private fun token(s: String): Token {

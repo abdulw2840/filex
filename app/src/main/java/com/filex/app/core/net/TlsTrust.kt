@@ -55,6 +55,7 @@ internal class TlsTrust(private val server: RemoteServer) : X509TrustManager {
             fingerprint = fp,
             detail = describe(leaf),
             changed = pinned != null,
+            before = pinned,
         )
         throw CertificateException(if (pinned != null) "The server's certificate changed" else "The server's certificate isn't trusted yet")
     }

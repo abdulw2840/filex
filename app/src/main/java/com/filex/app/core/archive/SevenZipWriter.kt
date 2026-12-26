@@ -90,7 +90,7 @@ object SevenZipWriter {
         ctx.setTotals(files.size, files.sumOf { it.first.length() })
         if (o.volumeBytes > 0) {
             val total = files.sumOf { it.first.length() }
-            if (total / o.volumeBytes > VolumedOutStream.MAX_VOLUMES) throw java.io.IOException("That would make more than ${VolumedOutStream.MAX_VOLUMES} parts. Choose a bigger part size.")
+            if ((total + o.volumeBytes - 1) / o.volumeBytes > VolumedOutStream.MAX_VOLUMES) throw java.io.IOException("That would make more than ${VolumedOutStream.MAX_VOLUMES} parts. Choose a bigger part size.")
         }
         val job = currentCoroutineContext()[kotlinx.coroutines.Job]
         val dir = dest.parentFile ?: File(".")
@@ -98,7 +98,8 @@ object SevenZipWriter {
         val tmp = File(dir, tmpName)
         // Leftovers of an earlier crash: "rw" doesn't truncate, so old bytes could end up after the new archive.
         tmp.delete()
-        for (i in 1..VolumedOutStream.MAX_VOLUMES) { if (!File(dir, "$tmpName.${i.toString().padStart(3, '0')}").delete()) break }
+        // All of them: after a crash one in the middle can be missing.
+        dir.listFiles { f -> f.name.startsWith("$tmpName.") && f.name.drop(tmpName.length + 1).matches(Regex("\\d{3}")) }?.forEach { it.delete() }
         val vol = if (o.volumeBytes > 0) VolumedOutStream(tmpName, dir, o.volumeBytes) else null
         val raf = if (vol == null) java.io.RandomAccessFile(tmp, "rw") else null
         val out: net.sf.sevenzipjbinding.IOutStream = vol ?: net.sf.sevenzipjbinding.impl.RandomAccessFileOutStream(raf)

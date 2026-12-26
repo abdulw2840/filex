@@ -29,12 +29,20 @@ object CrashLog {
                 val report = "filex ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
                     "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
                     SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) + " · thread ${thread.name}\n\n" + sw
-                file(app).writeText(clip(report))
-                kept(app).writeText(clip(report))
+                val safe = clip(redact(report))
+                file(app).writeText(safe)
+                kept(app).writeText(safe)
             }
             previous?.uncaughtException(thread, e)
         }
     }
+
+    /** Logins and keys an error message may quote (a server address, a link with a token) don't belong in a report people share. */
+    internal fun redact(s: String): String = s
+        .replace(Regex("://[^/@\\s]+@"), "://…@")
+        .replace(Regex("(?i)([?&;](?:[a-z_-]*(?:token|key|pass|password|pin|secret|sig|signature|auth|hash|session))=)[^&\\s\"')]+"), "$1…")
+        .replace(Regex("(?i)\\b(authorization|cookie|set-cookie|proxy-authorization)\\s*[:=]\\s*[^\\r\\n]+"), "$1: …")
+        .replace(Regex("\\b\\d{6,12}:[A-Za-z0-9_-]{30,}\\b"), "…")
 
     /** A huge report (an exception quoting a whole file) is cut in the middle: the cause is at the end. */
     private fun clip(s: String) = if (s.length <= 60_000) s else s.take(40_000) + "\n\n… cut …\n\n" + s.takeLast(20_000)

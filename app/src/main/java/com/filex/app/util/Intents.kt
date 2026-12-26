@@ -92,12 +92,20 @@ object Intents {
         return isPrivateIncoming(context, path)
     }
 
+    /** Another app can't reach into filex's connection to a server. The file list downloads the file first; a viewer can't. */
+    private fun onServer(context: Context, paths: List<String>): Boolean {
+        if (paths.none { com.filex.app.core.fs.RemotePaths.isInside(it) }) return false
+        toast(context, "This file is on a server. Select it in the file list and share it there: filex downloads it first")
+        return true
+    }
+
     private fun isInCache(context: Context, path: String): Boolean = runCatching {
         val cache = context.cacheDir.canonicalPath
         File(path).canonicalPath.startsWith("$cache/")
     }.getOrDefault(true)
 
     fun open(context: Context, path: String, forceChooser: Boolean = false, mimeOverride: String? = null) {
+        if (onServer(context, listOf(path))) return
         val ext = path.substringAfterLast('.', "").lowercase()
         val mime = mimeOverride ?: FileTypes.mimeOf(ext)
         try {
@@ -117,6 +125,7 @@ object Intents {
 
     fun share(context: Context, paths: List<String>) {
         if (paths.isEmpty()) return
+        if (onServer(context, paths)) return
         // Android hands the whole list over in one go, limited to about 1 MB (a few thousand files): past that
         // startActivity fails, and the catch below says so.
         try {

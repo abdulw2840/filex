@@ -74,11 +74,12 @@ fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, mem
         },
         text = {
             Column {
-                Text(state.path, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                Text(com.filex.app.core.fs.RemotePaths.shown(state.path), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 // Up to 360 dp, less on short / landscape screens so the buttons stay visible.
                 LazyColumn(Modifier.fillMaxWidth().weight(1f).heightIn(max = 360.dp)) {
-                    if (PathUtils.parent(state.path) != null) {
+                    // The list of servers is a top level of its own: "up" from it isn't the phone's root.
+                    if (PathUtils.parent(state.path) != null && !com.filex.app.core.fs.RemotePaths.isServerList(state.path)) {
                         item { Row1(Icons.Rounded.ArrowUpward, "..") { pane.up() } }
                     }
                     val dirs = state.items.filter { it.isDirectory }

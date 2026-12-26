@@ -72,7 +72,26 @@ object ImageTools {
     )
 
     /** Resizes / converts [src] into [dest]. Re-encoding drops all metadata; dates and camera info are copied back for JPG. */
-    fun convert(src: File, dest: File, job: ImageJob) {
+    fun convert(src: File, dest: File, job: ImageJob) = roomy(src) { convertNow(src, dest, job) }
+
+    /** One very big picture at a time (two workers run side by side), and running out of memory is a message, not a crash. */
+    private val big = java.util.concurrent.Semaphore(1)
+    private fun <T> roomy(src: File, block: () -> T): T {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(src.path, o) }
+        // Unknown size (HEIC on old phones) counts as big.
+        val heavy = o.outWidth <= 0 || o.outWidth.toLong() * o.outHeight > 16_000_000
+        if (heavy) big.acquire()
+        try {
+            return block()
+        } catch (e: OutOfMemoryError) {
+            throw java.io.IOException("${src.name} is too big for this phone's memory. Choose a smaller size")
+        } finally {
+            if (heavy) big.release()
+        }
+    }
+
+    private fun convertNow(src: File, dest: File, job: ImageJob) {
         val bmp = decode(src, job.maxSide)
         val fmt = when (if (job.format == ImageFormat.SAME) formatOf(src.name) else job.format) {
             ImageFormat.PNG -> Bitmap.CompressFormat.PNG
@@ -138,7 +157,37 @@ object ImageTools {
      * other types (HEIC from iPhones…) can't be edited in place and are saved as a JPG (dest should end in .jpg).
      * Returns a note for the user, or null.
      */
-    fun strip(src: File, dest: File, mode: Strip): String? {
+    fun strip(src: File, dest: File, mode: Strip): String? = roomy(src) { stripNow(src, dest, mode) }
+
+    /** Coordinates are still written in [f], in some corner nobody asked about (XMP, a text note). */
+    private fun saysWhere(f: File): Boolean {
+        if (runCatching { ExifInterface(f.path).latLong }.getOrNull() != null) return true
+        val keys = listOf("GPSLatitude", "GPSLongitude", "GPSCoordinates").map { it.toByteArray(Charsets.ISO_8859_1) }
+        val longest = keys.maxOf { it.size }
+        f.inputStream().buffered(1 shl 16).use { i ->
+            val buf = ByteArray(1 shl 18)
+            var kept = 0
+            while (true) {
+                val n = i.read(buf, kept, buf.size - kept)
+                if (n < 0) return false
+                val len = kept + n
+                for (k in keys) {
+                    var at = 0
+                    while (at <= len - k.size) {
+                        var j = 0
+                        while (j < k.size && buf[at + j] == k[j]) j++
+                        if (j == k.size) return true
+                        at++
+                    }
+                }
+                // The end is looked at again with what follows: a word can sit across two reads.
+                kept = minOf(longest - 1, len)
+                System.arraycopy(buf, len - kept, buf, 0, kept)
+            }
+        }
+    }
+
+    private fun stripNow(src: File, dest: File, mode: Strip): String? {
         val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
         var note: String? = null
         try {
@@ -168,9 +217,16 @@ object ImageTools {
                 return note
             }
             if (canStripInPlace(src.name)) {
-                // Location only: also drop XMP and IPTC (they can hold coordinates / place names); if the JPEG can't be
-                // rewritten, fall back to a plain copy and the GPS tags are still removed below.
-                val rewritten = mode == Strip.LOCATION && isJpeg && runCatching { stripJpegSegments(src, tmp, onlyXmpIptc = true) }.isSuccess
+                // Location only: also drop XMP and IPTC (they can hold coordinates / place names). When the file can't be
+                // rewritten it's copied and the GPS tags are still removed below; the check at the end has the last word.
+                val rewritten = mode == Strip.LOCATION && runCatching {
+                    when {
+                        isJpeg -> { stripJpegSegments(src, tmp, onlyXmpIptc = true); true }
+                        ext == "png" -> { stripPngChunks(src, tmp, onlyPlace = true); true }
+                        ext == "webp" -> stripWebpChunks(src, tmp, keepExif = true)
+                        else -> false
+                    }
+                }.getOrDefault(false)
                 if (!rewritten) src.copyTo(tmp, overwrite = true)
             } else {
                 val bmp = decode(src, 0)
@@ -189,6 +245,8 @@ object ImageTools {
                 Strip.ALL_BUT_DATE -> ALL_TAGS.filter { it !in DATE_TAGS }.forEach { t -> runCatching { exif.setAttribute(t, null) } }
             }
             exif.saveAttributes()
+            // Never "location removed" while it's still in there somewhere.
+            if (mode == Strip.LOCATION && saysWhere(tmp)) throw java.io.IOException("the location couldn't be removed completely. Use \"Remove all info\" for this one")
             swapFile(tmp, dest)
             dest.setLastModified(src.lastModified())
             return note
@@ -260,7 +318,7 @@ object ImageTools {
      * the RIFF size and the EXIF/XMP flags of the VP8X header. Returns false (nothing written that matters) when
      * [src] isn't a RIFF/WEBP file, so the caller can fall back.
      */
-    private fun stripWebpChunks(src: File, out: File): Boolean {
+    private fun stripWebpChunks(src: File, out: File, keepExif: Boolean = false): Boolean {
         val total = src.length()
         if (total < 12) return false
         java.io.DataInputStream(src.inputStream().buffered(64 * 1024)).use { i ->
@@ -280,7 +338,7 @@ object ImageTools {
                     if (pos + 8 + size > total) throw java.io.IOException("${src.name} is damaged")
                     var left = minOf(size + (size and 1L), total - pos - 8) // data + pad byte
                     pos += 8 + left
-                    if (type == "EXIF" || type == "XMP ") {
+                    if ((type == "EXIF" && !keepExif) || type == "XMP ") {
                         while (left > 0) { val n = i.skipBytes(minOf(left, Int.MAX_VALUE.toLong()).toInt()); if (n <= 0) { i.readByte(); left-- } else left -= n }
                         continue
                     }
@@ -289,7 +347,7 @@ object ImageTools {
                     if (type == "VP8X" && left >= 10) {
                         val d = ByteArray(left.toInt())
                         i.readFully(d)
-                        d[0] = (d[0].toInt() and 0x0C.inv() and 0xFF).toByte() // clear the EXIF (0x08) and XMP (0x04) flags
+                        d[0] = (d[0].toInt() and (if (keepExif) 0x04 else 0x0C).inv() and 0xFF).toByte() // clear the EXIF (0x08) and XMP (0x04) flags
                         o.write(d)
                         written += d.size
                     } else {
@@ -305,8 +363,11 @@ object ImageTools {
         return true
     }
 
-    /** Copies a PNG without its text, EXIF and time chunks (everything else, including colour profile, stays). */
-    private fun stripPngChunks(src: File, out: File) {
+    /**
+     * Copies a PNG without its text, EXIF and time chunks (everything else, including colour profile, stays).
+     * [onlyPlace]: only the notes that can say where it was taken go (XMP, embedded raw profiles, notes named after a place).
+     */
+    private fun stripPngChunks(src: File, out: File, onlyPlace: Boolean = false) {
         val drop = setOf("tEXt", "iTXt", "zTXt", "eXIf", "tIME")
         java.io.DataInputStream(src.inputStream().buffered(64 * 1024)).use { i ->
             java.io.DataOutputStream(out.outputStream().buffered(64 * 1024)).use { o ->
@@ -321,7 +382,13 @@ object ImageTools {
                     val type = String(tb, Charsets.ISO_8859_1)
                     if (len < 0) throw java.io.IOException("${src.name} is damaged")
                     var left = len.toLong() + 4 // data + CRC
-                    if (type in drop) {
+                    if (onlyPlace && type in setOf("tEXt", "iTXt", "zTXt") && len <= 16 * 1024 * 1024) {
+                        val note = ByteArray(len + 4)
+                        i.readFully(note)
+                        val name = String(note, 0, note.indexOf(0.toByte()).coerceIn(0, 79), Charsets.ISO_8859_1).lowercase()
+                        if ("xmp" in name || "raw profile" in name || "gps" in name || "location" in name || "geo" in name) continue
+                        o.writeInt(len); o.write(tb); o.write(note)
+                    } else if (type in drop && !(onlyPlace && (type == "eXIf" || type == "tIME"))) {
                         while (left > 0) { val n = i.skipBytes(minOf(left, Int.MAX_VALUE.toLong()).toInt()); if (n <= 0) { i.readByte(); left-- } else left -= n }
                     } else {
                         o.writeInt(len); o.write(tb)
@@ -425,7 +492,9 @@ object VideoTools {
             if (shortSide > 0) add(Presentation.createForShortSide(shortSide))
             if (rotateCw % 360 != 0 || flip) add(
                 androidx.media3.effect.ScaleAndRotateTransformation.Builder()
-                    .setScale(if (flip) -1f else 1f, 1f)
+                    // Mirrored left to right as it's seen in the end. It's scaled before it's turned, so with a quarter
+                    // turn that is top to bottom here.
+                    .setScale(if (flip && rotateCw % 180 == 0) -1f else 1f, if (flip && rotateCw % 180 != 0) -1f else 1f)
                     // media3 turns counter-clockwise.
                     .setRotationDegrees(((360 - rotateCw % 360) % 360).toFloat())
                     .build(),

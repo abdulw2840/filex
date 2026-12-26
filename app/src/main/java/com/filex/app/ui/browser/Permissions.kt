@@ -130,7 +130,7 @@ fun PermissionsProp(item: FileItem) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Permissions", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Text((mode?.let(Perms::text) ?: ((if (item.canRead) "r" else "-") + (if (item.canWrite) "w" else "-"))) + if (item.isSymlink) "  symlink" else "",
+            Text((mode?.let(Perms::text) ?: if (remote != null) "The server doesn't say" else ((if (item.canRead) "r" else "-") + (if (item.canWrite) "w" else "-"))) + if (item.isSymlink) "  symlink" else "",
                 style = MaterialTheme.typography.bodyMedium, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
             // A link has no permissions of its own: what's shown and changed is the file it points to.
             if (item.isSymlink) Text("Shows and changes the file this link points to", style = MaterialTheme.typography.bodySmall,

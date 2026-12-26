@@ -167,9 +167,11 @@ class RecorderService : Service() {
         mr.setAudioEncodingBitRate(q.bitrate * 1000)
         mr.setAudioChannels(if (q.stereo) 2 else 1)
         mr.setOutputFile(out.path)
+        // The microphone taken away, or the storage full: end it and keep what's there, instead of counting on in silence.
+        mr.setOnErrorListener { _, what, _ -> failure = "Recording stopped: Android reported a problem ($what)"; scope.launch { stop(keep = true) } }
+        media = mr
         mr.prepare()
         mr.start()
-        media = mr
         true
     } catch (e: Exception) {
         runCatching { media?.release() }; media = null
@@ -183,10 +185,11 @@ class RecorderService : Service() {
         if (min <= 0) return false
         val ar = runCatching { AudioRecord(MediaRecorder.AudioSource.MIC, q.sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT, min * 4) }.getOrNull() ?: return false
         if (ar.state != AudioRecord.STATE_INITIALIZED) { ar.release(); return false }
+        // Another app can hold the microphone: starting then fails here, or quietly doesn't start at all.
+        if (runCatching { ar.startRecording() }.isFailure || ar.recordingState != AudioRecord.RECORDSTATE_RECORDING) { runCatching { ar.release() }; return false }
         audio = ar
         mp3Running = true
         mp3Paused = false
-        ar.startRecording()
         val channels = if (q.stereo) 2 else 1
         encodeJob = CoroutineScope(Dispatchers.IO).launch {
             try {
@@ -203,7 +206,7 @@ class RecorderService : Service() {
                                 delay(20); continue
                             }
                             bad = 0
-                            if (n == 0) continue
+                            if (n == 0) { delay(10); continue }
                             if (mp3Paused) continue
                             var peak = 0
                             for (i in 0 until n) { val a = abs(pcm[i].toInt()); if (a > peak) peak = a }
@@ -254,17 +257,21 @@ class RecorderService : Service() {
         val job = encodeJob; encodeJob = null
         val p = part; val t = target
         part = null; target = null
-        scope.launch {
+        val shortTake = _state.value.elapsedMs < 1_000
+        // Not in the service's own scope: Android may take the service down while the file is being finished.
+        saver.launch {
             var saved: String? = null
             try {
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
-                    runCatching { mr?.stop() }
+                    // Stopped before anything was recorded: Android then leaves a file that can't be played.
+                    val nothing = runCatching { mr?.stop() }.isFailure && shortTake
                     runCatching { mr?.release() }
                     runCatching { ar?.stop() }
                     job?.join()
                     runCatching { ar?.release() }
                     if (p != null && t != null && p.exists()) {
-                        if (keep && p.length() > 0 && p.renameTo(t)) saved = t.path else p.delete()
+                        if (!keep || p.length() == 0L || nothing) p.delete()
+                        else saved = finish(p, t)
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -283,6 +290,19 @@ class RecorderService : Service() {
         }
     }
 
+    /** Gives the finished recording its name. It's never deleted for want of one: another name, then a copy, then an honest message. */
+    private fun finish(p: File, t: File): String? {
+        if (!t.exists() && p.renameTo(t)) return t.path
+        for (i in 1..50) {
+            val other = File(t.parentFile, "${t.nameWithoutExtension} ($i).${t.extension}")
+            if (!other.exists() && p.renameTo(other)) return other.path
+        }
+        val copy = File(t.parentFile, "${t.nameWithoutExtension} (saved).${t.extension}")
+        if (!copy.exists() && runCatching { p.copyTo(copy); copy.length() == p.length() }.getOrDefault(false)) { p.delete(); return copy.path }
+        failure = "The recording is complete but couldn't be renamed. It's here: ${p.path}"
+        return null
+    }
+
     override fun onDestroy() {
         // Process going away mid-recording: finish the file properly rather than lose it.
         if (_state.value.recording && !stopping) {
@@ -294,8 +314,9 @@ class RecorderService : Service() {
             if (job != null) runBlocking { withTimeoutOrNull(3000) { job.join() } }
             runCatching { audio?.release() }
             val p = part; val t = target
-            if (p != null && t != null && p.length() > 0) p.renameTo(t)
-            _state.value = RecorderState(saved = t?.path)
+            failure = null
+            val saved = if (p != null && t != null && p.length() > 0) finish(p, t) else null
+            _state.value = RecorderState(saved = saved, error = failure)
         }
         runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
         scope.cancel()
@@ -338,6 +359,8 @@ class RecorderService : Service() {
     }
 
     companion object {
+        /** Finishes files after a stop; outlives the service, which Android may end at once. */
+        private val saver = CoroutineScope(SupervisorJob() + Dispatchers.Main + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> android.util.Log.w("filex", "Recorder failed", e) })
         private const val CHANNEL = "recorder"
         private const val NOTIF_ID = 1201
         private const val MAX_LEVELS = 160

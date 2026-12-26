@@ -231,6 +231,8 @@ fun CompressSheet(
                 var all = 0L; var packed = 0L
                 for (it in items) {
                     if (it.isDirectory) {
+                        // A folder on a server isn't measured (that means listing all of it): "0 B" would be wrong.
+                        if (com.filex.app.core.fs.RemotePaths.isInside(it.path)) return@runCatching null
                         for (f in com.filex.app.util.FileTrees.walk(File(it.path))) if (f.isFile) {
                             val n = f.length(); all += n
                             if (ZipLevel.isPrecompressed(f.name)) packed += n
@@ -293,7 +295,7 @@ fun CompressSheet(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(if (items.size == 1) "Compress “${items[0].name}”" else "Compress ${items.size} items", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                        Text(totalNow?.let { "${Format.size(it)} to pack" } ?: "Measuring…", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                        Text(totalNow?.let { "${Format.size(it)} to pack" } ?: if (items.any { com.filex.app.core.fs.RemotePaths.isInside(it.path) }) "On a server" else "Measuring…", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                     }
                 }
                 Column(

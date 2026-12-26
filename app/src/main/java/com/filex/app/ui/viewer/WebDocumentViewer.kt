@@ -96,7 +96,10 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
                     val loader = WebViewAssetLoader.Builder()
                         .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
                         .addPathHandler("/doc/") { p ->
-                            if (p == token && file.canRead()) WebResourceResponse("application/octet-stream", null, FileInputStream(file))
+                            if (p == token && file.canRead()) WebResourceResponse(
+                                // The size lets the viewer refuse a file too big for it, instead of running out of memory on it.
+                                "application/octet-stream", null, 200, "OK", mapOf("Content-Length" to file.length().toString()), FileInputStream(file),
+                            )
                             else WebResourceResponse("text/plain", "utf-8", 404, "Not found", emptyMap(), "".byteInputStream())
                         }
                         .build()
@@ -158,6 +161,8 @@ fun WebDocumentViewer(path: String, onClose: () -> Unit) {
                                 val u = request.url
                                 // On the app's own domain only the viewer itself may be (re)loaded.
                                 if (u.host == WebViewAssetLoader.DEFAULT_DOMAIN) return u.path?.startsWith("/assets/viewer/") != true
+                                // Only a link that was tapped: a document can't open pages (or call home with them) by itself.
+                                if (!request.hasGesture()) return true
                                 if (u.scheme in setOf("http", "https", "mailto", "tel")) {
                                     com.filex.app.util.Intents.start(ctx, Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                 }

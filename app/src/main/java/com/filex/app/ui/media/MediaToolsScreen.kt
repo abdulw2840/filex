@@ -188,10 +188,20 @@ private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String
         t.status is com.filex.app.core.ops.TaskStatus.Cancelled -> "Cancelled"
         else -> "Finished with ${t.errors.size} problem(s): ${t.errors.first()}"
     }
-    val done = t?.status !is com.filex.app.core.ops.TaskStatus.Failed && t?.status !is com.filex.app.core.ops.TaskStatus.Cancelled
-    val title = if (done && t?.errors.isNullOrEmpty()) msg else if (done) ok() else msg
+    // Done only when that's what happened: a task that's gone from the list counts by its file, and "0 of 5 saved" is no success.
+    val done = when {
+        t == null -> file == null || File(file).length() > 0
+        t.status is com.filex.app.core.ops.TaskStatus.Failed || t.status is com.filex.app.core.ops.TaskStatus.Cancelled -> false
+        else -> !ok().startsWith("Saved 0 ")
+    }
+    val title = when {
+        done -> ok()
+        t == null -> "The result can't be found"
+        t.status is com.filex.app.core.ops.TaskStatus.Failed || t.status is com.filex.app.core.ops.TaskStatus.Cancelled -> msg
+        else -> "Nothing was saved"
+    }
     val detail = when {
-        !done -> null
+        !done -> t?.errors?.firstOrNull()
         !t?.errors.isNullOrEmpty() -> "${t?.errors?.size} problem(s): ${t?.errors?.first()}"
         else -> folder?.removePrefix(StorageRoots.internal)?.ifEmpty { "Internal storage" }
     }

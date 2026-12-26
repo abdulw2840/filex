@@ -62,6 +62,13 @@ object RemotePaths {
         }
     }
 
+    /** [path] as it's shown to people: a folder on a server by its address, never filex's own "/~servers/…". */
+    fun shown(path: String): String = when {
+        isServerList(path) -> "Servers"
+        isInside(path) -> url(path) ?: ("Server" + (split(path)?.second ?: ""))
+        else -> path
+    }
+
     /** What the browser shows as a folder's title. */
     fun title(path: String): String? = when {
         isServerList(path) -> "Servers"

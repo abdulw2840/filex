@@ -22,8 +22,6 @@ class LocalSendService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val ls = (application as FilexApp).graph.localSend
         if (intent?.action == ACTION_STOP) {
-            ls.stop()
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -45,6 +43,12 @@ class LocalSendService : Service() {
         return START_NOT_STICKY
     }
 
+    /** However it ends (the button, the notification, Android itself): nobody can reach this phone without the notification showing. */
+    override fun onDestroy() {
+        runCatching { (application as FilexApp).graph.localSend.stop() }
+        super.onDestroy()
+    }
+
     // Android 15 limits dataSync foreground services to 6 hours per day; stop cleanly instead of crashing.
     override fun onTimeout(startId: Int, fgsType: Int) {
         runCatching { (application as FilexApp).graph.localSend.stop() }
@@ -57,6 +61,6 @@ class LocalSendService : Service() {
         private const val ACTION_STOP = "com.filex.app.localsend.STOP"
         const val EXTRA_OPEN = "filex.openLocalSend"
         fun start(c: Context) { runCatching { ContextCompat.startForegroundService(c, Intent(c, LocalSendService::class.java)) } }
-        fun stop(c: Context) { runCatching { c.startService(Intent(c, LocalSendService::class.java).setAction(ACTION_STOP)) } }
+        fun stop(c: Context) { runCatching { c.stopService(Intent(c, LocalSendService::class.java)) } }
     }
 }

@@ -85,6 +85,11 @@ private fun TrustDialog(a: RemotePrompt.Ask.Trust) {
                 Surface(shape = MaterialTheme.shapes.large, color = if (t.changed) cs.errorContainer else cs.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
                     SelectionContainer {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            t.before?.let {
+                                Text("Trusted until now", style = MaterialTheme.typography.labelSmall, color = cs.onErrorContainer)
+                                Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = cs.onErrorContainer)
+                                Text("Shown now", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall, color = cs.onErrorContainer)
+                            }
                             Text(t.fingerprint, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
                                 color = if (t.changed) cs.onErrorContainer else cs.onSurface)
                             if (t.detail.isNotBlank()) Text(t.detail, style = MaterialTheme.typography.labelSmall,
@@ -94,13 +99,15 @@ private fun TrustDialog(a: RemotePrompt.Ask.Trust) {
                 }
             }
         },
+        // When it changed, the safe answer is the one that stands out.
         confirmButton = {
-            Button(
-                onClick = { a.answer.complete(true) },
-                colors = if (t.changed) ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError) else ButtonDefaults.buttonColors(),
-            ) { Text(if (t.changed) "Trust the new $what" else "Trust") }
+            if (t.changed) Button(onClick = { a.answer.complete(false) }) { Text("Don't connect") }
+            else Button(onClick = { a.answer.complete(true) }) { Text("Trust") }
         },
-        dismissButton = { TextButton(onClick = { a.answer.complete(false) }) { Text("Cancel") } },
+        dismissButton = {
+            if (t.changed) TextButton(onClick = { a.answer.complete(true) }, colors = ButtonDefaults.textButtonColors(contentColor = cs.error)) { Text("Trust the new $what") }
+            else TextButton(onClick = { a.answer.complete(false) }) { Text("Cancel") }
+        },
     )
 }
 
