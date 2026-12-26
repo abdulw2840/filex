@@ -157,6 +157,16 @@ dependencies {
     implementation(libs.pdfbox.android)
     implementation(libs.zxing.core)
     implementation(libs.telephoto.zoomable)
+    // FTP & SFTP (Tools → FTP & SFTP): connecting to servers, and sharing this phone. All Apache-2.0 / CC0.
+    implementation("commons-net:commons-net:3.13.0")
+    implementation("org.apache.sshd:sshd-core:2.21.0")
+    implementation("org.apache.sshd:sshd-sftp:2.21.0")
+    implementation("net.i2p.crypto:eddsa:0.3.0")
+    implementation("org.apache.ftpserver:ftpserver-core:1.2.1") {
+        exclude(group = "org.springframework")
+        exclude(group = "org.slf4j", module = "jcl-over-slf4j")
+    }
+    implementation("org.slf4j:slf4j-api:2.0.17")
 
     testImplementation(libs.junit)
     // Android's org.json is only a stub in unit tests: the real library, for the update-check tests.

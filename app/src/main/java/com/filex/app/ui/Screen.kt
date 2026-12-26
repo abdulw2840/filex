@@ -39,4 +39,6 @@ sealed interface Screen {
     /** Music: plays in the background service. Empty [paths] = show what is already playing. */
     data class Music(val paths: List<String>, val index: Int) : Screen
     data class Media(val paths: List<String>, val index: Int, val video: Boolean) : Screen
+    /** FTP & SFTP: saved servers, and sharing this phone. [share] opens the Share tab; [url] starts a new server from that address. */
+    data class Net(val share: Boolean = false, val url: String? = null) : Screen
 }

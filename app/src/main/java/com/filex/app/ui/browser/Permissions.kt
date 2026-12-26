@@ -123,7 +123,10 @@ fun PermissionsProp(item: FileItem) {
     var mode by remember(item.path) { mutableStateOf<Int?>(null) }
     var editing by remember(item.path) { mutableStateOf(false) }
     val useRoot = rootSetting()
-    androidx.compose.runtime.LaunchedEffect(item.path) { mode = withContext(Dispatchers.IO) { Perms.read(item.path, useRoot) } }
+    val remote = remoteFor(item.path)
+    androidx.compose.runtime.LaunchedEffect(item.path) {
+        mode = withContext(Dispatchers.IO) { if (remote != null) remote.mode(item.path) else Perms.read(item.path, useRoot) }
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Permissions", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -136,6 +139,14 @@ fun PermissionsProp(item: FileItem) {
         if (mode != null && !com.filex.app.core.archive.ArchivePaths.isInside(item.path)) TextButton(onClick = { editing = true }) { Text("Change") }
     }
     if (editing) mode?.let { m -> PermissionsDialog(item, m, { editing = false }) { mode = it; editing = false } }
+}
+
+/** The servers' file layer for a path on a server (its permissions are read and set there), else null. */
+@Composable
+private fun remoteFor(path: String): com.filex.app.core.net.RemoteFileSystem? {
+    if (!com.filex.app.core.fs.RemotePaths.isInside(path)) return null
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as? com.filex.app.FilexApp
+    return remember { app?.graph?.remoteFs }
 }
 
 /** The "Root access" setting (root is never used when it is off). */
@@ -152,6 +163,7 @@ private fun PermissionsDialog(item: FileItem, start: Int, onDismiss: () -> Unit,
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val useRoot = rootSetting()
+    val remote = remoteFor(item.path)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Permissions") },
@@ -189,7 +201,12 @@ private fun PermissionsDialog(item: FileItem, start: Int, onDismiss: () -> Unit,
             TextButton(enabled = !busy && mode != start, onClick = {
                 busy = true
                 scope.launch {
-                    val e = withContext(Dispatchers.IO) { Perms.write(item.path, mode, useRoot) }
+                    val e = withContext(Dispatchers.IO) {
+                        if (remote == null) Perms.write(item.path, mode, useRoot)
+                        // On a server: set there, then read back (some servers accept the command and keep their own).
+                        else if (!remote.chmod(item.path, mode)) "The server didn't allow this (not every server can change permissions)"
+                        else remote.mode(item.path).let { now -> if (now == null || now == mode) null else "The server kept its own permissions (" + Integer.toOctalString(now) + ")" }
+                    }
                     busy = false
                     if (e == null) onDone(mode) else error = e
                 }

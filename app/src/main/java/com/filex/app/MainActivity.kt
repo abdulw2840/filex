@@ -74,6 +74,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun route(intent: android.content.Intent?) {
+        // "Sharing this phone" notification: its screen, with the addresses and the Stop button.
+        if (intent?.getBooleanExtra(com.filex.app.core.net.share.ShareService.EXTRA_OPEN, false) == true) {
+            intent.removeExtra(com.filex.app.core.net.share.ShareService.EXTRA_OPEN)
+            vm.openScreen(com.filex.app.ui.Screen.Net(share = true))
+            return
+        }
         if (intent?.getBooleanExtra(com.filex.app.core.localsend.LocalSendService.EXTRA_OPEN, false) == true) {
             intent.removeExtra(com.filex.app.core.localsend.LocalSendService.EXTRA_OPEN)
             vm.openScreen(com.filex.app.ui.Screen.LocalSend())
@@ -269,6 +275,8 @@ class MainActivity : ComponentActivity() {
                     }
                 } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool) {
                     com.filex.app.ui.common.InterruptedWorkDialog()
+                    // A server connection asking to be trusted, for a password or a code: over whatever screen is open.
+                    com.filex.app.ui.net.RemotePromptDialog()
                     com.filex.app.ui.common.SetupDoneDialog(justFinishedTour = !onboardedAtStart)
                     // Update reminder: at most one check a day, only after the user has seen that choice.
                     LaunchedEffect(Unit) { com.filex.app.core.update.Updates.checkIfDue(applicationContext) }
@@ -392,6 +400,9 @@ class MainActivity : ComponentActivity() {
                             onOpenLocal = { vm.openPath(it) },
                             onShowLocal = { p -> if (java.io.File(p).isDirectory) { stack.clear(); vm.navigateActive(p) } else locate(p) },
                         )
+                    }
+                    is Screen.Net -> key(top) {
+                        com.filex.app.ui.net.NetScreen(top.share, top.url, onClose = { pop(); vm.refreshAll() }, onOpenServer = { id -> stack.clear(); vm.openServer(id) })
                     }
                     // Never the page itself: it floats over the page below (see after this block).
                     is Screen.Installer -> Unit

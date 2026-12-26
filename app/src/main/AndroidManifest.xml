@@ -30,6 +30,8 @@
         tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- FTP & SFTP sharing: the phone serves its files to devices on the same Wi-Fi. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -220,6 +222,11 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- FTP & SFTP sharing ("Share this phone"): runs while sharing is on, stopped from its notification. -->
+        <service
+            android:name=".core.net.share.ShareService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <service
             android:name=".core.ops.OperationService"
             android:exported="false"

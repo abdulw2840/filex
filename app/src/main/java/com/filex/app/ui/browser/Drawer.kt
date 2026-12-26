@@ -104,6 +104,11 @@ fun BrowserDrawer(
     onTeleDrive: () -> Unit = {},
     onRecorder: () -> Unit = {},
     onVault: () -> Unit = {},
+    /** The list of saved servers (or adding the first one). */
+    onServers: () -> Unit = {},
+    /** FTP & SFTP: servers and sharing this phone. */
+    onNet: () -> Unit = {},
+    serverCount: Int = 0,
     /** Vault hidden from the list: opened by long-pressing the "filex" title instead. */
     vaultHidden: Boolean = false,
     dark: Boolean = false,
@@ -230,12 +235,16 @@ fun BrowserDrawer(
             VolumeItem(
                 icon = Icons.Rounded.Storage, label = "Root  /",
                 total = rootFs?.first ?: 0L, free = rootFs?.second ?: 0L,
-                selected = roots.none { PathUtils.isSameOrInside(currentPath, it.path) },
+                selected = roots.none { PathUtils.isSameOrInside(currentPath, it.path) } && !com.filex.app.core.fs.RemotePaths.isInside(currentPath),
                 onClick = { onNavigate("/") },
                 warnWhenFull = false,
             )
 
             VolumeItem(Icons.Rounded.CloudQueue, "TeleDrive", 0, 0, false, onTeleDrive, subtitle = "Your Telegram cloud")
+            VolumeItem(
+                Icons.Rounded.Dns, "Servers", 0, 0, com.filex.app.core.fs.RemotePaths.isInside(currentPath), onServers,
+                subtitle = when (serverCount) { 0 -> "Add an FTP or SFTP server"; 1 -> "1 saved"; else -> "$serverCount saved" },
+            )
 
             Section("Folders")
             if (bookmarks.isEmpty()) {
@@ -271,6 +280,7 @@ fun BrowserDrawer(
                 Tool("pdf", Icons.Rounded.PictureAsPdf, "PDF tools", onPdfTools),
                 Tool("qr", Icons.Rounded.QrCode2, "QR generator", onQr),
                 Tool("wifidns", Icons.Rounded.Wifi, "Wi-Fi & DNS", onWifiDns),
+                Tool("net", Icons.Rounded.Lan, "FTP & SFTP", onNet),
             )
             var order by remember { mutableStateOf(prefs.getString("tools", "").orEmpty().split(',').filter { it.isNotBlank() }) }
             // Not remembered: the entries carry the current click handlers, which must never go stale.

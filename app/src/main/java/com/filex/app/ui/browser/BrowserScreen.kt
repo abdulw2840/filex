@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Deselect
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Link
@@ -139,7 +140,11 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     }
     val shareSel: () -> Unit = {
                 val chosen = active.selectedItems.filter { !it.isDirectory }
-                scope.launch {
+                // Files on a server are downloaded first (with progress), then shared.
+                if (chosen.any { com.filex.app.core.fs.RemotePaths.isInside(it.path) }) {
+                    vm.activePane.clearSelection()
+                    vm.fromServer(chosen.map { it.path }) { Intents.share(context, it) }
+                } else scope.launch {
                     // Checking files can block on slow storage: off the main thread.
                     val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         chosen.filter { !it.path.contains("!/") && java.io.File(it.path).canRead() }.map { it.path }
@@ -175,7 +180,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     }
 
     // ---- Back: selection → search → parent folder (until a storage root) → exit
-    val atRoot = active.path == "/" || roots.any { it.path == active.path } || active.path == StorageRoots.internal
+    val atRoot = active.path == "/" || roots.any { it.path == active.path } || active.path == StorageRoots.internal ||
+        com.filex.app.core.fs.RemotePaths.isServerList(active.path)
     BackHandler(enabled = active.selectionMode || searching || !atRoot) {
         when {
             active.selectionMode -> vm.activePane.clearSelection()
@@ -188,7 +194,12 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
 
     val themeSwitch = com.filex.app.ui.theme.LocalThemeSwitch.current
     val termuxLauncher = com.filex.app.ui.terminal.rememberTermuxLauncher()
-    val termuxHere: (String) -> Unit = { p -> termuxLauncher(p.takeUnless { it.contains("!/") } ?: com.filex.app.core.fs.StorageRoots.internal, null, false) }
+    val termuxHere: (String) -> Unit = { p -> termuxLauncher(p.takeUnless { it.contains("!/") || com.filex.app.core.fs.RemotePaths.isInside(it) } ?: com.filex.app.core.fs.StorageRoots.internal, null, false) }
+    // Paths as the user can use them elsewhere: a file on a server is its sftp:// or ftp:// address.
+    val copyPaths: (List<com.filex.app.core.fs.FileItem>) -> Unit = { items ->
+        Intents.copyText(context, "path", items.joinToString("\n") { com.filex.app.core.fs.RemotePaths.url(it.path) ?: it.path })
+    }
+    val servers by (context.applicationContext as FilexApp).graph.remoteStore.servers.collectAsState()
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
@@ -209,6 +220,9 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onTeleDrive = { scope.launch { drawer.close() }; vm.openTeleDrive() },
                 onRecorder = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Recorder) },
                 onVault = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Vault()) },
+                onServers = { scope.launch { drawer.close() }; vm.openServers() },
+                onNet = { scope.launch { drawer.close() }; vm.openScreen(com.filex.app.ui.Screen.Net()) },
+                serverCount = servers.size,
                 dark = when (settings.themeMode) {
                     com.filex.app.data.ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
                     com.filex.app.data.ThemeMode.DARK -> true
@@ -256,7 +270,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         onToggleHidden = { vm.setShowHidden(!settings.showHidden) },
                         onBookmark = { vm.toggleBookmark(active.path) },
                         onSettings = onOpenSettings,
-                        onTerminalHere = { vm.openScreen(com.filex.app.ui.Screen.Terminal(active.path.takeUnless { it.contains("!/") })) },
+                        onTerminalHere = { vm.openScreen(com.filex.app.ui.Screen.Terminal(active.path.takeUnless { it.contains("!/") || com.filex.app.core.fs.RemotePaths.isInside(it) })) },
                         onTermuxHere = { termuxHere(active.path) },
                     )
                 }
@@ -297,11 +311,11 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             @Composable fun q(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: () -> Unit) =
                                 IconButton(onClick = { quick = false; on() }, modifier = Modifier.size(44.dp)) { Icon(icon, label) }
                             q(Icons.Rounded.Share, "Share", shareSel)
-                            q(Icons.Rounded.Send, "Send with LocalSend") { val p = sel.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.LocalSend(p)) }
+                            q(Icons.Rounded.Send, "Send with LocalSend") { vm.openLocalSend(sel.map { it.path }) }
                             q(Icons.Rounded.Compress, "Compress") { dialog = BrowserDialog.Compress(sel) }
                             q(Icons.Rounded.Info, "Properties") { dialog = BrowserDialog.Properties(sel) }
-                            q(Icons.Rounded.Link, "Copy path") { Intents.copyText(context, "path", sel.joinToString("\n") { it.path }) }
-                            q(Icons.Rounded.Lock, "Move to vault") { val p = sel.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.Vault(p)) }
+                            q(Icons.Rounded.Link, "Copy path") { copyPaths(sel) }
+                            q(Icons.Rounded.Lock, "Move to vault") { vm.openVault(sel.map { it.path }) }
                             q(Icons.Rounded.Build, "Tools") { dialog = BrowserDialog.Tools(sel) }
                         }
                     }
@@ -328,14 +342,14 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                 val sel = active.selectedItems
                                 if (sel.isNotEmpty()) dialog = if (sel.size == 1) BrowserDialog.Rename(sel[0]) else BrowserDialog.BatchRename(sel)
                             },
-                            onMediaTools = { val p = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.MediaTools(p)) },
+                            onMediaTools = { vm.openMediaTools(active.selectedItems.map { it.path }) },
                             mediaCapable = active.selectedItems.isNotEmpty() && active.selectedItems.all {
                                 val k = com.filex.app.core.fs.FileTypes.kindOf(it)
                                 k == com.filex.app.core.fs.FileKind.IMAGE || k == com.filex.app.core.fs.FileKind.VIDEO || k == com.filex.app.core.fs.FileKind.AUDIO
                             },
                             onShare = shareSel,
                             onProperties = { dialog = BrowserDialog.Properties(active.selectedItems) },
-                            onCopyPath = { Intents.copyText(context, "path", active.selectedItems.joinToString("\n") { it.path }) },
+                            onCopyPath = { copyPaths(active.selectedItems) },
                             onOpenWith = { active.selectedItems.singleOrNull()?.let { vm.openExternal(it.path, chooser = true) } },
                             onOpenInEditor = { active.selectedItems.singleOrNull()?.let { vm.activePane.clearSelection(); vm.openEditor(it.path) } },
                             archiveItem = active.selectedItems.singleOrNull()
@@ -357,10 +371,10 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             },
                             onPdfTools = { val paths = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openPdfTools(paths) },
                             onTeleDrive = { vm.openTeleDrive(active.selectedItems.map { it.path }) },
-                            onLocalSend = { val p = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.LocalSend(p)) },
+                            onLocalSend = { vm.openLocalSend(active.selectedItems.map { it.path }) },
                             onChecksum = { active.selectedItems.singleOrNull()?.let { dialog = BrowserDialog.Checksum(it) } },
                             onTools = { dialog = BrowserDialog.Tools(active.selectedItems) },
-                            onVault = { val p = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openScreen(com.filex.app.ui.Screen.Vault(p)) },
+                            onVault = { vm.openVault(active.selectedItems.map { it.path }) },
                             onClipCopy = { vm.clipSelection(false) },
                             onClipCut = { vm.clipSelection(true) },
                             onBookmark = { active.selectedItems.singleOrNull()?.let { vm.toggleBookmark(it.path); vm.activePane.clearSelection() } },
@@ -370,7 +384,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                             dual = dual,
                             onUp = { vm.activePane.up() },
                             onHome = { vm.navigateActive(StorageRoots.internal) },
-                            onNew = { dialog = BrowserDialog.New },
+                            // In the list of servers, "New" adds a server.
+                            onNew = { if (com.filex.app.core.fs.RemotePaths.isServerList(active.path)) vm.openScreen(com.filex.app.ui.Screen.Net()) else dialog = BrowserDialog.New },
                             onRefresh = { vm.userRefreshAll() },
                             onSyncOrSwap = { if (dual) vm.syncOtherToActive() else vm.swapActive() },
                         )
@@ -434,6 +449,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                 onActivate = { vm.setActive(i) },
                                 onOpen = { openItem(i, it) },
                                 onLongPress = { quick = true },
+                                onReconnect = { vm.reconnect(i, it) },
+                                onAddServer = { vm.openScreen(com.filex.app.ui.Screen.Net()) },
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                             )
                         }
@@ -448,11 +465,32 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         onActivate = {},
                         onOpen = { openItem(activeIndex, it) },
                         onLongPress = { quick = true },
+                        onReconnect = { vm.reconnect(activeIndex, it) },
+                        onAddServer = { vm.openScreen(com.filex.app.ui.Screen.Net()) },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
         }
+    }
+
+    // Logging in to a server: shown until it's open or fails (its password / trust questions come on top).
+    val connecting by vm.connecting.collectAsState()
+    connecting?.let { name ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {},
+            icon = { Icon(Icons.Rounded.Dns, null) },
+            title = { Text("Connecting to $name") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.LoadingIndicator(Modifier.size(40.dp))
+                    androidx.compose.foundation.layout.Spacer(Modifier.size(12.dp))
+                    Text("Logging in…", style = MaterialTheme.typography.bodyMedium)
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { vm.cancelConnect() }) { Text("Cancel") } },
+        )
     }
 
     // ---- Dialogs
@@ -610,7 +648,7 @@ private fun MainTopBar(
             // Tap the title area: "Jump to path".
             Column(Modifier.clip(MaterialTheme.shapes.small).clickable { jump = true }) {
                 Text(
-                    if (state.path == StorageRoots.internal) "Internal storage" else PathUtils.name(state.path),
+                    if (state.path == StorageRoots.internal) "Internal storage" else com.filex.app.core.fs.RemotePaths.title(state.path) ?: PathUtils.name(state.path),
                     style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 // No "0 folders, 0 files" while loading or after an error.

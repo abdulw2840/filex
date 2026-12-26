@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.PathUtils
+import com.filex.app.core.fs.RemotePaths
 import com.filex.app.core.fs.StorageRoots
 
 @Composable
@@ -69,6 +70,10 @@ fun PaneView(
     onOpen: (FileItem) -> Unit,
     modifier: Modifier = Modifier,
     onLongPress: () -> Unit = {},
+    /** A server folder that failed to open: log in again (a failed login is otherwise remembered for a few seconds). */
+    onReconnect: (String) -> Unit = {},
+    /** The list of servers is empty: add one. */
+    onAddServer: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val highlight = dual && isActive
@@ -130,7 +135,7 @@ fun PaneView(
                     isRefreshing = state.refreshing,
                     onRefresh = { controller.userRefresh() },
                     modifier = Modifier.fillMaxSize(),
-                ) { FileList(controller, state, dual, thumbnails, onOpen, onLongPress) }
+                ) { FileList(controller, state, dual, thumbnails, onOpen, onLongPress, onReconnect, onAddServer) }
             }
         }
     }
@@ -144,6 +149,8 @@ private fun FileList(
     thumbnails: Boolean,
     onOpen: (FileItem) -> Unit,
     onLongPress: () -> Unit,
+    onReconnect: (String) -> Unit,
+    onAddServer: () -> Unit,
 ) {
     val path = state.path
     val listState = remember(path) {
@@ -155,7 +162,8 @@ private fun FileList(
             controller.scrollMemory[path] = listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
         }
     }
-    val parent = PathUtils.parent(path)
+    // The list of servers is a top level of its own (its parent "/" is the phone's root, not where it came from).
+    val parent = if (RemotePaths.isServerList(path)) null else PathUtils.parent(path)
     // "Show in folder": bring the highlighted item to about a third of the way down.
     val target = state.highlight
     var scrolledTo by remember(path) { mutableStateOf<String?>(null) }
@@ -184,6 +192,9 @@ private fun FileList(
                 EmptyState(
                     error = state.error,
                     filtered = state.filter.isNotBlank(),
+                    servers = RemotePaths.isServerList(path),
+                    onReconnect = if (state.error != null && RemotePaths.split(path) != null) ({ onReconnect(path) }) else null,
+                    onAddServer = onAddServer,
                 )
             }
         }
@@ -228,7 +239,7 @@ private fun UpRow(dual: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun EmptyState(error: String?, filtered: Boolean) {
+private fun EmptyState(error: String?, filtered: Boolean, servers: Boolean = false, onReconnect: (() -> Unit)? = null, onAddServer: () -> Unit = {}) {
     Column(
         Modifier.fillMaxWidth().padding(top = 48.dp, start = 16.dp, end = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -239,19 +250,42 @@ private fun EmptyState(error: String?, filtered: Boolean) {
             tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp),
         )
         Text(
-            error ?: if (filtered) "No matches" else "Empty folder",
+            error ?: if (filtered) "No matches" else if (servers) "No servers yet. Add a computer, NAS or web host to browse it like a folder." else "Empty folder",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+        if (onReconnect != null) androidx.compose.material3.FilledTonalButton(onClick = onReconnect) { Text("Connect again") }
+        if (servers && error == null && !filtered) androidx.compose.material3.FilledTonalButton(onClick = onAddServer) { Text("Add a server") }
     }
 }
 
 private data class Crumb(val label: String, val path: String)
 
+/** Where copies of files from servers sit in filex's cache: …/cache/server/<download>/<n>/. */
+private val serverCopy = Regex("^/data/(?:user/\\d+|data)/[^/]+/cache/" + com.filex.app.ui.browser.SERVER_CACHE + "/\\d+/\\d+/")
+
 private fun crumbs(path: String): List<Crumb> {
     val internal = StorageRoots.internal
     val out = ArrayList<Crumb>()
+    // Servers › NAS › home › me
+    if (RemotePaths.isInside(path)) {
+        out += Crumb("Servers", RemotePaths.ROOT)
+        val (id, remote) = RemotePaths.split(path) ?: return out
+        var acc = RemotePaths.ROOT + "/" + id
+        out += Crumb(RemotePaths.label(id), acc)
+        remote.split('/').filter { it.isNotEmpty() }.forEach { acc = "$acc/$it"; out += Crumb(it, acc) }
+        return out
+    }
+    // An archive from a server, opened from its downloaded copy: the trail starts at the archive, not in filex's cache.
+    serverCopy.find(path)?.let { m ->
+        var acc = m.value.trimEnd('/')
+        path.removePrefix(m.value).split('/').filter { it.isNotEmpty() }.forEachIndexed { i, seg ->
+            acc = "$acc/$seg"
+            out += Crumb(if (i == 0) seg.removeSuffix("!") else seg, acc)
+        }
+        if (out.isNotEmpty()) return out
+    }
     val rest: String
     if (PathUtils.isSameOrInside(path, internal)) {
         out += Crumb("Internal", internal)

@@ -8,12 +8,16 @@ import java.util.zip.CRC32
 object Checksums {
     val ALGORITHMS = listOf("CRC32", "MD5", "SHA-1", "SHA-256", "SHA-512")
 
-    fun compute(file: File, onProgress: (Long) -> Unit = {}, cancelled: () -> Boolean = { false }): Map<String, String> {
+    fun compute(file: File, onProgress: (Long) -> Unit = {}, cancelled: () -> Boolean = { false }): Map<String, String> =
+        compute(file.inputStream(), onProgress, cancelled)
+
+    /** Same, from any stream (a file only root can read, one inside an archive or on a server); closes [input]. */
+    fun compute(input: java.io.InputStream, onProgress: (Long) -> Unit = {}, cancelled: () -> Boolean = { false }): Map<String, String> {
         val digests = listOf("MD5", "SHA-1", "SHA-256", "SHA-512").associateWith { MessageDigest.getInstance(it) }
         val crc = CRC32()
         val buf = ByteArray(1024 * 1024)
         var done = 0L
-        file.inputStream().use { i ->
+        input.use { i ->
             while (true) {
                 if (cancelled()) throw InterruptedException()
                 val n = i.read(buf)

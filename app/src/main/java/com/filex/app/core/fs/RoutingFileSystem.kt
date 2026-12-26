@@ -21,7 +21,10 @@ class RoutingFileSystem(
     private val rootEnabled: () -> Boolean,
     /** Fallback for phones without root: the ADB-level shell user, enough for Android/data and hidden storage folders. */
     private val shizuku: RootFileSystem? = null,
+    /** FTP / FTPS / SFTP servers, under [RemotePaths.ROOT]; made the first time a server path is used. */
+    remote: (() -> FileSystem)? = null,
 ) : FileSystem {
+    private val remoteFs: FileSystem? by lazy { remote?.invoke() }
 
     /** Which helper opens what Android hides from apps: root first (it can do everything), else Shizuku. */
     private fun helper(): RootFileSystem? = when {
@@ -74,7 +77,7 @@ class RoutingFileSystem(
 
     /** Android/data or Android/obb: handled by root or Shizuku when one is available. */
     private fun special(p: String): RootFileSystem? =
-        if (!ArchivePaths.isInside(p) && appFolders.containsMatchIn(norm(p))) helper() else null
+        if (!ArchivePaths.isInside(p) && !RemotePaths.isInside(p) && appFolders.containsMatchIn(norm(p))) helper() else null
 
     /** Where root really finds a storage path: /data/media/<user>/… inside, /mnt/media_rw/<id>/… for SD cards and USB. */
     private fun toReal(p: String): String {
@@ -120,6 +123,7 @@ class RoutingFileSystem(
     private val ownData = Regex("^/data/(?:user/\\d+|user_de/\\d+|data)/" + Regex.escape(com.filex.app.BuildConfig.APPLICATION_ID) + "(?:/|$)")
 
     private fun pick(path: String): FileSystem = when {
+        RemotePaths.isInside(path) -> remoteFs ?: throw FsException("Servers aren't available here")
         ArchivePaths.isInside(path) -> archive
         !rootEnabled() || isShared(path) || ownData.containsMatchIn(path) -> local
         // "Root" is switched on in Settings but this phone has none (or it was denied): the plain way, not an error.

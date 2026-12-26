@@ -135,9 +135,15 @@ class PaneController(
         }
     }
 
+    /** Archives opened from a downloaded copy (an archive on a server): going up from their top returns to [exits] there. */
+    private val exits = HashMap<String, String>()
+
+    /** Going up from [archiveRoot] leads to [folder] (where the archive was opened from), not into filex's cache. */
+    fun exitTo(archiveRoot: String, folder: String) { exits[archiveRoot.trimEnd('/')] = folder }
+
     /** Goes to the parent folder; returns false when already at "/". */
     fun up(): Boolean {
-        val parent = PathUtils.parent(path) ?: return false
+        val parent = exits[path.trimEnd('/')] ?: PathUtils.parent(path) ?: return false
         navigate(parent)
         return true
     }
@@ -283,8 +289,9 @@ class PaneController(
                             val s = match.score(c.name)
                             if (s >= 0) synchronized(found) { scores[c.path] = s; found += c }
                         }
-                        // Kernel / device pseudo folders are endless or huge: never walked.
-                        if (c.isDirectory && !c.isSymlink && c.path !in pseudoDirs) queue.add(c.path)
+                        // Kernel / device pseudo folders are endless or huge: never walked. From the list of servers the
+                        // search stays in it (going into every saved server would connect to each, asking for passwords).
+                        if (c.isDirectory && !c.isSymlink && c.path !in pseudoDirs && !com.filex.app.core.fs.RemotePaths.isServerRoot(c.path)) queue.add(c.path)
                     }
                     val now = System.currentTimeMillis()
                     if (now - lastPush > 400) { lastPush = now; withContext(Dispatchers.Main) { push(false) } }

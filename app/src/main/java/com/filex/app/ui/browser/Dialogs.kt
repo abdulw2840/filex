@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -249,11 +250,14 @@ private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Uni
 
 @Composable
 fun PropertiesDialog(fs: FileSystem, items: List<FileItem>, onDismiss: () -> Unit) {
+    // A saved server: its address and settings, never a walk through everything stored on it.
+    items.singleOrNull()?.takeIf { com.filex.app.core.fs.RemotePaths.isServerRoot(it.path) }?.let { ServerPropertiesDialog(it, onDismiss); return }
+    val measured = remember(items) { items.filterNot { com.filex.app.core.fs.RemotePaths.isServerRoot(it.path) || com.filex.app.core.fs.RemotePaths.isServerList(it.path) } }
     var stats by remember(items) { mutableStateOf<TreeStats?>(null) }
     var done by remember(items) { mutableStateOf(false) }
     LaunchedEffect(items) {
         stats = null; done = false
-        TreeMeasure.measure(fs, items) { stats = it }
+        TreeMeasure.measure(fs, measured) { stats = it }
         done = true
     }
     val single = items.singleOrNull()
@@ -264,7 +268,8 @@ fun PropertiesDialog(fs: FileSystem, items: List<FileItem>, onDismiss: () -> Uni
             SelectionContainer {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (single != null) {
-                        Prop("Path", single.path)
+                        // On a server: the address to use elsewhere (sftp://…), and where it is in filex.
+                        com.filex.app.core.fs.RemotePaths.url(single.path)?.let { Prop("Address", it) } ?: Prop("Path", single.path)
                         Prop("Type", if (single.isDirectory) "Folder" else FileTypes.mimeOf(single))
                         Prop("Modified", Format.fullDate(single.lastModified))
                         com.filex.app.ui.browser.PermissionsProp(single)
@@ -279,13 +284,46 @@ fun PropertiesDialog(fs: FileSystem, items: List<FileItem>, onDismiss: () -> Uni
                         Prop("Contains", "${s.files} files, ${(s.folders - items.count { it.isDirectory }).coerceAtLeast(0)} folders")
                     }
                     // Pictures, videos and music: resolution, camera, duration, location…
-                    if (single != null && !single.isDirectory && !single.path.contains("!/")) {
+                    if (single != null && !single.isDirectory && !single.path.contains("!/") && !com.filex.app.core.fs.RemotePaths.isInside(single.path)) {
                         val media by androidx.compose.runtime.produceState<List<com.filex.app.core.media.MediaInfo.Section>>(emptyList(), single.path) {
                             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 com.filex.app.core.media.MediaInfo.details(single.path).drop(1)
                             }
                         }
                         media.forEach { com.filex.app.ui.common.InfoSection(it) }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+/** A saved server's details (from the list of servers): no connection is made to show them. */
+@Composable
+private fun ServerPropertiesDialog(item: FileItem, onDismiss: () -> Unit) {
+    val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph
+    val id = com.filex.app.core.fs.RemotePaths.split(item.path)?.first
+    val servers by graph.remoteStore.servers.collectAsState()
+    val s = servers.firstOrNull { it.id == id }
+    val connected by androidx.compose.runtime.produceState(false, id) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { id != null && id in graph.remoteFs.connected() }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Dns, null) },
+        title = { Text(s?.title ?: item.name, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+        text = {
+            SelectionContainer {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (s == null) Text("This server isn't saved any more.")
+                    else {
+                        Prop("Address", s.baseUrl())
+                        Prop("Type", s.protocol.label)
+                        Prop("User", if (s.protocol.isFtp && s.anonymous) "anonymous" else s.user.ifEmpty { "-" })
+                        Prop("Start folder", s.startPath.ifBlank { "The server's home folder" })
+                        Prop("Status", if (connected) "Connected" else "Not connected")
+                        s.trusted?.let { Prop(if (s.protocol == com.filex.app.core.net.RemoteProtocol.SFTP) "Host key" else "Certificate", it) }
                     }
                 }
             }
@@ -376,12 +414,16 @@ fun PasswordDialog(archive: String, error: String?, checking: Boolean, onDismiss
 fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val file = remember(path) { java.io.File(path) }
+    // Files filex can't read directly (on a server, root-only, inside an archive) are read through the file layer.
+    val layer = remember { (ctx.applicationContext as com.filex.app.FilexApp).graph.fs }
     var done by remember(path) { mutableStateOf(0L) }
     var results by remember(path) { mutableStateOf<Map<String, String>?>(null) }
     var error by remember(path) { mutableStateOf<String?>(null) }
     // Size read once, off the main thread (was File.length() on every recomposition).
     val fileSize by androidx.compose.runtime.produceState(0L, path) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { file.length() }.getOrDefault(0L) }
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { if (!path.contains("!/") && file.canRead()) file.length() else layer.stat(path)?.size ?: 0L }.getOrDefault(0L)
+        }
     }
     var compare by remember {
         // Pre-fill from the clipboard when it holds something that looks like a checksum.
@@ -395,7 +437,12 @@ fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
         results = null; error = null; done = 0L
         try {
             results = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                kotlinx.coroutines.runInterruptible { com.filex.app.core.util.Checksums.compute(file, { done = it }) }
+                kotlinx.coroutines.runInterruptible {
+                    // Closing the dialog stops the reading (it used to go on to the end of a big file in the background).
+                    val stop = { Thread.currentThread().isInterrupted }
+                    if (!path.contains("!/") && file.canRead()) com.filex.app.core.util.Checksums.compute(file, { done = it }, stop)
+                    else com.filex.app.core.util.Checksums.compute(layer.openRead(path), { done = it }, stop)
+                }
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -409,7 +456,7 @@ fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
         title = { Text("Checksum") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${file.name} · ${Format.size(fileSize)}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Text("${PathUtils.name(path)} · ${Format.size(fileSize)}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 val r = results
                 when {
                     error != null -> Text(error!!, color = cs.error)

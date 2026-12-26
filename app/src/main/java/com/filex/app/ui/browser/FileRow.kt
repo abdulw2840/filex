@@ -116,7 +116,11 @@ fun FileRow(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 val meta = if (compact) MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp) else MaterialTheme.typography.labelSmall
                 val date = androidx.compose.runtime.remember(item.lastModified) { Format.date(item.lastModified) }
-                if (location != null) Text(location, style = meta, color = cs.primary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
+                // A saved server in the list: its address instead of a date.
+                val address = if (com.filex.app.core.fs.RemotePaths.isServerRoot(item.path))
+                    com.filex.app.core.fs.RemotePaths.split(item.path)?.first?.let { com.filex.app.core.fs.RemotePaths.urls[it] } else null
+                if (address != null) Text(address, style = meta, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
+                else if (location != null) Text(location, style = meta, color = cs.primary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
                 // The date gives way (ellipsis) in narrow panes / big fonts; the size on the right always stays whole.
                 else Text(date, style = meta, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
                 val right = when {
@@ -161,7 +165,10 @@ private fun iconFor(kind: FileKind): ImageVector = when (kind) {
 }
 
 @Composable
-fun FileIcon(item: FileItem, size: Dp, thumbnails: Boolean) {
+fun FileIcon(item: FileItem, size: Dp, thumbnailsOn: Boolean) {
+    // Files on a server get no previews: each one would download the whole file while scrolling.
+    val thumbnails = thumbnailsOn && !com.filex.app.core.fs.RemotePaths.isInside(item.path)
+    val server = com.filex.app.core.fs.RemotePaths.isServerRoot(item.path)
     val cs = MaterialTheme.colorScheme
     val kind = androidx.compose.runtime.remember(item.path, item.isDirectory) { FileTypes.kindOf(item) }
     val (bg, fg) = when (kind) {
@@ -174,7 +181,7 @@ fun FileIcon(item: FileItem, size: Dp, thumbnails: Boolean) {
         Modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(bg),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(iconFor(kind), null, tint = fg, modifier = Modifier.size(size * 0.55f))
+        Icon(if (server) androidx.compose.material.icons.Icons.Rounded.Dns else iconFor(kind), null, tint = fg, modifier = Modifier.size(size * 0.55f))
         if (thumbnails && kind == FileKind.APK && !item.path.contains('!')) {
             AppIcons.forApk(item.path, item.lastModified)?.let {
                 androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize().background(cs.surfaceContainerLowest))

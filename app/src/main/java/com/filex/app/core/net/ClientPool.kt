@@ -1,0 +1,103 @@
+package com.filex.app.core.net
+
+import java.io.Closeable
+import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedDeque
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * A few logged-in connections to one server, reused. FTP does one thing at a time per connection (a download
+ * blocks it until it ends), and one SFTP channel per stream keeps a slow upload from holding up a listing, so a
+ * folder can be browsed while a copy runs.
+ *
+ * A connection that failed at the network level is thrown away, never handed out again; an idle one is checked
+ * (FTP NOOP) before reuse.
+ */
+internal class ClientPool<T : Any>(
+    private val max: Int,
+    private val open: () -> T,
+    /** Still usable after sitting idle for [idleMs]? May talk to the server. */
+    private val healthy: (client: T, idleMs: Long) -> Boolean,
+    private val dispose: (T) -> Unit,
+) : Closeable {
+    private class Idle<T>(val client: T, val since: Long)
+
+    private val permits = Semaphore(max, true)
+    private val idle = ConcurrentLinkedDeque<Idle<T>>()
+    private val inUse = AtomicInteger()
+    @Volatile private var closed = false
+
+    /** True while a connection is lent out (a listing, a transfer): the session isn't idle. */
+    val busy: Boolean get() = inUse.get() > 0
+    val isClosed: Boolean get() = closed
+
+    fun borrow(): T {
+        if (closed) throw IOException("Disconnected")
+        if (!permits.tryAcquire(90, TimeUnit.SECONDS)) throw IOException("The server is busy with other transfers; try again in a moment")
+        inUse.incrementAndGet()
+        try {
+            while (true) {
+                if (closed) throw IOException("Disconnected")
+                val i = idle.pollLast() ?: break
+                val ok = runCatching { healthy(i.client, System.currentTimeMillis() - i.since) }.getOrDefault(false)
+                if (ok) return i.client
+                runCatching { dispose(i.client) }
+            }
+            return open()
+        } catch (t: Throwable) {
+            inUse.decrementAndGet()
+            permits.release()
+            throw t
+        }
+    }
+
+    /** [reusable] false: the connection is closed (it failed, or is in an unknown state). */
+    fun giveBack(client: T, reusable: Boolean) {
+        try {
+            if (reusable && !closed) idle.addLast(Idle(client, System.currentTimeMillis()))
+            else runCatching { dispose(client) }
+            // Closed while this one was being returned: close() may already have emptied the list.
+            if (closed) drain()
+        } finally {
+            inUse.decrementAndGet()
+            permits.release()
+        }
+    }
+
+    /** Runs [block] on a pooled connection. A network failure (IOException) discards the connection; a refusal keeps it. */
+    inline fun <R> use(block: (T) -> R): R {
+        val c = borrow()
+        var reusable = true
+        try {
+            return block(c)
+        } catch (e: IOException) {
+            reusable = e is ServerRefusal
+            throw e
+        } catch (t: Throwable) {
+            reusable = t is com.filex.app.core.fs.FsException
+            throw t
+        } finally {
+            giveBack(c, reusable)
+        }
+    }
+
+    private fun drain() {
+        while (true) {
+            val i = idle.pollFirst() ?: break
+            runCatching { dispose(i.client) }
+        }
+    }
+
+    override fun close() {
+        closed = true
+        drain()
+    }
+}
+
+/**
+ * The server answered, but said no (no such file, permission denied, disk full…). The connection is fine and is
+ * reused. An IOException so the copy code can tell it from a full storage or a dropped connection by its message.
+ */
+open class ServerRefusal(message: String) : IOException(message)

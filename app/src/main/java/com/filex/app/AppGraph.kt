@@ -35,7 +35,20 @@ class AppGraph(context: Context) {
     val archives = ArchiveFileSystem { app.cacheDir }
 
     val shizukuFs = com.filex.app.core.fs.ShizukuFileSystem()
-    val fs: FileSystem = RoutingFileSystem(LocalFileSystem(), root, archives, { rootEnabled }, shizukuFs)
+
+    /** Saved FTP / FTPS / SFTP servers (passwords sealed by the Keystore), and the questions their connections ask. */
+    val remoteStore by lazy { com.filex.app.core.net.RemoteStore(app).also { s -> s.onChanged = { id -> remoteFsOrNull?.disconnect(id) } } }
+    val remotePrompt = com.filex.app.core.net.RemotePrompt()
+    @Volatile private var remoteFsOrNull: com.filex.app.core.net.RemoteFileSystem? = null
+    /** The servers as folders under /~servers; the SSH library is set up for Android on first use. */
+    val remoteFs: com.filex.app.core.net.RemoteFileSystem by lazy {
+        com.filex.app.core.net.SshSetup.android(app)
+        com.filex.app.core.net.RemoteFileSystem(remoteStore, remotePrompt).also { remoteFsOrNull = it }
+    }
+    /** "Share this phone": FTP / SFTP servers on this phone, run by a foreground service while on. */
+    val share by lazy { com.filex.app.core.net.share.Share(app) }
+
+    val fs: FileSystem = RoutingFileSystem(LocalFileSystem(), root, archives, { rootEnabled }, shizukuFs, remote = { remoteFs })
 
     init {
         appScope.launch { settings.settings.map { it.rootEnabled }.distinctUntilChanged().collect { rootEnabled = it } }

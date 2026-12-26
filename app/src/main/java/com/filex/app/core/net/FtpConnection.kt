@@ -1,0 +1,376 @@
+package com.filex.app.core.net
+
+import org.apache.commons.net.ftp.FTP
+import org.apache.commons.net.ftp.FTPClient
+import org.apache.commons.net.ftp.FTPFile
+import org.apache.commons.net.ftp.FTPReply
+import org.apache.commons.net.ftp.FTPSClient
+import java.io.FilterInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.time.Duration
+import java.util.Calendar
+import java.util.TimeZone
+import javax.net.ssl.SSLContext
+
+/**
+ * An FTP or FTPS server. A small pool of logged-in connections: FTP does one thing at a time per connection, so a
+ * folder listing while a copy runs needs a second one. Paths are always absolute; the working folder is never relied on.
+ */
+class FtpConnection(
+    private val server: RemoteServer,
+    /** The password to log in with ("" for none); ignored for anonymous logins. */
+    private val password: String,
+) : RemoteSession {
+
+    private val pool = ClientPool(
+        max = 3,
+        open = ::login,
+        healthy = { c, idleMs -> c.isConnected && (idleMs < 20_000 || runCatching { c.sendNoOp() }.getOrDefault(false)) },
+        dispose = { c -> runCatching { if (c.isConnected) c.logout() }; runCatching { c.disconnect() } },
+    )
+
+    /** The first connection is made right away: a wrong password or an untrusted server is reported now. */
+    private val home: String
+
+    init {
+        val c = login()
+        home = try {
+            c.printWorkingDirectory()?.takeIf { it.startsWith("/") }?.trimEnd('/')?.ifEmpty { "/" } ?: "/"
+        } catch (e: Throwable) {
+            runCatching { c.disconnect() }
+            throw e
+        }
+        pool.giveBack(c, true)
+    }
+
+    override val isOpen: Boolean get() = !pool.isClosed
+    override val busy: Boolean get() = pool.busy
+
+    override fun home(): String = home
+
+    // ---------------------------------------------------------------- connecting
+
+    private fun login(): FTPClient {
+        val trust = if (server.protocol.isTls) TlsTrust(server) else null
+        val ctx = trust?.let { t -> SSLContext.getInstance("TLS").apply { init(null, arrayOf(t), null) } }
+        val c: FTPClient = when (server.protocol) {
+            RemoteProtocol.FTPS -> FTPSClient(false, ctx)
+            RemoteProtocol.FTPS_IMPLICIT -> FTPSClient(true, ctx)
+            else -> FTPClient()
+        }
+        c.connectTimeout = 15_000
+        c.defaultTimeout = 30_000
+        c.setDataTimeout(Duration.ofSeconds(60))
+        c.controlEncoding = server.encoding.ifBlank { "UTF-8" }
+        // "UTF-8" (the default) also follows a server that says it speaks UTF-8; another choice is used as is.
+        c.setAutodetectUTF8(server.encoding.isBlank() || server.encoding.equals("UTF-8", ignoreCase = true))
+        c.setListHiddenFiles(true)
+        c.bufferSize = 256 * 1024
+        try {
+            try {
+                c.connect(server.host, server.port)
+            } catch (e: IOException) {
+                trust?.ask?.let { throw UntrustedServerException(it) }
+                throw e
+            }
+            if (!FTPReply.isPositiveCompletion(c.replyCode)) throw ServerRefusal("The server refused the connection: ${reply(c)}")
+            val user = if (server.anonymous) "anonymous" else server.user
+            val pass = if (server.anonymous) "anonymous@" else password
+            if (!c.login(user, pass)) {
+                val code = c.replyCode
+                throw if (code == 530 || code == 331 || code == 332 || code == 430) RemoteAuthException("Wrong user name or password")
+                else ServerRefusal("Couldn't log in: ${reply(c)}")
+            }
+            if (c is FTPSClient) {
+                // Encrypt file transfers too, not only the login.
+                c.execPBSZ(0)
+                c.execPROT("P")
+                // Data connections resume the login's TLS session; most FTPS servers refuse them otherwise.
+                c.setSocketFactory(ResumingTlsSocketFactory(ctx!!.socketFactory, server.host, server.port))
+            }
+            if (!c.setFileType(FTP.BINARY_FILE_TYPE)) throw ServerRefusal("The server refused binary transfers: ${reply(c)}")
+            if (server.passive) c.enterLocalPassiveMode() else c.enterLocalActiveMode()
+            // Some servers only switch to UTF-8 names when asked; harmless for the rest.
+            if (c.controlEncoding.equals("UTF-8", ignoreCase = true)) runCatching { if (c.hasFeature("UTF8")) c.sendCommand("OPTS UTF8 ON") }
+            return c
+        } catch (t: Throwable) {
+            runCatching { c.disconnect() }
+            // A TLS problem caused by our own check (not trusted yet, or changed): ask the user instead.
+            if (t !is UntrustedServerException) trust?.ask?.let { throw UntrustedServerException(it) }
+            throw t
+        }
+    }
+
+    // ---------------------------------------------------------------- listing
+
+    override fun list(dir: String): List<RemoteEntry> = pool.use { c ->
+        val raw: Array<FTPFile> = if (supports(c, "MLST")) {
+            val got = c.mlistDir(dir) ?: emptyArray()
+            if (got.isEmpty() && !FTPReply.isPositiveCompletion(c.replyCode) && !isEmptyReply(c)) throw refusal(c, "Couldn't open the folder")
+            got
+        } else {
+            listPlain(c, dir)
+        }
+        raw.mapNotNull { f -> entry(c, dir, f) }
+    }
+
+    /** LIST, with hidden files where the server takes "-a"; again without it where it doesn't. */
+    private fun listPlain(c: FTPClient, dir: String): Array<FTPFile> {
+        val first = listOnce(c, dir)
+        if (FTPReply.isPositiveCompletion(c.replyCode)) return first
+        if (isEmptyReply(c)) return emptyArray()
+        c.setListHiddenFiles(false)
+        try {
+            val again = listOnce(c, dir)
+            if (FTPReply.isPositiveCompletion(c.replyCode)) return again
+            if (isEmptyReply(c)) return emptyArray()
+            throw refusal(c, "Couldn't open the folder")
+        } finally {
+            c.setListHiddenFiles(true)
+        }
+    }
+
+    private fun listOnce(c: FTPClient, dir: String): Array<FTPFile> = try {
+        c.listFiles(dir) ?: emptyArray()
+    } catch (e: IOException) {
+        // The server won't say what it is (SYST): read its listings the Unix way, by far the most common.
+        if (e.message?.contains("system type", ignoreCase = true) != true) throw e
+        c.configure(org.apache.commons.net.ftp.FTPClientConfig(org.apache.commons.net.ftp.FTPClientConfig.SYST_UNIX))
+        c.listFiles(dir) ?: emptyArray()
+    }
+
+    /** Some servers answer an empty folder with "550 No files found" instead of an empty list. */
+    private fun isEmptyReply(c: FTPClient) = reply(c).contains("no files", ignoreCase = true)
+
+    private fun entry(c: FTPClient, dir: String, f: FTPFile): RemoteEntry? {
+        val raw = f.rawListing?.lowercase().orEmpty()
+        // MLSD also lists the folder itself and its parent.
+        if ("type=cdir" in raw || "type=pdir" in raw) return null
+        val name = f.name?.trimEnd('/')?.substringAfterLast('/') ?: return null
+        if (name.isEmpty() || name == "." || name == "..") return null
+        val path = join(dir, name)
+        var isDir = f.isDirectory
+        val link = f.isSymbolicLink || f.type == FTPFile.UNKNOWN_TYPE
+        // A link (or something the listing doesn't explain): it's a folder if the server lets us go into it.
+        if (link && !isDir) isDir = runCatching { c.changeWorkingDirectory(path) }.getOrDefault(false)
+        return RemoteEntry(
+            name = name,
+            path = path,
+            isDirectory = isDir,
+            size = if (isDir) 0 else f.size.coerceAtLeast(0),
+            modified = f.timestamp?.timeInMillis ?: 0L,
+            isLink = f.isSymbolicLink,
+            mode = modeOf(f),
+        )
+    }
+
+    private fun modeOf(f: FTPFile): Int? {
+        var mode = 0
+        var any = false
+        val who = intArrayOf(FTPFile.USER_ACCESS, FTPFile.GROUP_ACCESS, FTPFile.WORLD_ACCESS)
+        val what = intArrayOf(FTPFile.READ_PERMISSION, FTPFile.WRITE_PERMISSION, FTPFile.EXECUTE_PERMISSION)
+        for (i in who.indices) for (j in what.indices) {
+            if (f.hasPermission(who[i], what[j])) { mode = mode or (1 shl (8 - i * 3 - j)); any = true }
+        }
+        return if (any) mode else null
+    }
+
+    override fun stat(path: String): RemoteEntry? = pool.use { c -> statWith(c, path) }
+
+    private fun statWith(c: FTPClient, path: String): RemoteEntry? {
+        if (path == "/") return RemoteEntry("/", "/", true, 0, 0)
+        val name = path.substringAfterLast('/')
+        if (supports(c, "MLST")) {
+            val f = c.mlistFile(path)
+            if (f != null) {
+                var isDir = f.isDirectory
+                if ((f.isSymbolicLink || f.type == FTPFile.UNKNOWN_TYPE) && !isDir) isDir = runCatching { c.changeWorkingDirectory(path) }.getOrDefault(false)
+                return RemoteEntry(name, path, isDir, if (isDir) 0 else f.size.coerceAtLeast(0), f.timestamp?.timeInMillis ?: 0L, f.isSymbolicLink, modeOf(f))
+            }
+            // 550: nothing there. Anything else: the server's MLST is unreliable; ask the other ways.
+            if (c.replyCode == 550 && !supports(c, "SIZE")) return null
+        }
+        // A folder can be entered (asked first: a few servers give folders a size too); a file has a size.
+        if (c.changeWorkingDirectory(path)) return RemoteEntry(name, path, true, 0, modified(c, path))
+        if (supports(c, "SIZE") || !supports(c, "MLST")) {
+            val size = c.getSize(path)?.trim()?.toLongOrNull()
+            if (size != null) return RemoteEntry(name, path, false, size, modified(c, path), mode = null)
+        }
+        if (supports(c, "SIZE")) return null
+        // An old server without SIZE: look for it in its folder's listing.
+        val parent = path.substringBeforeLast('/').ifEmpty { "/" }
+        val found = runCatching { listPlain(c, parent) }.getOrNull()?.firstOrNull { it.name?.trimEnd('/')?.substringAfterLast('/') == name } ?: return null
+        return entry(c, parent, found)
+    }
+
+    private fun modified(c: FTPClient, path: String): Long = runCatching {
+        if (!supports(c, "MDTM")) return@runCatching 0L
+        parseTime(c.getModificationTime(path))
+    }.getOrDefault(0L)
+
+    // ---------------------------------------------------------------- changing things
+
+    override fun mkdir(path: String) = pool.use { c ->
+        if (!c.makeDirectory(path)) throw refusal(c, "Couldn't create the folder")
+    }
+
+    override fun deleteFile(path: String) = pool.use { c ->
+        if (!c.deleteFile(path)) throw refusal(c, "Couldn't delete")
+    }
+
+    override fun rmdir(path: String) = pool.use { c ->
+        if (!c.removeDirectory(path)) throw refusal(c, "Couldn't delete the folder")
+    }
+
+    override fun rename(from: String, to: String): Boolean = pool.use { c -> c.rename(from, to) }
+
+    override fun setModified(path: String, time: Long) {
+        pool.use { c ->
+            if (!supports(c, "MFMT")) return
+            c.setModificationTime(path, formatTime(time))
+        }
+    }
+
+    override fun chmod(path: String, mode: Int): Boolean = pool.use { c ->
+        c.sendSiteCommand("CHMOD " + Integer.toOctalString(mode and 0xFFF) + " " + path)
+    }
+
+    override fun space(path: String): Pair<Long, Long>? = pool.use { c ->
+        // AVBL (free bytes) is only offered by some servers; total size is never known over FTP.
+        if (!supports(c, "AVBL")) return null
+        val code = c.sendCommand("AVBL", path)
+        if (!FTPReply.isPositiveCompletion(code)) return null
+        val free = c.replyString.trim().substringAfter(' ').trim().toLongOrNull() ?: return null
+        free to 0L
+    }
+
+    // ---------------------------------------------------------------- transfers
+
+    override fun read(path: String, offset: Long): InputStream {
+        val c = pool.borrow()
+        try {
+            if (offset > 0) c.restartOffset = offset
+            val input = try {
+                c.retrieveFileStream(path)
+            } finally {
+                c.restartOffset = 0
+            }
+            if (input == null) {
+                val e = refusal(c, "Couldn't open the file")
+                pool.giveBack(c, true)
+                throw e
+            }
+            return object : FilterInputStream(input) {
+                private var ended = false
+                private var closed = false
+                override fun read(): Int = super.read().also { if (it < 0) ended = true }
+                override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it < 0) ended = true }
+                override fun close() {
+                    if (closed) return
+                    closed = true
+                    var reusable = false
+                    var failed: String? = null
+                    try {
+                        runCatching { input.close() }
+                        // Read to the end: the server's last word says whether that really was all of it.
+                        // Stopped early: the connection is closed rather than resynchronised.
+                        if (ended) {
+                            val ok = c.completePendingCommand()
+                            reusable = true
+                            if (!ok) failed = reply(c)
+                        }
+                    } catch (_: IOException) {
+                    } finally {
+                        pool.giveBack(c, reusable)
+                    }
+                    if (failed != null) throw IOException("The download didn't finish: $failed")
+                }
+            }
+        } catch (t: Throwable) {
+            if (t !is ServerRefusal) pool.giveBack(c, false)
+            throw t
+        }
+    }
+
+    override fun write(path: String): OutputStream {
+        val c = pool.borrow()
+        try {
+            val out = c.storeFileStream(path)
+            if (out == null) {
+                val e = refusal(c, "Couldn't upload")
+                pool.giveBack(c, true)
+                throw e
+            }
+            return object : OutputStream() {
+                private var broken = false
+                private var closed = false
+                override fun write(b: Int) = guard { out.write(b) }
+                override fun write(b: ByteArray, off: Int, len: Int) = guard { out.write(b, off, len) }
+                override fun flush() = guard { out.flush() }
+                private inline fun guard(block: () -> Unit) {
+                    try { block() } catch (e: IOException) { broken = true; throw e }
+                }
+                override fun close() {
+                    if (closed) return
+                    closed = true
+                    var reusable = false
+                    try {
+                        // Closing the data connection is what tells the server the file is complete.
+                        out.close()
+                        if (broken) return
+                        val ok = c.completePendingCommand()
+                        reusable = true
+                        if (!ok) throw IOException("The server didn't accept the upload: ${reply(c)}")
+                    } finally {
+                        pool.giveBack(c, reusable)
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            if (t !is ServerRefusal) pool.giveBack(c, false)
+            throw t
+        }
+    }
+
+    override fun close() = pool.close()
+
+    // ---------------------------------------------------------------- helpers
+
+    private fun supports(c: FTPClient, feature: String): Boolean = runCatching { c.hasFeature(feature) }.getOrDefault(false)
+
+    private fun refusal(c: FTPClient, what: String) = ServerRefusal("$what: ${reply(c)}")
+
+    companion object {
+        /** The server's last answer without its number ("550 Permission denied." → "Permission denied."). */
+        internal fun reply(c: FTPClient): String {
+            val s = c.replyString?.trim().orEmpty()
+            val text = s.lines().lastOrNull { it.isNotBlank() }?.replace(Regex("^\\d{3}[ -]?"), "")?.trim().orEmpty()
+            return text.ifEmpty { "error ${c.replyCode}" }
+        }
+
+        internal fun join(dir: String, name: String) = if (dir.endsWith("/")) dir + name else "$dir/$name"
+
+        /** "20240131235959" or "20240131235959.123" (UTC) → ms; 0 when it can't be read. */
+        internal fun parseTime(s: String?): Long {
+            val t = s?.trim()?.substringAfterLast(' ') ?: return 0L
+            if (t.length < 14 || !t.substring(0, 14).all { it.isDigit() }) return 0L
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+            cal.clear()
+            cal.set(t.substring(0, 4).toInt(), t.substring(4, 6).toInt() - 1, t.substring(6, 8).toInt(),
+                t.substring(8, 10).toInt(), t.substring(10, 12).toInt(), t.substring(12, 14).toInt())
+            val ms = t.substringAfter('.', "").take(3).padEnd(3, '0').toIntOrNull() ?: 0
+            return cal.timeInMillis + ms
+        }
+
+        internal fun formatTime(ms: Long): String {
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+            cal.timeInMillis = ms
+            return "%04d%02d%02d%02d%02d%02d".format(
+                cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH),
+                cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), cal.get(Calendar.SECOND),
+            )
+        }
+    }
+}

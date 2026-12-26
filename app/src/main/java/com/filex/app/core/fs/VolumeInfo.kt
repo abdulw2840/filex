@@ -18,6 +18,8 @@ data class VolumeInfo(val root: String, val type: String?) {
 
         /** Volume root: /storage/emulated/0, /storage/XXXX-XXXX, /mnt/media_rw/XXXX, or "/". */
         fun rootOf(path: String): String {
+            // Each server is its own drive (a move between two is a copy and delete, like between phone and SD card).
+            if (RemotePaths.isInside(path)) return RemotePaths.serverRoot(path) ?: RemotePaths.ROOT
             val p = path.removeSuffix("/")
             if (p == "/storage/self/primary" || p.startsWith("/storage/self/primary/")) return "/storage/emulated/0"
             Regex("^(/storage/emulated/\\d+|/storage/[^/]+|/mnt/media_rw/[^/]+)").find(p)?.let { return it.value }

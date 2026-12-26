@@ -66,3 +66,25 @@
 # Termux terminal: JNI (libtermux) calls back into these.
 -keep class com.termux.terminal.** { *; }
 -keep class com.termux.view.** { *; }
+
+# FTP & SFTP. MINA SSHD and FtpServer find algorithms, parsers and commands by name at runtime; their optional
+# parts (BouncyCastle, Spring, JMX, logging backends) aren't shipped and are never reached on Android.
+-keep class org.apache.sshd.** { *; }
+-keep class net.i2p.crypto.eddsa.** { *; }
+-keep class org.apache.ftpserver.** { *; }
+-keep class org.apache.mina.** { *; }
+-keep class org.apache.commons.net.** { *; }
+-dontwarn org.apache.sshd.**
+-dontwarn net.i2p.crypto.eddsa.**
+-dontwarn org.apache.ftpserver.**
+-dontwarn org.apache.mina.**
+-dontwarn org.apache.commons.net.**
+-dontwarn org.slf4j.**
+-dontwarn org.springframework.**
+-dontwarn org.bouncycastle.**
+-dontwarn java.lang.management.**
+-dontwarn javax.management.**
+-dontwarn sun.security.**
+
+# commons-net uses commons-io for its stream helpers.
+-dontwarn org.apache.commons.io.**

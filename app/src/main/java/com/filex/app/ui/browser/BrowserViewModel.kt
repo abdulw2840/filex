@@ -15,6 +15,7 @@ import com.filex.app.core.text.TextFiles
 import com.filex.app.ui.Screen
 import com.filex.app.core.fs.FsException
 import com.filex.app.core.fs.PathUtils
+import com.filex.app.core.fs.RemotePaths
 import com.filex.app.core.fs.StorageRoot
 import com.filex.app.core.fs.StorageRoots
 import com.filex.app.core.ops.ConflictChoice
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
@@ -94,11 +96,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             graph.rootEnabled = s.rootEnabled
             val initial = (if (s.rememberFolders) listOf(s.leftPath, s.rightPath) else listOf(null, null)).map { p ->
                 // Through the file layer: Android/data or root folders stay when root (if on) or Shizuku can open them.
-                p?.takeIf { !ArchivePaths.isInside(it) && withContext(Dispatchers.IO) { runCatching { fs.stat(it)?.isDirectory == true }.getOrDefault(false) } } ?: StorageRoots.internal
+                // A folder on a server isn't reopened at start (it would connect, maybe ask for a password); the list of servers is.
+                p?.takeIf { !ArchivePaths.isInside(it) && (!RemotePaths.isInside(it) || RemotePaths.isServerList(it)) && withContext(Dispatchers.IO) { runCatching { fs.stat(it)?.isDirectory == true }.getOrDefault(false) } } ?: StorageRoots.internal
             }
             panes.forEachIndexed { i, pane -> pane.navigate(initial[i]) }
             restored.complete(Unit)
-            withContext(Dispatchers.IO) { File(getApplication<Application>().cacheDir, "open").deleteRecursively() }
+            withContext(Dispatchers.IO) {
+                File(getApplication<Application>().cacheDir, "open").deleteRecursively()
+                File(getApplication<Application>().cacheDir, SERVER_CACHE).deleteRecursively()
+            }
             refreshRoots()
         }
         viewModelScope.launch(failed) { Installer.results.collect { _messages.tryEmit(it) } }
@@ -155,7 +161,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun open(paneIndex: Int, item: FileItem) {
         _active.value = paneIndex
         when {
+            // A saved server in the list: connect, then open its start folder.
+            RemotePaths.isServerRoot(item.path) && RemotePaths.isServerList(panes[paneIndex].path) ->
+                RemotePaths.split(item.path)?.first?.let { connect(paneIndex, it) }
             item.isDirectory -> panes[paneIndex].navigate(item.path)
+            // On a server: the archive reader needs the file on this phone, so it's downloaded first (with progress).
+            RemotePaths.isInside(item.path) && (ArchivePaths.isArchive(item.name) && !ApkBundle.isBundleName(item.name) && item.extension != "apk") ->
+                openServerArchive(paneIndex, item)
+            RemotePaths.isInside(item.path) && item.extension == "bin" -> openFile(item, panes[paneIndex].state.value.items)
             item.extension == "apk" || ApkBundle.isBundleName(item.name) -> openInstaller(item.path)
             // payload.bin of a ROM / OTA update opens like a zip of its partition images; any other .bin opens as before.
             // Also from inside a zip: it's read in place, nothing is unpacked first.
@@ -179,17 +192,193 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------------------------------------------------------- servers (FTP, FTPS, SFTP)
+
+    private val _connecting = MutableStateFlow<String?>(null)
+    /** The server being connected to (shown while it logs in), or null. */
+    val connecting: StateFlow<String?> = _connecting.asStateFlow()
+    private var connectJob: kotlinx.coroutines.Job? = null
+
+    /** Connects to saved server [id] (asking for its password or to trust it when needed), then opens its start folder. */
+    fun connect(paneIndex: Int, id: String, target: String? = null) {
+        connectJob?.cancel()
+        _connecting.value = RemotePaths.label(id)
+        connectJob = viewModelScope.launch(failed) {
+            try {
+                val r = withContext(Dispatchers.IO) { runCatching { graph.remoteFs.open(id) } }
+                r.onSuccess { start ->
+                    val pane = panes[paneIndex]
+                    val to = target ?: start
+                    if (pane.path == to) pane.refresh() else pane.navigate(to)
+                    _active.value = paneIndex
+                }
+                    .onFailure { e -> if (e !is kotlinx.coroutines.CancellationException) _messages.tryEmit(e.message ?: "Couldn't connect") }
+            } finally {
+                if (connectJob == coroutineContext[kotlinx.coroutines.Job]) _connecting.value = null
+            }
+        }
+    }
+
+    /** "Connect again" on a server folder that failed to open: logs in afresh, then shows that folder. */
+    fun reconnect(paneIndex: Int, path: String) {
+        val id = RemotePaths.split(path)?.first ?: return
+        connect(paneIndex, id, target = path)
+    }
+
+    /** Stops waiting for a connection (one that still succeeds is kept for later, nothing opens). */
+    fun cancelConnect() { connectJob?.cancel(); connectJob = null; _connecting.value = null }
+
+    /** The Servers entry: the list of saved servers, or the screen to add one when there are none. */
+    fun openServers() {
+        if (graph.remoteStore.servers.value.isEmpty()) _nav.trySend(Screen.Net())
+        else activePane.navigate(RemotePaths.ROOT)
+    }
+
+    /** A server's folder from the FTP & SFTP screen ("Open"): the browser shows it in the active pane. */
+    fun openServer(id: String) { _home.trySend(Unit); connect(_active.value, id) }
+
+    /** An archive on a server: downloaded into filex's cache, then browsed; going up from it returns to the server folder. */
+    private fun openServerArchive(paneIndex: Int, item: FileItem) {
+        val from = panes[paneIndex].path
+        viewModelScope.launch(failed) {
+            val local = fromServer(listOf(item.path))?.first() ?: return@launch
+            val pane = panes[paneIndex]
+            pane.exitTo(ArchivePaths.root(local), from)
+            pane.navigate(ArchivePaths.root(local))
+        }
+    }
+
+    /**
+     * Files from a server copied into filex's cache, for what needs them on this phone (viewers, other apps, LocalSend,
+     * media and PDF tools). One download task with progress; files already on this phone pass through unchanged.
+     * Returns the paths in the same order, or null when it couldn't be done (the reason has been said).
+     */
+    private suspend fun fromServer(paths: List<String>): List<String>? {
+        val remote = paths.filter { RemotePaths.isInside(it) }.distinct()
+        if (remote.isEmpty()) return paths
+        val ctx = getApplication<Application>()
+        val items = ArrayList<FileItem>()
+        val problem = withContext(Dispatchers.IO) {
+            for (p in remote) {
+                val st = try { fs.stat(p) } catch (e: Exception) { return@withContext e.message ?: "Couldn't reach the server" }
+                    ?: return@withContext "\"${PathUtils.name(p)}\" isn't on the server any more"
+                if (st.isDirectory) return@withContext "Folders on a server can't be used here: copy them to this phone first"
+                items += st
+            }
+            null
+        }
+        if (problem != null) { _messages.tryEmit(problem); return null }
+        val root = File(ctx.cacheDir, SERVER_CACHE)
+        val total = items.sumOf { it.size }
+        val free = withContext(Dispatchers.IO) {
+            // Copies from earlier (a viewer closed long ago) make room; the ones of the last hours may still be in use.
+            com.filex.app.util.TempFiles.dropOlderThan(root, 6 * 3_600_000L)
+            ctx.cacheDir.usableSpace
+        }
+        if (total > free - 300L * 1024 * 1024) {
+            _messages.tryEmit("Not enough free space on this phone: needs ${com.filex.app.util.Format.size(total)}, ${com.filex.app.util.Format.size((free - 300L * 1024 * 1024).coerceAtLeast(0))} free")
+            return null
+        }
+        val dir = File(root, System.nanoTime().toString())
+        // One folder per file: two files with the same name from different folders don't overwrite each other.
+        val outs = items.mapIndexed { i, it -> File(File(dir, i.toString()), PathUtils.name(it.path)) }
+        val ok = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val title = if (items.size == 1) items[0].name else "${items.size} files"
+        val id = operations.custom(com.filex.app.core.ops.OpKind.DOWNLOAD, title, "This phone") {
+            try {
+                setTotals(items.size, total)
+                items.forEachIndexed { i, st ->
+                    val out = outs[i]
+                    out.parentFile!!.mkdirs()
+                    status(st.name)
+                    fs.openRead(st.path).use { input ->
+                        out.outputStream().use { o ->
+                            val buf = ByteArray(256 * 1024)
+                            while (true) {
+                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                o.write(buf, 0, n)
+                                progressBytes(n.toLong())
+                            }
+                        }
+                    }
+                    step(st.name)
+                }
+                ok.complete(true)
+            } catch (e: Throwable) {
+                // Nothing half-downloaded is left behind.
+                dir.deleteRecursively()
+                ok.complete(false)
+                throw e
+            }
+        }
+        show(id)
+        if (!ok.await()) return null
+        val byPath = remote.zip(outs.map { it.path }).toMap()
+        return paths.map { byPath[it] ?: it }
+    }
+
+    /** [paths] made available on this phone (downloaded from a server when needed), then [then] runs with them. */
+    fun fromServer(paths: List<String>, then: suspend (List<String>) -> Unit) {
+        viewModelScope.launch(failed) { fromServer(paths)?.let { then(it) } }
+    }
+
+    /** Tools that work on files on this phone only (split, encrypt, links, the vault…). */
+    private fun localOnlyGuard(vararg paths: String): Boolean {
+        if (paths.any { RemotePaths.isInside(it) }) {
+            _messages.tryEmit("Not for files on a server: copy them to this phone first")
+            return true
+        }
+        return false
+    }
+
+    /** The list of servers holds servers, not files: nothing is copied into it or out of it as a folder. */
+    private fun serverListGuard(dest: String?, sources: List<String> = emptyList()): Boolean {
+        if (dest != null && RemotePaths.isServerList(dest)) {
+            _messages.tryEmit("Open a server first, then paste or save there")
+            return true
+        }
+        if (sources.any { RemotePaths.isServerList(it) || RemotePaths.isServerRoot(it) }) {
+            _messages.tryEmit("Open the server and select its files (a whole server isn't copied as a folder)")
+            return true
+        }
+        return false
+    }
+
+    fun openLocalSend(paths: List<String>) {
+        if (serverListGuard(null, paths)) return
+        activePane.clearSelection()
+        fromServer(paths) { _nav.send(Screen.LocalSend(it)) }
+    }
+
+    fun openMediaTools(paths: List<String>) {
+        if (serverListGuard(null, paths)) return
+        activePane.clearSelection()
+        fromServer(paths) { _nav.send(Screen.MediaTools(it)) }
+    }
+
+    fun openVault(paths: List<String>) {
+        if (serverListGuard(null, paths)) return
+        if (paths.any { RemotePaths.isInside(it) }) {
+            _messages.tryEmit("Files on a server can't go into the vault directly: copy them to this phone first")
+            return
+        }
+        activePane.clearSelection()
+        _nav.trySend(Screen.Vault(paths))
+    }
+
     fun openAppManager() { _nav.trySend(Screen.AppManager) }
     fun openQr() { _nav.trySend(Screen.Qr) }
     fun openCleaner() { _nav.trySend(Screen.Cleaner) }
     fun openRecycleBin() { _nav.trySend(Screen.RecycleBin) }
     fun openScreen(s: Screen) { _nav.trySend(s) }
     fun openTeleDrive(uploadPaths: List<String> = emptyList()) {
+        if (serverListGuard(null, uploadPaths)) return
         activePane.clearSelection()
-        _nav.trySend(Screen.TeleDrive(
-            if (uploadPaths.isEmpty()) com.filex.app.ui.teledrive.DriveRequest.Browse
-            else com.filex.app.ui.teledrive.DriveRequest.UploadPaths(uploadPaths),
-        ))
+        if (uploadPaths.isEmpty()) { _nav.trySend(Screen.TeleDrive(com.filex.app.ui.teledrive.DriveRequest.Browse)); return }
+        // Files on a server go to TeleDrive from a downloaded copy.
+        fromServer(uploadPaths) { _nav.send(Screen.TeleDrive(com.filex.app.ui.teledrive.DriveRequest.UploadPaths(it))) }
     }
 
     /** Opens a local file by path in filex's own viewers (e.g. a file downloaded from TeleDrive). */
@@ -227,22 +416,32 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         activePane.locate(parent, path)
     }
 
-    private fun realDir(path: String?) =
-        path?.let { PathUtils.parent(it) }?.takeUnless { ArchivePaths.isInside(it) }
-            ?: activePane.path.takeUnless { ArchivePaths.isInside(it) } ?: StorageRoots.internal
+    private fun realDir(path: String?): String {
+        fun usable(p: String?) = p?.takeUnless { ArchivePaths.isInside(it) || RemotePaths.isInside(it) }
+        // A file from a server: results are saved in Download on this phone (tools write files here, not on servers).
+        if (path != null && RemotePaths.isInside(path)) return File(StorageRoots.internal, "Download").path
+        return usable(path?.let { PathUtils.parent(it) }) ?: usable(activePane.path) ?: StorageRoots.internal
+    }
 
     /** PDF tools, optionally pre-filled with the selected PDFs / images (copied out of archives if needed). */
     fun openPdfTools(paths: List<String> = emptyList()) {
+        if (serverListGuard(null, paths)) return
         viewModelScope.launch(failed) {
-            val local = paths.mapNotNull { p -> if (withContext(Dispatchers.IO) { isDirectlyReadable(p) }) p else cacheCopy(p) }
+            val fetched = fromServer(paths) ?: return@launch
+            val local = fetched.mapNotNull { p -> if (withContext(Dispatchers.IO) { isDirectlyReadable(p) }) p else cacheCopy(p) }
             _nav.send(Screen.PdfTools(local, realDir(paths.firstOrNull())))
         }
     }
 
-    fun openAsArchive(item: FileItem) = activePane.navigate(ArchivePaths.root(item.path))
+    fun openAsArchive(item: FileItem) {
+        if (RemotePaths.isInside(item.path)) openServerArchive(_active.value, item)
+        else activePane.navigate(ArchivePaths.root(item.path))
+    }
 
     fun openEditor(path: String?) {
-        _nav.trySend(Screen.Editor(path, path?.let { PathUtils.parent(it) } ?: activePane.path.takeUnless { ArchivePaths.isInside(it) } ?: StorageRoots.internal))
+        // A new file is saved in the folder shown, also on a server (the editor writes through the file layer).
+        val here = activePane.path.takeUnless { ArchivePaths.isInside(it) || RemotePaths.isServerList(it) }
+        _nav.trySend(Screen.Editor(path, path?.let { PathUtils.parent(it) } ?: here ?: StorageRoots.internal))
     }
 
     /** A file shared/opened from another app ("Open with filex"): copied in, then shown in the right viewer. */
@@ -531,7 +730,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     else -> external(item.path)
                 }
                 FileKind.TEXT, FileKind.CODE -> when (item.extension) {
-                    "sh", "bash" -> if (ArchivePaths.isInside(item.path)) openEditor(item.path) else _scriptPrompt.value = item.path
+                    "sh", "bash" -> if (ArchivePaths.isInside(item.path) || RemotePaths.isInside(item.path)) openEditor(item.path) else _scriptPrompt.value = item.path
                     "md", "markdown", "mdown", "mkd" -> _nav.send(Screen.Markdown(item.path))
                     "csv", "tsv" -> _nav.send(Screen.Table(item.path))
                     else -> openEditor(item.path)
@@ -578,7 +777,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private fun isDirectlyReadable(path: String) = !ArchivePaths.isInside(path) && File(path).canRead()
 
     /** Copies a file out of an archive / root-only folder into cache so viewers and other apps can read it. */
-    private suspend fun cacheCopy(path: String): String? = try {
+    private suspend fun cacheCopy(path: String): String? = if (RemotePaths.isInside(path)) fromServer(listOf(path))?.first() else try {
         withContext(Dispatchers.IO) {
             // Copies made for earlier looks are dropped first (they only exist for viewing): a big video opened from
             // Android/data used to stay in cache until filex was restarted.
@@ -672,47 +871,50 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- archives
 
-    fun extract(item: FileItem, toOtherPane: Boolean, intoFolder: Boolean) {
-        val dest = if (toOtherPane) otherPane.path else activePane.path
-        if (readOnlyGuard(dest)) return
-        activePane.clearSelection()
-        val folder = if (intoFolder) archiveBaseName(item.name) else null
-        val start = { show(operations.extract(ArchivePaths.root(item.path), dest, folder)); Unit }
-        viewModelScope.launch(failed) {
-            val locked = withContext(Dispatchers.IO) { graph.archives.needsPassword(item.path) }
-            if (locked) askPassword(item.path, onUnlocked = start) else start()
-        }
-    }
+    fun extract(item: FileItem, toOtherPane: Boolean, intoFolder: Boolean) =
+        extractTo(item, if (toOtherPane) otherPane.path else activePane.path, intoFolder)
 
     /** Extracts into a folder the user picked, inside a sub-folder named after the archive. */
     fun extractTo(item: FileItem, dest: String, intoFolder: Boolean = true, deleteAfter: Boolean = false) {
-        if (readOnlyGuard(dest)) return
+        if (readOnlyGuard(dest) || serverListGuard(dest, listOf(item.path))) return
         activePane.clearSelection()
         val folder = if (intoFolder) archiveBaseName(item.name) else null
-        val start = {
-            // Listening starts before the task does, so its end can't be missed (a dismissed task used to count as "done").
-            val watch = if (deleteAfter) TaskWatch() else null
-            val id = operations.extract(ArchivePaths.root(item.path), dest, folder)
-            show(id)
-            // "Delete the archive afterwards": only when everything came out without problems and nothing was skipped.
-            if (watch != null) viewModelScope.launch(failed) {
-                val (t, conflicted) = watch.await(id)
-                when {
-                    t.status !is TaskStatus.Done || t.errors.isNotEmpty() -> _messages.tryEmit("Kept ${item.name}: extraction didn't finish cleanly")
-                    conflicted -> _messages.tryEmit("Kept ${item.name}: some files already existed there, so not everything may have come out")
-                    else -> {
-                        val problem = withContext(Dispatchers.IO) { removeOriginal(item.path) }
-                        panes.forEach { it.refresh() }
-                        if (problem != null) _messages.tryEmit("Extracted, but couldn't delete ${item.name}: $problem")
+        viewModelScope.launch(failed) {
+            // On a server: the archive reader needs the file on this phone, so it's downloaded first (with progress).
+            val onServer = RemotePaths.isInside(item.path)
+            val archive = if (onServer) fromServer(listOf(item.path))?.first() ?: return@launch else item.path
+            val start = {
+                // Listening starts before the task does, so its end can't be missed (a dismissed task used to count as "done").
+                val watch = if (deleteAfter || onServer) TaskWatch() else null
+                val id = operations.extract(ArchivePaths.root(archive), dest, folder)
+                show(id)
+                if (watch != null) viewModelScope.launch(failed) {
+                    val (t, conflicted) = watch.await(id)
+                    // The downloaded copy has done its job.
+                    if (onServer) withContext(Dispatchers.IO) { dropServerCopy(archive) }
+                    // "Delete the archive afterwards": only when everything came out without problems and nothing was skipped.
+                    if (deleteAfter) when {
+                        t.status !is TaskStatus.Done || t.errors.isNotEmpty() -> _messages.tryEmit("Kept ${item.name}: extraction didn't finish cleanly")
+                        conflicted -> _messages.tryEmit("Kept ${item.name}: some files already existed there, so not everything may have come out")
+                        else -> {
+                            val problem = withContext(Dispatchers.IO) { removeOriginal(item.path) }
+                            panes.forEach { it.refresh() }
+                            if (problem != null) _messages.tryEmit("Extracted, but couldn't delete ${item.name}: $problem")
+                        }
                     }
                 }
+                Unit
             }
-            Unit
+            val locked = withContext(Dispatchers.IO) { graph.archives.needsPassword(archive) }
+            if (locked) askPassword(archive, onUnlocked = start, onCancel = { if (onServer) viewModelScope.launch(Dispatchers.IO) { dropServerCopy(archive) } }) else start()
         }
-        viewModelScope.launch(failed) {
-            val locked = withContext(Dispatchers.IO) { graph.archives.needsPassword(item.path) }
-            if (locked) askPassword(item.path, onUnlocked = start) else start()
-        }
+    }
+
+    /** Deletes a copy [fromServer] made (its whole folder), and nothing else. */
+    private fun dropServerCopy(path: String) {
+        val root = File(getApplication<Application>().cacheDir, SERVER_CACHE).canonicalFile
+        val dir = File(path).parentFile?.parentFile?.canonicalFile ?: return
+        if (dir.parentFile == root) dir.deleteRecursively()
     }
 
     /**
@@ -741,6 +943,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Removes a source after a clean extract / compress: into the recycle bin when it's on and allowed, else deleted. Returns a problem or null. */
     private fun removeOriginal(path: String): String? {
+        if (RemotePaths.isInside(path)) return runCatching {
+            fs.deleteSingle(path)
+            if (fs.exists(path)) "it's still there" else null
+        }.getOrElse { it.message ?: "delete failed" }
         val f = File(path)
         if (java.nio.file.Files.isSymbolicLink(f.toPath())) return "it's a link, kept"
         val bin = graph.recycleBin
@@ -773,7 +979,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         sevenZ: Boolean = false,
     ) {
         val dir = activePane.path
-        if (readOnlyGuard(dir)) return
+        if (readOnlyGuard(dir) || serverListGuard(dir, paths)) return
+        if (sevenZ && localOnlyGuard(dir, *paths.toTypedArray())) return
         activePane.clearSelection()
         if (sevenZ) {
             val name = if (zipName.endsWith(".7z", true)) zipName else "$zipName.7z"
@@ -821,21 +1028,41 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** Runs the Compress dialog's choices: any format, split, one per item, delete afterwards. */
     fun compressWith(paths: List<String>, o: CompressOptions) {
         val dir = o.outputDir ?: if (o.toOtherPane) otherPane.path else activePane.path
-        if (readOnlyGuard(dir)) return
+        if (readOnlyGuard(dir) || serverListGuard(dir, paths)) return
+        // Only plain ZIP streams straight from and to a server; the other formats and split archives need files on this phone.
+        val zipStream = o.format == com.filex.app.core.archive.ArchiveFormat.ZIP && o.splitBytes == 0L
+        if (!zipStream && (paths + dir).any { RemotePaths.isInside(it) }) {
+            _messages.tryEmit("With files on a server, pick ZIP (one file); other formats need the files on this phone")
+            return
+        }
         activePane.clearSelection()
+        viewModelScope.launch(failed) { compressGroups(paths, o, dir) }
+    }
+
+    private suspend fun compressGroups(paths: List<String>, o: CompressOptions, dir: String) {
+        val onServer = RemotePaths.isInside(dir)
         // One archive per item: names never clash (notes.txt + notes.pdf → notes.zip, notes (1).zip), and a dotfile keeps its whole name (.gitignore.zip).
         val reserved = HashSet<String>()
         val groups: List<Pair<List<String>, String>> =
             if (o.eachSeparately) paths.map { p ->
-                val n = File(p).let { if (it.isDirectory) it.name else it.nameWithoutExtension.ifEmpty { it.name } }
+                val n = withContext(Dispatchers.IO) {
+                    if (RemotePaths.isInside(p)) {
+                        val isDir = runCatching { fs.stat(p)?.isDirectory }.getOrNull() == true
+                        val nm = PathUtils.name(p)
+                        if (isDir) nm else nm.substringBeforeLast('.').ifEmpty { nm }
+                    } else File(p).let { if (it.isDirectory) it.name else it.nameWithoutExtension.ifEmpty { it.name } }
+                }
                 var candidate = "$n.${o.format.ext}"
                 var i = 1
-                while (candidate.lowercase() in reserved || File(dir, candidate).exists()) { candidate = "$n ($i).${o.format.ext}"; i++ }
+                val taken: (String) -> Boolean = { c ->
+                    if (onServer) runCatching { fs.exists(PathUtils.join(dir, c)) }.getOrDefault(false) else File(dir, c).exists()
+                }
+                while (candidate.lowercase() in reserved || withContext(Dispatchers.IO) { taken(candidate) }) { candidate = "$n ($i).${o.format.ext}"; i++ }
                 reserved += candidate.lowercase()
                 listOf(p) to candidate
             } else listOf(paths to o.name)
         for ((sources, name) in groups) {
-            val dest = File(dir, name)
+            val dest = File(PathUtils.join(dir, name))
             val watch = if (o.deleteAfter) TaskWatch() else null
             val id = when {
                 o.format == com.filex.app.core.archive.ArchiveFormat.ZIP && o.splitBytes == 0L ->
@@ -865,7 +1092,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             show(id)
             if (watch != null) viewModelScope.launch(failed) {
                 val (t, conflicted) = watch.await(id)
-                if (t.status is TaskStatus.Done && t.errors.isEmpty() && !conflicted) {
+                if (t.status is TaskStatus.Done && t.errors.isEmpty() && !conflicted && sources.any { RemotePaths.isInside(it) }) {
+                    // On a server: deleted there, as its own task with progress.
+                    show(operations.delete(sources))
+                } else if (t.status is TaskStatus.Done && t.errors.isEmpty() && !conflicted) {
                     var links = 0
                     var failed = 0
                     var firstProblem: String? = null
@@ -892,6 +1122,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     /** "Jump to path": folders open, files are shown highlighted in their folder. */
     fun jumpTo(raw: String) {
+        val typed = raw.trim()
+        // "sftp://me@nas/home/me": a saved server with that address opens there; otherwise it can be added.
+        com.filex.app.core.net.ServerUrl.parse(typed)?.let { u ->
+            val match = graph.remoteStore.servers.value.firstOrNull { u.matches(it) }
+            if (match == null) { _nav.trySend(Screen.Net(url = typed)); return }
+            if (u.path.isEmpty() || u.path == "/") connect(_active.value, match.id)
+            else navigateActive(RemotePaths.of(match.id, u.path))
+            return
+        }
         val path = raw.trim().removePrefix("file://").let { if (it.startsWith("/sdcard")) StorageRoots.internal + it.removePrefix("/sdcard") else it }.trimEnd('/').ifEmpty { "/" }
         viewModelScope.launch(failed) {
             // Through the file layer: folders only root or Shizuku can see (Android/data…) are found too.
@@ -908,16 +1147,29 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------------------- simple ops (instant)
 
-    fun createFolder(name: String) = if (readOnlyGuard(activePane.path)) Unit else quickOp("Folder created") {
+    fun createFolder(name: String) = if (readOnlyGuard(activePane.path) || serverListGuardNew()) Unit else quickOp("Folder created") {
         fs.mkdirs(PathUtils.join(activePane.path, name).also { requireAbsent(it) })
     }
 
-    fun createFile(name: String) = if (readOnlyGuard(activePane.path)) Unit else quickOp("File created") {
+    fun createFile(name: String) = if (readOnlyGuard(activePane.path) || serverListGuardNew()) Unit else quickOp("File created") {
         fs.createFile(PathUtils.join(activePane.path, name))
+    }
+
+    /** "New folder / file" in the list of servers: servers are added in their own screen. */
+    private fun serverListGuardNew(): Boolean {
+        if (!RemotePaths.isServerList(activePane.path)) return false
+        _messages.tryEmit("Add servers in Tools → FTP & SFTP")
+        return true
     }
 
     fun rename(item: FileItem, newName: String) = if (readOnlyGuard(item.path)) Unit else quickOp(null) {
         if (newName == item.name) return@quickOp
+        // A saved server in the list: its name changes (nothing on the server does).
+        if (RemotePaths.isServerRoot(item.path)) {
+            val id = RemotePaths.split(item.path)?.first ?: return@quickOp
+            graph.remoteStore.rename(id, newName)
+            return@quickOp
+        }
         val parent = PathUtils.parent(item.path) ?: throw FsException("Cannot rename this item")
         val dest = PathUtils.join(parent, newName)
         if (newName.equals(item.name, ignoreCase = true)) {
@@ -964,14 +1216,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** Copy / move the selection to [dest] (the folder shown in the confirm dialog, not wherever the other pane is now). */
     fun transferTo(move: Boolean, dest: String) {
         val paths = selectedPaths().ifEmpty { return }
-        if (readOnlyGuard(dest) || (move && readOnlyGuard(*paths.toTypedArray()))) return
+        if (readOnlyGuard(dest) || (move && readOnlyGuard(*paths.toTypedArray())) || serverListGuard(dest, paths)) return
         activePane.clearSelection()
         show(if (move) operations.move(paths, dest) else operations.copy(paths, dest))
     }
 
     fun clipSelection(cut: Boolean) {
         val paths = selectedPaths().ifEmpty { return }
-        if (cut && readOnlyGuard(*paths.toTypedArray())) return
+        if ((cut && readOnlyGuard(*paths.toTypedArray())) || serverListGuard(null, paths)) return
         _clip.value = Clip(paths, cut)
         activePane.clearSelection()
         _messages.tryEmit("${paths.size} item(s) ${if (cut) "cut" else "copied"} — open a folder and tap Paste")
@@ -982,7 +1234,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun paste() {
         val c = _clip.value ?: return
         val dest = activePane.path
-        if (readOnlyGuard(dest) || (c.cut && readOnlyGuard(*c.paths.toTypedArray()))) return
+        if (readOnlyGuard(dest) || (c.cut && readOnlyGuard(*c.paths.toTypedArray())) || serverListGuard(dest)) return
         viewModelScope.launch(failed) {
             // Items deleted, renamed or moved since they were copied are left out (and said so).
             val present = withContext(Dispatchers.IO) { c.paths.filter { p -> runCatching { fs.exists(p) }.getOrDefault(false) } }
@@ -996,6 +1248,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** Deletes, or moves to the recycle bin when it's on (unless [permanent]). */
     fun delete(paths: List<String>, permanent: Boolean = false) {
         if (paths.isEmpty() || readOnlyGuard(*paths.toTypedArray())) return
+        if (paths.any { RemotePaths.isServerRoot(it) || RemotePaths.isServerList(it) }) {
+            _messages.tryEmit("To remove a saved server, open Tools → FTP & SFTP")
+            return
+        }
         panes.forEach { it.clearSelection() }
         val bin = graph.recycleBin
         val (binned, direct) = if (permanent) emptyList<String>() to paths else paths.partition { bin.canBin(it) }
@@ -1029,16 +1285,19 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun splitFile(path: String, partBytes: Long) {
+        if (localOnlyGuard(path)) return
         val f = File(path)
         toolTask("Split ${f.name}", f.parent ?: return) { com.filex.app.core.tools.FileTools.split(f, partBytes, f.parentFile!!, this) }
     }
 
     fun mergeFiles(paths: List<String>) {
+        if (paths.isEmpty() || localOnlyGuard(*paths.toTypedArray())) return
         val dir = File(paths.first()).parentFile ?: return
         toolTask("Merge ${paths.size} parts", dir.path) { com.filex.app.core.tools.FileTools.merge(paths.map(::File), dir, this) }
     }
 
     fun encryptFiles(paths: List<String>, password: String, decrypt: Boolean) {
+        if (paths.isEmpty() || localOnlyGuard(*paths.toTypedArray())) return
         val dir = File(paths.first()).parentFile ?: return
         val title = (if (decrypt) "Decrypt " else "Encrypt ") + if (paths.size == 1) File(paths.first()).name else "${paths.size} files"
         toolTask(title, dir.path) {
@@ -1053,7 +1312,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun swapNames(a: String, b: String) = viewModelScope.launch(failed) {
-        if (readOnlyGuard(a, b)) return@launch
+        if (readOnlyGuard(a, b) || localOnlyGuard(a, b)) return@launch
         panes.forEach { it.clearSelection() }
         val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.swapNames(File(a), File(b)) } }
         panes.forEach { it.refresh() }
@@ -1062,7 +1321,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun createSymlink(target: String, name: String) = viewModelScope.launch(failed) {
         val dir = activePane.path
-        if (readOnlyGuard(dir)) return@launch
+        if (readOnlyGuard(dir) || localOnlyGuard(dir, target)) return@launch
         panes.forEach { it.clearSelection() }
         val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.symlink(File(target), File(dir), name, com.filex.app.core.apps.RootShell.privileged()) } }
         panes.forEach { it.refresh() }
@@ -1070,6 +1329,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun exportFileList(paths: List<String>) = viewModelScope.launch(failed) {
+        if (paths.isEmpty() || localOnlyGuard(*paths.toTypedArray())) return@launch
         val dir = File(paths.first()).parentFile ?: return@launch
         if (readOnlyGuard(dir.path)) return@launch
         panes.forEach { it.clearSelection() }
@@ -1240,6 +1500,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun toggleBookmark(path: String) = saveSetting { it.toggleBookmark(path) }
 }
+
+/** Where copies of files from servers are kept in the cache (for viewers, other apps and tools). */
+const val SERVER_CACHE = "server"
 
 /** "photos.tar.gz" -> "photos", "a.zip" -> "a". */
 fun archiveBaseName(name: String): String {
