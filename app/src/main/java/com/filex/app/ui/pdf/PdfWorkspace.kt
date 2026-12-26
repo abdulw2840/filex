@@ -124,7 +124,7 @@ class PdfWorkspace(val tool: PdfTool, initial: List<File>, private val fallbackD
                 }
             }
             loading = false
-            res.onSuccess { (i, p) -> info = i; infoError = null; preview?.takeIf { it != f && it != p }?.delete(); preview = p }
+            res.onSuccess { (i, p) -> info = i; infoError = null; preview?.takeIf { it != p && it.name.startsWith("filex_dec_") }?.delete(); preview = p }
                 .onFailure { preview?.takeIf { it.name.startsWith("filex_dec_") }?.delete(); info = null; preview = null; infoError = it.message ?: "Can't read this PDF" }
         }
     }

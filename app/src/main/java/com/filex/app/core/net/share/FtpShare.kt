@@ -57,7 +57,7 @@ class FtpShare(private val config: ShareConfig, private val event: (String) -> U
             }.createConnectionConfig()
             userManager = Users(config)
             fileSystem = NativeFileSystemFactory().apply { isCreateHome = false; isCaseInsensitive = false }
-            ftplets = mapOf<String, org.apache.ftpserver.ftplet.Ftplet>("filex" to Events(event))
+            ftplets = mapOf<String, org.apache.ftpserver.ftplet.Ftplet>("filex" to Events(event, ShareGuard(config.folder)))
         }
         server = factory.createServer()
         try {
@@ -127,7 +127,30 @@ class FtpShare(private val config: ShareConfig, private val event: (String) -> U
     }
 
     /** What the share screen's activity list shows: only what really happened (the server's answer was a success). */
-    private class Events(private val event: (String) -> Unit) : DefaultFtplet() {
+    private class Events(private val event: (String) -> Unit, private val guard: ShareGuard) : DefaultFtplet() {
+        private val pathCommands = setOf(
+            "RETR", "STOR", "STOU", "APPE", "DELE", "RMD", "XRMD", "MKD", "XMKD", "RNFR", "RNTO", "CWD", "XCWD",
+            "LIST", "NLST", "MLSD", "MLST", "SIZE", "MDTM", "MFMT", "STAT", "REST",
+        )
+
+        /** Links out of the folder and filex's private places are refused before the server acts on them. */
+        override fun beforeCommand(session: FtpSession, request: FtpRequest): FtpletResult? {
+            val cmd = request.command?.uppercase() ?: return FtpletResult.DEFAULT
+            if (cmd !in pathCommands || cmd == "REST") return FtpletResult.DEFAULT
+            // LIST -la: the options aren't a path.
+            var arg = request.argument?.trim().orEmpty()
+            if (cmd in setOf("LIST", "NLST", "STAT")) arg = arg.split(' ').filterNot { it.startsWith("-") }.joinToString(" ")
+            if (cmd == "MFMT") arg = arg.substringAfter(' ', "")
+            val view = session.fileSystemView ?: return FtpletResult.DEFAULT
+            val f = runCatching { if (arg.isEmpty()) view.workingDirectory else view.getFile(arg) }.getOrNull()
+            val physical = (f as? org.apache.ftpserver.filesystem.nativefs.impl.NativeFtpFile)?.physicalFile as? java.io.File
+            if (physical == null || !guard.allowed(physical)) {
+                session.write(org.apache.ftpserver.ftplet.DefaultFtpReply(550, "Not available"))
+                return FtpletResult.SKIP
+            }
+            return FtpletResult.DEFAULT
+        }
+
         private fun who(s: FtpSession) = s.clientAddress?.address?.hostAddress ?: "?"
         private fun name(r: FtpRequest) = r.argument?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { r.argument } ?: ""
 

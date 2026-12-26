@@ -155,7 +155,7 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
             val quiet = withContext(Dispatchers.IO) {
                 runCatching { PdfTools.decryptedCopy(File(path), null).let { c -> c to PdfDoc(c) } }
             }
-            quiet.onSuccess { (c, d) -> plainCopy = c; doc = d }.onFailure { locked = true }
+            quiet.onSuccess { (c, d) -> plainCopy = c.takeIf { it.absolutePath != File(path).absolutePath }; doc = d }.onFailure { locked = true }
         } catch (e: Throwable) {
             error = "Can't open PDF: ${e.message ?: e.javaClass.simpleName}"
         }
@@ -176,7 +176,11 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
                 }
             }
             checking = false
-            r.onSuccess { (copy, d) -> plainCopy = copy; doc = d; locked = false }
+            r.onSuccess { (copy, d) ->
+                // Only a decrypted temp copy is ever deleted later; never the PDF itself.
+                plainCopy?.takeIf { it != copy }?.delete()
+                plainCopy = copy.takeIf { it.absolutePath != File(path).absolutePath }; doc = d; locked = false
+            }
                 .onFailure { pwError = if (it is PdfTools.WrongPassword) "Wrong password" else (it.message ?: "Can't open") }
         }
     }
@@ -209,7 +213,13 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
             is PdfLinkTarget.Page -> scope.launch { list.animateScrollToItem(t.index.coerceIn(0, ((doc?.count ?: 1) - 1).coerceAtLeast(0))) }
             is PdfLinkTarget.Web -> {
                 val raw = t.uri
-                val uri = runCatching { android.net.Uri.parse(if ("://" !in raw && !raw.startsWith("mailto:", true) && !raw.startsWith("tel:", true)) "https://$raw" else raw) }.getOrNull()
+                // A link with a scheme is judged as written (javascript:, intent:, file: stay refused); only a bare
+                // "example.com" becomes https.
+                val uri = runCatching {
+                    val t = raw.trim()
+                    val scheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:").find(t)?.value
+                    android.net.Uri.parse(if (scheme == null || (scheme.length > 2 && t.substring(scheme.length).firstOrNull()?.isDigit() == true && !t.contains("//"))) "https://$t" else t)
+                }.getOrNull()
                 // Only links meant for a browser, mail or the phone: a PDF can't start other apps' screens or run scripts.
                 if (uri?.scheme?.lowercase() in setOf("http", "https", "mailto", "tel")) {
                     Intents.start(

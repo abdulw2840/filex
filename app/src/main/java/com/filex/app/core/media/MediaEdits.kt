@@ -154,7 +154,11 @@ object MediaEdits {
                         if (cont.isActive) cont.resumeWithException(java.io.IOException("Couldn't join the files: $why"))
                     }
                 }).build()
-                cont.invokeOnCancellation { transformer.cancel() }
+                run {
+                    // Cancel on the thread the transformer belongs to (a cancel from any other thread throws and leaks it).
+                    val looper = android.os.Looper.myLooper() ?: android.os.Looper.getMainLooper()
+                    cont.invokeOnCancellation { android.os.Handler(looper).post { runCatching { transformer.cancel() } } }
+                }
                 transformer.start(composition, tmp.path)
                 val holder = ProgressHolder()
                 launch {

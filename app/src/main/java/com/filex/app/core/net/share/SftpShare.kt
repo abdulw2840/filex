@@ -76,7 +76,7 @@ class SftpShare(private val config: ShareConfig, hostKeyFile: File, private val 
         sshd.commandFactory = null
         sshd.fileSystemFactory = VirtualFileSystemFactory(Paths.get(config.folder))
         val factory = SftpSubsystemFactory.Builder()
-            .withFileSystemAccessor(if (config.readOnly) ReadOnly else SftpFileSystemAccessor.DEFAULT)
+            .withFileSystemAccessor(Guarded(ShareGuard(config.folder), config.folder, config.readOnly))
             .build()
         factory.addSftpEventListener(Events())
         sshd.subsystemFactories = listOf(factory)
@@ -129,8 +129,17 @@ class SftpShare(private val config: ShareConfig, hostKeyFile: File, private val 
         }
     }
 
-    /** Every way SFTP can change something is refused; reading and listing work as usual. */
-    private object ReadOnly : SftpFileSystemAccessor {
+    /**
+     * Every path is checked on the real file system (links out of the folder and filex's private places refused).
+     * Read-only: every way SFTP can change something is refused; reading and listing work as usual.
+     */
+    private class Guarded(private val guard: ShareGuard, private val folder: String, private val readOnly: Boolean) : SftpFileSystemAccessor {
+        override fun resolveLocalFilePath(subsystem: SftpSubsystemProxy?, rootDir: Path?, remotePath: String?): Path {
+            val p = super.resolveLocalFilePath(subsystem, rootDir, remotePath)
+            val inside = p.toAbsolutePath().normalize().toString().trimStart('/')
+            if (!guard.allowed(File(folder, inside))) throw AccessDeniedException(remotePath ?: "", null, "Not available")
+            return p
+        }
         private fun no(path: Path?): Nothing = throw AccessDeniedException(path?.toString() ?: "", null, "This share is read-only")
         private val writes = setOf(
             StandardOpenOption.WRITE, StandardOpenOption.APPEND, StandardOpenOption.CREATE, StandardOpenOption.CREATE_NEW,
@@ -141,19 +150,19 @@ class SftpShare(private val config: ShareConfig, hostKeyFile: File, private val 
             subsystem: SftpSubsystemProxy?, fileHandle: FileHandle?, file: Path?, handle: String?,
             options: MutableSet<out OpenOption>?, vararg attrs: FileAttribute<*>?,
         ): SeekableByteChannel {
-            if (options.orEmpty().any { it in writes }) no(file)
+            if (readOnly && options.orEmpty().any { it in writes }) no(file)
             return super.openFile(subsystem, fileHandle, file, handle, options, *attrs)
         }
-        override fun setFileAttribute(subsystem: SftpSubsystemProxy?, file: Path?, view: String?, attribute: String?, value: Any?, vararg options: LinkOption?) = no(file)
-        override fun setFileOwner(subsystem: SftpSubsystemProxy?, file: Path?, value: java.security.Principal?, vararg options: LinkOption?) = no(file)
-        override fun setGroupOwner(subsystem: SftpSubsystemProxy?, file: Path?, value: java.security.Principal?, vararg options: LinkOption?) = no(file)
-        override fun setFilePermissions(subsystem: SftpSubsystemProxy?, file: Path?, perms: MutableSet<PosixFilePermission>?, vararg options: LinkOption?) = no(file)
-        override fun setFileAccessControl(subsystem: SftpSubsystemProxy?, file: Path?, acl: MutableList<AclEntry>?, vararg options: LinkOption?) = no(file)
-        override fun createDirectory(subsystem: SftpSubsystemProxy?, path: Path?) = no(path)
-        override fun createLink(subsystem: SftpSubsystemProxy?, link: Path?, existing: Path?, symLink: Boolean) = no(link)
-        override fun renameFile(subsystem: SftpSubsystemProxy?, oldPath: Path?, newPath: Path?, opts: MutableCollection<CopyOption>?) = no(oldPath)
-        override fun copyFile(subsystem: SftpSubsystemProxy?, src: Path?, dst: Path?, opts: MutableCollection<CopyOption>?) = no(dst)
-        override fun removeFile(subsystem: SftpSubsystemProxy?, path: Path?, isDirectory: Boolean) = no(path)
+        override fun setFileAttribute(subsystem: SftpSubsystemProxy?, file: Path?, view: String?, attribute: String?, value: Any?, vararg options: LinkOption?) = if (readOnly) no(file) else super.setFileAttribute(subsystem, file, view, attribute, value, *options)
+        override fun setFileOwner(subsystem: SftpSubsystemProxy?, file: Path?, value: java.security.Principal?, vararg options: LinkOption?) = if (readOnly) no(file) else super.setFileOwner(subsystem, file, value, *options)
+        override fun setGroupOwner(subsystem: SftpSubsystemProxy?, file: Path?, value: java.security.Principal?, vararg options: LinkOption?) = if (readOnly) no(file) else super.setGroupOwner(subsystem, file, value, *options)
+        override fun setFilePermissions(subsystem: SftpSubsystemProxy?, file: Path?, perms: MutableSet<PosixFilePermission>?, vararg options: LinkOption?) = if (readOnly) no(file) else super.setFilePermissions(subsystem, file, perms, *options)
+        override fun setFileAccessControl(subsystem: SftpSubsystemProxy?, file: Path?, acl: MutableList<AclEntry>?, vararg options: LinkOption?) = if (readOnly) no(file) else super.setFileAccessControl(subsystem, file, acl, *options)
+        override fun createDirectory(subsystem: SftpSubsystemProxy?, path: Path?) = if (readOnly) no(path) else super.createDirectory(subsystem, path)
+        override fun createLink(subsystem: SftpSubsystemProxy?, link: Path?, existing: Path?, symLink: Boolean) = if (readOnly) no(link) else super.createLink(subsystem, link, existing, symLink)
+        override fun renameFile(subsystem: SftpSubsystemProxy?, oldPath: Path?, newPath: Path?, opts: MutableCollection<CopyOption>?) = if (readOnly) no(oldPath) else super.renameFile(subsystem, oldPath, newPath, opts)
+        override fun copyFile(subsystem: SftpSubsystemProxy?, src: Path?, dst: Path?, opts: MutableCollection<CopyOption>?) = if (readOnly) no(dst) else super.copyFile(subsystem, src, dst, opts)
+        override fun removeFile(subsystem: SftpSubsystemProxy?, path: Path?, isDirectory: Boolean) = if (readOnly) no(path) else super.removeFile(subsystem, path, isDirectory)
     }
 
     companion object {

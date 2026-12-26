@@ -46,7 +46,8 @@ class AppGraph(context: Context) {
         com.filex.app.core.net.RemoteFileSystem(remoteStore, remotePrompt).also { remoteFsOrNull = it }
     }
     /** "Share this phone": FTP / SFTP servers on this phone, run by a foreground service while on. */
-    val share by lazy { com.filex.app.core.net.share.Share(app) }
+    // Sharing runs the SSH library too: it needs the same Android setup first, whichever is used first.
+    val share by lazy { com.filex.app.core.net.SshSetup.android(app); com.filex.app.core.net.share.Share(app) }
 
     val fs: FileSystem = RoutingFileSystem(LocalFileSystem(), root, archives, { rootEnabled }, shizukuFs, remote = { remoteFs })
 

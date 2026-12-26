@@ -15,6 +15,8 @@ import javax.crypto.spec.GCMParameterSpec
 internal object Secrets {
     private const val ALIAS = "filex-servers"
 
+    /** Synchronized: two first uses at once must not each make (and overwrite) the key. */
+    @Synchronized
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }

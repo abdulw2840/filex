@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -24,6 +26,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -170,7 +173,7 @@ fun NetScreen(startOnShare: Boolean, url: String?, onClose: () -> Unit, onOpenSe
                     )
                 }
             }
-            else -> SharePage(Modifier.padding(pad), ::say)
+            else -> SharePage(Modifier.padding(pad).consumeWindowInsets(pad), ::say)
         }
     }
 }
@@ -373,120 +376,115 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
             )
         },
         bottomBar = {
+            // Lifted above the keyboard; the test result sits here, always in view.
             Surface(color = cs.surfaceContainer) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = ::runTest, enabled = test != TestResult.Running, modifier = Modifier.weight(1f)) { Text("Test") }
-                    Button(
-                        onClick = {
-                            tried = true
-                            if (!valid) return@Button
-                            val s = build()
-                            scope.launch {
-                                val err = withContext(Dispatchers.IO) { runCatching { store.save(s, keyBytes, dropKey && keyBytes == null) }.exceptionOrNull() }
-                                if (err == null) onClose(s) else test = TestResult.Failed(err.message ?: "Couldn't save")
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Save") }
+                Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AnimatedVisibility(test != null) { TestCard(test, startPath, onTrust = { fp -> trusted = fp; runTest() }) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(onClick = ::runTest, enabled = test != TestResult.Running, modifier = Modifier.weight(1f)) { Text("Test") }
+                        Button(
+                            onClick = {
+                                tried = true
+                                if (!valid) return@Button
+                                val s = build()
+                                scope.launch {
+                                    val err = withContext(Dispatchers.IO) { runCatching { store.save(s, keyBytes, dropKey && keyBytes == null) }.exceptionOrNull() }
+                                    if (err == null) onClose(s) else test = TestResult.Failed(err.message ?: "Couldn't save")
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Save") }
+                    }
                 }
             }
         },
     ) { pad ->
-        LazyColumn(
-            Modifier.padding(pad).fillMaxSize().imePadding(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        // A plain scrolling column (not a lazy list): a field being typed in is never dropped when the keyboard
+        // opens, and the focused field is scrolled into view by itself.
+        Column(
+            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item("kind") {
-                FxCard("Kind of server") {
-                    BalancedGrid(columns = 3) {
-                        OptionButton(protocol == RemoteProtocol.SFTP, "SFTP", { setProtocol(RemoteProtocol.SFTP) }, hint = "SSH")
-                        OptionButton(protocol == RemoteProtocol.FTP, "FTP", { setProtocol(RemoteProtocol.FTP) }, hint = "plain")
-                        OptionButton(protocol.isTls, "FTPS", { if (!protocol.isTls) setProtocol(RemoteProtocol.FTPS) }, hint = "with TLS")
-                    }
-                    AnimatedVisibility(protocol.isTls) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FxLabel("TLS starts")
-                            BalancedGrid(columns = 2) {
-                                OptionButton(protocol == RemoteProtocol.FTPS, "After connecting", { setProtocol(RemoteProtocol.FTPS) }, hint = "explicit, port 21")
-                                OptionButton(protocol == RemoteProtocol.FTPS_IMPLICIT, "Right away", { setProtocol(RemoteProtocol.FTPS_IMPLICIT) }, hint = "implicit, port 990")
-                            }
-                        }
-                    }
-                    AnimatedVisibility(protocol == RemoteProtocol.FTP) {
-                        Text("Plain FTP sends the password and files unencrypted. Use it only on a network you trust, or pick SFTP or FTPS.",
-                            style = MaterialTheme.typography.bodySmall, color = cs.error)
+            FxCard("Server") {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    val kinds = listOf("SFTP" to RemoteProtocol.SFTP, "FTP" to RemoteProtocol.FTP, "FTPS" to RemoteProtocol.FTPS)
+                    kinds.forEachIndexed { i, (label, p) ->
+                        val on = if (p == RemoteProtocol.FTPS) protocol.isTls else protocol == p
+                        SegmentedButton(
+                            selected = on, onClick = { if (!on) setProtocol(p) },
+                            shape = SegmentedButtonDefaults.itemShape(i, kinds.size),
+                        ) { Text(label) }
                     }
                 }
-            }
-            item("where") {
-                FxCard("Address") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            host,
-                            { v ->
-                                // A whole address pasted in (sftp://me@nas:2222/home) fills the form.
-                                val u = if (ServerUrl.looksLikeOne(v)) ServerUrl.parse(v) else null
-                                if (u != null) fill(u) else host = v.filterNot { it.isWhitespace() }
-                                test = null
-                            },
-                            label = { Text("Server") }, placeholder = { Text("192.168.1.20 or nas.local") }, singleLine = true,
-                            isError = tried && hostError != null, supportingText = if (tried && hostError != null) ({ Text(hostError) }) else null,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            shape = MaterialTheme.shapes.large, modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            port, { v -> port = v.filter { it.isDigit() }.take(5); test = null }, label = { Text("Port") }, singleLine = true,
-                            isError = portError != null, supportingText = if (portError != null) ({ Text(portError) }) else null,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = MaterialTheme.shapes.large, modifier = Modifier.width(96.dp),
-                        )
-                    }
-                    Text("Tip: paste a whole address like sftp://me@nas.local/home/me", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                }
-            }
-            item("login") {
-                FxCard("Login") {
-                    if (isFtp) FxSwitchRow("Log in as a guest", "Anonymous: for public servers that need no account", anonymous) { anonymous = it; test = null }
-                    AnimatedVisibility(!guest) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                user, { user = it.trim(); test = null }, label = { Text("User name") }, singleLine = true,
-                                isError = tried && userError != null, supportingText = if (tried && userError != null) ({ Text(userError) }) else null,
-                                shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                password, { password = it; test = null }, label = { Text("Password") }, singleLine = true,
-                                placeholder = { Text(if (protocol == RemoteProtocol.SFTP) "Optional with a key" else "") },
-                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                trailingIcon = {
-                                    IconButton(onClick = { showPassword = !showPassword }) {
-                                        Icon(if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showPassword) "Hide" else "Show")
-                                    }
-                                },
-                                shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
-                            )
-                            FxSwitchRow(
-                                "Remember the password",
-                                if (savePassword) "Kept encrypted on this phone" else "Asked each time filex connects",
-                                savePassword,
-                            ) { savePassword = it }
-                        }
+                AnimatedVisibility(protocol.isTls) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("TLS", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                        FilterChip(protocol == RemoteProtocol.FTPS, { setProtocol(RemoteProtocol.FTPS) }, label = { Text("Explicit · 21") })
+                        FilterChip(protocol == RemoteProtocol.FTPS_IMPLICIT, { setProtocol(RemoteProtocol.FTPS_IMPLICIT) }, label = { Text("Implicit · 990") })
                     }
                 }
-            }
-            if (protocol == RemoteProtocol.SFTP) item("key") {
-                FxCard("Private key") {
-                    Text(
-                        "Log in with an SSH key instead of (or before) the password. OpenSSH and PEM keys: RSA, ECDSA, Ed25519.",
-                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        host,
+                        { v ->
+                            // A whole address pasted in (sftp://me@nas:2222/home) fills the form.
+                            val u = if (ServerUrl.looksLikeOne(v)) ServerUrl.parse(v) else null
+                            if (u != null) fill(u) else host = v.filterNot { it.isWhitespace() }
+                            test = null
+                        },
+                        label = { Text("Address") }, placeholder = { Text("192.168.1.20") }, singleLine = true,
+                        isError = tried && hostError != null, supportingText = if (tried && hostError != null) ({ Text(hostError) }) else null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                        shape = MaterialTheme.shapes.large, modifier = Modifier.weight(1f),
                     )
+                    OutlinedTextField(
+                        port, { v -> port = v.filter { it.isDigit() }.take(5); test = null }, label = { Text("Port") }, singleLine = true,
+                        isError = portError != null, supportingText = if (portError != null) ({ Text(portError) }) else null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                        shape = MaterialTheme.shapes.large, modifier = Modifier.width(92.dp),
+                    )
+                }
+                Text(
+                    if (protocol == RemoteProtocol.FTP) "Plain FTP sends the password and files unencrypted: use it only on a network you trust."
+                    else "Tip: paste a whole address like sftp://me@nas.local/home/me",
+                    style = MaterialTheme.typography.bodySmall, color = if (protocol == RemoteProtocol.FTP) cs.error else cs.onSurfaceVariant,
+                )
+            }
+            FxCard("Login") {
+                if (isFtp) FxSwitchRow("Log in as a guest", "Anonymous, for public servers", anonymous) { anonymous = it; test = null }
+                AnimatedVisibility(!guest) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            user, { user = it.filterNot { c -> c == '\n' || c == '\r' }; test = null }, label = { Text("User name") }, singleLine = true,
+                            isError = tried && userError != null, supportingText = if (tried && userError != null) ({ Text(userError) }) else null,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false),
+                            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            password, { password = it; test = null }, label = { Text(if (protocol == RemoteProtocol.SFTP) "Password (optional with a key)" else "Password") }, singleLine = true,
+                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                            trailingIcon = {
+                                IconButton(onClick = { showPassword = !showPassword }) {
+                                    Icon(if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showPassword) "Hide" else "Show")
+                                }
+                            },
+                            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
+                        )
+                        FxSwitchRow("Remember the password", if (savePassword) "Kept encrypted on this phone" else "Asked each time", savePassword) { savePassword = it }
+                    }
+                }
+                if (protocol == RemoteProtocol.SFTP) {
+                    HorizontalDivider()
                     val shownKey = if (dropKey) null else keyName
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Key, null, tint = if (shownKey != null) cs.primary else cs.onSurfaceVariant)
                         Spacer(Modifier.width(10.dp))
-                        Text(shownKey ?: "No key", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                        Column(Modifier.weight(1f)) {
+                            Text("SSH key", style = MaterialTheme.typography.bodyLarge)
+                            Text(shownKey ?: "None (OpenSSH or PEM: RSA, ECDSA, Ed25519)", style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                        }
                         if (shownKey != null) TextButton(onClick = { dropKey = true; keyBytes = null; keyName = null; keyError = null; test = null }) { Text("Remove") }
                         FilledTonalButton(onClick = { picking = true }) { Text(if (shownKey == null) "Choose" else "Change") }
                     }
@@ -498,94 +496,94 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                             shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    Text("filex keeps its own copy of the key; the file you picked isn't touched.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
             }
-            item("more") {
-                FxCard("Name and folder") {
-                    OutlinedTextField(
-                        name, { name = it }, label = { Text("Name (optional)") }, placeholder = { Text(host.ifBlank { "My NAS" }) }, singleLine = true,
-                        shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        startPath, { startPath = it.trim() }, label = { Text("Open in folder (optional)") }, placeholder = { Text("The server's home folder") },
-                        singleLine = true, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            item("advanced") {
-                FxCard {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { advanced = !advanced }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Advanced", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = cs.primary)
-                        Icon(if (advanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (advanced) "Hide" else "Show")
+            FxCard {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { advanced = !advanced }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("More options", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = cs.primary)
+                        Text(
+                            listOfNotNull(name.trim().ifEmpty { null }, startPath.ifEmpty { null }, if (isFtp && !passive) "active mode" else null, if (isFtp && encoding != "UTF-8") encoding else null)
+                                .joinToString(" · ").ifEmpty { "Name, start folder" + if (isFtp) ", mode, encoding" else ", trusted key" },
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    AnimatedVisibility(advanced) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (isFtp) {
-                                FxSwitchRow("Passive mode", "Works through routers and mobile networks. Turn off only if the server asks for active mode.", passive) { passive = it; test = null }
-                                FxLabel("File name encoding")
-                                var open by remember { mutableStateOf(false) }
-                                Box {
-                                    OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
-                                        Text(encoding, Modifier.weight(1f)); Icon(Icons.Rounded.ArrowDropDown, null)
-                                    }
-                                    DropdownMenu(open, { open = false }) {
-                                        encodings.forEach { e -> DropdownMenuItem(text = { Text(e) }, onClick = { open = false; encoding = e; test = null }) }
-                                    }
+                    Icon(if (advanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (advanced) "Hide" else "Show")
+                }
+                AnimatedVisibility(advanced) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            name, { name = it }, label = { Text("Name (optional)") }, placeholder = { Text(host.ifBlank { "My NAS" }) }, singleLine = true,
+                            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            startPath, { startPath = it.filterNot { c -> c == '\n' || c == '\r' } }, label = { Text("Open in folder (optional)") }, placeholder = { Text("The server's home folder") },
+                            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (isFtp) {
+                            FxSwitchRow("Passive mode", "Works through routers. Turn off only if the server needs active mode.", passive) { passive = it; test = null }
+                            var open by remember { mutableStateOf(false) }
+                            Box {
+                                OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Names: $encoding", Modifier.weight(1f)); Icon(Icons.Rounded.ArrowDropDown, null)
                                 }
-                                Text("UTF-8 fits almost every server. Change it only if names with accents show wrong.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                            }
-                            val t = trusted
-                            FxLabel(if (protocol == RemoteProtocol.SFTP) "Trusted host key" else "Trusted certificate")
-                            if (t == null) Text(
-                                if (isFtp && !protocol.isTls) "Plain FTP has no identity to check." else "None yet: filex asks you to confirm it on the first connection.",
-                                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                            ) else Row(verticalAlignment = Alignment.CenterVertically) {
-                                SelectionContainer(Modifier.weight(1f)) { Text(t, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
-                                TextButton(onClick = { trusted = null; test = null }) { Text("Forget") }
+                                DropdownMenu(open, { open = false }) {
+                                    encodings.forEach { e -> DropdownMenuItem(text = { Text(e) }, onClick = { open = false; encoding = e; test = null }) }
+                                }
                             }
                         }
-                    }
-                }
-            }
-            item("test") {
-                AnimatedVisibility(test != null) {
-                    when (val r = test) {
-                        TestResult.Running -> Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                LoadingIndicator(Modifier.size(36.dp)); Spacer(Modifier.width(12.dp)); Text("Connecting…")
-                            }
+                        val t = trusted
+                        FxLabel(if (protocol == RemoteProtocol.SFTP) "Trusted host key" else "Trusted certificate")
+                        if (t == null) Text(
+                            if (isFtp && !protocol.isTls) "Plain FTP has no identity to check." else "None yet: filex asks you to confirm it on the first connection.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                        ) else Row(verticalAlignment = Alignment.CenterVertically) {
+                            SelectionContainer(Modifier.weight(1f)) { Text(t, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+                            TextButton(onClick = { trusted = null; test = null }) { Text("Forget") }
                         }
-                        is TestResult.Ok -> Surface(shape = RoundedCornerShape(24.dp), color = cs.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.CheckCircle, null, tint = cs.onTertiaryContainer); Spacer(Modifier.width(12.dp))
-                                Text("Connected. It opens in ${startPath.ifBlank { r.home }}.", color = cs.onTertiaryContainer)
-                            }
-                        }
-                        is TestResult.Failed -> Surface(shape = RoundedCornerShape(24.dp), color = cs.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.ErrorOutline, null, tint = cs.onErrorContainer); Spacer(Modifier.width(12.dp))
-                                Text(r.message, color = cs.onErrorContainer)
-                            }
-                        }
-                        is TestResult.Trust -> Surface(shape = RoundedCornerShape(24.dp), color = if (r.ask.changed) cs.errorContainer else cs.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val what = if (r.ask.kind == TrustAsk.Kind.HOST_KEY) "key" else "certificate"
-                                Text(
-                                    if (r.ask.changed) "The server shows a different $what than the one trusted before. Continue only if you know why."
-                                    else "The server answered. Compare its $what with the one the server shows, then trust it:",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                SelectionContainer { Text(r.ask.fingerprint, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
-                                if (r.ask.detail.isNotBlank()) Text(r.ask.detail, style = MaterialTheme.typography.labelSmall)
-                                Button(onClick = { trusted = r.ask.fingerprint; runTest() }) { Text("Trust and test again") }
-                            }
-                        }
-                        null -> Unit
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TestCard(test: TestResult?, startPath: String, onTrust: (String) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    when (val r = test) {
+        TestResult.Running -> Surface(shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                LoadingIndicator(Modifier.size(32.dp)); Spacer(Modifier.width(12.dp)); Text("Connecting…")
+            }
+        }
+        is TestResult.Ok -> Surface(shape = RoundedCornerShape(20.dp), color = cs.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.CheckCircle, null, tint = cs.onTertiaryContainer); Spacer(Modifier.width(12.dp))
+                Text("Connected. It opens in ${startPath.ifBlank { r.home }}.", color = cs.onTertiaryContainer)
+            }
+        }
+        is TestResult.Failed -> Surface(shape = RoundedCornerShape(20.dp), color = cs.errorContainer, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.ErrorOutline, null, tint = cs.onErrorContainer); Spacer(Modifier.width(12.dp))
+                Text(r.message, color = cs.onErrorContainer)
+            }
+        }
+        is TestResult.Trust -> Surface(shape = RoundedCornerShape(20.dp), color = if (r.ask.changed) cs.errorContainer else cs.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val what = if (r.ask.kind == TrustAsk.Kind.HOST_KEY) "key" else "certificate"
+                Text(
+                    if (r.ask.changed) "The server shows a different $what than the one trusted before. Continue only if you know why."
+                    else "Compare the server's $what with the one it shows, then trust it:",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                SelectionContainer { Text(r.ask.fingerprint, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+                if (r.ask.detail.isNotBlank()) Text(r.ask.detail, style = MaterialTheme.typography.labelSmall)
+                Button(onClick = { onTrust(r.ask.fingerprint) }) { Text("Trust and test again") }
+            }
+        }
+        null -> Unit
     }
 }
 
@@ -621,12 +619,11 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
         }
     }
 
-    LazyColumn(
-        modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    Column(
+        modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item("hero") {
+        run {
             HeroCard(
                 Icons.Rounded.WifiTethering,
                 if (state.running) "Sharing this phone" else "Share this phone",
@@ -645,7 +642,7 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
                 }
             }
         }
-        if (state.running) item("connect") {
+        if (state.running) run {
             FxCard("Connect with") {
                 if (state.addresses.isEmpty()) {
                     Text("This phone isn't on Wi-Fi. Join a Wi-Fi network or turn on its hotspot, and connect the other device to it.",
@@ -680,7 +677,7 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             }
         }
-        item("settings") {
+        run {
             FxCard("Settings") {
                 if (locked) Text("Stop sharing to change these.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 FxLabel("Shared folder")
@@ -723,7 +720,7 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
                 config.checks()?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
             }
         }
-        if (state.events.isNotEmpty()) item("log") {
+        if (state.events.isNotEmpty()) run {
             FxCard("Activity") {
                 state.events.take(30).forEach { e -> Text(e, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
                 TextButton(onClick = { share.clearEvents() }) { Text("Clear") }

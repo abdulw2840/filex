@@ -763,7 +763,7 @@ object PdfTools {
 
     private fun decryptedCopySlow(input: File, password: String?): File = load(input, password).use { d ->
         if (!d.isEncrypted) input
-        else File(System.getProperty("java.io.tmpdir") ?: input.parent, "filex_dec_${System.nanoTime()}.pdf").also {
+        else File(System.getProperty("java.io.tmpdir") ?: throw java.io.IOException("No temporary folder"), "filex_dec_${System.nanoTime()}.pdf").also {
             d.isAllSecurityToBeRemoved = true
             d.save(it)
         }

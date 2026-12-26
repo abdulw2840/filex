@@ -53,6 +53,12 @@ internal class ClientPool<T : Any>(
         }
     }
 
+    /** A connection opened outside [borrow] (the first login) joins the idle ones; nothing was lent out. */
+    fun adopt(client: T) {
+        if (closed) { runCatching { dispose(client) }; return }
+        idle.addLast(Idle(client, System.currentTimeMillis()))
+    }
+
     /** [reusable] false: the connection is closed (it failed, or is in an unknown state). */
     fun giveBack(client: T, reusable: Boolean) {
         try {

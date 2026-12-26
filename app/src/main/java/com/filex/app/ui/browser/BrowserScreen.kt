@@ -476,7 +476,10 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
 
     // Logging in to a server: shown until it's open or fails (its password / trust questions come on top).
     val connecting by vm.connecting.collectAsState()
-    connecting?.let { name ->
+    // While the server asks something (password, trust), its question is the only dialog: this one steps aside so
+    // it can never sit on top of the question and spin forever.
+    val asking by (context.applicationContext as FilexApp).graph.remotePrompt.current.collectAsState()
+    if (asking == null) connecting?.let { name ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = {},
             icon = { Icon(Icons.Rounded.Dns, null) },

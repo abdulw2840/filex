@@ -42,7 +42,7 @@ class FtpConnection(
             runCatching { c.disconnect() }
             throw e
         }
-        pool.giveBack(c, true)
+        pool.adopt(c)
     }
 
     override val isOpen: Boolean get() = !pool.isClosed
@@ -106,6 +106,7 @@ class FtpConnection(
     // ---------------------------------------------------------------- listing
 
     override fun list(dir: String): List<RemoteEntry> = pool.use { c ->
+        safe(dir)
         val raw: Array<FTPFile> = if (supports(c, "MLST")) {
             val got = c.mlistDir(dir) ?: emptyArray()
             if (got.isEmpty() && !FTPReply.isPositiveCompletion(c.replyCode) && !isEmptyReply(c)) throw refusal(c, "Couldn't open the folder")
@@ -150,6 +151,8 @@ class FtpConnection(
         if ("type=cdir" in raw || "type=pdir" in raw) return null
         val name = f.name?.trimEnd('/')?.substringAfterLast('/') ?: return null
         if (name.isEmpty() || name == "." || name == "..") return null
+        // A name with a line break would split into two FTP commands: such entries are left out.
+        if (name.any { it == '\r' || it == '\n' || it == '\u0000' }) return null
         val path = join(dir, name)
         var isDir = f.isDirectory
         val link = f.isSymbolicLink || f.type == FTPFile.UNKNOWN_TYPE
@@ -161,7 +164,9 @@ class FtpConnection(
             isDirectory = isDir,
             size = if (isDir) 0 else f.size.coerceAtLeast(0),
             modified = f.timestamp?.timeInMillis ?: 0L,
-            isLink = f.isSymbolicLink,
+            // Something the listing doesn't explain is treated as a link: deleting or copying it never walks into
+            // whatever it points to.
+            isLink = link,
             mode = modeOf(f),
         )
     }
@@ -177,7 +182,9 @@ class FtpConnection(
         return if (any) mode else null
     }
 
-    override fun stat(path: String): RemoteEntry? = pool.use { c -> statWith(c, path) }
+    override fun stat(path: String): RemoteEntry? = pool.use { c ->
+        safe(path)
+        statWith(c, path) }
 
     private fun statWith(c: FTPClient, path: String): RemoteEntry? {
         if (path == "/") return RemoteEntry("/", "/", true, 0, 0)
@@ -187,7 +194,7 @@ class FtpConnection(
             if (f != null) {
                 var isDir = f.isDirectory
                 if ((f.isSymbolicLink || f.type == FTPFile.UNKNOWN_TYPE) && !isDir) isDir = runCatching { c.changeWorkingDirectory(path) }.getOrDefault(false)
-                return RemoteEntry(name, path, isDir, if (isDir) 0 else f.size.coerceAtLeast(0), f.timestamp?.timeInMillis ?: 0L, f.isSymbolicLink, modeOf(f))
+                return RemoteEntry(name, path, isDir, if (isDir) 0 else f.size.coerceAtLeast(0), f.timestamp?.timeInMillis ?: 0L, f.isSymbolicLink || f.type == FTPFile.UNKNOWN_TYPE, modeOf(f))
             }
             // 550: nothing there. Anything else: the server's MLST is unreliable; ask the other ways.
             if (c.replyCode == 550 && !supports(c, "SIZE")) return null
@@ -213,20 +220,29 @@ class FtpConnection(
     // ---------------------------------------------------------------- changing things
 
     override fun mkdir(path: String) = pool.use { c ->
+        safe(path)
+       
         if (!c.makeDirectory(path)) throw refusal(c, "Couldn't create the folder")
     }
 
     override fun deleteFile(path: String) = pool.use { c ->
+        safe(path)
+       
         if (!c.deleteFile(path)) throw refusal(c, "Couldn't delete")
     }
 
     override fun rmdir(path: String) = pool.use { c ->
+        safe(path)
+       
         if (!c.removeDirectory(path)) throw refusal(c, "Couldn't delete the folder")
     }
 
-    override fun rename(from: String, to: String): Boolean = pool.use { c -> c.rename(from, to) }
+    override fun rename(from: String, to: String): Boolean = pool.use { c ->
+        safe(from); safe(to)
+        c.rename(from, to) }
 
     override fun setModified(path: String, time: Long) {
+        safe(path)
         pool.use { c ->
             if (!supports(c, "MFMT")) return
             c.setModificationTime(path, formatTime(time))
@@ -234,10 +250,14 @@ class FtpConnection(
     }
 
     override fun chmod(path: String, mode: Int): Boolean = pool.use { c ->
+        safe(path)
+       
         c.sendSiteCommand("CHMOD " + Integer.toOctalString(mode and 0xFFF) + " " + path)
     }
 
     override fun space(path: String): Pair<Long, Long>? = pool.use { c ->
+        safe(path)
+       
         // AVBL (free bytes) is only offered by some servers; total size is never known over FTP.
         if (!supports(c, "AVBL")) return null
         val code = c.sendCommand("AVBL", path)
@@ -249,6 +269,7 @@ class FtpConnection(
     // ---------------------------------------------------------------- transfers
 
     override fun read(path: String, offset: Long): InputStream {
+        safe(path)
         val c = pool.borrow()
         try {
             if (offset > 0) c.restartOffset = offset
@@ -281,7 +302,9 @@ class FtpConnection(
                             reusable = true
                             if (!ok) failed = reply(c)
                         }
-                    } catch (_: IOException) {
+                    } catch (e: IOException) {
+                        // The connection broke while the server was confirming: the file may be cut short.
+                        if (ended) failed = e.message ?: "the connection was lost"
                     } finally {
                         pool.giveBack(c, reusable)
                     }
@@ -295,6 +318,7 @@ class FtpConnection(
     }
 
     override fun write(path: String): OutputStream {
+        safe(path)
         val c = pool.borrow()
         try {
             val out = c.storeFileStream(path)
@@ -337,6 +361,11 @@ class FtpConnection(
     override fun close() = pool.close()
 
     // ---------------------------------------------------------------- helpers
+
+    /** FTP commands end at a line break: a path with one (or a NUL) could smuggle in another command. */
+    private fun safe(p: String) {
+        if (p.any { it == '\r' || it == '\n' || it == '\u0000' }) throw ServerRefusal("Names with line breaks can't be used over FTP")
+    }
 
     private fun supports(c: FTPClient, feature: String): Boolean = runCatching { c.hasFeature(feature) }.getOrDefault(false)
 

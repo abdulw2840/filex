@@ -995,6 +995,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 if (a == AudioAction.RINGTONE && endMs - startMs > 40_000) endMs = startMs + 40_000
                 val vol = volume; val fi = fadeIn; val fo = fadeOut; val n = parts; val more = clips.map(::File); val makeDefault = setDefault
                 val saved = java.util.concurrent.atomic.AtomicInteger(0)
+                val ringSet = java.util.concurrent.atomic.AtomicBoolean(false)
                 val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path, origin = "media") {
                     val len = src.length().coerceAtLeast(1)
                     setTotals(1, len)
@@ -1039,10 +1040,13 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                             encode(dest, startMs, endMs, 1f, 0, if (length > 4000) 1500 else 0, prog)
                             val uri = com.filex.app.core.media.MediaEdits.scan(context, dest)
                             if (makeDefault) {
-                                if (uri == null || !com.filex.app.core.media.MediaEdits.setRingtone(context, uri)) warn("Saved in Ringtones, but it couldn't be set as the ringtone: pick it in Settings → Sound")
+                                if (uri != null && com.filex.app.core.media.MediaEdits.setRingtone(context, uri)) ringSet.set(true)
+                                else warn("Saved in Ringtones, but it couldn't be set as the ringtone: pick it in Settings → Sound")
                             }
                         }
                         AudioAction.SPLIT -> {
+                            // Unknown length: every "part" would be the whole file.
+                            if (i.durationMs <= 0) throw IllegalStateException("${src.name}: its length is unknown, so it can't be split")
                             setTotals(n, len)
                             for (k in 0 until n) {
                                 val out = if (k == 0) dest else DriveTasks.freeName(folder, src.nameWithoutExtension + "_part" + (k + 1).toString().padStart(2, '0') + "." + ext)
@@ -1062,7 +1066,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     report(id, snackbar, folder.path, {
                         when (a) {
                             AudioAction.SPLIT -> "Saved ${saved.get()} parts"
-                            AudioAction.RINGTONE -> "Saved ${dest.name} in Ringtones" + if (makeDefault) " and set it as the ringtone" else ""
+                            AudioAction.RINGTONE -> "Saved ${dest.name} in Ringtones" + if (ringSet.get()) " and set it as the ringtone" else ""
                             else -> "Saved ${dest.name}"
                         }
                     }, onShowFolder, app, dest.path, locate)

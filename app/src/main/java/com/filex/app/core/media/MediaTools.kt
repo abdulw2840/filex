@@ -468,7 +468,11 @@ object VideoTools {
                         if (cont.isActive) cont.resumeWithException(java.io.IOException("Couldn't convert ${src.name}: $why"))
                     }
                 }).build()
-                cont.invokeOnCancellation { transformer.cancel() }
+                run {
+                    // Cancel on the thread the transformer belongs to (a cancel from any other thread throws and leaks it).
+                    val looper = android.os.Looper.myLooper() ?: android.os.Looper.getMainLooper()
+                    cont.invokeOnCancellation { android.os.Handler(looper).post { runCatching { transformer.cancel() } } }
+                }
                 transformer.start(edited, tmp.path)
                 val holder = ProgressHolder()
                 launch {
@@ -555,7 +559,11 @@ object VideoTools {
                             if (cont.isActive) cont.resumeWithException(java.io.IOException("Couldn't make the video: " + exportException.errorCodeName.lowercase().replace('_', ' ')))
                         }
                     }).build()
-                cont.invokeOnCancellation { transformer.cancel() }
+                run {
+                    // Cancel on the thread the transformer belongs to (a cancel from any other thread throws and leaks it).
+                    val looper = android.os.Looper.myLooper() ?: android.os.Looper.getMainLooper()
+                    cont.invokeOnCancellation { android.os.Handler(looper).post { runCatching { transformer.cancel() } } }
+                }
                 transformer.start(comp, tmp.path)
                 val holder = ProgressHolder()
                 launch {
@@ -607,6 +615,8 @@ object VideoTools {
                 var outputDone = false
                 var mp3 = ByteArray(0)
                 var pcm = ShortArray(0)
+                // Some decoders (FLAC, Opus, hi-res) give 32-bit float samples, not 16-bit: read them as such.
+                var floatPcm = false
                 while (!outputDone) {
                     if (cancelled()) throw InterruptedException()
                     if (!inputDone) {
@@ -623,15 +633,19 @@ object VideoTools {
                         o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             val f = codec.outputFormat
                             rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE); channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            floatPcm = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == android.media.AudioFormat.ENCODING_PCM_FLOAT
                         }
                         o >= 0 -> {
                             if (info.size > 0 && info.presentationTimeUs >= startUs) {
                                 val e = enc ?: Mp3Encoder(rate, kbps, channels.coerceIn(1, 2)).also { enc = it }
                                 val buf = codec.getOutputBuffer(o)!!.order(java.nio.ByteOrder.nativeOrder())
                                 buf.position(info.offset); buf.limit(info.offset + info.size)
-                                val shorts = info.size / 2
+                                val shorts = if (floatPcm) info.size / 4 else info.size / 2
                                 if (pcm.size < shorts) pcm = ShortArray(shorts)
-                                buf.asShortBuffer().get(pcm, 0, shorts)
+                                if (floatPcm) {
+                                    val fb = buf.asFloatBuffer()
+                                    for (k in 0 until shorts) pcm[k] = (fb.get(k).coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                                } else buf.asShortBuffer().get(pcm, 0, shorts)
                                 // More than 2 channels: keep the first two.
                                 val count = if (channels > 2) { val fr = shorts / channels; for (k in 0 until fr) { pcm[2 * k] = pcm[k * channels]; pcm[2 * k + 1] = pcm[k * channels + 1] }; fr * 2 } else shorts
                                 if (gain != 1f || fadeInMs > 0 || fadeOutMs > 0) {

@@ -14,22 +14,29 @@ package com.filex.app.core.fs
 object RemotePaths {
     const val ROOT = "/~servers"
 
-    fun isInside(path: String): Boolean = path == ROOT || path.startsWith("$ROOT/")
+    fun isInside(path: String): Boolean = path == ROOT || path.trimEnd('/') == ROOT || (path.startsWith("$ROOT/") && split(path) != null)
 
     /** The list of saved servers. */
     fun isServerList(path: String): Boolean = path.trimEnd('/') == ROOT
 
     /** A server's own top folder ("/~servers/<id>"). */
-    fun isServerRoot(path: String): Boolean = split(path)?.second == "/" && path.trimEnd('/').count { it == '/' } == 2
+    fun isServerRoot(path: String): Boolean = split(path)?.second == "/"
 
     /** (server id, path on the server). The path on the server always starts with "/" and has no trailing "/". */
     fun split(path: String): Pair<String, String>? {
         if (!path.startsWith("$ROOT/")) return null
         val rest = path.substring(ROOT.length + 1)
         val id = rest.substringBefore('/')
-        if (id.isEmpty()) return null
-        val inner = rest.substring(id.length).trimEnd('/')
-        return id to inner.ifEmpty { "/" }
+        // Ids are made by filex (letters, digits, - and _): ".." or anything else isn't a server.
+        if (id.isEmpty() || !id.all { it.isLetterOrDigit() || it == '-' || it == '_' }) return null
+        // "." and ".." are resolved here, never above the server's top: every check sees the real place.
+        val parts = ArrayList<String>()
+        for (seg in rest.substring(id.length).split('/')) when (seg) {
+            "", "." -> Unit
+            ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.size - 1)
+            else -> parts += seg
+        }
+        return id to (if (parts.isEmpty()) "/" else "/" + parts.joinToString("/"))
     }
 
     /** The browser path for [remote] on server [id]. */
