@@ -407,6 +407,10 @@ object VideoTools {
         speed: Float = 1f,
         /** Drops the sound track. */
         removeAudio: Boolean = false,
+        /** More picture effects (crop, colour filters, watermark), applied after the ones above. */
+        videoEffects: List<androidx.media3.common.Effect> = emptyList(),
+        /** Sound effects (volume, fades). */
+        audioProcessors: List<androidx.media3.common.audio.AudioProcessor> = emptyList(),
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.Main) {
         val tmp = File(dest.parentFile, ".${dest.name}.filex-part.${dest.extension}")
@@ -427,7 +431,8 @@ object VideoTools {
                     .build(),
             )
         }
-        val effects = if (video.isEmpty()) Effects.EMPTY else Effects(emptyList(), video)
+        val allVideo = video + videoEffects
+        val effects = if (allVideo.isEmpty() && audioProcessors.isEmpty()) Effects.EMPTY else Effects(audioProcessors, allVideo)
         val edited = EditedMediaItem.Builder(item).setRemoveVideo(audioOnly).setRemoveAudio(removeAudio && !audioOnly).setEffects(effects)
             .apply { if (speed != 1f) setSpeed(ConstantSpeed(speed)) }.build()
         try {
@@ -572,6 +577,8 @@ object VideoTools {
         src: File, dest: File, kbps: Int = 192, onProgress: (Float) -> Unit, cancelled: () -> Boolean,
         /** Optional trim, in milliseconds (endMs 0 = to the end). */
         startMs: Long = 0, endMs: Long = 0,
+        /** Volume factor (1 = unchanged) and fades at the start / end, in milliseconds. */
+        gain: Float = 1f, fadeInMs: Long = 0, fadeOutMs: Long = 0,
     ) {
         val ex = MediaExtractor()
         var codecRef: MediaCodec? = null
@@ -627,6 +634,14 @@ object VideoTools {
                                 buf.asShortBuffer().get(pcm, 0, shorts)
                                 // More than 2 channels: keep the first two.
                                 val count = if (channels > 2) { val fr = shorts / channels; for (k in 0 until fr) { pcm[2 * k] = pcm[k * channels]; pcm[2 * k + 1] = pcm[k * channels + 1] }; fr * 2 } else shorts
+                                if (gain != 1f || fadeInMs > 0 || fadeOutMs > 0) {
+                                    val ch = channels.coerceIn(1, 2)
+                                    val t0 = info.presentationTimeUs - startUs
+                                    for (k in 0 until count) {
+                                        val t = t0 + (k / ch) * 1_000_000L / rate
+                                        pcm[k] = (pcm[k] * Volume.factor(gain, fadeInMs * 1000, fadeOutMs * 1000, durationUs, t)).toInt().coerceIn(-32768, 32767).toShort()
+                                    }
+                                }
                                 if (mp3.size < count * 2 + 7200) mp3 = ByteArray(count * 2 + 7200)
                                 val w = e.encode(pcm, count, mp3)
                                 if (w > 0) out.write(mp3, 0, w)
@@ -656,4 +671,50 @@ object VideoTools {
 private class ConstantSpeed(private val speed: Float) : androidx.media3.common.audio.SpeedProvider {
     override fun getSpeed(timeUs: Long): Float = speed
     override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = androidx.media3.common.C.TIME_UNSET
+}
+
+/** Volume and fades, shared by the MP3 encoder and [GainFade]. */
+internal object Volume {
+    /** The factor for the sample at [tUs] of a clip [totalUs] long. */
+    fun factor(gain: Float, fadeInUs: Long, fadeOutUs: Long, totalUs: Long, tUs: Long): Float {
+        var k = gain
+        if (fadeInUs > 0 && tUs < fadeInUs) k *= (tUs.toFloat() / fadeInUs).coerceIn(0f, 1f)
+        if (fadeOutUs > 0 && totalUs > 0 && tUs > totalUs - fadeOutUs) k *= ((totalUs - tUs).toFloat() / fadeOutUs).coerceIn(0f, 1f)
+        return k
+    }
+}
+
+/** A sound effect for the converter: louder or quieter by [gain], fading in and out over the given times. */
+class GainFade(private val gain: Float, private val fadeInUs: Long, private val fadeOutUs: Long, private val totalUs: Long) :
+    androidx.media3.common.audio.BaseAudioProcessor() {
+    private var frames = 0L
+
+    override fun onConfigure(inputAudioFormat: androidx.media3.common.audio.AudioProcessor.AudioFormat): androidx.media3.common.audio.AudioProcessor.AudioFormat {
+        val e = inputAudioFormat.encoding
+        if (e != androidx.media3.common.C.ENCODING_PCM_16BIT && e != androidx.media3.common.C.ENCODING_PCM_FLOAT) {
+            throw androidx.media3.common.audio.AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: java.nio.ByteBuffer) {
+        val fmt = inputAudioFormat
+        val float = fmt.encoding == androidx.media3.common.C.ENCODING_PCM_FLOAT
+        val ch = fmt.channelCount.coerceAtLeast(1)
+        val frameBytes = ch * (if (float) 4 else 2)
+        val out = replaceOutputBuffer(inputBuffer.remaining())
+        while (inputBuffer.remaining() >= frameBytes) {
+            val k = Volume.factor(gain, fadeInUs, fadeOutUs, totalUs, frames * 1_000_000L / fmt.sampleRate.coerceAtLeast(1))
+            repeat(ch) {
+                if (float) out.putFloat((inputBuffer.float * k).coerceIn(-1f, 1f))
+                else out.putShort((inputBuffer.short * k).toInt().coerceIn(-32768, 32767).toShort())
+            }
+            frames++
+        }
+        while (inputBuffer.hasRemaining()) out.put(inputBuffer.get())
+        out.flip()
+    }
+
+    override fun onFlush() { frames = 0 }
+    override fun onReset() { frames = 0 }
 }

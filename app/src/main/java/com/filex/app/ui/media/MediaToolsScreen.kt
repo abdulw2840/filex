@@ -197,9 +197,32 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
     val app = context.applicationContext as FilexApp
     val scope = rememberCoroutineScope()
     var files by rememberSaveable(stateSaver = pathListSaver) { mutableStateOf(initial) }
-    // null = resize & convert; otherwise what info to remove.
-    var stripMode by rememberSaveable { mutableStateOf<ImageTools.Strip?>(null) }
+    var mode by rememberSaveable { mutableStateOf(ImgMode.CONVERT) }
+    // Removing info: which kind.
+    val stripMode = when (mode) { ImgMode.LOCATION -> ImageTools.Strip.LOCATION; ImgMode.ALL_INFO -> ImageTools.Strip.ALL_BUT_DATE; else -> null }
     val stripOnly = stripMode != null
+    var targetKb by rememberSaveable { mutableIntStateOf(500) }
+    var cropRatio by rememberSaveable { mutableStateOf(0f) }
+    var turn by rememberSaveable { mutableIntStateOf(0) }
+    var mirror by rememberSaveable { mutableStateOf(false) }
+    var markText by rememberSaveable { mutableStateOf("") }
+    var markCorner by rememberSaveable { mutableStateOf(com.filex.app.core.media.Corner.BOTTOM_RIGHT) }
+    var markSize by rememberSaveable { mutableStateOf(0.04f) }
+    var markOpacity by rememberSaveable { mutableStateOf(0.85f) }
+    var vertical by rememberSaveable { mutableStateOf(true) }
+    var gap by rememberSaveable { mutableIntStateOf(0) }
+    // Photo details: the first image's values, and what the user changed.
+    val details = remember { mutableStateMapOf<String, String>() }
+    var detailsOf by remember { mutableStateOf<String?>(null) }
+    var original by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var about by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(mode, files.firstOrNull()) {
+        val first = files.firstOrNull()
+        if (mode != ImgMode.DETAILS || first == null || first == detailsOf) return@LaunchedEffect
+        val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.media.MediaEdits.readDetails(File(first)) }.getOrNull() }
+        details.clear(); r?.first?.let { details.putAll(it) }
+        original = r?.first ?: emptyMap(); about = r?.second ?: emptyList(); detailsOf = first
+    }
     var job by rememberSaveable(
         stateSaver = androidx.compose.runtime.saveable.listSaver(
             save = { listOf(it.maxSide, it.format.name, it.quality, it.removeLocation) },
@@ -244,17 +267,67 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
         }
         Card("What to do") {
             com.filex.app.ui.common.ActionTiles(listOf(
-                com.filex.app.ui.common.TileOption<ImageTools.Strip?>(null, Icons.Rounded.PhotoSizeSelectLarge, "Resize & convert", "Smaller, or JPG / PNG / WebP"),
-                com.filex.app.ui.common.TileOption(ImageTools.Strip.LOCATION, Icons.Rounded.LocationOff, "Remove location", "Where it was taken"),
-                com.filex.app.ui.common.TileOption(ImageTools.Strip.ALL_BUT_DATE, Icons.Rounded.HideSource, "Remove all info", "Everything except the date"),
-            ), stripMode) { stripMode = it }
+                com.filex.app.ui.common.TileOption(ImgMode.CONVERT, Icons.Rounded.PhotoSizeSelectLarge, "Resize & convert", "Smaller, or JPG / PNG / WebP; HEIC → JPG"),
+                com.filex.app.ui.common.TileOption(ImgMode.TARGET, Icons.Rounded.Compress, "Fit a size", "Under 500 KB, 1 MB…"),
+                com.filex.app.ui.common.TileOption(ImgMode.CROP, Icons.Rounded.Crop, "Crop & rotate", "Square, turn, mirror"),
+                com.filex.app.ui.common.TileOption(ImgMode.WATERMARK, Icons.Rounded.BrandingWatermark, "Watermark", "Your name on every photo"),
+                com.filex.app.ui.common.TileOption(ImgMode.STITCH, Icons.Rounded.ViewAgenda, "Stitch", "Join into one picture"),
+                com.filex.app.ui.common.TileOption(ImgMode.DETAILS, Icons.Rounded.EditNote, "Photo details", "Date, description, artist"),
+                com.filex.app.ui.common.TileOption(ImgMode.LOCATION, Icons.Rounded.LocationOff, "Remove location", "Where it was taken"),
+                com.filex.app.ui.common.TileOption(ImgMode.ALL_INFO, Icons.Rounded.HideSource, "Remove all info", "Everything except the date"),
+            ), mode) { mode = it }
             if (stripOnly) Text(
                 (if (stripMode == ImageTools.Strip.LOCATION) "Removes where it was taken."
                 else "Removes everything hidden in the picture (location, phone and lens, camera settings, serial numbers, software, owner) except the date and time it was taken.") +
                     " JPG, PNG and WebP stay exactly as they are (no quality loss); HEIC and others are saved as a JPG copy.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (!stripOnly) {
+        when (mode) {
+            ImgMode.TARGET -> Card("Largest file size") {
+                Choices(listOf(100 to "100 KB", 200 to "200 KB", 500 to "500 KB", 1024 to "1 MB", 2048 to "2 MB"), targetKb) { targetKb = it }
+                Text("Saved as JPG at the best quality that fits; only if that isn't enough, the picture gets smaller too.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            ImgMode.CROP -> Card("Crop & rotate") {
+                Text("Shape", style = MaterialTheme.typography.labelMedium)
+                Choices(listOf(0f to "Keep", 1f to "1:1", 4f / 3f to "4:3", 3f / 4f to "3:4", 16f / 9f to "16:9", 9f / 16f to "9:16"), cropRatio) { cropRatio = it }
+                Text("Turn", style = MaterialTheme.typography.labelMedium)
+                Choices(listOf(0 to "None", 90 to "Right 90°", 180 to "180°", 270 to "Left 90°"), turn) { turn = it }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Mirror left to right", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(mirror, { mirror = it })
+                }
+                Text("A new shape keeps the middle of the picture.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            ImgMode.WATERMARK -> Card("Watermark") {
+                OutlinedTextField(markText, { markText = it.take(80) }, singleLine = true, label = { Text("Text, e.g. © Your name") }, modifier = Modifier.fillMaxWidth())
+                Text("Where", style = MaterialTheme.typography.labelMedium)
+                Choices(com.filex.app.core.media.Corner.entries.map { it to it.label }, markCorner) { markCorner = it }
+                Text("Size", style = MaterialTheme.typography.labelMedium)
+                Choices(listOf(0.03f to "Small", 0.04f to "Medium", 0.06f to "Large"), markSize) { markSize = it }
+                Text("Opacity ${(markOpacity * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                Slider(markOpacity, { markOpacity = it }, valueRange = 0.2f..1f)
+            }
+            ImgMode.STITCH -> Card("Stitch") {
+                Choices(listOf(true to "One under another", false to "Side by side"), vertical) { vertical = it }
+                Text("Gap", style = MaterialTheme.typography.labelMedium)
+                Choices(listOf(0 to "None", 12 to "Thin", 40 to "Wide"), gap) { gap = it }
+                Text(if (files.size < 2) "Add at least two images" else "Joins the ${files.size} images in the order shown into one JPG.",
+                    style = MaterialTheme.typography.bodySmall, color = if (files.size < 2) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            ImgMode.DETAILS -> Card("Photo details") {
+                com.filex.app.core.media.MediaEdits.DETAIL_TAGS.forEach { (tag, label) ->
+                    OutlinedTextField(details[tag] ?: "", { details[tag] = it }, singleLine = true, label = { Text(label) }, modifier = Modifier.fillMaxWidth())
+                }
+                about.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Text(
+                    (if (files.size > 1) "Shown: the first image. What you change is written to all ${files.size}. " else "") +
+                        "Empty a field to remove that detail. Saved as copies; JPG, PNG and WebP only, the picture isn't re-saved.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            else -> Unit
+        }
+        if (mode == ImgMode.CONVERT) {
             Card("Size") {
                 Choices(listOf(0 to "Original", 2560 to "Large", 1600 to "Medium", 1080 to "Small"), job.maxSide) { job = job.copy(maxSide = it) }
                 Text(if (job.maxSide == 0) "Keeps the size" else "Longest side at most ${job.maxSide} px", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -274,16 +347,35 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
         Card("Save to") {
             OutputRow(outDir) { pickingDir = true }
             OutlinedTextField(suffix, { suffix = it.take(30) }, label = { Text("Add to file names") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                supportingText = { Text("photo.jpg → photo$suffix.${if (stripOnly || job.format == ImageFormat.SAME) "jpg" else job.format.ext}") })
+                supportingText = { Text(if (mode == ImgMode.STITCH) "Saved as first-image$suffix.jpg" else "photo.jpg → photo$suffix.${when (mode) { ImgMode.CONVERT -> if (job.format == ImageFormat.SAME) "jpg" else job.format.ext; ImgMode.TARGET -> "jpg"; else -> "jpg" }}") })
         }
     }
     ActionBar {
         Button(
-            enabled = files.isNotEmpty(),
+            enabled = files.isNotEmpty() && !(mode == ImgMode.STITCH && files.size < 2) && !(mode == ImgMode.WATERMARK && markText.isBlank()) &&
+                !(mode == ImgMode.CROP && cropRatio == 0f && turn == 0 && !mirror),
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            onClick = {
+            onClick = go@{
                 val list = files
-                val j = job; val strip = stripOnly; val mode = stripMode; val dir = outDir; val sfx = suffix
+                val j = job; val strip = stripOnly; val stripKind = stripMode; val dir = outDir; val sfx = suffix
+                val m = mode; val kb = targetKb; val rt = cropRatio.takeIf { it > 0f }; val tn = turn; val mr = mirror
+                val wt = markText.trim(); val wc = markCorner; val wsz = markSize; val wo = markOpacity; val vt = vertical; val gp = gap
+                val changes = details.filter { (k, v) -> v != (original[k] ?: "") }
+                if (m == ImgMode.DETAILS && changes.isEmpty()) { scope.launch { snackbar.showSnackbar("Change a detail first") }; return@go }
+                if (m == ImgMode.STITCH) {
+                    val folder = File(dir ?: File(list.first()).parent ?: StorageRoots.internal)
+                    val dest = DriveTasks.freeName(folder, File(list.first()).nameWithoutExtension + sfx + ".jpg")
+                    val id = app.graph.operations.custom(OpKind.MEDIA, "Stitch ${list.size} images", folder.path, origin = "media") {
+                        setTotals(1, 0)
+                        runInterruptible(Dispatchers.IO) { com.filex.app.core.media.MediaEdits.stitch(list.map(::File), dest, vt, gp) }
+                        com.filex.app.core.media.RecentEdits.add(app, dest.path)
+                        touched(folder.path)
+                        step(dest.name)
+                    }
+                    MediaJobs.started.tryEmit(id)
+                    scope.launch { report(id, snackbar, folder.path, "Saved ${dest.name}", onShowFolder, app, dest.path) }
+                    return@go
+                }
                 // Counted as they really land on disk, so the message never says "saved" for a skipped file.
                 val saved = java.util.concurrent.atomic.AtomicInteger(0)
                 val id = app.graph.operations.custom(OpKind.MEDIA, "${list.size} image${if (list.size == 1) "" else "s"}", dir, origin = "media") {
@@ -299,11 +391,27 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                         lock.withLock { status(src.name) }
                         try {
                             val folder = File(dir ?: src.parent ?: StorageRoots.internal)
-                            val ext = if (strip) (if (ImageTools.canStripInPlace(src.name)) src.extension else "jpg") else (if (j.format == ImageFormat.SAME) ImageTools.formatOf(src.name) else j.format).ext
+                            val writable = src.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp")
+                            val ext = when (m) {
+                                ImgMode.LOCATION, ImgMode.ALL_INFO -> if (ImageTools.canStripInPlace(src.name)) src.extension else "jpg"
+                                ImgMode.TARGET -> "jpg"
+                                ImgMode.CROP, ImgMode.WATERMARK -> if (writable) src.extension else "jpg"
+                                ImgMode.DETAILS -> src.extension
+                                else -> (if (j.format == ImageFormat.SAME) ImageTools.formatOf(src.name) else j.format).ext
+                            }
                             // Reserve the name so the other worker can't pick the same one.
                             val dest = lock.withLock { DriveTasks.freeName(folder, src.nameWithoutExtension + sfx + "." + ext).also { runCatching { it.createNewFile() } } }
                             try {
-                                runInterruptible(Dispatchers.IO) { if (strip) ImageTools.strip(src, dest, mode!!) else ImageTools.convert(src, dest, j) }
+                                runInterruptible(Dispatchers.IO) {
+                                    when (m) {
+                                        ImgMode.LOCATION, ImgMode.ALL_INFO -> ImageTools.strip(src, dest, stripKind!!)
+                                        ImgMode.TARGET -> com.filex.app.core.media.MediaEdits.toSize(src, dest, kb * 1024L)
+                                        ImgMode.CROP -> com.filex.app.core.media.MediaEdits.cropRotate(src, dest, rt, tn, mr)
+                                        ImgMode.WATERMARK -> com.filex.app.core.media.MediaEdits.watermarkImage(src, dest, wt, wc, wsz, wo)
+                                        ImgMode.DETAILS -> com.filex.app.core.media.MediaEdits.writeDetails(src, dest, changes)
+                                        else -> ImageTools.convert(src, dest, j)
+                                    }
+                                }
                                 if (!dest.isFile || dest.length() == 0L) throw java.io.IOException("the result wasn't written")
                                 saved.incrementAndGet()
                             } catch (e: Throwable) {
@@ -330,7 +438,14 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                     }, onShowFolder, app)
                 }
             },
-        ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(when (stripMode) { ImageTools.Strip.LOCATION -> "Remove location"; ImageTools.Strip.ALL_BUT_DATE -> "Remove info"; null -> "Convert ${files.size}" }) }
+        ) {
+            Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp))
+            Text(when (mode) {
+                ImgMode.LOCATION -> "Remove location"; ImgMode.ALL_INFO -> "Remove info"; ImgMode.TARGET -> "Fit ${files.size}"
+                ImgMode.CROP -> "Crop ${files.size}"; ImgMode.WATERMARK -> "Watermark ${files.size}"; ImgMode.STITCH -> "Stitch ${files.size}"
+                ImgMode.DETAILS -> "Save details"; ImgMode.CONVERT -> "Convert ${files.size}"
+            })
+        }
     }
     }
     }
@@ -341,10 +456,13 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
 
 private fun Modifier.clickableNoRipple(onClick: () -> Unit) = this.clickable(onClick = onClick)
 
+private enum class ImgMode { CONVERT, TARGET, CROP, WATERMARK, STITCH, DETAILS, LOCATION, ALL_INFO }
+
 // ---------------------------------------------------------------------------------------- video
 
 private enum class VideoAction(val label: String) {
-    TRIM("Trim"), COMPRESS("Compress"), AUDIO("Extract audio"), SPEED("Change speed"), ROTATE("Rotate"), MUTE("Remove sound"), FRAME("Save frame")
+    TRIM("Trim"), COMPRESS("Compress"), AUDIO("Extract audio"), SPEED("Change speed"), ROTATE("Rotate"), MUTE("Remove sound"), FRAME("Save frame"),
+    CROP("Crop"), FILTER("Apply filter"), WATERMARK("Add watermark"), JOIN("Join clips")
 }
 
 @Composable
@@ -370,6 +488,15 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     var turn by rememberSaveable { mutableIntStateOf(90) }
     var flip by rememberSaveable { mutableStateOf(false) }
     var frameAt by rememberSaveable { mutableStateOf(0f) }
+    var ratio by rememberSaveable { mutableStateOf(1f) }
+    var look by rememberSaveable { mutableStateOf(com.filex.app.core.media.VideoFilter.BW) }
+    var markText by rememberSaveable { mutableStateOf("") }
+    var markPic by rememberSaveable { mutableStateOf<String?>(null) }
+    var markCorner by rememberSaveable { mutableStateOf(com.filex.app.core.media.Corner.BOTTOM_RIGHT) }
+    var markSize by rememberSaveable { mutableStateOf(0.05f) }
+    var clips by rememberSaveable(stateSaver = pathListSaver) { mutableStateOf(listOf<String>()) }
+    var pickingClips by remember { mutableStateOf(false) }
+    var pickingMark by remember { mutableStateOf(false) }
     var outDir by rememberSaveable { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.VIDEOS)) }
     var picking by remember { mutableStateOf(false) }
     var pickingDir by remember { mutableStateOf(false) }
@@ -426,6 +553,10 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 com.filex.app.ui.common.TileOption(VideoAction.ROTATE, Icons.Rounded.Rotate90DegreesCw, "Rotate", "Turn or mirror it"),
                 com.filex.app.ui.common.TileOption(VideoAction.MUTE, Icons.Rounded.VolumeOff, "Mute", "Remove the sound"),
                 com.filex.app.ui.common.TileOption(VideoAction.FRAME, Icons.Rounded.PhotoCamera, "Frame", "Save a still picture"),
+                com.filex.app.ui.common.TileOption(VideoAction.CROP, Icons.Rounded.Crop, "Crop", "Square, portrait or wide"),
+                com.filex.app.ui.common.TileOption(VideoAction.FILTER, Icons.Rounded.FilterVintage, "Filter", "Black & white, warm…"),
+                com.filex.app.ui.common.TileOption(VideoAction.WATERMARK, Icons.Rounded.BrandingWatermark, "Watermark", "Text or a logo"),
+                com.filex.app.ui.common.TileOption(VideoAction.JOIN, Icons.Rounded.VideoLibrary, "Join", "Several clips into one"),
             ), action) { action = it }
             val i = info
             when (action) {
@@ -487,6 +618,41 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     androidx.compose.material3.Slider(frameAt, { frameAt = it })
                     Text("At ${time(at)} · saved full size (${i.width}×${i.height}) as JPG", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                VideoAction.CROP -> {
+                    Choices(listOf(1f to "Square 1:1", 9f / 16f to "Portrait 9:16", 4f / 5f to "4:5", 16f / 9f to "Wide 16:9", 4f / 3f to "4:3"), ratio) { ratio = it }
+                    Text(
+                        if (i != null && com.filex.app.core.media.MediaEdits.crop(ratio, i.width, i.height) == null) "The video already has this shape"
+                        else "Keeps the middle of the picture and cuts the sides (or the top and bottom).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (i != null && com.filex.app.core.media.MediaEdits.crop(ratio, i.width, i.height) == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                VideoAction.FILTER -> Choices(com.filex.app.core.media.VideoFilter.entries.map { it to it.label }, look) { look = it }
+                VideoAction.WATERMARK -> {
+                    OutlinedTextField(markText, { markText = it.take(80) }, singleLine = true, label = { Text(if (markPic != null) "Text (a picture is chosen)" else "Watermark text") },
+                        enabled = markPic == null, modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(markPic?.let { File(it).name } ?: "Or use a picture (a logo)", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                        if (markPic != null) TextButton(onClick = { markPic = null }) { Text("Use text") }
+                        TextButton(onClick = { pickingMark = true }) { Text(if (markPic == null) "Choose picture" else "Change") }
+                    }
+                    Text("Where", style = MaterialTheme.typography.labelMedium)
+                    Choices(com.filex.app.core.media.Corner.entries.map { it to it.label }, markCorner) { markCorner = it }
+                    Text("Size", style = MaterialTheme.typography.labelMedium)
+                    Choices(listOf(0.035f to "Small", 0.05f to "Medium", 0.075f to "Large"), markSize) { markSize = it }
+                }
+                VideoAction.JOIN -> {
+                    (listOfNotNull(file) + clips).forEachIndexed { k, p ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${k + 1}.", style = MaterialTheme.typography.labelLarge)
+                            Spacer(Modifier.width(8.dp))
+                            Text(File(p).name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                            if (k > 0) IconButton(onClick = { clips = clips - p }) { Icon(Icons.Rounded.Close, "Remove") }
+                        }
+                    }
+                    OutlinedButton(onClick = { pickingClips = true }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("Add clips") }
+                    Text("Played in this order. Every clip is fitted to the first one's size.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 VideoAction.MUTE -> if (i != null && !i.hasAudio) Text("This video already has no sound", color = MaterialTheme.colorScheme.error)
                     else Text("Saves a copy with no sound; the picture stays as it is.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -498,7 +664,10 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         Button(
             // "This video has no sound": extracting it would only make an empty file.
             enabled = file != null && info != null && !((action == VideoAction.AUDIO || action == VideoAction.MUTE) && info?.hasAudio == false) &&
-                !(action == VideoAction.ROTATE && turn == 0 && !flip),
+                !(action == VideoAction.ROTATE && turn == 0 && !flip) &&
+                !(action == VideoAction.CROP && info?.let { com.filex.app.core.media.MediaEdits.crop(ratio, it.width, it.height) } == null) &&
+                !(action == VideoAction.WATERMARK && markText.isBlank() && markPic == null) &&
+                !(action == VideoAction.JOIN && clips.isEmpty()),
             modifier = Modifier.fillMaxWidth().height(52.dp),
             onClick = go@{
                 val src = File(file!!)
@@ -516,9 +685,15 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     VideoAction.ROTATE -> (if (turn != 0) "_rotated" else "_mirrored") to "mp4"
                     VideoAction.MUTE -> "_muted" to "mp4"
                     VideoAction.FRAME -> "_frame_" + time((frameAt * i.durationMs).toLong()).replace(':', '-') to "jpg"
+                    VideoAction.CROP -> "_crop" to "mp4"
+                    VideoAction.FILTER -> "_" + look.name.lowercase() to "mp4"
+                    VideoAction.WATERMARK -> "_watermark" to "mp4"
+                    VideoAction.JOIN -> "_joined" to "mp4"
                 }
                 val dest = DriveTasks.freeName(folder, src.nameWithoutExtension + suffix + "." + ext)
                 val a = action; val r = range; val p = preset; val toMp3 = mp3; val sp = speed; val tn = turn; val fl = flip; val fa = (frameAt * i.durationMs).toLong()
+                val rt = ratio; val lk = look; val mt = markText.trim(); val mp = markPic?.let(::File); val mc = markCorner; val ms = markSize
+                val joined = clips.map(::File)
                 val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path, origin = "media") {
                     val len = src.length().coerceAtLeast(1)
                     setTotals(1, len)
@@ -538,6 +713,18 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                         VideoAction.ROTATE -> VideoTools.export(context, src, dest, rotateCw = tn, flip = fl, onProgress = prog)
                         VideoAction.MUTE -> VideoTools.export(context, src, dest, removeAudio = true, onProgress = prog)
                         VideoAction.FRAME -> runInterruptible(Dispatchers.IO) { VideoTools.frame(src, dest, fa) }.also { prog(1f) }
+                        VideoAction.CROP -> VideoTools.export(context, src, dest, videoEffects = listOfNotNull(com.filex.app.core.media.MediaEdits.crop(rt, i.width, i.height)), onProgress = prog)
+                        VideoAction.FILTER -> VideoTools.export(context, src, dest, videoEffects = com.filex.app.core.media.MediaEdits.filter(lk), onProgress = prog)
+                        VideoAction.WATERMARK -> {
+                            val mark = withContext(Dispatchers.IO) { com.filex.app.core.media.MediaEdits.watermark(mt, mp, mc, ms, i.width, i.height) }
+                            VideoTools.export(context, src, dest, videoEffects = listOf(mark), onProgress = prog)
+                        }
+                        VideoAction.JOIN -> {
+                            // The first clip's size, at most Full HD, in even numbers (video encoders need them).
+                            val s = minOf(1f, 1920f / maxOf(i.width, i.height).coerceAtLeast(1))
+                            val w = ((i.width * s).toInt() / 2) * 2; val h = ((i.height * s).toInt() / 2) * 2
+                            com.filex.app.core.media.MediaEdits.join(context, listOf(src) + joined, dest, audioOnly = false, w, h, prog)
+                        }
                     }
                     com.filex.app.core.media.RecentEdits.add(app, dest.path)
                     touched(folder.path)
@@ -550,6 +737,10 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     }
     }
     }
+    if (pickingClips) FilePickerDialog(app.graph.fs, file?.let { File(it).parent } ?: StorageRoots.internal, setOf("mp4", "mkv", "webm", "mov", "3gp", "m4v"), multiple = true,
+        title = "Choose clips to add (tap in order)", onDismiss = { pickingClips = false }, memoryKey = "media-video") { picked -> pickingClips = false; clips = (clips + picked).distinct() - listOfNotNull(file) }
+    if (pickingMark) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("png", "jpg", "jpeg", "webp"), multiple = false,
+        title = "Choose the watermark picture", onDismiss = { pickingMark = false }, memoryKey = "media-images") { picked -> pickingMark = false; picked.firstOrNull()?.let { markPic = it } }
     if (picking) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("mp4", "mkv", "webm", "mov", "3gp", "m4v", "avi", "ts"), multiple = false,
         title = "Choose a video", onDismiss = { picking = false }, memoryKey = "media-video") { picked -> picking = false; picked.firstOrNull()?.let { file = it } }
     if (pickingDir) FolderPickerDialog(app.graph.fs, outDir ?: StorageRoots.internal, { pickingDir = false }, memoryKey = "media-out") { outDir = it; pickingDir = false }
@@ -580,7 +771,9 @@ internal fun defaultOut(kind: String): String = com.filex.app.util.Outputs.dir(k
 
 // ---------------------------------------------------------------------------------------- audio
 
-private enum class AudioAction(val label: String) { TRIM("Trim"), CONVERT("Convert"), VIDEO("To video") }
+private enum class AudioAction(val label: String) {
+    TRIM("Trim"), CONVERT("Convert"), VIDEO("To video"), JOIN("Join"), VOLUME("Change volume"), FADE("Add fades"), SPLIT("Split"), RINGTONE("Make ringtone")
+}
 
 @Composable
 private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder: (String) -> Unit) {
@@ -601,6 +794,13 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     var mp3 by rememberSaveable { mutableStateOf(true) }
     var kbps by rememberSaveable { mutableIntStateOf(192) }
     var picture by rememberSaveable { mutableStateOf<String?>(null) }
+    var clips by rememberSaveable(stateSaver = pathListSaver) { mutableStateOf(listOf<String>()) }
+    var volume by rememberSaveable { mutableIntStateOf(0) }
+    var fadeIn by rememberSaveable { mutableIntStateOf(2) }
+    var fadeOut by rememberSaveable { mutableIntStateOf(3) }
+    var parts by rememberSaveable { mutableIntStateOf(2) }
+    var setDefault by rememberSaveable { mutableStateOf(false) }
+    var pickingClips by remember { mutableStateOf(false) }
     var outDir by rememberSaveable { mutableStateOf<String?>(defaultOut(com.filex.app.util.Outputs.AUDIO)) }
     var picking by remember { mutableStateOf(false) }
     var pickingPic by remember { mutableStateOf(false) }
@@ -639,11 +839,27 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 com.filex.app.ui.common.TileOption(AudioAction.TRIM, Icons.Rounded.ContentCut, "Trim", "A ringtone or a clip"),
                 com.filex.app.ui.common.TileOption(AudioAction.CONVERT, Icons.Rounded.Transform, "Convert", "To MP3 or M4A"),
                 com.filex.app.ui.common.TileOption(AudioAction.VIDEO, Icons.Rounded.Movie, "To video", "With a picture or black"),
+                com.filex.app.ui.common.TileOption(AudioAction.JOIN, Icons.Rounded.QueueMusic, "Join", "Several files into one"),
+                com.filex.app.ui.common.TileOption(AudioAction.VOLUME, Icons.Rounded.VolumeUp, "Volume", "Louder, quieter or even"),
+                com.filex.app.ui.common.TileOption(AudioAction.FADE, Icons.Rounded.GraphicEq, "Fades", "Fade in and out"),
+                com.filex.app.ui.common.TileOption(AudioAction.SPLIT, Icons.Rounded.CallSplit, "Split", "Into equal parts"),
+                com.filex.app.ui.common.TileOption(AudioAction.RINGTONE, Icons.Rounded.RingVolume, "Ringtone", "Cut it and set it"),
             ), action) { action = it }
             val i = info
             when (action) {
-                AudioAction.TRIM -> if (i != null && i.durationMs > 0) {
+                AudioAction.TRIM, AudioAction.RINGTONE -> if (i != null && i.durationMs > 0) {
                     RangeSlider(range, { range = it }, valueRange = 0f..1f)
+                    if (action == AudioAction.RINGTONE) {
+                        val len = ((range.endInclusive - range.start) * i.durationMs).toLong()
+                        Text(
+                            "Length ${time(len)}" + (if (len > 40_000) " · only the first 40 seconds are kept" else "") + " · fades out at the end · saved in Ringtones",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Set as the phone's ringtone", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            Switch(setDefault, { setDefault = it })
+                        }
+                    }
                     Row {
                         Text("Start ${time((range.start * i.durationMs).toLong())}", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
                         Text("End ${time((range.endInclusive * i.durationMs).toLong())}", style = MaterialTheme.typography.labelMedium)
@@ -662,6 +878,36 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     Text("Makes an MP4 you can post where only videos are allowed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 AudioAction.CONVERT -> Unit
+                AudioAction.JOIN -> {
+                    (listOfNotNull(file) + clips).forEachIndexed { k, p ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${k + 1}.", style = MaterialTheme.typography.labelLarge)
+                            Spacer(Modifier.width(8.dp))
+                            Text(File(p).name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                            if (k > 0) IconButton(onClick = { clips = clips - p }) { Icon(Icons.Rounded.Close, "Remove") }
+                        }
+                    }
+                    OutlinedButton(onClick = { pickingClips = true }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("Add files") }
+                    Text("Played in this order, one after the other.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                AudioAction.VOLUME -> {
+                    Choices(listOf(0 to "Normalize", 3 to "+3 dB", 6 to "+6 dB", 10 to "+10 dB", -3 to "−3 dB", -6 to "−6 dB"), volume) { volume = it }
+                    Text(
+                        if (volume == 0) "Makes the loudest moment just reach full volume: quiet recordings get louder, nothing distorts."
+                        else if (volume > 0) "Louder. Very loud moments may clip (distort) at +10 dB." else "Quieter.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                AudioAction.FADE -> {
+                    Text("Fade in", style = MaterialTheme.typography.labelMedium)
+                    Choices(listOf(0 to "None", 1 to "1 s", 2 to "2 s", 3 to "3 s", 5 to "5 s"), fadeIn) { fadeIn = it }
+                    Text("Fade out", style = MaterialTheme.typography.labelMedium)
+                    Choices(listOf(0 to "None", 1 to "1 s", 2 to "2 s", 3 to "3 s", 5 to "5 s", 10 to "10 s"), fadeOut) { fadeOut = it }
+                }
+                AudioAction.SPLIT -> {
+                    Choices(listOf(2 to "2 parts", 3 to "3", 4 to "4", 5 to "5", 6 to "6", 8 to "8", 10 to "10"), parts) { parts = it }
+                    if (i != null && i.durationMs > 0) Text("$parts files of about ${time(i.durationMs / parts)} each", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (action != AudioAction.VIDEO) {
                 Text("Format", style = MaterialTheme.typography.labelMedium)
@@ -673,40 +919,111 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     }
     ActionBar {
         Button(
-            enabled = file != null && info != null,
+            enabled = file != null && info != null && !(action == AudioAction.JOIN && clips.isEmpty()) && !(action == AudioAction.FADE && fadeIn == 0 && fadeOut == 0),
             modifier = Modifier.fillMaxWidth().height(52.dp),
             onClick = go@{
                 val src = File(file!!)
                 val i = info!!
-                if (action == AudioAction.TRIM && (range.endInclusive * i.durationMs).toLong() <= (range.start * i.durationMs).toLong()) {
+                val trims = action == AudioAction.TRIM || action == AudioAction.RINGTONE
+                if (trims && (range.endInclusive * i.durationMs).toLong() <= (range.start * i.durationMs).toLong()) {
                     scope.launch { snackbar.showSnackbar("Choose an end that is after the start") }
                     return@go
                 }
-                val folder = File(outDir ?: src.parent ?: StorageRoots.internal)
+                // Setting the ringtone needs "Modify system settings": asked for before anything is made.
+                if (action == AudioAction.RINGTONE && setDefault && !android.provider.Settings.System.canWrite(context)) {
+                    com.filex.app.util.Intents.start(context, android.content.Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:${context.packageName}"))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    scope.launch { snackbar.showSnackbar("Allow filex to modify system settings, then tap Make ringtone again") }
+                    return@go
+                }
                 val a = action; val r = range; val toMp3 = mp3; val rate = kbps; val pic = picture?.let(::File)
-                val ext = if (a == AudioAction.VIDEO) "mp4" else if (toMp3) "mp3" else "m4a"
-                val suffix = when (a) { AudioAction.TRIM -> "_trim"; AudioAction.VIDEO -> "_video"; else -> if (src.extension.equals(ext, true)) "_converted" else "" }
+                val folder = if (a == AudioAction.RINGTONE) android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_RINGTONES).apply { mkdirs() }
+                    else File(outDir ?: src.parent ?: StorageRoots.internal)
+                val ext = if (a == AudioAction.VIDEO) "mp4" else if (toMp3 || a == AudioAction.RINGTONE) "mp3" else "m4a"
+                val suffix = when (a) {
+                    AudioAction.TRIM -> "_trim"; AudioAction.VIDEO -> "_video"; AudioAction.JOIN -> "_joined"; AudioAction.FADE -> "_fades"
+                    AudioAction.VOLUME -> if (volume == 0) "_normalized" else if (volume > 0) "_louder" else "_quieter"
+                    AudioAction.RINGTONE -> "_ringtone"; AudioAction.SPLIT -> "_part01"
+                    else -> if (src.extension.equals(ext, true)) "_converted" else ""
+                }
                 val dest = DriveTasks.freeName(folder, src.nameWithoutExtension + suffix + "." + ext)
-                val startMs = if (a == AudioAction.TRIM) (r.start * i.durationMs).toLong() else 0L
-                val endMs = if (a == AudioAction.TRIM) (r.endInclusive * i.durationMs).toLong() else 0L
+                var startMs = if (trims) (r.start * i.durationMs).toLong() else 0L
+                var endMs = if (trims) (r.endInclusive * i.durationMs).toLong() else 0L
+                if (a == AudioAction.RINGTONE && endMs - startMs > 40_000) endMs = startMs + 40_000
+                val vol = volume; val fi = fadeIn; val fo = fadeOut; val n = parts; val more = clips.map(::File); val makeDefault = setDefault
+                val saved = java.util.concurrent.atomic.AtomicInteger(0)
                 val id = app.graph.operations.custom(OpKind.MEDIA, src.name, folder.path, origin = "media") {
                     val len = src.length().coerceAtLeast(1)
                     setTotals(1, len)
                     var last = 0L
                     val prog = { f: Float -> val now = (f * len).toLong(); if (now > last) { progressBytes(now - last); last = now } }
-                    when {
-                        a == AudioAction.VIDEO -> VideoTools.audioToVideo(context, src, pic, dest, i.durationMs, prog)
-                        toMp3 -> runInterruptible(Dispatchers.IO) {
-                            VideoTools.audioToMp3(src, dest, rate, prog, { Thread.currentThread().isInterrupted }, startMs, endMs)
+                    val stop = { Thread.currentThread().isInterrupted }
+                    /** One file out: MP3 through the encoder, M4A through the converter; same volume and fades either way. */
+                    suspend fun encode(out: File, s: Long, e: Long, gain: Float, inMs: Long, outMs: Long, p: (Float) -> Unit) {
+                        if (ext == "mp3") runInterruptible(Dispatchers.IO) { VideoTools.audioToMp3(src, out, rate, p, stop, s, e, gain, inMs, outMs) }
+                        else {
+                            val total = ((if (e > 0) e else i.durationMs) - s).coerceAtLeast(1) * 1000
+                            val fx = if (gain != 1f || inMs > 0 || outMs > 0) listOf(com.filex.app.core.media.GainFade(gain, inMs * 1000, outMs * 1000, total)) else emptyList()
+                            VideoTools.export(context, src, out, startMs = s, endMs = e, audioOnly = true, audioProcessors = fx, onProgress = p)
                         }
-                        else -> VideoTools.export(context, src, dest, startMs = startMs, endMs = endMs, audioOnly = true, onProgress = prog)
+                        saved.incrementAndGet()
+                    }
+                    when (a) {
+                        AudioAction.VIDEO -> { VideoTools.audioToVideo(context, src, pic, dest, i.durationMs, prog); saved.incrementAndGet() }
+                        AudioAction.JOIN -> {
+                            if (ext == "mp3") {
+                                val joined = File(context.cacheDir, "join_${System.nanoTime()}.m4a")
+                                try {
+                                    com.filex.app.core.media.MediaEdits.join(context, listOf(src) + more, joined, audioOnly = true, 0, 0) { prog(it * 0.6f) }
+                                    runInterruptible(Dispatchers.IO) { VideoTools.audioToMp3(joined, dest, rate, { prog(0.6f + it * 0.4f) }, stop) }
+                                } finally { joined.delete() }
+                            } else com.filex.app.core.media.MediaEdits.join(context, listOf(src) + more, dest, audioOnly = true, 0, 0, prog)
+                            saved.incrementAndGet()
+                        }
+                        AudioAction.VOLUME -> {
+                            val gain = if (vol == 0) {
+                                status("Measuring the loudest moment")
+                                val peak = runInterruptible(Dispatchers.IO) { com.filex.app.core.media.MediaEdits.peak(src, 0, 0, stop) }
+                                if (peak <= 0.0001f) throw IllegalStateException("${src.name} is silent")
+                                if (peak >= 0.97f) throw IllegalStateException("${src.name} is already as loud as it can be without distorting")
+                                (0.98f / peak).coerceAtMost(8f)
+                            } else Math.pow(10.0, vol / 20.0).toFloat()
+                            encode(dest, 0, 0, gain, 0, 0, prog)
+                        }
+                        AudioAction.FADE -> encode(dest, 0, 0, 1f, fi * 1000L, fo * 1000L, prog)
+                        AudioAction.RINGTONE -> {
+                            val length = endMs - startMs
+                            encode(dest, startMs, endMs, 1f, 0, if (length > 4000) 1500 else 0, prog)
+                            val uri = com.filex.app.core.media.MediaEdits.scan(context, dest)
+                            if (makeDefault) {
+                                if (uri == null || !com.filex.app.core.media.MediaEdits.setRingtone(context, uri)) warn("Saved in Ringtones, but it couldn't be set as the ringtone: pick it in Settings → Sound")
+                            }
+                        }
+                        AudioAction.SPLIT -> {
+                            setTotals(n, len)
+                            for (k in 0 until n) {
+                                val out = if (k == 0) dest else DriveTasks.freeName(folder, src.nameWithoutExtension + "_part" + (k + 1).toString().padStart(2, '0') + "." + ext)
+                                encode(out, i.durationMs * k / n, i.durationMs * (k + 1) / n, 1f, 0, 0) { f -> prog((k + f) / n) }
+                                com.filex.app.core.media.RecentEdits.add(app, out.path)
+                                step(out.name)
+                            }
+                        }
+                        else -> encode(dest, startMs, endMs, 1f, 0, 0, prog)
                     }
                     com.filex.app.core.media.RecentEdits.add(app, dest.path)
                     touched(folder.path)
-                    step(dest.name)
+                    if (a != AudioAction.SPLIT) step(dest.name)
                 }
                 MediaJobs.started.tryEmit(id)
-                scope.launch { report(id, snackbar, folder.path, "Saved ${dest.name}", onShowFolder, app, dest.path, locate) }
+                scope.launch {
+                    report(id, snackbar, folder.path, {
+                        when (a) {
+                            AudioAction.SPLIT -> "Saved ${saved.get()} parts"
+                            AudioAction.RINGTONE -> "Saved ${dest.name} in Ringtones" + if (makeDefault) " and set it as the ringtone" else ""
+                            else -> "Saved ${dest.name}"
+                        }
+                    }, onShowFolder, app, dest.path, locate)
+                }
             },
         ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(action.label) }
     }
@@ -714,6 +1031,8 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     }
     if (picking) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("mp3", "m4a", "aac", "wav", "ogg", "opus", "flac", "amr", "wma", "mp4", "mkv", "webm"), multiple = false,
         title = "Choose a sound file", onDismiss = { picking = false }, memoryKey = "media-audio") { p -> picking = false; p.firstOrNull()?.let { file = it } }
+    if (pickingClips) FilePickerDialog(app.graph.fs, file?.let { File(it).parent } ?: StorageRoots.internal, setOf("mp3", "m4a", "aac", "wav", "ogg", "opus", "flac", "amr"), multiple = true,
+        title = "Choose files to add (tap in order)", onDismiss = { pickingClips = false }, memoryKey = "media-audio") { picked -> pickingClips = false; clips = (clips + picked).distinct() - listOfNotNull(file) }
     if (pickingPic) FilePickerDialog(app.graph.fs, StorageRoots.internal, setOf("jpg", "jpeg", "png", "webp", "heic"), multiple = false,
         title = "Choose a picture", onDismiss = { pickingPic = false }, memoryKey = "media-images") { p -> pickingPic = false; p.firstOrNull()?.let { picture = it } }
     if (pickingDir) FolderPickerDialog(app.graph.fs, outDir ?: StorageRoots.internal, { pickingDir = false }, memoryKey = "media-out") { outDir = it; pickingDir = false }
