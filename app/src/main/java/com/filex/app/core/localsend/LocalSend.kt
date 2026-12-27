@@ -918,11 +918,12 @@ class LocalSend(context: Context, private val ops: OperationManager) {
             // The bytes really received (for a chunked upload the length is only an "unlimited" placeholder).
             addHistory(HistoryItem(target.name, target.path, written, a.sender.alias, true, System.currentTimeMillis()))
             a.task?.step(target.name)
-            respond(out, 200)
+            // It's saved: a sender that has already hung up doesn't make it a failure.
+            runCatching { respond(out, 200) }
         } catch (e: Exception) {
             part.delete()
             // Cancelled is said once, for the transfer; not again for every file.
-            if (a.cancelled == null) a.task?.warn("${f.name}: ${e.message}")
+            if (a.cancelled == null) a.task?.warn("$name: ${e.message}")
             runCatching { respond(out, 500) }
         } finally {
             a.coming.addAndGet(-mine)

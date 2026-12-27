@@ -251,8 +251,10 @@ class RemoteSafetyTest {
 
     @Test fun sharingStopsBeforeTheStorageIsFull() {
         val mb = 1024 * 1024
-        val out = Roomy.stream(ByteArrayOutputStream()) { 70L * mb }
-        assertTrue(runCatching { repeat(200) { out.write(ByteArray(mb)) } }.exceptionOrNull() is IOException)
+        val written = ByteArrayOutputStream()
+        val out = Roomy.stream(written) { 100L * mb - written.size() }
+        assertTrue(runCatching { repeat(99) { out.write(ByteArray(mb)) } }.exceptionOrNull() is IOException)
+        assertTrue("room is left for the phone", 100L * mb - written.size() >= 40L * mb)
         val f = File(root, "grow")
         FileChannel.open(f.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { ch ->
             val room = Roomy.Channel(ch) { 100L * mb }

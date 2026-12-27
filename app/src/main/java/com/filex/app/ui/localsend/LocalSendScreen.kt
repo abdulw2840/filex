@@ -530,7 +530,7 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (o.doubtful) Doubt()
                 Text("${Format.size(o.files.sumOf { it.size })} · ${o.sender.model ?: o.sender.ip}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                o.files.take(8).forEach { Text("• ${it.name} (${Format.size(it.size)})", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
+                o.files.take(8).forEach { Text("• ${com.filex.app.util.PlainText.line(it.name, 200)} (${Format.size(it.size)})", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
                 if (o.files.size > 8) Text("…and ${o.files.size - 8} more", style = MaterialTheme.typography.bodySmall)
             }
         },

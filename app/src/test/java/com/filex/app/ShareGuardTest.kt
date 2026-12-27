@@ -200,7 +200,9 @@ class ShareGuardTest {
         refused("delete") { c.remove("/ok/a.txt") }
         refused("rename") { c.rename("/ok/a.txt", "/ok/c.txt") }
         refused("mkdir") { c.mkdir("/ok/d") }
-        refused("times") { c.setStat("/ok/a.txt", SftpClient.Attributes().modifyTime(1000)) }
+        refused("times") { c.setStat("/ok/a.txt", SftpClient.Attributes().modifyTime(1000).accessTime(1000)) }
+        refused("permissions") { c.setStat("/ok/a.txt", SftpClient.Attributes().perms(511)) }
+        assertFalse("times", File(share, "ok/a.txt").lastModified() < 1_600_000_000_000)
         assertEquals("fine", File(share, "ok/a.txt").readText())
     }
 

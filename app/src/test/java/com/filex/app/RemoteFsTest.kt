@@ -108,7 +108,7 @@ class RemoteFsTest {
             assertEquals(RemotePaths.of(id, "/"), top)
             val local = File(root, "local-$id").apply { mkdirs() }
             File(local, "pack/sub").mkdirs()
-            File(local, "pack/a.txt").writeText("hello $id")
+            File(local, "pack/a.txt").apply { writeText("hello $id"); setLastModified(1_600_000_000_000) }
             File(local, "pack/sub/b.bin").writeBytes(bytes(300_000))
             fs.mkdirs("$top/up-$id")
 
@@ -116,6 +116,7 @@ class RemoteFsTest {
             assertEquals("upload on $id: ${up.errors}", TaskStatus.Done, up.status)
             assertTrue(up.errors.isEmpty())
             assertEquals("hello $id", File(shared, "up-$id/pack/a.txt").readText())
+            assertEquals("the file keeps its date on $id", 1_600_000_000_000, File(shared, "up-$id/pack/a.txt").lastModified())
             assertArrayEquals(bytes(300_000), File(shared, "up-$id/pack/sub/b.bin").readBytes())
 
             val back = File(root, "back-$id").apply { mkdirs() }
