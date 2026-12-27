@@ -46,8 +46,11 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         if (count > MAX_ENTRIES) throw FsException("This archive has more than 1,000,000 entries, too many to open")
     }
 
-    /** [order]: position in a tar stream (counting every entry), so reads can continue forward instead of restarting. */
-    private class Entry(val inner: String, val isDir: Boolean, val size: Long, val time: Long, val order: Int = -1)
+    /**
+     * [order]: position in a tar stream (counting every entry), so reads can continue forward instead of restarting.
+     * [source]: the cleaned name of the entry at that position when it isn't this one (a tar hard link's contents).
+     */
+    private class Entry(val inner: String, val isDir: Boolean, val size: Long, val time: Long, val order: Int = -1, val source: String? = null)
 
     /** The one way entry names are cleaned (index and reads must agree): "\\", "./", ".." and empty parts dropped. */
     private fun clean(name: String) = name.replace('\\', '/').split('/')
@@ -244,7 +247,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
                         if (e.isLink) {
                             // A second name for a file that came earlier: same contents, read from there.
                             val same = files[clean(e.linkName.orEmpty())]
-                            if (same == null) leftOut++ else raw += Entry(e.name, false, same.size, e.modTime?.time ?: 0, same.order)
+                            if (same == null) leftOut++ else raw += Entry(e.name, false, same.size, e.modTime?.time ?: 0, same.order, clean(same.inner))
                             continue
                         }
                         val f = Entry(e.name, e.isDirectory, e.size, e.modTime?.time ?: 0, order)
@@ -278,7 +281,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
             if (parent.isNotEmpty() && !entries.containsKey(parent)) add(Entry(parent, true, 0, e.time))
             children.getOrPut(parent) { ArrayList() } += e
         }
-        for (e in raw) add(Entry(clean(e.inner), e.isDir, e.size, e.time, e.order))
+        for (e in raw) add(Entry(clean(e.inner), e.isDir, e.size, e.time, e.order, e.source))
         val idx = Index(stamp, format, encrypted, entries, children, payload, leftOut)
         synchronized(indexes) { indexes[archive] = idx }
         return idx
@@ -584,7 +587,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
             at = t.nextEntry ?: throw FsException("Entry not found")
             c.tarPos++
         }
-        if (at == null || clean(at.name) != entry.inner) throw FsException("Entry not found")
+        if (at == null || clean(at.name) != (entry.source ?: entry.inner)) throw FsException("Entry not found")
         // Reads stop at the end of this entry; closing must not close the shared stream.
         return onClose(t, closeInner = false) { failed -> release(c, shared, broken = failed) }
     }
