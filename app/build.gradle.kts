@@ -22,7 +22,12 @@ android {
         minSdk = 26
         targetSdk = 35
         // TDLib (TeleDrive) ships native code for 4 ABIs; phones only need the ARM ones.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            // Only for the emulator tests (-PtestAbi=x86_64); released APKs never have it.
+            (project.findProperty("testAbi") as String?)?.let { abiFilters += it }
+        }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
@@ -180,4 +185,10 @@ dependencies {
     testImplementation("net.sf.sevenzipjbinding:sevenzipjbinding:26.06-2.3")
     testImplementation("net.sf.sevenzipjbinding:sevenzipjbinding-all-platforms:26.06-2.3")
     debugImplementation(libs.androidx.ui.tooling)
+    // Tests on an emulator (.github/workflows/emulator.yml): real rendering, touches and screenshots.
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
