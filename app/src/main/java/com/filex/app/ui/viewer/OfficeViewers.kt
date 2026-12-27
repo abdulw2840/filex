@@ -173,7 +173,8 @@ private fun docWebView(
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
                 if (url.scheme == "file") {
-                    val f = File(url.path ?: return true).canonicalFile
+                    // A damaged book can hold an address that isn't a valid path at all.
+                    val f = runCatching { File(url.path ?: return true).canonicalFile }.getOrNull() ?: return true
                     if (!inside(root, f)) return true
                     return onLocalLink?.invoke(f, url.fragment) ?: false
                 }

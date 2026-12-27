@@ -102,6 +102,7 @@ fun QrScanner(title: String, hint: String, onClose: () -> Unit, accept: (String)
     val graph = (context.applicationContext as FilexApp).graph
     fun granted() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
+    val controller = remember { LifecycleCameraController(context) }
     var allowed by remember { mutableStateOf(granted()) }
     var refused by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -122,10 +123,11 @@ fun QrScanner(title: String, hint: String, onClose: () -> Unit, accept: (String)
     LaunchedEffect(Unit) { if (!allowed) ask.launch(Manifest.permission.CAMERA) }
     // Allowed meanwhile in Android's settings.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (granted()) { allowed = true; refused = false } }
+    // Android turns the light off when filex leaves the screen: the button must not say it's still on.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (torch) { torch = false; runCatching { controller.enableTorch(false) } } }
     // What was wrong with a code stays readable for a moment, then the hint comes back.
     LaunchedEffect(problem) { if (problem != null) { delay(4_000); problem = null } }
 
-    val controller = remember { LifecycleCameraController(context) }
     if (picking) FilePickerDialog(
         graph.fs, StorageRoots.internal, setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif"), multiple = false,
         title = "Choose a picture of the code", onDismiss = { picking = false }, memoryKey = "qr.scan",
@@ -205,6 +207,8 @@ private fun CameraFrames(controller: LifecycleCameraController, onReady: (torch:
             if (t != null) main.execute { if (!worker.isShutdown) text(t) }
         }
         controller.initializationFuture.addListener({
+            // The page was closed while the camera was still getting ready: it must not start now.
+            if (worker.isShutdown) return@addListener
             val failed = runCatching {
                 controller.initializationFuture.get()
                 controller.cameraSelector = when {
