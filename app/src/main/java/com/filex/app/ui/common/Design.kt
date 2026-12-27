@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,7 +88,9 @@ fun IconOption(selected: Boolean, icon: ImageVector, label: String, onClick: () 
         onClick = onClick, shape = RoundedCornerShape(corner), color = bg, contentColor = fg,
         border = if (selected) null else BorderStroke(1.dp, cs.outlineVariant), modifier = modifier.heightIn(min = 48.dp),
     ) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 12.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        // As high as with its name, so with large letters it isn't lower than the picked one next to it.
+        val line = with(LocalDensity.current) { MaterialTheme.typography.labelLarge.lineHeight.let { if (it.isSp) it.toDp() else 20.dp } }
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 12.dp).heightIn(min = line), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, label, Modifier.size(22.dp))
             AnimatedVisibility(selected, enter = fadeIn(com.filex.app.ui.theme.motionFastEffects()) + expandHorizontally(com.filex.app.ui.theme.motionFastSpatial()), exit = fadeOut(com.filex.app.ui.theme.motionFastEffects()) + shrinkHorizontally(com.filex.app.ui.theme.motionFastSpatial())) {
                 Row {

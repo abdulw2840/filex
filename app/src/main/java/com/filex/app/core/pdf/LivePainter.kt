@@ -85,10 +85,17 @@ class LivePainter(private val pictures: (String) -> Bitmap?) {
         val whole = t.alpha < 0.995f
         if (whole) { val m = t.size; c.saveLayerAlpha((left - m) * w, (top - m) * w, (-left + m) * w, (-top + m) * w, (t.alpha * 255).toInt().coerceIn(0, 255)) }
         t.back?.let { fill.color = it; val p = LiveTexts.PAD * t.size; c.drawRect((left - p) * w, (top - p / 2) * w, (-left + p) * w, (-top + p / 2) * w, fill) }
-        val paint = LiveFonts.paint(t.face, t.size * w, t.bold)
+        // Android 8 only sets letters in whole sizes, which makes a line up to a few percent narrower than it's in the
+        // file: there they're set large, as they were measured, and drawn smaller.
+        val size = t.size * w
+        val set = if (android.os.Build.VERSION.SDK_INT < 28) LiveFonts.AT else size
+        val paint = LiveFonts.paint(t.face, set, t.bold)
         paint.color = t.color
         b.lines.forEachIndexed { i, l ->
-            if (l.isNotEmpty()) c.drawText(l, (left + LiveTexts.start(t, b, i)) * w, (top + (i * LiveTexts.LINE + LiveTexts.BASE) * t.size) * w, paint)
+            if (l.isEmpty()) return@forEachIndexed
+            val x = (left + LiveTexts.start(t, b, i)) * w; val y = (top + (i * LiveTexts.LINE + LiveTexts.BASE) * t.size) * w
+            if (set == size) c.drawText(l, x, y, paint)
+            else { c.save(); c.translate(x, y); c.scale(size / set, size / set); c.drawText(l, 0f, 0f, paint); c.restore() }
         }
         if (whole) c.restore()
     }

@@ -2,7 +2,6 @@ package com.filex.app.core.pdf
 
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
-import android.os.ParcelFileDescriptor
 import com.filex.app.core.ops.TaskContext
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.LayerUtility
@@ -636,17 +635,16 @@ internal object PdfEdits {
 
                 scrub.separateResources()
                 task.status("Blacking out…")
-                ParcelFileDescriptor.open(look ?: plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                    PdfRenderer(pfd).use { r ->
-                        for (i in boxes.keys.sorted()) {
-                            r.openPage(i).use { p -> blackOut(doc, scrub, doc.getPage(i), p, boxes.getValue(i), j.colors) }
-                            task.tick("Page ${i + 1}")
-                        }
-                        // Pages that stay may list pictures of the replaced ones. When it can't be told which, they become pictures too.
-                        for (i in 0 until n) if (i !in boxes) {
-                            runCatching { scrub.dropUnused(doc.getPage(i)) }.onFailure { r.openPage(i).use { p -> blackOut(doc, scrub, doc.getPage(i), p, emptyList(), emptyMap()) } }
-                            task.tick("Page ${i + 1}")
-                        }
+                PdfOpen.open(look ?: plain).use { open ->
+                    val r = open.pdf
+                    for (i in boxes.keys.sorted()) {
+                        r.openPage(i).use { p -> blackOut(doc, scrub, doc.getPage(i), p, boxes.getValue(i), j.colors) }
+                        task.tick("Page ${i + 1}")
+                    }
+                    // Pages that stay may list pictures of the replaced ones. When it can't be told which, they become pictures too.
+                    for (i in 0 until n) if (i !in boxes) {
+                        runCatching { scrub.dropUnused(doc.getPage(i)) }.onFailure { r.openPage(i).use { p -> blackOut(doc, scrub, doc.getPage(i), p, emptyList(), emptyMap()) } }
+                        task.tick("Page ${i + 1}")
                     }
                 }
                 val files = (0 until n).sumOf { scrub.dropAttachments(doc.getPage(it)) }

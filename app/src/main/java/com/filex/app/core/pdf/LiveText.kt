@@ -84,7 +84,8 @@ object LiveFonts {
         isFakeBoldText = bold
     }
 
-    private const val AT = 200f
+    /** The size letters are measured at. */
+    internal const val AT = 200f
     private val rulers = ConcurrentHashMap<Face, Paint>()
 
     /** Width of [s] at size 1. */

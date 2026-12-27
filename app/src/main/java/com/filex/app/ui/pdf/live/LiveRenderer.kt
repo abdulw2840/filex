@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
-import android.os.ParcelFileDescriptor
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
 import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
+import com.filex.app.core.pdf.PdfOpen
 import com.filex.app.core.pdf.PdfRender
 import com.filex.app.core.pdf.PdfTools
 import kotlinx.coroutines.Dispatchers
@@ -31,10 +32,10 @@ data class PageSize(val width: Float, val height: Float) { val ratio get() = hei
  */
 @Stable
 class LiveRenderer {
-    private class Doc(val file: File) {
-        val fd: ParcelFileDescriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-        val pdf: PdfRenderer = try { PdfRenderer(fd) } catch (e: Throwable) { fd.close(); throw e }
-        fun close() { runCatching { pdf.close() }; runCatching { fd.close() } }
+    private class Doc(file: File) {
+        private val open = PdfOpen.open(file)
+        val pdf: PdfRenderer = open.pdf
+        fun close() { runCatching { open.close() } }
     }
 
     private val turn = Mutex()
@@ -135,10 +136,12 @@ class LiveRenderer {
             is PageFrom.Picture -> withContext(Dispatchers.IO) { runCatching { PdfTools.decodeSampled(File(from.path), (key.width * 1.5f).toInt()) }.getOrNull() }.also { if (it == null) broken[from] = true }
             is PageFrom.Pdf -> page(from) { p ->
                 val (w, h) = PdfRender.fit(p.width, p.height, key.width)
-                val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                // Android 8 draws small letters fat and unevenly spaced: they're drawn twice as big and made smaller.
+                val k = if (Build.VERSION.SDK_INT < 28 && key.width <= 720 && w.toLong() * h < 3_000_000) 2 else 1
+                val b = Bitmap.createBitmap(w * k, h * k, Bitmap.Config.ARGB_8888)
                 b.eraseColor(Color.WHITE)
                 p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                PageSize(p.width.toFloat().coerceAtLeast(1f), p.height.toFloat().coerceAtLeast(1f)) to b
+                PageSize(p.width.toFloat().coerceAtLeast(1f), p.height.toFloat().coerceAtLeast(1f)) to if (k == 1) b else Bitmap.createScaledBitmap(b, w, h, true).also { b.recycle() }
             }.also { if (it == null && !closed) broken[from] = true }?.let { (size, b) -> if (sizes[from] != size) sizes[from] = size; b }
         } ?: return null
         kept.put(key, made)

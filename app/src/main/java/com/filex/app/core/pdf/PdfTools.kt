@@ -8,7 +8,6 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfRenderer
-import android.os.ParcelFileDescriptor
 import com.filex.app.core.ops.TaskContext
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
@@ -485,25 +484,24 @@ object PdfTools {
         try {
             // Pages go to a temp file as they're made, not RAM: a 500-page scan no longer runs out of memory.
             PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dst ->
-                ParcelFileDescriptor.open(look ?: plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                    PdfRenderer(pfd).use { r ->
-                        task.setTotals(r.pageCount, 0)
-                        val scale = j.preset.dpi / 72f
-                        for (i in 0 until r.pageCount) {
-                            r.openPage(i).use { p ->
-                                val bmp = pageBitmap(p.width, p.height, scale)
-                                bmp.eraseColor(android.graphics.Color.WHITE)
-                                p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                                val fin = if (j.grayscale) grayscale(bmp).also { bmp.recycle() } else bmp
-                                val img = JPEGFactory.createFromImage(dst, fin, j.preset.quality / 100f)
-                                fin.recycle()
-                                val rect = PDRectangle(p.width.toFloat(), p.height.toFloat())
-                                val page = PDPage(rect)
-                                dst.addPage(page)
-                                PDPageContentStream(dst, page).use { it.drawImage(img, 0f, 0f, rect.width, rect.height) }
-                            }
-                            task.tick("Page ${i + 1}")
+                PdfOpen.open(look ?: plain).use { open ->
+                    val r = open.pdf
+                    task.setTotals(r.pageCount, 0)
+                    val scale = j.preset.dpi / 72f
+                    for (i in 0 until r.pageCount) {
+                        r.openPage(i).use { p ->
+                            val bmp = pageBitmap(p.width, p.height, scale)
+                            bmp.eraseColor(android.graphics.Color.WHITE)
+                            p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                            val fin = if (j.grayscale) grayscale(bmp).also { bmp.recycle() } else bmp
+                            val img = JPEGFactory.createFromImage(dst, fin, j.preset.quality / 100f)
+                            fin.recycle()
+                            val rect = PDRectangle(p.width.toFloat(), p.height.toFloat())
+                            val page = PDPage(rect)
+                            dst.addPage(page)
+                            PDPageContentStream(dst, page).use { it.drawImage(img, 0f, 0f, rect.width, rect.height) }
                         }
+                        task.tick("Page ${i + 1}")
                     }
                 }
                 dst.save(j.out)
@@ -736,23 +734,22 @@ object PdfTools {
         val folder = if (j.zip) File(j.outDir, ".${j.baseName}_tmp${System.nanoTime()}") else unique(j.outDir, j.baseName)
         folder.mkdirs()
         try {
-            ParcelFileDescriptor.open(look ?: plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                PdfRenderer(pfd).use { r ->
-                    val pages = parsePages(j.pages, r.pageCount)
-                    task.setTotals(pages.size + if (j.zip) 1 else 0, 0)
-                    val scale = j.dpi / 72f
-                    for (i in pages) {
-                        r.openPage(i).use { p ->
-                            val bmp = pageBitmap(p.width, p.height, scale)
-                            bmp.eraseColor(android.graphics.Color.WHITE)
-                            p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            val f = File(folder, "${j.baseName}_page_${(i + 1).toString().padStart(3, '0')}.$ext")
-                            f.outputStream().use { bmp.compress(if (j.jpeg) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG, 92, it) }
-                            bmp.recycle()
-                            outs += f
-                        }
-                        task.tick("Page ${i + 1}")
+            PdfOpen.open(look ?: plain).use { open ->
+                val r = open.pdf
+                val pages = parsePages(j.pages, r.pageCount)
+                task.setTotals(pages.size + if (j.zip) 1 else 0, 0)
+                val scale = j.dpi / 72f
+                for (i in pages) {
+                    r.openPage(i).use { p ->
+                        val bmp = pageBitmap(p.width, p.height, scale)
+                        bmp.eraseColor(android.graphics.Color.WHITE)
+                        p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val f = File(folder, "${j.baseName}_page_${(i + 1).toString().padStart(3, '0')}.$ext")
+                        f.outputStream().use { bmp.compress(if (j.jpeg) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG, 92, it) }
+                        bmp.recycle()
+                        outs += f
                     }
+                    task.tick("Page ${i + 1}")
                 }
             }
             if (!j.zip) return listOf(folder)
@@ -828,9 +825,7 @@ object PdfTools {
     /** PdfRenderer can't open encrypted files: write a decrypted temp copy when needed. */
     fun decryptedCopy(input: File, password: String?): File {
         // Unlocked PDF: Android's renderer opens it straight away, no need to parse the whole file first.
-        if (password.isNullOrEmpty() && runCatching {
-                ParcelFileDescriptor.open(input, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd -> PdfRenderer(pfd).close() }
-            }.isSuccess) return input
+        if (password.isNullOrEmpty() && runCatching { PdfOpen.open(input).close() }.isSuccess) return input
         return decryptedCopySlow(input, password)
     }
 

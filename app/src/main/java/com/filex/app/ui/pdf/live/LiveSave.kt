@@ -1,5 +1,6 @@
 package com.filex.app.ui.pdf.live
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,6 +76,7 @@ import com.filex.app.util.Format
 import com.filex.app.util.Intents
 import com.filex.app.util.Outputs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -164,7 +168,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
                 return@Column
             }
             OutlinedTextField(
-                name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name") }, suffix = { if (kind.ext.isNotEmpty()) Text(kind.ext) }, isError = nameError != null,
+                name, { name = it }, Modifier.fillMaxWidth().onlyWhenTapped(), singleLine = true, label = { Text("Name") }, suffix = { if (kind.ext.isNotEmpty()) Text(kind.ext) }, isError = nameError != null,
                 supportingText = nameError?.let { { Text(it) } }, shape = MaterialTheme.shapes.large,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -199,6 +203,15 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
         }
     }
     if (folders) FolderPickerDialog(graph.fs, dir, onDismiss = { folders = false }, memoryKey = "pdf.live") { dir = it; folders = false }
+}
+
+/** Android 8 gives the first field of a new sheet the keyboard by itself, and that would cover the choices below it. */
+@Composable
+private fun Modifier.onlyWhenTapped(): Modifier {
+    if (Build.VERSION.SDK_INT >= 28) return this
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(700); open = true }
+    return focusProperties { canFocus = open }
 }
 
 /** What came of it. [all]: it was the whole document. */

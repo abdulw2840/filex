@@ -10,8 +10,10 @@ import com.filex.app.core.pdf.LiveDoc
 import com.filex.app.core.pdf.LiveHide
 import com.filex.app.core.pdf.LiveJob
 import com.filex.app.core.pdf.LiveOutput
+import com.filex.app.core.pdf.LivePage
 import com.filex.app.core.pdf.LiveText
 import com.filex.app.core.pdf.Margins
+import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
 import com.filex.app.core.pdf.PdfShow
 import com.filex.app.core.pdf.PdfTools
@@ -55,8 +57,9 @@ class LiveWildTest {
             val t = Thread { said = try { one(f) } catch (e: Throwable) { "FAILED\t${e.javaClass.simpleName}: ${e.message}\t${e.stackTrace.take(6).joinToString(" < ") { "${it.fileName}:${it.lineNumber}" }}" } }
             t.start(); t.join(100_000)
             results.appendText("${f.name}\t${said.replace("\n", " ")}\n")
-            // Nothing stops a thread that's lost in a broken file: the next run goes on after it.
-            if (t.isAlive) android.os.Process.killProcess(android.os.Process.myPid())
+            // Nothing stops a thread that's lost in a broken file, and nothing brings Android 8's renderer back once it
+            // gave up: the next run goes on after it.
+            if (t.isAlive || "shows no more PDFs" in said) android.os.Process.killProcess(android.os.Process.myPid())
         }
     }
 
@@ -74,18 +77,19 @@ class LiveWildTest {
             val first = s.doc.pages.first()
             val ratio = s.map(first).let { it.height / it.width }
             val words = LiveText(9001, 0.5f, ratio * 0.5f, 0f, "Checked", 0.06f, 0xFFD32F2F.toInt(), back = 0xFFFFFFFF.toInt())
-            val doc = LiveDoc(s.doc.pages.mapIndexed { i, p ->
-                when (i) { 0 -> p.copy(marks = listOf(words)); 1 -> p.copy(turn = 90, crop = Margins(0.05f, 0.1f, 0.05f, 0.02f).beforeTurn(90)); else -> p }
+            // Written on, the same page once more, turned and cropped, and the rest as it is.
+            val doc = LiveDoc(s.doc.pages.flatMapIndexed { i, p ->
+                when (i) { 0 -> listOf(p.copy(marks = listOf(words)), p.copy(id = 9000)); 1 -> listOf(p.copy(turn = 90, crop = Margins(0.05f, 0.1f, 0.05f, 0.02f).beforeTurn(90))); else -> listOf(p) }
             })
             val said = StringBuilder("${doc.pages.size} pages, opened in $opened ms")
-            fun round(what: String, d: LiveDoc, output: LiveOutput) {
+            fun round(what: String, d: LiveDoc, output: LiveOutput, files: Map<Int, File> = mapOf(source.id to source.plain), skip: Int = 0) {
                 val out = File(dir, "$what.pdf")
                 val log = Samples.Log()
                 val t = SystemClock.elapsedRealtime()
-                PdfTools.run(LiveJob(d, mapOf(source.id to source.plain), output, f.nameWithoutExtension, f, out), log)
+                PdfTools.run(LiveJob(d, files, output, f.nameWithoutExtension, f, out), log)
                 val took = SystemClock.elapsedRealtime() - t
-                main { s.edit { d } }
-                val off = compare(s, d, out, "${f.nameWithoutExtension}-$what")
+                if (skip == 0) main { s.edit { d } }
+                val off = compare(s, d, out, "${f.nameWithoutExtension}-$what", skip)
                 if (what == "plain") PdfTools.load(out).use { x -> if ("Checked" !in PDFTextStripper().apply { startPage = 1; endPage = 1 }.getText(x)) said.append("\t!! the text isn't there") }
                 said.append("\t$what ${"%.4f".format(off)} in $took ms, ${f.length() / 1024} → ${out.length() / 1024} KB")
                 log.warnings.forEach { said.append(" ($it)") }
@@ -94,18 +98,21 @@ class LiveWildTest {
             round("plain", doc, LiveOutput())
             round("small", doc, LiveOutput(shrink = CompressPreset.BALANCED))
             round("hide", doc.change(first.id) { it.copy(marks = listOf(LiveHide(9002, PdfBox(0.1f, ratio * 0.1f, 0.9f, ratio * 0.4f), 0xFF000000.toInt()), words)) }, LiveOutput())
+            // Added to another PDF.
+            val other = Samples.report(File(dir, "other.pdf"))
+            round("added", LiveDoc(listOf(LivePage(9003, PageFrom.Pdf(-1, 0))) + doc.pages), LiveOutput(), mapOf(-1 to other, source.id to source.plain), skip = 1)
             return said.toString()
         } finally {
             main { s.close(keepDraft = false) }
         }
     }
 
-    /** The largest difference between the screen and the file, over the first pages; pictures are kept where it's large. */
-    private fun compare(s: LiveSession, d: LiveDoc, out: File, name: String): Float {
+    /** The largest difference between the screen and the file, over the first pages after [skip]; pictures are kept where it's large. */
+    private fun compare(s: LiveSession, d: LiveDoc, out: File, name: String, skip: Int): Float {
         val look = PdfShow.copy(out)
         try {
             var worst = 0f
-            for (i in 0 until minOf(3, d.pages.size)) {
+            for (i in skip until minOf(skip + 4, d.pages.size)) {
                 val p = d.pages[i]
                 val saved = Samples.render(look ?: out, i, 500)
                 val shown = main {

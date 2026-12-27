@@ -90,6 +90,7 @@ import com.filex.app.ui.theme.LocalMotion
 import com.filex.app.ui.theme.motionEffects
 import com.filex.app.ui.theme.motionSpatial
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -406,8 +407,13 @@ private fun PageArrows(s: LiveSession, stage: LiveStage) {
             val i = s.index
             if (i > 0) FilledTonalIconButton({ s.show(s.doc.pages[i - 1].id) }, Modifier.align(Alignment.CenterStart).size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous page") }
             if (i < s.doc.pages.size - 1) FilledTonalIconButton({ s.show(s.doc.pages[i + 1].id) }, Modifier.align(Alignment.CenterEnd).size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next page") }
-            Surface(Modifier.align(Alignment.TopCenter).padding(top = 6.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)) {
-                Text("${i + 1} of ${s.doc.pages.size}", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+            // Only for a moment: the top of the page is where a header goes, and it's to be seen.
+            var said by remember { mutableStateOf(true) }
+            LaunchedEffect(i) { said = true; delay(1_600); said = false }
+            AnimatedVisibility(said, Modifier.align(Alignment.TopCenter).padding(top = 6.dp), enter = fadeIn(motionEffects()), exit = fadeOut(motionEffects())) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)) {
+                    Text("${i + 1} of ${s.doc.pages.size}", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }
@@ -475,10 +481,11 @@ private fun CropFrame(stage: LiveStage, page: LivePage) {
         drawRect(dim, Offset(at.left, b), Size(at.width, at.top + at.height - b))
         drawRect(dim, Offset(at.left, t), Size(l - at.left, b - t))
         drawRect(dim, Offset(r, t), Size(at.left + at.width - r, b - t))
+        // In the colour of the frame: white lines would only show where the page is dark, like a fault in it.
         val thin = 1.dp.toPx()
         for (i in 1..2) {
-            drawLine(Color.White.copy(alpha = 0.55f), Offset(l + (r - l) * i / 3, t), Offset(l + (r - l) * i / 3, b), thin)
-            drawLine(Color.White.copy(alpha = 0.55f), Offset(l, t + (b - t) * i / 3), Offset(r, t + (b - t) * i / 3), thin)
+            drawLine(cs.primary.copy(alpha = 0.28f), Offset(l + (r - l) * i / 3, t), Offset(l + (r - l) * i / 3, b), thin)
+            drawLine(cs.primary.copy(alpha = 0.28f), Offset(l, t + (b - t) * i / 3), Offset(r, t + (b - t) * i / 3), thin)
         }
         drawRect(cs.primary, Offset(l, t), Size(r - l, b - t), style = Stroke(2.dp.toPx()))
         val arm = 20.dp.toPx().coerceAtMost(minOf(r - l, b - t) / 3); val w = 5.dp.toPx()

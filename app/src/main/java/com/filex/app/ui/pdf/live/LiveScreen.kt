@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -193,7 +195,7 @@ fun PdfLiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> 
         AlertDialog(
             onDismissRequest = { s.again = null; onClose() }, properties = DialogProperties(dismissOnClickOutside = false),
             icon = { Icon(Icons.Rounded.Restore, null) }, title = { Text("Go on where you left off?") },
-            text = { Text("You changed \"${k.draft.name}\" (${Format.fullDate(k.draft.saved)}) and didn't save it. If you start again, those changes are gone.") },
+            text = { Text("You changed \"${k.draft.name}\" (${Format.date(k.draft.saved)}) and didn't save it. If you start again, those changes are gone.") },
             confirmButton = { TextButton(onClick = { s.again = null; s.scope.launch { s.resume(k) } }) { Text("Go on") } },
             dismissButton = { TextButton(onClick = { s.again = null; s.forget(k); s.scope.launch { s.start(screen.paths, screen.page, screen.read) } }) { Text("Start again") } },
         )
@@ -260,7 +262,7 @@ private fun Bar(s: LiveSession, r: LiveReading, side: Boolean, onBack: () -> Uni
         title = {
             Column {
                 Text(s.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleMedium)
-                Text(if (s.changed) "Not saved yet" else "${s.doc.pages.size} page${if (s.doc.pages.size == 1) "" else "s"}", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (s.changed) "Not saved" else "${s.doc.pages.size} page${if (s.doc.pages.size == 1) "" else "s"}", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         actions = {
@@ -387,17 +389,18 @@ private fun StartPage(s: LiveSession, onClose: () -> Unit, onPdf: () -> Unit, on
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(k.draft.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                            Text(if (k.there) "$n page${if (n == 1) "" else "s"} · ${Format.fullDate(k.draft.saved)}" else "Its file was changed or moved since then", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                            Text(if (k.there) "$n page${if (n == 1) "" else "s"} · ${Format.date(k.draft.saved)}" else "Its file was changed or moved since then", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                         }
                         IconButton(onClick = { forget = k }) { Icon(Icons.Rounded.Close, "Drop the changes to ${k.draft.name}") }
                         FilledTonalButton(onClick = { s.scope.launch { s.resume(k) } }, enabled = k.there && s.busy == null) { Text("Go on") }
                     }
                 }
             }
-            Button(onClick = onPdf, enabled = s.busy == null, modifier = Modifier.fillMaxWidth().height(56.dp)) { Icon(Icons.Rounded.PictureAsPdf, null); Spacer(Modifier.width(10.dp)); Text("Open a PDF") }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(onClick = onPictures, enabled = s.busy == null, modifier = Modifier.weight(1f).height(52.dp)) { Icon(Icons.Rounded.AddPhotoAlternate, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Pictures") }
-                FilledTonalButton(onClick = { s.startBlank() }, enabled = s.busy == null, modifier = Modifier.weight(1f).height(52.dp)) { Icon(Icons.Rounded.InsertPageBreak, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Empty page") }
+            Button(onClick = onPdf, enabled = s.busy == null, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Icon(Icons.Rounded.PictureAsPdf, null); Spacer(Modifier.width(10.dp)); Text("Open a PDF") }
+            // As high as the longer name needs with large letters, both of them.
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledTonalButton(onClick = onPictures, enabled = s.busy == null, modifier = Modifier.weight(1f).heightIn(min = 52.dp).fillMaxHeight()) { Icon(Icons.Rounded.AddPhotoAlternate, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Pictures", textAlign = TextAlign.Center) }
+                FilledTonalButton(onClick = { s.startBlank() }, enabled = s.busy == null, modifier = Modifier.weight(1f).heightIn(min = 52.dp).fillMaxHeight()) { Icon(Icons.Rounded.InsertPageBreak, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Empty page", textAlign = TextAlign.Center) }
             }
         }
     }

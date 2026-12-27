@@ -1,7 +1,7 @@
 name: Thorough tests
 
-# What takes too long for every change: live editing with several hundred odd PDFs, and the release build used through its
-# screen. Started by hand, or by pushing to a branch named "thorough".
+# What takes too long for every change: the release build used through its screen, live editing on every Android from 8 to
+# 16, and with several hundred odd PDFs. Started by hand, or by pushing to a branch named "thorough".
 on:
   workflow_dispatch:
   push:
@@ -46,7 +46,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [release, wild-0, wild-1, wild-2, wild-3, wild-4, wild-5]
+        what: [release, wild-0, wild-1, wild-2, wild-3, wild-4, wild-5]
+        api: ["34"]
+        image: [google_apis]
+        include:
+          - { what: android, api: "27", image: default }
+          - { what: android, api: "28", image: google_apis }
+          - { what: android, api: "29", image: google_apis }
+          - { what: android, api: "30", image: google_apis }
+          - { what: android, api: "31", image: google_apis }
+          - { what: android, api: "33", image: google_apis }
+          - { what: android, api: "35", image: google_apis }
+          - { what: android, api: "36", image: google_apis }
+          - { what: wild-0, api: "26", image: google_apis }
+          - { what: wild-1, api: "26", image: google_apis }
+          - { what: wild-2, api: "26", image: google_apis }
+          - { what: wild-3, api: "26", image: google_apis }
+          - { what: wild-4, api: "26", image: google_apis }
+          - { what: wild-5, api: "26", image: google_apis }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -61,17 +78,21 @@ jobs:
       - name: Run on the emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          RUN: ${{ matrix.run }}
+          WHAT: ${{ matrix.what }}
+          SHARDS: 6
+          TESTS: com.filex.app.PdfFactsTest,com.filex.app.PdfPicturesTest,com.filex.app.LiveUiTest,com.filex.app.LiveExportTest
         with:
-          api-level: 34
-          target: google_apis
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.image }}
           arch: x86_64
           profile: pixel_6
+          cores: 4
+          ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           disable-animations: false
-          script: if [ "$RUN" = release ]; then bash .github/scripts/release-smoke.sh; else SHARDS=6 SHARD=${RUN#wild-} bash .github/scripts/wild-tests.sh; fi
+          script: case "$WHAT" in release) bash .github/scripts/release-smoke.sh ;; android) bash .github/scripts/emulator-tests.sh ;; *) SHARD=${WHAT#wild-} bash .github/scripts/wild-tests.sh ;; esac
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: thorough-${{ matrix.run }}
+          name: ${{ matrix.what }}-${{ matrix.api }}
           path: out/

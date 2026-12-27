@@ -308,9 +308,12 @@ class LiveUiTest : LiveUi() {
         shot("36-form-filled")
         assertEquals("Ada Lovelace", s.doc.form.values.single())
         if (s.tool != null) done()
-        // Back to reading: what was searched for is still there, and nothing jumps.
+        // Back to reading: what was searched for is still there, what was just written is found too, and nothing jumps.
+        tool("Text")
+        rule.onNode(hasSetTextAction()).performTextInput("Delta, once more"); settle()
+        done(); done()
         rule.onNodeWithContentDescription("Read").performClick(); settle(1500)
-        rule.waitUntil(30_000) { rule.onAllNodesWithText("1 of 1 · page 4").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(30_000) { rule.onAllNodesWithText("1 of 2 · page 4").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(3, s.index)
         shot("36a-back-to-reading")
         // Only the text.

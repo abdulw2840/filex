@@ -7,7 +7,10 @@ import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.filex.app.core.ops.TaskContext
+import com.filex.app.core.pdf.LiveLock
+import com.filex.app.core.pdf.OpenPdf
 import com.filex.app.core.pdf.PdfJob
+import com.filex.app.core.pdf.PdfOpen
 import com.filex.app.core.pdf.PdfTools
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.cos.COSStream
@@ -16,6 +19,8 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageFitDestination
@@ -53,6 +58,62 @@ class PdfFactsTest {
     /** Everything readable in the file, in any object, reachable from a page or not. */
     private fun everything(f: File): String = PDDocument.load(f).use { d ->
         d.document.objects.mapNotNull { o -> (o.`object` as? COSStream)?.let { s -> runCatching { s.createInputStream().use { String(it.readBytes(), Charsets.ISO_8859_1) } }.getOrNull() } }.joinToString("\n")
+    }
+
+    /**
+     * Android 8 never forgets the first PDF it couldn't open: every PDF after it fails, and the ones that are open too.
+     * filex looks at a file first, so it doesn't come to that.
+     */
+    @Test fun aPdfThatCantBeOpenedLeavesTheOthersAlone() {
+        val good = Samples.report(File(dir, "good.pdf"))
+        val whole = good.readBytes()
+        val locked = File(dir, "locked.pdf")
+        PDDocument.load(good).use { d -> PdfTools.lock(d, LiveLock("open sesame")); d.save(locked) }
+        // Protected without a password to open it, only against printing: that can be shown.
+        val quiet = File(dir, "quiet.pdf")
+        PDDocument.load(good).use { d ->
+            d.protect(StandardProtectionPolicy("owner", "", AccessPermission().apply { setCanPrint(false) }).apply { encryptionKeyLength = 128 })
+            d.save(quiet)
+        }
+        val bad = listOf(
+            locked,
+            File(dir, "empty.pdf").apply { writeBytes(ByteArray(0)) },
+            File(dir, "web.pdf").apply { writeText("<html><body>Not found</body></html>") },
+            File(dir, "half.pdf").apply { writeBytes(whole.copyOf(whole.size / 2)) },
+            File(dir, "start.pdf").apply { writeBytes(whole.copyOf(300)) },
+            File(dir, "noise.pdf").apply { writeBytes("%PDF-1.7\n".toByteArray() + ByteArray(40_000) { (it * 31 % 251).toByte() } + "\nstartxref\n12\n%%EOF".toByteArray()) },
+        )
+        PdfOpen.open(good).use { before ->
+            for (f in bad) {
+                val said = runCatching { PdfOpen.open(f).use { it.pdf.pageCount } }
+                if (f == locked) assertTrue("a password is asked for: $said", said.exceptionOrNull() is SecurityException)
+                // The one that's open is still drawn, and the next one opens.
+                assertTrue("after ${f.name}, the open one", drawn(before))
+                PdfOpen.open(good).use { assertEquals("after ${f.name}", 4, it.pdf.pageCount); assertTrue("after ${f.name}, another one", drawn(it)) }
+            }
+            PdfOpen.open(quiet).use { assertEquals("only against printing", 4, it.pdf.pageCount); assertTrue(drawn(it)) }
+        }
+        assertTrue("whole", PdfOpen.isWhole(good)); assertFalse("protected", PdfOpen.isWhole(locked)); assertFalse("half", PdfOpen.isWhole(File(dir, "half.pdf")))
+    }
+
+    private fun drawn(o: OpenPdf) = o.pdf.openPage(0).use { p ->
+        val b = Bitmap.createBitmap(300, 424, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        Samples.dark(b, 0f, 0f, 1f, 0.4f) > 20
+    }
+
+    /** How Android draws small letters, by itself and made smaller from twice the size: for looking at, on every version. */
+    @Test fun smallLetters() {
+        val f = Samples.report(File(dir, "letters.pdf"))
+        fun ink(b: Bitmap): Double { val px = IntArray(b.width * b.height); b.getPixels(px, 0, b.width, 0, 0, b.width, b.height); return px.sumOf { 255.0 - Color.green(it) } / px.size }
+        PdfOpen.open(f).use { o -> o.pdf.openPage(0).use { p ->
+            fun at(w: Int, mode: Int) = Bitmap.createBitmap(w, w * p.height / p.width, Bitmap.Config.ARGB_8888).also { it.eraseColor(Color.WHITE); p.render(it, null, null, mode) }
+            val plain = at(720, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            val big = at(1440, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY).let { Bitmap.createScaledBitmap(it, 720, plain.height, true) }
+            val print = at(720, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+            for ((b, n) in listOf(plain to "a-plain", big to "b-from-twice", print to "c-print")) Samples.keep(Bitmap.createBitmap(b, 80, 80, 560, 300), "letters-$n")
+            File(Samples.shots, "letters.txt").writeText("Android ${android.os.Build.VERSION.RELEASE}: ink ${"%.3f".format(ink(plain))} by itself, ${"%.3f".format(ink(big))} from twice the size, ${"%.3f".format(ink(print))} for print\n")
+        } }
     }
 
     @Test fun androidDoesNotDrawFormAnswers() {

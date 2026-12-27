@@ -1,10 +1,14 @@
 package com.filex.app
 
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.os.SystemClock
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -72,7 +76,8 @@ class LiveMoreTest : LiveUi() {
         show(listOf(f), keep = true, wait = false)
         rule.waitUntil(20_000) { s.again != null }; settle()
         shot("53-go-on")
-        rule.onNodeWithText("Go on").performClick()
+        // It's on the page under the question as well.
+        rule.onAllNodesWithText("Go on").onLast().performClick()
         rule.waitUntil(20_000) { s.loaded && s.busy == null }; settle()
         assertEquals(90, s.doc.pages[0].turn); assertTrue(s.changed)
         shut()
@@ -106,7 +111,7 @@ class LiveMoreTest : LiveUi() {
         done()
         fun text() = s.page!!.marks.single() as LiveText
         assertEquals("level, as the page is seen", -90f, text().turn, 0.1f)
-        val from = at(text().cx, text().cy); val by = Offset(90f, -70f)
+        val from = at(text().cx, text().cy); val by = Offset(90f, 60f)
         drag(from, from + by); settle()
         val now = at(text().cx, text().cy)
         assertEquals("under the finger", from.x + by.x, now.x, 3f); assertEquals(from.y + by.y, now.y, 3f)
@@ -199,6 +204,26 @@ class LiveMoreTest : LiveUi() {
         shot("59f-pictures")
         press("Save")
         assertEquals(2, Samples.pages(save("photo")))
+    }
+
+    @Test fun asPictures() {
+        show(listOf(Samples.report(File(dir, "show.pdf"), listOf("ALPHA", "BRAVO"), form = false)))
+        button("Rotate page 1")
+        press("Save")
+        press("Pictures (JPG)")
+        rule.onNodeWithText("Black and white").performScrollTo().performClick(); settle(300)
+        shot("63-save-pictures")
+        val made = save("show_edited", "")
+        shot("64-pictures-saved")
+        val files = made.listFiles()!!.sorted()
+        assertEquals("one for every page", 2, files.size)
+        val (a, b) = files.map { BitmapFactory.decodeFile(it.path) }
+        assertTrue("turned: ${a.width} × ${a.height}", a.width > a.height); assertTrue("upright: ${b.width} × ${b.height}", b.height > b.width)
+        assertEquals("200 dots per inch", 1653f, b.width.toFloat(), 3f)
+        // The light blue field is grey now.
+        val c = b.getPixel(b.width / 4, b.height * 452 / 842)
+        assertEquals(Color.red(c).toFloat(), Color.blue(c).toFloat(), 3f); assertTrue(Color.red(c) in 200..245)
+        assertTrue("pictures alone don't count as saved", s.changed)
     }
 
     @Test fun manyPages() {

@@ -84,12 +84,14 @@ import com.filex.app.core.pdf.BandStyle
 import com.filex.app.core.pdf.LiveBand
 import com.filex.app.core.pdf.LiveBookmark
 import com.filex.app.core.pdf.LivePage
+import com.filex.app.core.pdf.LiveText
 import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
 import com.filex.app.core.pdf.PdfLinkTarget
 import com.filex.app.core.pdf.PdfPageLayer
 import com.filex.app.core.pdf.PdfSearch
 import com.filex.app.core.pdf.SheetMap
+import com.filex.app.core.pdf.boxAround
 import com.filex.app.core.pdf.inWidths
 import com.filex.app.core.pdf.webLink
 import com.filex.app.ui.theme.motionEffects
@@ -121,8 +123,8 @@ internal class LiveReading {
     var found by mutableStateOf<List<Found>>(emptyList())
     var at by mutableIntStateOf(0)
     var searching by mutableStateOf<String?>(null)
-    /** What [found] belongs to: the words, the pages and how these look. */
-    var looked: Triple<String, List<PageFrom>, Int>? = null
+    /** What [found] belongs to: the words, the pages with what was written on them, and how these look. */
+    var looked: Triple<String, List<Any>, Int>? = null
     var night by mutableStateOf(false)
     /** Only the pages: the bars are out of the way. */
     var alone by mutableStateOf(false)
@@ -182,9 +184,10 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
     }
 
     // ---- search
-    LaunchedEffect(r.query, s.doc.pages.map { it.from }, s.renderer.look) {
+    val written = remember(s.doc) { s.doc.pages.map { p -> p.from to p.marks.filterIsInstance<LiveText>() } }
+    LaunchedEffect(r.query, written, s.renderer.look) {
         val q = r.query.trim()
-        val all = Triple(q, s.doc.pages.map { it.from }, s.renderer.look)
+        val all = Triple(q, written, s.renderer.look)
         // Back from another view: it's all still there.
         if (r.looked == all) return@LaunchedEffect
         // The same words on other pages than before: the match that's shown stays the one, as long as it's there.
@@ -201,6 +204,9 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
             val at = s.doc.pages.withIndex().filter { (it.value.from as? PageFrom.Pdf)?.source == src.id }.groupBy { (it.value.from as PageFrom.Pdf).index }
             for (h in hits) for ((i, p) in at[h.page].orEmpty()) out += i to Found(p.id, PdfBox(h.left, h.top, h.right, h.bottom).inWidths(s.renderer.measure(p.from).ratio))
         }
+        // Texts that were written here aren't in any file yet.
+        val words = PdfSearch.squash(q)
+        if (words.isNotEmpty()) s.doc.pages.forEachIndexed { i, p -> for (m in p.marks) if (m is LiveText && words in PdfSearch.squash(m.text)) out += i to Found(p.id, boxAround(m, textSize)) }
         val found = out.sortedBy { it.first }.map { it.second }
         r.at = found.indexOf(old).coerceAtLeast(0)
         r.found = found

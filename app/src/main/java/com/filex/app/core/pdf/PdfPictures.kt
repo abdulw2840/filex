@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
-import android.os.ParcelFileDescriptor
 import com.tom_roush.pdfbox.cos.COSArray
 import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.cos.COSDictionary
@@ -79,7 +78,7 @@ internal object PdfPictures {
                 PDPageContentStream(d, page).use { it.drawImage(img, 0f, 0f, w * k, h * k) }
                 d.save(f)
             }
-            ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { fd -> PdfRenderer(fd).use { r -> r.openPage(0).use { p ->
+            PdfOpen.open(f).use { open -> open.pdf.openPage(0).use { p ->
                 // What it can't decode it leaves out without a word: a blank picture isn't one.
                 val probe = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
                 p.render(probe, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -90,7 +89,7 @@ internal object PdfPictures {
                     p.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     setHasAlpha(false)
                 }
-            } } }
+            } }
         } finally { f.delete() }
     }.getOrNull()
 

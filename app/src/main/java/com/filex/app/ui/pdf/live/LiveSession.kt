@@ -32,6 +32,7 @@ import com.filex.app.core.pdf.LiveThing
 import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
 import com.filex.app.core.pdf.PdfEdits
+import com.filex.app.core.pdf.PdfOpen
 import com.filex.app.core.pdf.PdfSearch
 import com.filex.app.core.pdf.PdfShow
 import com.filex.app.core.pdf.PdfTextLayers
@@ -328,7 +329,7 @@ internal class LiveSession(context: Context) {
             val plain = r.getOrThrow()
             // Never a number that was used before: pictures of pages are kept under it.
             val id = ++lastSource
-            val n = try { renderer.open(id, plain) } catch (e: Throwable) { if (plain != f) plain.delete(); throw java.io.IOException("this PDF can't be shown on Android", e) }
+            val n = try { renderer.open(id, plain) } catch (e: Throwable) { if (plain != f) plain.delete(); throw java.io.IOException(PdfOpen.reason(e, "this PDF can't be shown on Android"), e) }
             if (n == 0) { renderer.drop(id); if (plain != f) plain.delete(); throw java.io.IOException("it has no pages") }
             val s = LiveSource(id, f, plain, n, password, withContext(Dispatchers.IO) { Intents.isPrivate(app, f.path) }, size, time)
             sources += s

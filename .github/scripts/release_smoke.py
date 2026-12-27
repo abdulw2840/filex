@@ -1,6 +1,7 @@
 """Uses the release build through its screen, the way a person would, and looks at what came of it with another PDF library."""
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -79,6 +80,28 @@ def start(*a):
     time.sleep(2)
 
 
+def questions():
+    """Answers what filex asks or explains the first time it's used."""
+    for _ in range(6):
+        l = [x for x in screen() if x[0] in ('Use recycle bin', 'Got it', 'Not now')]
+        if not l:
+            return
+        print(f'  answered: {l[0][0]}')
+        sh(f'input tap {l[0][1][0]} {l[0][1][1]}')
+        time.sleep(1.5)
+
+
+def turned(how):
+    """The phone on its side (1) or upright (0), until the picture really has that shape."""
+    for _ in range(5):
+        sh(f'settings put system user_rotation {how}; cmd window user-rotation lock {how} 2>&1; wm set-user-rotation lock {how} 2>&1')
+        time.sleep(3)
+        w, h = struct.unpack('>II', adb('exec-out', 'screencap', '-p')[16:24])
+        if (w > h) == (how == 1):
+            return
+    fail('the screen did not turn')
+
+
 def newest(pattern):
     name = sh(f'ls -t /sdcard/FileX/PDF/ | grep -E "{pattern}" | head -1').strip()
     if not name:
@@ -152,6 +175,25 @@ sh('input keyevent BACK')
 time.sleep(2)
 find('Rotate page 1')
 
+print('And with a password', flush=True)
+tap('Save', wait=2)
+tap('Protect with a password', wait=1.5)
+tap('Password')
+write('sesame')
+tap('Repeat password')
+write('sesame')
+sh('input keyevent BACK')
+time.sleep(1.5)
+shot('password')
+tap('Save', last=True)
+find('Keep editing', timeout=120)
+shot('protected')
+made = fitz.open(newest('^paper_edited.*pdf$'))
+assert made.needs_pass, 'it opens without the password'
+assert made.authenticate('sesame'), 'the password is wrong'
+assert len(made) == count and 'Checked by hand' in made[0].get_text(), 'what was protected'
+tap('Keep editing')
+
 print('Pages carried around', flush=True)
 size = [int(v) for v in re.findall(r'\d+', sh('wm size'))[-2:]]
 w, h = size
@@ -171,11 +213,9 @@ shot('read')
 tap('Edit', wait=2)
 
 print('The phone on its side, and back', flush=True)
-sh('settings put system user_rotation 1')
-time.sleep(4)
+turned(1)
 shot('sideways')
-sh('settings put system user_rotation 0')
-time.sleep(4)
+turned(0)
 shot('upright')
 
 print('Unsaved work when the app is ended', flush=True)
@@ -183,6 +223,7 @@ time.sleep(3)
 sh('am force-stop com.filex.app')
 start('-a android.intent.action.MAIN -c android.intent.category.LAUNCHER')
 time.sleep(3)
+questions()
 shot('home')
 tap('Menu')
 if not any(x[0] == 'PDF tools' for x in screen()):
@@ -190,11 +231,12 @@ if not any(x[0] == 'PDF tools' for x in screen()):
     time.sleep(1)
 shot('drawer')
 tap('PDF tools', wait=2)
+questions()
 shot('tools')
 tap('Live editing', wait=2)
 find('Not saved yet')
 shot('not-saved-yet')
 tap('Go on', wait=4)
-find('Not saved yet')
+find('Not saved')
 shot('went-on')
 print('Everything did what it should')

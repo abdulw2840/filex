@@ -11,7 +11,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import android.graphics.Bitmap
 import android.graphics.Color as AColor
 import android.graphics.pdf.PdfRenderer
-import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -95,13 +94,13 @@ import kotlin.math.roundToInt
 
 /** One PdfRenderer per open document; it isn't thread-safe, so every page render takes the lock. */
 private class PdfDoc(file: File) : AutoCloseable {
-    private val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-    private val renderer = PdfRenderer(fd)
+    private val open = com.filex.app.core.pdf.PdfOpen.open(file)
+    private val renderer = open.pdf
     /** Held while a page is open: closing waits for it, instead of pulling the file away from under it (that crashes Android's renderer). */
     private val lock = Any()
     private var closed = false
     private val cache = LruCache<Int, ImageBitmap>(8)
-    private inline fun <R> open(block: () -> R): R = synchronized(lock) {
+    private inline fun <R> whileOpen(block: () -> R): R = synchronized(lock) {
         if (closed) throw kotlinx.coroutines.CancellationException("closed")
         block()
     }
@@ -111,14 +110,15 @@ private class PdfDoc(file: File) : AutoCloseable {
      * before showing anything); the rest assume the same shape until measured in the background.
      */
     val ratios = androidx.compose.runtime.mutableStateListOf<Float>().apply {
-        val first = if (count > 0) renderer.openPage(0).use { it.width.toFloat() / it.height.coerceAtLeast(1) } else 0.7f
+        // A first page that can't be drawn doesn't keep the others from being shown.
+        val first = if (count > 0) runCatching { renderer.openPage(0).use { it.width.toFloat() / it.height.coerceAtLeast(1) } }.getOrDefault(0.7f) else 0.7f
         repeat(count) { add(first) }
     }
 
     /** Measures the remaining pages a few at a time, letting page renders go first. */
     suspend fun measureAll() {
         for (i in 1 until count) {
-            val r = withContext(Dispatchers.IO) { open { runCatching { renderer.openPage(i).use { it.width.toFloat() / it.height.coerceAtLeast(1) } }.getOrNull() } }
+            val r = withContext(Dispatchers.IO) { whileOpen { runCatching { renderer.openPage(i).use { it.width.toFloat() / it.height.coerceAtLeast(1) } }.getOrNull() } }
             if (r != null && r != ratios[i]) ratios[i] = r
             kotlinx.coroutines.yield()
         }
@@ -127,7 +127,7 @@ private class PdfDoc(file: File) : AutoCloseable {
     suspend fun render(index: Int, widthPx: Int): ImageBitmap {
         cache.get(index)?.let { return it }
         val (bmp, ratio) = withContext(Dispatchers.IO) {
-            open {
+            whileOpen {
                 renderer.openPage(index).use { page ->
                     val (w, h) = com.filex.app.core.pdf.PdfRender.fit(page.width, page.height, widthPx.coerceIn(200, 2400))
                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(AColor.WHITE) }
@@ -147,7 +147,7 @@ private class PdfDoc(file: File) : AutoCloseable {
             synchronized(lock) {
                 if (closed) return@synchronized
                 closed = true
-                runCatching { renderer.close() }; runCatching { fd.close() }
+                runCatching { open.close() }
             }
         }, "pdf-close").start()
     }
@@ -329,9 +329,13 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Un
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(d.count) { i ->
-                            val bmp by produceState<ImageBitmap?>(null, d, i) { value = runCatching { d.render(i, widthPx) }.getOrNull() }
+                            var broken by remember(d, i) { mutableStateOf(false) }
+                            val bmp by produceState<ImageBitmap?>(null, d, i) {
+                                try { value = d.render(i, widthPx) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { broken = true }
+                            }
                             Box(Modifier.fillMaxWidth().aspectRatio(d.ratios[i]).background(Color.White)) {
                                 bmp?.let { Image(it, "Page ${i + 1}", Modifier.fillMaxSize()) }
+                                if (broken) Text("This page can't be shown", Modifier.align(Alignment.Center), color = Color.Gray, style = MaterialTheme.typography.bodyMedium)
                                 PageText(
                                     index = i, layers = layers, selection = selection,
                                     onSelect = { selection = it }, onLink = ::openLink,

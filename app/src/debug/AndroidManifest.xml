@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <!-- The window the on-screen tests draw in: it makes room for the keyboard like filex's own, and isn't made
+             anew when the emulator changes its mind about something right after it was started. -->
+        <activity
+            android:name="androidx.activity.ComponentActivity"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|layoutDirection|fontScale|density|colorMode"
+            android:windowSoftInputMode="adjustResize"
+            tools:node="merge" />
+    </application>
+</manifest>

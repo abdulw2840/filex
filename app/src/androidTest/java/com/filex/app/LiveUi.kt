@@ -4,6 +4,7 @@ import android.app.UiAutomation
 import android.graphics.Bitmap
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
@@ -11,7 +12,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -52,8 +53,9 @@ abstract class LiveUi {
         screen = Screen.PdfLive(files.map { it.path }, folder.path)
         if (!set) {
             set = true
-            // The window is set up the way filex does it: behind the bars, and the keyboard is its own business.
-            rule.runOnUiThread { rule.activity.enableEdgeToEdge(); rule.activity.window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
+            steady()
+            // The window is set up the way filex does it (see debug/AndroidManifest.xml), and behind the bars.
+            rule.runOnUiThread { rule.activity.enableEdgeToEdge() }
             rule.setContent {
                 FilexTheme(if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) {
                     open?.let { sc -> key(sc.hashCode(), sc) { PdfLiveScreen(sc, { open === sc }, { open = null }, {}) } }
@@ -65,11 +67,29 @@ abstract class LiveUi {
         settle()
     }
 
+    /** Right after its start the emulator may still make the window anew: until it stays the same one. */
+    private fun steady() {
+        var a = rule.activity
+        var since = SystemClock.uptimeMillis()
+        while (SystemClock.uptimeMillis() - since < 1200) {
+            Thread.sleep(100)
+            val b = rule.activity
+            if (b !== a) { a = b; since = SystemClock.uptimeMillis() }
+        }
+    }
+
     /** Closed from outside, the way another part of filex would do it. */
     protected fun shut() { rule.runOnUiThread { open = null }; settle(1500) }
 
-    /** Lets [ms] pass, for what's on the screen (it has a clock of its own in tests) and for what works in the background. */
-    protected fun settle(ms: Long = 900) { rule.waitForIdle(); Thread.sleep(ms); rule.mainClock.advanceTimeBy(ms); rule.waitForIdle() }
+    /**
+     * Lets [ms] pass, for what's on the screen (it has a clock of its own in tests) and for what works in the background.
+     * A little at a time: what comes back from the background goes on with the next tick of that clock.
+     */
+    protected fun settle(ms: Long = 900) {
+        rule.waitForIdle()
+        for (i in 0 until ms / 50) { Thread.sleep(50); rule.mainClock.advanceTimeBy(50) }
+        rule.waitForIdle()
+    }
 
     protected fun shot(name: String) {
         rule.waitForIdle()
