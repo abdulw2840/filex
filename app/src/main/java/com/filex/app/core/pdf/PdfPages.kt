@@ -9,6 +9,7 @@ import com.tom_roush.pdfbox.cos.COSObject
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageTree
+import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDDestination
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDNamedDestination
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination
@@ -98,8 +99,7 @@ internal object PdfPages {
     fun twin(doc: PDDocument, page: PDPage): PDPage {
         settle(page.cosObject)
         val copy = doc.importPage(page)
-        // Its own list, so adding to one page doesn't add to the other.
-        (copy.cosObject.getDictionaryObject(COSName.RESOURCES) as? COSDictionary)?.let { copy.cosObject.setItem(COSName.RESOURCES, ownResources(it)) }
+        own(copy)
         copy.cosObject.removeItem(n("StructParents"))
         val notes = COSArray()
         copy.cosObject.array("Annots")?.let { l ->
@@ -116,9 +116,20 @@ internal object PdfPages {
         return copy
     }
 
-    /** A copy of a page's list of fonts and pictures: the things in it are shared, the list isn't. */
-    fun ownResources(r: COSDictionary): COSDictionary = COSDictionary(r).apply {
-        for (k in r.keySet()) (r.getDictionaryObject(k) as? COSDictionary)?.let { setItem(k, COSDictionary(it)) }
+    /**
+     * [page] gets lists of fonts, pictures and parts of its own: what's added to it from now on isn't added to every
+     * page that shared them. The things in the lists are still in the file once.
+     */
+    fun own(page: PDPage) {
+        val d = page.cosObject
+        settle(d)
+        (d.getDictionaryObject(COSName.RESOURCES) as? COSDictionary)?.let { r ->
+            val mine = COSDictionary(r)
+            for (k in r.keySet()) (r.getDictionaryObject(k) as? COSDictionary)?.let { mine.setItem(k, COSDictionary(it)) }
+            // Told to the page itself, which remembers its list: written into the file only, it would go on using the old one.
+            page.resources = PDResources(mine)
+        }
+        (d.getDictionaryObject(COSName.CONTENTS) as? COSArray)?.let { l -> d.setItem(COSName.CONTENTS, COSArray().apply { for (i in 0 until l.size()) add(l.get(i)) }) }
     }
 
     // ------------------------------------------------------------------------------------------ from another file
@@ -134,7 +145,7 @@ internal object PdfPages {
             val from = all.getOrNull(i) ?: throw IllegalArgumentException("Page ${i + 1} can't be read")
             settle(from.cosObject)
             val copy = dst.importPage(from)
-            (copy.cosObject.getDictionaryObject(COSName.RESOURCES) as? COSDictionary)?.let { copy.cosObject.setItem(COSName.RESOURCES, ownResources(it)) }
+            own(copy)
             // Ways back into the old file that mean nothing in the new one.
             for (k in listOf("B", "AA", "PieceInfo", "StructParents", "DPart", "PresSteps", "SeparationInfo")) copy.cosObject.removeItem(n(k))
             if (!map.containsKey(from.cosObject)) map[from.cosObject] = copy.cosObject

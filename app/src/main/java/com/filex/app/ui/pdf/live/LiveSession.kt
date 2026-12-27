@@ -20,7 +20,6 @@ import com.filex.app.core.pdf.LiveFile
 import com.filex.app.core.pdf.LiveFonts
 import com.filex.app.core.pdf.LiveHistory
 import com.filex.app.core.pdf.LiveJson
-import com.filex.app.core.pdf.LiveLayers
 import com.filex.app.core.pdf.LiveMark
 import com.filex.app.core.pdf.LivePage
 import com.filex.app.core.pdf.LivePainter
@@ -48,6 +47,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -162,7 +162,8 @@ internal class LiveSession(context: Context) {
     var ask by mutableStateOf<PasswordAsk?>(null)
 
     val painter = LivePainter { stamp(it) }
-    val layers = LiveLayers { stamp(it) }
+    /** How high a picture is for its width; null until it's loaded. */
+    fun ratio(path: String): Float? = stamp(path)?.let { it.height.toFloat() / it.width }
     private fun stamp(path: String) = renderer.stamp(path) { load -> scope.launch { load() } }
 
     fun map(p: LivePage, whole: Boolean = false): SheetMap = renderer.size(p.from).let { SheetMap(it.width, it.height, p.turn, if (whole) null else p.crop) }
@@ -307,9 +308,10 @@ internal class LiveSession(context: Context) {
 
     /** Shows file [s] with [answers] and its comments drawn into the pages. */
     private suspend fun drawAnswers(s: LiveSource, answers: Map<String, String>) {
-        val copy = withContext(Dispatchers.IO) { PdfShow.copy(s.plain, null, answers) }
+        // Finished even when it isn't wanted any more: nobody else would delete the copy then.
+        val copy = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { PdfShow.copy(s.plain, null, answers) }
         if (copy == null) { s.drawn = answers; return }
-        if (!renderer.swap(s.id, copy)) { copy.delete(); return }
+        if (!kotlinx.coroutines.currentCoroutineContext().isActive || !renderer.swap(s.id, copy)) { copy.delete(); return }
         val old = s.view
         s.view = copy
         s.drawn = answers

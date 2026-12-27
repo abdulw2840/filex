@@ -183,12 +183,13 @@ internal class LiveHands(
             if (sy) dy += midY - cy
             if ((sx && !snapped.first) || (sy && !snapped.second)) tick()
             snapped = sx to sy
-            stage.guides = snapped
+            val r = at.map.ratio
+            stage.guides = listOfNotNull(if (sx) at.toScreen(0.5f, 0f) to at.toScreen(0.5f, r) else null, if (sy) at.toScreen(0f, r / 2) to at.toScreen(1f, r / 2) else null)
             s.liveReplace(moved(m, dx, dy))
         }
-        override fun end() { stage.guides = false to false; s.settle() }
+        override fun end() { stage.guides = emptyList(); s.settle() }
         override fun tap() {
-            stage.guides = false to false
+            stage.guides = emptyList()
             s.settle()
             if (m is LiveText) s.typing = m.id
         }
@@ -420,10 +421,11 @@ internal class LiveHands(
             val w = w0 ?: return
             val x = (w.nx + (p.x - start.x) / at.width).coerceIn(0.03f, 0.97f); val y = (w.ny + (p.y - start.y) / at.height).coerceIn(0.03f, 0.97f)
             val sx = abs(x - 0.5f) < 0.015f; val sy = abs(y - 0.5f) < 0.012f
-            stage.guides = sx to sy
+            val mid = Offset(at.left + at.width / 2, at.top + at.height / 2)
+            stage.guides = listOfNotNull(if (sx) Offset(mid.x, at.top) to Offset(mid.x, at.top + at.height) else null, if (sy) Offset(at.left, mid.y) to Offset(at.left + at.width, mid.y) else null)
             s.live { d -> d.copy(watermark = d.watermark?.copy(nx = if (sx) 0.5f else x, ny = if (sy) 0.5f else y)) }
         }
-        override fun end() { stage.guides = false to false; s.settle() }
+        override fun end() { stage.guides = emptyList(); s.settle() }
         override fun cancel() = end()
     }
 

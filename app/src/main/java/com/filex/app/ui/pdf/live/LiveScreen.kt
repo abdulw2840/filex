@@ -11,6 +11,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -136,12 +136,14 @@ fun PdfLiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> 
     fun leave() { if (s.changed) leaving = true else onClose() }
     BackHandler(onBack = ::leave)
 
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+    // The table the pages lie on: paper has to stand out from it, in daylight too.
+    val table = if (!s.loaded) MaterialTheme.colorScheme.surface else if (s.view == LiveView.PAGES) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerHighest
+    Surface(Modifier.fillMaxSize(), color = table) {
         if (!s.loaded) StartPage(s, draft?.takeIf { !askDraft }, onClose, onPdf = { pick = Pick.OPEN_PDF }, onPictures = { pick = Pick.OPEN_PICTURES }, onBlank = { s.startBlank() }, onDraft = { d -> scope.launch { if (s.resume(d)) draft = null } })
         else Column(Modifier.fillMaxSize()) {
             val quiet = s.view == LiveView.READ && reading.alone
             AnimatedVisibility(!quiet, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
-                Column {
+                Column(Modifier.background(MaterialTheme.colorScheme.surface)) {
                     Bar(s, reading, ::leave) { s.finishTyping(); if (s.tool == LiveTool.CROP) s.leaveTool(true); saving = true }
                     AnimatedVisibility(s.tool == null, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) { Views(s) }
                 }
@@ -258,13 +260,9 @@ private fun Bar(s: LiveSession, r: LiveReading, onBack: () -> Unit, onSave: () -
 /** Read, edit, all pages. */
 @Composable
 private fun Views(s: LiveSession) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.Center) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
-            Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                LiveView.entries.forEach { v ->
-                    IconOption(s.view == v, when (v) { LiveView.READ -> Icons.AutoMirrored.Rounded.MenuBook; LiveView.EDIT -> Icons.Rounded.Edit; LiveView.PAGES -> Icons.Rounded.GridView }, v.label, { s.finishTyping(); s.selected = null; s.view = v }, Modifier.widthIn(min = 56.dp))
-                }
-            }
+    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+        LiveView.entries.forEach { v ->
+            IconOption(s.view == v, when (v) { LiveView.READ -> Icons.AutoMirrored.Rounded.MenuBook; LiveView.EDIT -> Icons.Rounded.Edit; LiveView.PAGES -> Icons.Rounded.GridView }, v.label, { s.finishTyping(); s.selected = null; s.view = v }, Modifier.widthIn(min = 64.dp))
         }
     }
 }

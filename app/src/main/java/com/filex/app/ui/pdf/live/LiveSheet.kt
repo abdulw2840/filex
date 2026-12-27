@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
 import com.filex.app.core.pdf.Affine
 import com.filex.app.core.pdf.FieldKind
+import com.filex.app.core.pdf.LiveLayers
 import com.filex.app.core.pdf.LivePage
 import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
@@ -97,7 +98,8 @@ internal fun paintSheet(c: Canvas, s: LiveSession, page: LivePage, index: Int, a
         for (w in s.doc.words) s.hidden[w]?.get(from)?.forEach { b -> c.drawRect(b.left * unit, b.top * unit, b.right * unit, b.bottom * unit, plain) }
     }
     c.restore()
-    if (!bare) s.layers.draw(c, s.doc, index, map.width, map.height, k, s.name)
+    // What goes on every page belongs to the page as it's seen: turned and cropped.
+    if (!bare) s.painter.draw(c, LiveLayers.of(s.doc, index, map.width, map.height, s.name, s::ratio), at.width)
     // Turned inside out, a little softer than pure black and white.
     if (night) { over.color = 0xFFE4E4E4.toInt(); c.drawRect(0f, 0f, at.width, at.height, over) }
     c.restore()

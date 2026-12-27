@@ -115,8 +115,6 @@ import com.filex.app.ui.common.FxSwitchRow
 import com.filex.app.ui.common.GridAction
 import com.filex.app.ui.common.IconOption
 import com.filex.app.ui.common.OptionGrid
-import com.filex.app.ui.theme.motionEffects
-import com.filex.app.ui.theme.motionFastEffects
 import com.filex.app.ui.theme.motionSpatial
 import kotlin.math.roundToInt
 

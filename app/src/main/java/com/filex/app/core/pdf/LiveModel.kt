@@ -233,6 +233,7 @@ data class LiveText(
     /** Colour behind the text, or null for none. */
     val back: Int? = null,
     val wrap: Float = 0f,
+    val alpha: Float = 1f,
 ) : LiveThing
 
 /** A picture or stamp, [width] page widths wide and [ratio] times as high. [path]: filex's own copy of it. */

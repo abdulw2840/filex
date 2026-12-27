@@ -74,8 +74,8 @@ internal class LiveStage(val session: LiveSession, val list: LazyListState) {
     /** What's being drawn or marked right now, not part of the document yet. */
     var draft by mutableStateOf<LiveMark?>(null)
     var eraser by mutableStateOf<Offset?>(null)
-    /** Lines through the middle of the page, shown while something is lined up with them: down, across. */
-    var guides by mutableStateOf(false to false)
+    /** Lines through the middle of the page (places in the area), shown while something is lined up with them. */
+    var guides by mutableStateOf<List<Pair<Offset, Offset>>>(emptyList())
     /** What's being cropped off, as fractions of the page as it's shown. */
     var crop by mutableStateOf(Margins(0f, 0f, 0f, 0f))
     /** The row is on its way to a page that was asked for: what passes by meanwhile isn't "the current page". */

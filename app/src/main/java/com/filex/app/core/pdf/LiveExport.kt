@@ -1,15 +1,18 @@
 package com.filex.app.core.pdf
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import com.filex.app.core.ops.TaskContext
-import com.tom_roush.pdfbox.cos.COSArray
 import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.blend.BlendMode
+import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
@@ -51,7 +54,8 @@ internal object LiveExport {
         if (pages.isEmpty()) throw IllegalArgumentException("A PDF needs at least one page")
         val task = Steps(outer)
         val picture = j.output.flatten || j.output.gray
-        val steps = 1 + listOf(j.doc.hides, j.doc.watermark != null, j.doc.numbers != null, j.doc.lines?.empty == false, picture || j.output.shrink != null).count { it }
+        val every = j.doc.watermark != null || j.doc.numbers != null || j.doc.lines?.empty == false
+        val steps = 1 + listOf(j.doc.hides, every, picture || j.output.shrink != null).count { it }
         outer.setTotals(pages.size * steps, 0)
 
         val temps = ArrayList<File>()
@@ -118,9 +122,18 @@ internal object LiveExport {
                     over.tell(outer)
                 }
             }
-            j.doc.watermark?.let { w -> outer.status("Adding the watermark…"); PdfTools.stampWatermark(doc, w) { tick(task, it) } }
-            j.doc.numbers?.let { n -> outer.status("Numbering the pages…"); PdfTools.stampNumbers(doc, n) { tick(task, it) } }
-            j.doc.lines?.takeIf { !it.empty }?.let { l -> outer.status("Adding header and footer…"); PdfEdits.stampLines(doc, l, j.name, outer) { tick(task, it) } }
+            if (every) {
+                outer.status("Adding what goes on every page…")
+                val stamps = LiveWriter(doc)
+                val ratios = HashMap<String, Float?>()
+                doc.pages.forEachIndexed { i, p ->
+                    val g = PageGeometry(p)
+                    val marks = LiveLayers.of(j.doc, i, g.shownW, g.shownH, j.name) { path -> ratios.getOrPut(path) { ratioOf(path) } }
+                    stamps.draw(p, marks, g.upright(), g.shownW, g.shownH)
+                    tick(task, i)
+                }
+                stamps.tell(outer)
+            }
             val info = j.doc.info ?: doc.documentInformation.let { LiveInfo(it.title.orEmpty(), it.author.orEmpty(), it.subject.orEmpty(), it.keywords.orEmpty()) }
             if (picture) {
                 outer.status(if (j.output.gray) "Making it black and white…" else "Making it smaller…")
@@ -180,8 +193,17 @@ internal object LiveExport {
         return made.map { it ?: throw IllegalStateException("A page is missing") }
     }
 
+    /** How high a picture is for its width, the right way up. */
+    private fun ratioOf(path: String): Float? = PdfTools.decodeSampled(File(path), 200)?.let { b -> (b.height.toFloat() / b.width).also { b.recycle() } }
+
     private fun picturePage(doc: PDDocument, f: PageFrom.Picture): PDPage {
-        val bmp = PdfTools.decodeSampled(File(f.path), 3000) ?: throw IllegalArgumentException("One of the pictures can't be read any more")
+        val read = PdfTools.decodeSampled(File(f.path), 3000) ?: throw IllegalArgumentException("One of the pictures can't be read any more")
+        // Whatever is see-through shows the paper.
+        val bmp = if (solid(read)) read else Bitmap.createBitmap(read.width, read.height, Bitmap.Config.ARGB_8888).also { o ->
+            Canvas(o).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(read, 0f, 0f, null) }
+            o.setHasAlpha(false)
+            read.recycle()
+        }
         try {
             val page = PDPage(PDRectangle(f.width, f.height))
             val img = JPEGFactory.createFromImage(doc, bmp, 0.92f)
@@ -191,6 +213,15 @@ internal object LiveExport {
             bmp.recycle()
         }
     }
+}
+
+/** Nothing in [b] is see-through. Then it's marked so: a PDF would keep a second picture just to say it. */
+private fun solid(b: Bitmap): Boolean {
+    if (!b.hasAlpha()) return true
+    val row = IntArray(b.width)
+    for (y in 0 until b.height) { b.getPixels(row, 0, b.width, 0, y, b.width, 1); if (row.any { it ushr 24 != 255 }) return false }
+    b.setHasAlpha(false)
+    return true
 }
 
 /** Puts marks into the pages of [doc]: letters as real text, drawings as lines, sharp at any size. */
@@ -209,10 +240,7 @@ internal class LiveWriter(private val doc: PDDocument) {
     /** [toPage]: from points on the page as it was shown while editing (origin bottom left, [w] × [h]) to the page's own. */
     fun draw(page: PDPage, marks: List<LiveMark>, toPage: Matrix, w: Float, h: Float) {
         if (marks.isEmpty()) return
-        // Lists of parts, fonts or pictures that several pages share would get this on all of them.
-        PdfPages.settle(page.cosObject)
-        (page.cosObject.getDictionaryObject(COSName.RESOURCES) as? COSDictionary)?.let { page.cosObject.setItem(COSName.RESOURCES, PdfPages.ownResources(it)) }
-        (page.cosObject.getDictionaryObject(COSName.CONTENTS) as? COSArray)?.let { l -> page.cosObject.setItem(COSName.CONTENTS, COSArray().apply { for (i in 0 until l.size()) add(l.get(i)) }) }
+        PdfPages.own(page)
         PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
             cs.transform(toPage)
             for (m in marks) {
@@ -229,7 +257,7 @@ internal class LiveWriter(private val doc: PDDocument) {
                     is LiveThing -> {
                         cs.transform(Affine.turn(-m.turn).then(Affine.move(m.cx * w, h - m.cy * w)).pdf())
                         when (m) {
-                            is LiveText -> text(cs, m, w)
+                            is LiveText -> if (m.alpha < 0.995f) group(cs, m, w) else text(cs, m, w)
                             is LivePicture -> picture(cs, m, w)
                             is LiveSign -> {
                                 val k = m.width * w
@@ -286,6 +314,19 @@ internal class LiveWriter(private val doc: PDDocument) {
         if (inside != null) cs.fillAndStroke() else cs.stroke()
     }
 
+    /** See-through as a whole: letters, their outline and their background don't shine through each other. */
+    private fun group(cs: PDPageContentStream, t: LiveText, w: Float) {
+        val b = LiveFonts.block(t)
+        val x = (b.width / 2 + t.size) * w; val y = (b.height / 2 + t.size) * w
+        val form = PDFormXObject(doc)
+        form.bBox = PDRectangle(-x, -y, 2 * x, 2 * y)
+        form.resources = PDResources()
+        form.cosObject.setItem(COSName.GROUP, COSDictionary().apply { setItem(COSName.TYPE, COSName.GROUP); setItem(COSName.S, COSName.TRANSPARENCY) })
+        form.cosObject.createOutputStream(COSName.FLATE_DECODE).use { o -> PDPageContentStream(doc, form, o).use { text(it, t, w) } }
+        cs.setGraphicsStateParameters(state(t.alpha.coerceIn(0.02f, 1f), false))
+        cs.drawForm(form)
+    }
+
     private fun text(cs: PDPageContentStream, t: LiveText, w: Float) {
         val b = LiveFonts.block(t)
         val left = -b.width / 2; val top = -b.height / 2
@@ -323,7 +364,7 @@ internal class LiveWriter(private val doc: PDDocument) {
             val bmp = PdfTools.decodeSampled(File(p.path), 2400) ?: throw IllegalArgumentException("One of the pictures can't be read any more")
             try {
                 // Drawings, logos and cut-out signatures stay exact; photos would only make the file huge that way.
-                if (bmp.hasAlpha() && bmp.width.toLong() * bmp.height <= 2_500_000) LosslessFactory.createFromImage(doc, bmp) else JPEGFactory.createFromImage(doc, bmp, 0.92f)
+                if (!solid(bmp) && bmp.width.toLong() * bmp.height <= 2_500_000) LosslessFactory.createFromImage(doc, bmp) else JPEGFactory.createFromImage(doc, bmp, 0.92f)
             } finally {
                 bmp.recycle()
             }

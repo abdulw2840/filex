@@ -14,7 +14,7 @@ object TempFiles {
 
     /** Folders that only hold copies made for a single look: gone at the next start. */
     private val throwaway = listOf("open", "teledrive-share", "teledrive-share-out", "share", "localsend")
-    private val loosePrefixes = listOf("apkicon_", "bundle_base_", "antisplit_", "ssaid_", "filex_dec_", "install_")
+    private val loosePrefixes = listOf("apkicon_", "bundle_base_", "antisplit_", "ssaid_", "filex_dec_", "filex_view_", "filex_live_", "filex_pages_", "install_")
 
     private fun roots(ctx: Context) = listOfNotNull(ctx.cacheDir, ctx.externalCacheDir)
 

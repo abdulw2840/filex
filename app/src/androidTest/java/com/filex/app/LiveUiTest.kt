@@ -53,13 +53,16 @@ class LiveUiTest {
     private val s get() = screen.session as LiveSession
 
     private fun show(files: List<File>, dark: Boolean = false) {
+        // Nothing left over from the test before.
+        File(Samples.ctx.filesDir, "live").deleteRecursively(); File(Samples.ctx.filesDir, "signatures.json").delete()
         screen = Screen.PdfLive(files.map { it.path }, dir.path)
         rule.setContent { FilexTheme(if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) { PdfLiveScreen(screen, { true }, {}, {}) } }
         if (files.isNotEmpty()) rule.waitUntil(20_000) { screen.session != null && s.loaded && s.busy == null }
         settle()
     }
 
-    private fun settle(ms: Long = 900) { rule.waitForIdle(); Thread.sleep(ms); rule.waitForIdle() }
+    /** Lets [ms] pass, for what's on the screen (it has a clock of its own in tests) and for what works in the background. */
+    private fun settle(ms: Long = 900) { rule.waitForIdle(); Thread.sleep(ms); rule.mainClock.advanceTimeBy(ms); rule.waitForIdle() }
 
     private fun shot(name: String) {
         rule.waitForIdle()
@@ -80,15 +83,15 @@ class LiveUiTest {
         assertEquals("the next page", 1, s.index)
         // Hold page 2, carry it to the right edge, wait there while the row moves on, let go.
         rule.onRoot().performTouchInput { down(Offset(width * 0.5f, height * 0.5f)) }
-        Thread.sleep(700); rule.waitForIdle()
+        settle(700)
         rule.onRoot().performTouchInput { moveBy(Offset(30f, 0f)) }
         settle(500)
         shot("02-held")
         rule.onRoot().performTouchInput { for (i in 1..12) moveTo(Offset(width * (0.5f + 0.46f * i / 12f), height * 0.45f), 16) }
-        Thread.sleep(1500)
+        settle(1100)
         shot("03-at-the-edge")
         rule.onRoot().performTouchInput { for (i in 1..6) moveTo(Offset(width * (0.96f - 0.36f * i / 6f), height * 0.45f), 16) }
-        Thread.sleep(300)
+        settle(300)
         rule.onRoot().performTouchInput { up() }
         settle(1200)
         shot("04-dropped")
@@ -143,7 +146,7 @@ class LiveUiTest {
         rule.onNodeWithContentDescription("Done").performClick(); settle(500)
 
         tool("Highlight")
-        Thread.sleep(1500)
+        settle(1500)
         rule.onRoot().performTouchInput { down(Offset(width * 0.2f, height * 0.262f)); for (i in 1..12) moveTo(Offset(width * (0.2f + i * 0.04f), height * 0.262f), 16); up() }
         settle(400)
         shot("15-highlighted")
@@ -220,11 +223,15 @@ class LiveUiTest {
         shot("30-read")
         // Hold a word: it's selected.
         rule.onRoot().performTouchInput { down(Offset(width * 0.3f, height * 0.27f)) }
-        Thread.sleep(800)
+        settle(800)
         rule.onRoot().performTouchInput { moveBy(Offset(width * 0.2f, 0f), 50); up() }
         settle()
         shot("31-selected")
-        rule.onNodeWithContentDescription("Find in document").performClick(); settle(400)
+        rule.onNodeWithText("Mark").performClick(); settle()
+        assertTrue("marked while reading", s.page!!.marks.single() is LiveBand)
+        shot("31b-marked")
+        rule.onNodeWithContentDescription("Find in document").performClick(); settle(600)
+        shot("31c-find")
         rule.onNode(hasSetTextAction()).performTextInput("delta")
         rule.waitUntil(15_000) { rule.onAllNodesWithText("1 of ", substring = true).fetchSemanticsNodes().isNotEmpty() }
         settle()

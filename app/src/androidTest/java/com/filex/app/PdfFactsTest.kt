@@ -114,5 +114,6 @@ class PdfFactsTest {
         val out = File(dir, "inherit-out.pdf")
         PdfTools.run(PdfJob.Organize(f, listOf(0), emptyMap(), out, null), Quiet)
         assertEquals("INHERITED", PDDocument.load(out).use { PDFTextStripper().getText(it).trim() })
+        assertTrue(PDDocument.load(out).use { d -> d.getPage(0).resources.fontNames.any() })
     }
 }

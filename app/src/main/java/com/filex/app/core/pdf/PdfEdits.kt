@@ -231,8 +231,21 @@ internal object PdfEdits {
 
     private fun headerFooter(j: HeaderFooterJob, task: TaskContext): File = edit(j.input, j.password).use { doc ->
         if (j.header.isBlank() && j.footer.isBlank()) throw IllegalArgumentException("Type a header or a footer")
-        task.setTotals(doc.numberOfPages, 0)
-        stampLines(doc, LiveLines(j.header, j.headerAlign, j.footer, j.footerAlign, j.fontSize, j.skipFirst), j.input.nameWithoutExtension, task) { task.tick("Page ${it + 1}") }
+        val font = PdfFont(doc)
+        val n = doc.numberOfPages
+        val date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        task.setTotals(n, 0)
+        doc.pages.forEachIndexed { i, page ->
+            if (j.skipFirst && i == 0) { task.tick("Page 1"); return@forEachIndexed }
+            fun fill(t: String) = t.replace("{n}", "${i + 1}").replace("{total}", "$n").replace("{date}", date).replace("{file}", j.input.nameWithoutExtension)
+            val g = PageGeometry(page)
+            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                if (j.header.isNotBlank()) line(cs, font, g, fill(j.header), j.headerAlign, top = true, j.fontSize)
+                if (j.footer.isNotBlank()) line(cs, font, g, fill(j.footer), j.footerAlign, top = false, j.fontSize)
+            }
+            task.tick("Page ${i + 1}")
+        }
+        font.tell(task)
         doc.save(j.out)
         j.out
     }
@@ -240,22 +253,6 @@ internal object PdfEdits {
     /** What {n}, {total}, {date} and {file} in a header or footer stand for. */
     fun fillIn(t: String, page: Int, pages: Int, file: String): String = t.replace("{n}", "${page + 1}").replace("{total}", "$pages")
         .replace("{date}", SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())).replace("{file}", file)
-
-    fun stampLines(doc: PDDocument, j: LiveLines, file: String, task: TaskContext, each: (Int) -> Unit) {
-        val font = PdfFont(doc)
-        val n = doc.numberOfPages
-        doc.pages.forEachIndexed { i, page ->
-            if (j.skipFirst && i == 0) { each(0); return@forEachIndexed }
-            fun fill(t: String) = fillIn(t, i, n, file)
-            val g = PageGeometry(page)
-            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-                if (j.header.isNotBlank()) line(cs, font, g, fill(j.header), j.headerAlign, top = true, j.size)
-                if (j.footer.isNotBlank()) line(cs, font, g, fill(j.footer), j.footerAlign, top = false, j.size)
-            }
-            each(i)
-        }
-        font.tell(task)
-    }
 
     private fun line(cs: PDPageContentStream, font: PdfFont, g: PageGeometry, text: String, align: Int, top: Boolean, size: Float) {
         val t = font.safe(text)

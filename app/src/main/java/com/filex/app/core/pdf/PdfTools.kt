@@ -395,17 +395,11 @@ object PdfTools {
     }
 
     private fun watermark(j: PdfJob.Watermark, task: TaskContext): File = load(j.input, j.password).use { doc ->
-        if (j.spec.image == null && j.spec.text.isBlank()) throw IllegalArgumentException("Enter watermark text or pick an image")
+        val s = j.spec
+        if (s.image == null && s.text.isBlank()) throw IllegalArgumentException("Enter watermark text or pick an image")
         doc.isAllSecurityToBeRemoved = true
-        task.setTotals(parsePages(j.spec.pages, doc.numberOfPages).size, 0)
-        stampWatermark(doc, j.spec) { task.tick("Page ${it + 1}") }
-        doc.save(j.out)
-        j.out
-    }
-
-    /** Puts watermark [s] on the pages of [doc]; [each] is told every page that's done. */
-    internal fun stampWatermark(doc: PDDocument, s: WatermarkSpec, each: (Int) -> Unit) {
         val targets = parsePages(s.pages, doc.numberOfPages)
+        task.setTotals(targets.size, 0)
         val gs = PDExtendedGraphicsState().apply { nonStrokingAlphaConstant = s.opacity.coerceIn(0.05f, 1f) }
         val stamp: PDImageXObject? = s.image?.let { f ->
             val bmp = decodeSampled(f, 1600) ?: throw IllegalArgumentException("Can't read ${f.name}")
@@ -448,39 +442,37 @@ object PdfTools {
                     }
                 }
             }
-            each(idx)
+            task.tick("Page ${idx + 1}")
         }
-    }
-
-    private fun pageNumbers(j: PdfJob.PageNumbers, task: TaskContext): File = load(j.input, j.password).use { doc ->
-        doc.isAllSecurityToBeRemoved = true
-        task.setTotals(doc.numberOfPages, 0)
-        stampNumbers(doc, LiveNumbers(j.format, j.anchor, j.fontSize, j.skipFirst)) { task.tick("Page ${it + 1}") }
         doc.save(j.out)
         j.out
     }
 
-    internal fun stampNumbers(doc: PDDocument, j: LiveNumbers, each: (Int) -> Unit) {
+    private fun pageNumbers(j: PdfJob.PageNumbers, task: TaskContext): File = load(j.input, j.password).use { doc ->
+        doc.isAllSecurityToBeRemoved = true
         val font = PDType1Font.HELVETICA
         val total = doc.numberOfPages
+        task.setTotals(total, 0)
         doc.pages.forEachIndexed { idx, page ->
-            if (j.skipFirst && idx == 0) { each(0); return@forEachIndexed }
+            if (j.skipFirst && idx == 0) { task.tick("Page 1"); return@forEachIndexed }
             val label = j.format.replace("{n}", "${idx + 1}").replace("{total}", "$total")
             val safe = label.filter { canEncode(it.toString()) }
             val g = PageGeometry(page)
             val box = PDRectangle(g.shownW, g.shownH)
-            val tw = font.getStringWidth(safe) / 1000f * j.size
+            val tw = font.getStringWidth(safe) / 1000f * j.fontSize
             val cx = box.lowerLeftX + box.width * j.anchor.nx
             val baseY = box.lowerLeftY + box.height * (1f - j.anchor.ny)
             val x = clampIn(cx - tw / 2, box.lowerLeftX + 18f, box.upperRightX - tw - 18f)
-            val y = clampIn(baseY, box.lowerLeftY + 18f, box.upperRightY - j.size - 12f)
+            val y = clampIn(baseY, box.lowerLeftY + 18f, box.upperRightY - j.fontSize - 12f)
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                 cs.transform(g.upright())
-                cs.beginText(); cs.setFont(font, j.size); cs.setNonStrokingColor(70, 70, 70)
+                cs.beginText(); cs.setFont(font, j.fontSize); cs.setNonStrokingColor(70, 70, 70)
                 cs.newLineAtOffset(x, y); cs.showText(safe); cs.endText()
             }
-            each(idx)
+            task.tick("Page ${idx + 1}")
         }
+        doc.save(j.out)
+        j.out
     }
 
     // ---------------------------------------------------------------- optimize

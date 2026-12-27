@@ -191,9 +191,22 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Un
             error = "Can't open PDF: ${e.message ?: e.javaClass.simpleName}"
         }
     }
-    DisposableEffect(Unit) { onDispose { doc?.close(); plainCopy?.delete() } }
+    // Highlights, comments and form answers: Android's renderer leaves them out, so the pages come from a copy that has
+    // them on it, as soon as it's made.
+    var fullCopy by remember { mutableStateOf<File?>(null) }
+    LaunchedEffect(doc) {
+        val d = doc ?: return@LaunchedEffect
+        if (fullCopy != null) return@LaunchedEffect
+        val from = plainCopy ?: File(path)
+        val copy = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { com.filex.app.core.pdf.PdfShow.copy(from) } ?: return@LaunchedEffect
+        val full = if (coroutineContext[kotlinx.coroutines.Job]?.isActive == false) null else runCatching { PdfDoc(copy) }.getOrNull()
+        if (full == null || full.count != d.count) { full?.close(); copy.delete(); return@LaunchedEffect }
+        fullCopy = copy; doc = full
+        d.close()
+    }
+    DisposableEffect(Unit) { onDispose { doc?.close(); plainCopy?.delete(); fullCopy?.delete() } }
     // Text and links of the pages, for selecting, copying and tapping links.
-    val layers = remember(doc) { doc?.let { PdfTextLayers(plainCopy ?: File(path)) } }
+    val layers = remember(doc) { doc?.let { PdfTextLayers(fullCopy ?: plainCopy ?: File(path)) } }
     DisposableEffect(layers) { onDispose { layers?.close() } }
     var selection by remember { mutableStateOf<TextSelection?>(null) }
     BackHandler(enabled = selection != null) { selection = null }
@@ -224,7 +237,7 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Un
         hits = emptyList(); current = 0
         if (query.trim().length < 2 || doc == null) { searching = null; return@LaunchedEffect }
         kotlinx.coroutines.delay(400)
-        val src = plainCopy ?: File(path)
+        val src = fullCopy ?: plainCopy ?: File(path)
         searching = "Searching…"
         hits = runCatching {
             kotlinx.coroutines.runInterruptible(Dispatchers.IO) {

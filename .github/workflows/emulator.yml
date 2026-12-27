@@ -1,6 +1,7 @@
 name: Emulator tests
 
-# Runs the app on a real Android system: rendering, touches, files, screenshots.
+# Runs the app on a real Android system: rendering, touches, files, screenshots. Built once, then the tests run side by
+# side on several emulators.
 on:
   workflow_dispatch:
     inputs:
@@ -19,9 +20,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  emulator:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -31,6 +32,55 @@ jobs:
           java-version: '21'
 
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      # A debug build signed with the debug key: only ever installed on the emulators.
+      - name: Build the app and its tests
+        run: |
+          chmod +x gradlew
+          env -u CI ./gradlew assembleDebug assembleDebugAndroidTest -PtestAbi=x86_64 --console=plain
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-apks
+          retention-days: 3
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+  # The plain unit tests, without waiting for the emulators.
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: |
+          chmod +x gradlew
+          env -u CI ./gradlew testDebugUnitTest --console=plain
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tests:
+          - com.filex.app.PdfFactsTest,com.filex.app.LiveExportTest
+          - com.filex.app.LiveUiTest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-apks
+          path: app/build/outputs/apk
 
       - name: Let the emulator use hardware acceleration
         run: |
@@ -38,16 +88,10 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # A debug build signed with the debug key: only ever installed on this emulator.
-      - name: Build the app and its tests
-        run: |
-          chmod +x gradlew
-          env -u CI ./gradlew assembleDebug assembleDebugAndroidTest -PtestAbi=x86_64 --console=plain
-
       - name: Run on the emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          TESTS: ${{ inputs.tests }}
+          TESTS: ${{ inputs.tests || matrix.tests }}
         with:
           api-level: 34
           target: google_apis
@@ -60,5 +104,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: emulator
+          name: emulator-${{ strategy.job-index }}
           path: out/

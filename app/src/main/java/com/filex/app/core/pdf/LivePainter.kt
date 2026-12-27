@@ -81,12 +81,16 @@ class LivePainter(private val pictures: (String) -> Bitmap?) {
     private fun text(c: Canvas, t: LiveText, w: Float) {
         val b = LiveFonts.block(t)
         val left = -b.width / 2; val top = -b.height / 2
+        // See-through as a whole: letters, their outline and their background don't shine through each other.
+        val whole = t.alpha < 0.995f
+        if (whole) { val m = t.size; c.saveLayerAlpha((left - m) * w, (top - m) * w, (-left + m) * w, (-top + m) * w, (t.alpha * 255).toInt().coerceIn(0, 255)) }
         t.back?.let { fill.color = it; val p = LiveTexts.PAD * t.size; c.drawRect((left - p) * w, (top - p / 2) * w, (-left + p) * w, (-top + p / 2) * w, fill) }
         val paint = LiveFonts.paint(t.face, t.size * w, t.bold)
         paint.color = t.color
         b.lines.forEachIndexed { i, l ->
             if (l.isNotEmpty()) c.drawText(l, (left + LiveTexts.start(t, b, i)) * w, (top + (i * LiveTexts.LINE + LiveTexts.BASE) * t.size) * w, paint)
         }
+        if (whole) c.restore()
     }
 
     private fun picture(c: Canvas, p: LivePicture, w: Float) {
@@ -129,81 +133,62 @@ class LivePainter(private val pictures: (String) -> Bitmap?) {
         val bmp = Bitmap.createBitmap((w * k).toInt().coerceIn(1, 8000), (h * k).toInt().coerceIn(1, 8000), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.translate(w * k / 2, h * k / 2)
-        text(c, t.copy(back = null), k)
+        text(c, t.copy(back = null, alpha = 1f), k)
         return Drawn(bmp, w, h)
     }
 }
 
 /**
- * What goes on every page (watermark, numbers, header and footer) for the screen, in the places [PdfTools.stampWatermark],
- * [PdfTools.stampNumbers] and [PdfEdits.stampLines] put it in the PDF. The page is [w] × [h] points as shown, [k] pixels
- * per point, its top left corner at (0, 0).
+ * What goes on every page (watermark, numbers, header and footer) as ordinary things on a page: the screen and the PDF
+ * draw them like everything else, so they can't differ.
  */
-class LiveLayers(private val pictures: (String) -> Bitmap?) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
+object LiveLayers {
+    /** Dark grey, like a printed page number. */
+    private const val QUIET = 0xFF464646.toInt()
 
-    private fun letters(size: Float, bold: Boolean, color: Int, alpha: Float = 1f) {
-        p.typeface = if (bold) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.SANS_SERIF
-        p.textSize = size; p.color = color; p.alpha = (alpha * 255).toInt()
+    /**
+     * For page [page] of [doc], [w] × [h] points as it's shown (turned and cropped); places are in widths of that.
+     * [ratio] gives the height of a picture for each width, or null while it isn't known.
+     */
+    fun of(doc: LiveDoc, page: Int, w: Float, h: Float, file: String, ratio: (String) -> Float?): List<LiveMark> {
+        val out = ArrayList<LiveMark>()
+        doc.watermark?.let { watermark(it, page, doc.pages.size, w, h, ratio, out) }
+        doc.numbers?.takeIf { !(it.skipFirst && page == 0) }?.let { n ->
+            val t = n.format.replace("{n}", "${page + 1}").replace("{total}", "${doc.pages.size}")
+            val tw = LiveFonts.width(t, Face.SANS) * n.size
+            fun clamp(v: Float, lo: Float, hi: Float) = if (hi < lo) lo else v.coerceIn(lo, hi)
+            out += line(t, clamp(w * n.anchor.nx - tw / 2, 18f, w - tw - 18f), clamp(h * n.anchor.ny, n.size + 12f, h - 18f), tw, n.size, w)
+        }
+        doc.lines?.takeIf { !it.empty && !(it.skipFirst && page == 0) }?.let { l ->
+            for ((text, align, y) in listOf(Triple(l.header, l.headerAlign, 24f + l.size), Triple(l.footer, l.footerAlign, h - 24f))) {
+                if (text.isBlank()) continue
+                val t = PdfEdits.fillIn(text, page, doc.pages.size, file)
+                val tw = LiveFonts.width(t, Face.SANS) * l.size
+                out += line(t, when (align) { 0 -> 36f; 1 -> (w - tw) / 2; else -> w - 36f - tw }.coerceAtLeast(4f), y, tw, l.size, w)
+            }
+        }
+        return out
     }
 
-    fun draw(c: Canvas, doc: LiveDoc, page: Int, w: Float, h: Float, k: Float, file: String) {
-        doc.watermark?.let { watermark(c, it, page, doc.pages.size, w, h, k) }
-        doc.numbers?.let { numbers(c, it, page, doc.pages.size, w, h, k) }
-        doc.lines?.let { lines(c, it, page, doc.pages.size, w, h, k, file) }
-    }
+    /** One line of text that starts at [x] and stands on [y], in points from the top left. */
+    private fun line(t: String, x: Float, y: Float, tw: Float, size: Float, w: Float) =
+        LiveText(0, (x + tw / 2) / w, (y - (LiveTexts.BASE - LiveTexts.LINE / 2) * size) / w, 0f, t, size / w, QUIET)
 
-    private fun watermark(c: Canvas, s: WatermarkSpec, page: Int, pages: Int, w: Float, h: Float, k: Float) {
+    private fun watermark(s: WatermarkSpec, page: Int, pages: Int, w: Float, h: Float, ratio: (String) -> Float?, out: MutableList<LiveMark>) {
         if (s.pages.isNotBlank() && runCatching { page !in PdfTools.parsePages(s.pages, pages) }.getOrDefault(false)) return
         val short = min(w, h)
-        val at = if (s.tiled) listOf(0.2f, 0.5f, 0.8f).flatMap { x -> listOf(0.2f, 0.5f, 0.8f).map { y -> x to y } } else listOf(s.nx to s.ny)
         val alpha = s.opacity.coerceIn(0.05f, 1f)
+        val at = if (s.tiled) listOf(0.2f, 0.5f, 0.8f).flatMap { x -> listOf(0.2f, 0.5f, 0.8f).map { y -> x to y } } else listOf(s.nx to s.ny)
         for ((x, y) in at) {
-            c.save()
-            c.translate(w * x * k, h * y * k)
-            // The PDF counts angles the other way round.
-            c.rotate(-s.rotation)
             val img = s.image
+            // The angle counts the other way round there.
             if (img != null) {
-                val b = pictures(img.path)
-                val iw = (short * 0.3f * s.scale * if (s.tiled) 0.55f else 1f).coerceAtLeast(24f) * k
-                if (b != null) { p.alpha = (alpha * 255).toInt(); val ih = iw * b.height / b.width; c.drawBitmap(b, null, RectF(-iw / 2, -ih / 2, iw / 2, ih / 2), p) }
+                val r = ratio(img.path) ?: return
+                out += LivePicture(0, x, y * h / w, -s.rotation, img.path, (short * 0.3f * s.scale * if (s.tiled) 0.55f else 1f).coerceAtLeast(24f) / w, r, alpha)
             } else if (s.text.isNotBlank()) {
-                val plain = s.text.all { it.code < 0x100 }
-                val size = if (plain) (short / 14f * s.scale * if (s.tiled) 0.65f else 1f).coerceIn(8f, 120f) * k else {
-                    letters(100f, true, s.color)
-                    (short * 0.06f * s.text.length.coerceAtMost(30) / 2f * s.scale * if (s.tiled) 0.55f else 1f).coerceAtLeast(24f) * k * 100f / p.measureText(s.text).coerceAtLeast(1f)
-                }
-                letters(size, true, s.color, alpha)
-                c.drawText(s.text, -p.measureText(s.text) / 2, size / 3, p)
+                out += LiveText(0, x, y * h / w, -s.rotation, s.text, (short / 14f * s.scale * if (s.tiled) 0.65f else 1f).coerceIn(8f, 120f) / w, s.color, bold = true, alpha = alpha)
             }
-            c.restore()
         }
-    }
-
-    private fun numbers(c: Canvas, n: LiveNumbers, page: Int, pages: Int, w: Float, h: Float, k: Float) {
-        if (n.skipFirst && page == 0) return
-        letters(n.size * k, false, 0xFF464646.toInt())
-        val t = n.format.replace("{n}", "${page + 1}").replace("{total}", "$pages")
-        val tw = p.measureText(t) / k
-        fun clamp(v: Float, lo: Float, hi: Float) = if (hi < lo) lo else v.coerceIn(lo, hi)
-        val x = clamp(w * n.anchor.nx - tw / 2, 18f, w - tw - 18f)
-        val y = clamp(h * (1f - n.anchor.ny), 18f, h - n.size - 12f)
-        c.drawText(t, x * k, (h - y) * k, p)
-    }
-
-    private fun lines(c: Canvas, l: LiveLines, page: Int, pages: Int, w: Float, h: Float, k: Float, file: String) {
-        if (l.skipFirst && page == 0) return
-        letters(l.size * k, false, 0xFF4D4D4D.toInt())
-        fun one(text: String, align: Int, y: Float) {
-            if (text.isBlank()) return
-            val t = PdfEdits.fillIn(text, page, pages, file)
-            val tw = p.measureText(t) / k
-            val x = when (align) { 0 -> 36f; 1 -> (w - tw) / 2; else -> w - 36f - tw }.coerceAtLeast(4f)
-            c.drawText(t, x * k, y * k, p)
-        }
-        one(l.header, l.headerAlign, 24f + l.size)
-        one(l.footer, l.footerAlign, h - 24f)
     }
 }
 

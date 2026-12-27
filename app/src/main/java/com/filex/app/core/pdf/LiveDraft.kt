@@ -99,7 +99,7 @@ object LiveJson {
         when (m) {
             is LiveText -> {
                 put("kind", "text"); put("text", m.text); put("size", m.size); put("color", m.color); put("face", m.face.name); put("bold", m.bold)
-                put("align", m.align); m.back?.let { put("back", it) }; put("wrap", m.wrap)
+                put("align", m.align); m.back?.let { put("back", it) }; put("wrap", m.wrap); put("alpha", m.alpha)
             }
             is LivePicture -> { put("kind", "picture"); put("path", m.path); put("w", m.width); put("ratio", m.ratio); put("alpha", m.alpha) }
             is LiveSign -> {
@@ -121,7 +121,7 @@ object LiveJson {
         val x = o.optDouble("x", 0.0).toFloat(); val y = o.optDouble("y", 0.0).toFloat(); val turn = o.optDouble("turn", 0.0).toFloat()
         return when (o.getString("kind")) {
             "text" -> LiveText(id, x, y, turn, o.getString("text"), o.f("size"), o.getInt("color"), Face.valueOf(o.getString("face")), o.getBoolean("bold"),
-                o.getInt("align"), if (o.has("back")) o.getInt("back") else null, o.f("wrap"))
+                o.getInt("align"), if (o.has("back")) o.getInt("back") else null, o.f("wrap"), o.f("alpha"))
             "picture" -> LivePicture(id, x, y, turn, o.getString("path"), o.f("w"), o.f("ratio"), o.f("alpha"))
             "sign" -> LiveSign(id, x, y, turn, o.getJSONArray("lines").let { a -> List(a.length()) { trail(a.getJSONArray(it)) } }, o.f("ratio"), o.f("w"), o.getInt("color"), o.f("pen"))
             "shape" -> LiveShape(id, x, y, turn, ShapeKind.valueOf(o.getString("shape")), o.f("w"), o.f("h"), o.getInt("color"), o.f("line"), if (o.has("fill")) o.getInt("fill") else null)

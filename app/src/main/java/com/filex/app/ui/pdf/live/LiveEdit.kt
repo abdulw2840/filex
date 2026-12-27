@@ -290,7 +290,7 @@ private fun PageCell(s: LiveSession, stage: LiveStage, p: LivePage, modifier: Mo
         if (s.renderer.isBroken(p.from)) note("This page can't be shown", at)
         if (here && s.tool == LiveTool.FORM) fields(s, p, at, cs.primary)
         if (here) stage.eraser?.let { drawCircle(Color.Gray.copy(alpha = 0.35f), 14.dp.toPx(), Offset(it.x - offset, it.y)) }
-        if (here) guides(stage, at, cs.tertiary)
+        if (here) stage.guides.forEach { (a, b) -> drawLine(cs.tertiary, a - Offset(offset, 0f), b - Offset(offset, 0f), 1.5.dp.toPx()) }
     }
 }
 
@@ -325,13 +325,6 @@ private fun DrawScope.fields(s: LiveSession, p: LivePage, at: Placed, color: Col
         drawRoundRect(color.copy(alpha = 0.10f), Offset(b.left, b.top), Size(b.right - b.left, b.bottom - b.top), CornerRadius(3.dp.toPx()))
         drawRoundRect(color.copy(alpha = 0.65f), Offset(b.left, b.top), Size(b.right - b.left, b.bottom - b.top), CornerRadius(3.dp.toPx()), style = Stroke(1.dp.toPx()))
     }
-}
-
-private fun DrawScope.guides(stage: LiveStage, at: Placed, color: Color) {
-    val (down, across) = stage.guides
-    val mid = Offset(at.left + at.width / 2, at.top + at.height / 2)
-    if (down) drawLine(color, Offset(mid.x, at.top), Offset(mid.x, at.top + at.height), 1.dp.toPx())
-    if (across) drawLine(color, Offset(at.left, mid.y), Offset(at.left + at.width, mid.y), 1.dp.toPx())
 }
 
 /** The page in the hand: a little bigger than the others, tilted, following the finger. */
