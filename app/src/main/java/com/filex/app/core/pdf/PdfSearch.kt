@@ -52,6 +52,27 @@ object PdfSearch {
     /** True when [text] has [term] in it, judged as [findLoose] does. */
     internal fun hasLoose(text: String, term: String): Boolean = squash(term).let { it.isNotEmpty() && it in squash(text) }
 
+    /**
+     * Where [words] are in [file], judged the way blacking out does it: word → page → boxes (fractions of the page as
+     * shown). [onPage] is told how far it is.
+     */
+    fun findWords(file: File, words: List<String>, onPage: (Int, Int) -> Unit = { _, _ -> }, cancelled: () -> Boolean = { false }): Map<String, Map<Int, List<PdfBox>>> {
+        val out = words.associateWith { HashMap<Int, List<PdfBox>>() }
+        PdfTools.load(file, null).use { doc ->
+            val n = doc.numberOfPages
+            for (p in 0 until n) {
+                if (cancelled()) break
+                onPage(p, n)
+                val texts = listOf(true, false).mapNotNull { sorted -> runCatching { glyphs(doc, p, sorted) }.getOrNull() }
+                for (w in words) {
+                    val found = texts.flatMap { t -> findLoose(t, w).flatMap { g -> PdfPageLayer.lines(g.map { it.cover }) } }.distinct()
+                    if (found.isNotEmpty()) out.getValue(w)[p] = found
+                }
+            }
+        }
+        return out
+    }
+
     private fun match(glyphs: List<Glyph?>, q: String, textOf: (Glyph?) -> String): List<List<Glyph>> {
         val sb = StringBuilder()
         val owner = ArrayList<Glyph?>()

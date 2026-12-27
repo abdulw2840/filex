@@ -280,6 +280,7 @@ object PdfTools {
         is PdfJob.PagesPerSheet -> listOf(pagesPerSheet(job, task))
         is InsertPagesJob, is PageSizeJob, is HeaderFooterJob, is TextToPdfJob, is CompareJob, is BookmarksJob,
         is FillFormJob, is RedactJob, is AnnotateJob -> PdfEdits.run(job, task)
+        is LiveJob -> listOf(LiveExport.run(job, task))
         is PdfJob.Protect -> listOf(protect(job, task))
         is PdfJob.Unlock -> listOf(simpleResave(job.input, job.password, job.out, task) { it.isAllSecurityToBeRemoved = true })
         is PdfJob.Metadata -> listOf(simpleResave(job.input, job.password, job.out, task) { d ->
@@ -327,7 +328,8 @@ object PdfTools {
         val pages = parsePages(j.pages, src.numberOfPages)
         PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dst ->
             task.setTotals(pages.size, 0)
-            pages.forEach { i -> dst.importPage(src.getPage(i)); task.tick("Page ${i + 1}") }
+            PdfShow.bake(src, answersOnly = true)
+            PdfPages.bring(dst, src, pages) { i -> task.tick("Page ${i + 1}") }
             dst.save(j.out)
         }
         j.out
@@ -338,11 +340,12 @@ object PdfTools {
         j.outDir.mkdirs()
         load(j.input, j.password).use { src ->
             src.isAllSecurityToBeRemoved = true
+            PdfShow.bake(src, answersOnly = true)
             val chunks = (0 until src.numberOfPages).chunked(j.every.coerceAtLeast(1))
             task.setTotals(chunks.size, 0)
             chunks.forEachIndexed { idx, chunk ->
                 val f = unique(j.outDir, "${j.baseName}_part${idx + 1}.pdf")
-                PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dst -> chunk.forEach { dst.importPage(src.getPage(it)) }; dst.save(f) }
+                PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dst -> PdfPages.bring(dst, src, chunk); dst.save(f) }
                 outs += f
                 task.tick(f.name)
             }
@@ -350,19 +353,21 @@ object PdfTools {
         return outs
     }
 
-    private fun organize(j: PdfJob.Organize, task: TaskContext): File = load(j.input, j.password).use { src ->
+    /** In the file itself: its bookmarks, form and info stay, and pages taken out are really gone from it. */
+    private fun organize(j: PdfJob.Organize, task: TaskContext): File = load(j.input, j.password).use { doc ->
         if (j.order.isEmpty()) throw IllegalArgumentException("At least one page must remain")
-        src.isAllSecurityToBeRemoved = true
-        PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dst ->
-            task.setTotals(j.order.size, 0)
-            for (i in j.order) {
-                val page = dst.importPage(src.getPage(i))
-                val extra = j.rotations[i] ?: 0
-                if (extra != 0) page.rotation = ((page.rotation + extra) % 360 + 360) % 360
-                task.tick("Page ${i + 1}")
-            }
-            dst.save(j.out)
+        doc.isAllSecurityToBeRemoved = true
+        task.setTotals(j.order.size, 0)
+        val all = doc.pages.toList()
+        val pages = j.order.map { i ->
+            val page = all.getOrNull(i) ?: throw IllegalArgumentException("Page ${i + 1} can't be read")
+            val extra = j.rotations[i] ?: 0
+            if (extra != 0) page.rotation = ((page.rotation + extra) % 360 + 360) % 360
+            task.tick("Page ${i + 1}")
+            page
         }
+        PdfPages.arrange(doc, pages)
+        doc.save(j.out)
         j.out
     }
 
@@ -390,11 +395,17 @@ object PdfTools {
     }
 
     private fun watermark(j: PdfJob.Watermark, task: TaskContext): File = load(j.input, j.password).use { doc ->
-        val s = j.spec
-        if (s.image == null && s.text.isBlank()) throw IllegalArgumentException("Enter watermark text or pick an image")
+        if (j.spec.image == null && j.spec.text.isBlank()) throw IllegalArgumentException("Enter watermark text or pick an image")
         doc.isAllSecurityToBeRemoved = true
+        task.setTotals(parsePages(j.spec.pages, doc.numberOfPages).size, 0)
+        stampWatermark(doc, j.spec) { task.tick("Page ${it + 1}") }
+        doc.save(j.out)
+        j.out
+    }
+
+    /** Puts watermark [s] on the pages of [doc]; [each] is told every page that's done. */
+    internal fun stampWatermark(doc: PDDocument, s: WatermarkSpec, each: (Int) -> Unit) {
         val targets = parsePages(s.pages, doc.numberOfPages)
-        task.setTotals(targets.size, 0)
         val gs = PDExtendedGraphicsState().apply { nonStrokingAlphaConstant = s.opacity.coerceIn(0.05f, 1f) }
         val stamp: PDImageXObject? = s.image?.let { f ->
             val bmp = decodeSampled(f, 1600) ?: throw IllegalArgumentException("Can't read ${f.name}")
@@ -437,48 +448,52 @@ object PdfTools {
                     }
                 }
             }
-            task.tick("Page ${idx + 1}")
+            each(idx)
         }
-        doc.save(j.out)
-        j.out
     }
 
     private fun pageNumbers(j: PdfJob.PageNumbers, task: TaskContext): File = load(j.input, j.password).use { doc ->
         doc.isAllSecurityToBeRemoved = true
+        task.setTotals(doc.numberOfPages, 0)
+        stampNumbers(doc, LiveNumbers(j.format, j.anchor, j.fontSize, j.skipFirst)) { task.tick("Page ${it + 1}") }
+        doc.save(j.out)
+        j.out
+    }
+
+    internal fun stampNumbers(doc: PDDocument, j: LiveNumbers, each: (Int) -> Unit) {
         val font = PDType1Font.HELVETICA
         val total = doc.numberOfPages
-        task.setTotals(total, 0)
         doc.pages.forEachIndexed { idx, page ->
-            if (j.skipFirst && idx == 0) { task.tick("Page 1"); return@forEachIndexed }
+            if (j.skipFirst && idx == 0) { each(0); return@forEachIndexed }
             val label = j.format.replace("{n}", "${idx + 1}").replace("{total}", "$total")
             val safe = label.filter { canEncode(it.toString()) }
             val g = PageGeometry(page)
             val box = PDRectangle(g.shownW, g.shownH)
-            val tw = font.getStringWidth(safe) / 1000f * j.fontSize
+            val tw = font.getStringWidth(safe) / 1000f * j.size
             val cx = box.lowerLeftX + box.width * j.anchor.nx
             val baseY = box.lowerLeftY + box.height * (1f - j.anchor.ny)
             val x = clampIn(cx - tw / 2, box.lowerLeftX + 18f, box.upperRightX - tw - 18f)
-            val y = clampIn(baseY, box.lowerLeftY + 18f, box.upperRightY - j.fontSize - 12f)
+            val y = clampIn(baseY, box.lowerLeftY + 18f, box.upperRightY - j.size - 12f)
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                 cs.transform(g.upright())
-                cs.beginText(); cs.setFont(font, j.fontSize); cs.setNonStrokingColor(70, 70, 70)
+                cs.beginText(); cs.setFont(font, j.size); cs.setNonStrokingColor(70, 70, 70)
                 cs.newLineAtOffset(x, y); cs.showText(safe); cs.endText()
             }
-            task.tick("Page ${idx + 1}")
+            each(idx)
         }
-        doc.save(j.out)
-        j.out
     }
 
     // ---------------------------------------------------------------- optimize
 
     /** Compress / grayscale: re-renders every page with PdfRenderer and rebuilds the PDF from JPEGs. */
-    private fun rasterize(j: PdfJob.Rasterize, task: TaskContext): File {
+    internal fun rasterize(j: PdfJob.Rasterize, task: TaskContext): File {
         val plain = decryptedCopy(j.input, j.password)
+        // With the comments and form answers on it: Android's renderer leaves them out.
+        val look = PdfShow.copy(plain)
         try {
             // Pages go to a temp file as they're made, not RAM: a 500-page scan no longer runs out of memory.
             PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { dst ->
-                ParcelFileDescriptor.open(plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                ParcelFileDescriptor.open(look ?: plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                     PdfRenderer(pfd).use { r ->
                         task.setTotals(r.pageCount, 0)
                         val scale = j.preset.dpi / 72f
@@ -502,6 +517,7 @@ object PdfTools {
                 dst.save(j.out)
             }
         } finally {
+            look?.delete()
             if (plain != j.input) plain.delete()
         }
         if (!j.grayscale && j.out.length() >= j.input.length()) task.warn("Result isn't smaller than the original (${com.filex.app.util.Format.size(j.input.length())} → ${com.filex.app.util.Format.size(j.out.length())}); try a smaller preset")
@@ -515,30 +531,10 @@ object PdfTools {
      * masks, black-and-white scans, CMYK colour, formats Android can't read).
      */
     private fun smartCompress(j: PdfJob.SmartCompress, task: TaskContext): File {
-        var shrunk = 0
-        load(j.input, j.password).use { doc ->
+        val shrunk = load(j.input, j.password).use { doc ->
             doc.isAllSecurityToBeRemoved = true
             task.setTotals(doc.numberOfPages, 0)
-            // A picture used on many pages (a logo, a background) is shrunk once and shared again.
-            val seen = java.util.IdentityHashMap<Any, PDImageXObject?>()
-            // Groups can contain each other: each is looked into once, or a few of them could take hours.
-            val groups = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
-            fun walk(res: com.tom_roush.pdfbox.pdmodel.PDResources?, box: PDRectangle, depth: Int) {
-                if (res == null || depth > 8) return
-                for (name in res.xObjectNames.toList()) {
-                    val x = runCatching { res.getXObject(name) }.getOrNull() ?: continue
-                    when (x) {
-                        is com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject -> if (groups.add(x.cosObject)) walk(x.resources, box, depth + 1)
-                        is PDImageXObject -> {
-                            val key = x.cosObject
-                            val smaller = if (seen.containsKey(key)) seen[key] else smallerImage(doc, x, box, j.preset).also { seen[key] = it }
-                            if (smaller != null) { res.put(name, smaller); shrunk++ }
-                        }
-                    }
-                }
-            }
-            doc.pages.forEachIndexed { i, page -> walk(page.resources, page.mediaBox, 0); task.tick("Page ${i + 1}") }
-            doc.save(j.out)
+            shrinkPictures(doc, j.preset) { task.tick("Page ${it + 1}") }.also { doc.save(j.out) }
         }
         val before = j.input.length(); val after = j.out.length()
         if (after >= before) {
@@ -550,6 +546,31 @@ object PdfTools {
             "This PDF has no pictures that could be made smaller; only repacking helped (${com.filex.app.util.Format.size(before)} → ${com.filex.app.util.Format.size(after)})."
         )
         return j.out
+    }
+
+    /** Makes the pictures in [doc] smaller where that's worth it; returns how many. */
+    internal fun shrinkPictures(doc: PDDocument, preset: CompressPreset, each: (Int) -> Unit): Int {
+        var shrunk = 0
+        // A picture used on many pages (a logo, a background) is shrunk once and shared again.
+        val seen = java.util.IdentityHashMap<Any, PDImageXObject?>()
+        // Groups can contain each other: each is looked into once, or a few of them could take hours.
+        val groups = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+        fun walk(res: com.tom_roush.pdfbox.pdmodel.PDResources?, box: PDRectangle, depth: Int) {
+            if (res == null || depth > 8) return
+            for (name in res.xObjectNames.toList()) {
+                val x = runCatching { res.getXObject(name) }.getOrNull() ?: continue
+                when (x) {
+                    is com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject -> if (groups.add(x.cosObject)) walk(x.resources, box, depth + 1)
+                    is PDImageXObject -> {
+                        val key = x.cosObject
+                        val smaller = if (seen.containsKey(key)) seen[key] else smallerImage(doc, x, box, preset).also { seen[key] = it }
+                        if (smaller != null) { res.put(name, smaller); shrunk++ }
+                    }
+                }
+            }
+        }
+        doc.pages.forEachIndexed { i, page -> walk(page.resources, page.mediaBox, 0); each(i) }
+        return shrunk
     }
 
     private fun smallerImage(doc: PDDocument, img: PDImageXObject, box: PDRectangle, preset: CompressPreset): PDImageXObject? = runCatching {
@@ -695,16 +716,21 @@ object PdfTools {
     private fun protect(j: PdfJob.Protect, task: TaskContext): File = load(j.input, j.password).use { doc ->
         if (j.newPassword.isEmpty()) throw IllegalArgumentException("Enter a password")
         task.setTotals(1, 0)
-        doc.isAllSecurityToBeRemoved = true
-        val perms = AccessPermission().apply {
-            setCanPrint(j.allowPrint); setCanPrintFaithful(j.allowPrint)
-            setCanExtractContent(j.allowCopy)
-            setCanModify(j.allowEdit); setCanModifyAnnotations(j.allowEdit); setCanFillInForm(j.allowEdit); setCanAssembleDocument(j.allowEdit)
-        }
-        doc.protect(StandardProtectionPolicy(j.ownerPassword.ifEmpty { j.newPassword }, j.newPassword, perms).apply { encryptionKeyLength = 256 })
+        lock(doc, LiveLock(j.newPassword, j.allowPrint, j.allowCopy, j.allowEdit), j.ownerPassword)
         doc.save(j.out)
         task.tick(j.out.name)
         j.out
+    }
+
+    /** [doc] is encrypted (AES-256) when it's saved next. */
+    internal fun lock(doc: PDDocument, l: LiveLock, owner: String = "") {
+        doc.isAllSecurityToBeRemoved = true
+        val perms = AccessPermission().apply {
+            setCanPrint(l.print); setCanPrintFaithful(l.print)
+            setCanExtractContent(l.copy)
+            setCanModify(l.edit); setCanModifyAnnotations(l.edit); setCanFillInForm(l.edit); setCanAssembleDocument(l.edit)
+        }
+        doc.protect(StandardProtectionPolicy(owner.ifEmpty { l.password }, l.password, perms).apply { encryptionKeyLength = 256 })
     }
 
     private fun simpleResave(input: File, password: String?, out: File, task: TaskContext, edit: (PDDocument) -> Unit): File =
@@ -714,12 +740,13 @@ object PdfTools {
 
     private fun toImages(j: PdfJob.ToImages, task: TaskContext): List<File> {
         val plain = decryptedCopy(j.input, j.password)
+        val look = PdfShow.copy(plain)
         val ext = if (j.jpeg) "jpg" else "png"
         val outs = ArrayList<File>()
         val folder = if (j.zip) File(j.outDir, ".${j.baseName}_tmp${System.nanoTime()}") else unique(j.outDir, j.baseName)
         folder.mkdirs()
         try {
-            ParcelFileDescriptor.open(plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            ParcelFileDescriptor.open(look ?: plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { r ->
                     val pages = parsePages(j.pages, r.pageCount)
                     task.setTotals(pages.size + if (j.zip) 1 else 0, 0)
@@ -748,6 +775,7 @@ object PdfTools {
             return listOf(zip)
         } finally {
             if (j.zip) folder.deleteRecursively()
+            look?.delete()
             if (plain != j.input) plain.delete()
         }
     }

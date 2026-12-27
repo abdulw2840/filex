@@ -1,0 +1,485 @@
+package com.filex.app.ui.pdf.live
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.snapping.SnapPosition
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.filex.app.core.pdf.LiveMark
+import com.filex.app.core.pdf.LivePage
+import com.filex.app.core.pdf.PageFrom
+import com.filex.app.core.pdf.PdfBox
+import com.filex.app.core.pdf.inWidths
+import com.filex.app.ui.theme.LocalMotion
+import com.filex.app.ui.theme.motionEffects
+import com.filex.app.ui.theme.motionSpatial
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * The PDF as a row of pages, like the pages of a home screen: swipe from one to the next, hold one and carry it
+ * somewhere else (the row moves on by itself at the edges), and work on the one in the middle.
+ */
+@Composable
+internal fun LiveEdit(s: LiveSession, stage: LiveStage, modifier: Modifier = Modifier, onAdd: () -> Unit, onSpot: (PageFrom.Pdf, com.filex.app.core.pdf.PdfEdits.Spot) -> Unit) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val view = LocalViewConfiguration.current
+    val scope = rememberCoroutineScope()
+    val motion = LocalMotion.current
+    val spatial = motionSpatial<Float>()
+    val list = stage.list
+    stage.gap = with(density) { 10.dp.toPx() }
+    stage.head = with(density) { 46.dp.toPx() }
+    val touch = remember(density, view) { Touch(density.density, view.touchSlop, view.longPressTimeoutMillis) }
+    val spot by rememberUpdatedState(onSpot)
+    val hands = remember(s, stage, touch) {
+        LiveHands(s, stage, touch, tick = { haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) }) { page, at ->
+            val out = stage.zoom > 1.05f
+            val z = if (out) 1f else 2.5f
+            val f = stage.fit(page)
+            val mid = Offset(stage.area.width / 2f, f.top + f.height / 2)
+            val (zoom, pan) = stage.bounded(page, z, if (out) Offset.Zero else (mid - at) * (z - 1f))
+            scope.launch { stage.zoomTo(zoom, pan, spatial) }
+        }.also { it.onSpot = { f, p -> spot(f, p) } }
+    }
+    SideEffect { s.middle = { s.page?.let { stage.middle(it) } ?: Offset(0.5f, 0.6f) } }
+
+    // Text of the page, for marking it line by line.
+    val page = s.page
+    LaunchedEffect(page?.from, s.tool == LiveTool.MARK, s.renderer.look) {
+        hands.layer = null
+        if (s.tool == LiveTool.MARK && page != null) hands.layer = s.text(page.from)?.takeIf { it.hasText }
+    }
+
+    // A tool, a closer look or typing give the page the whole width.
+    val wide = s.tool != null || s.typing != null || stage.zoom > 1.02f
+    LaunchedEffect(wide) { stage.wide.animateTo(if (wide) 1f else 0f, spatial) }
+    // While places change their width, the page being looked at stays where it is.
+    LaunchedEffect(stage) {
+        snapshotFlow { Triple(stage.wide.value, stage.small.value, stage.area) }.collect {
+            if (stage.wide.isRunning || stage.small.isRunning) { val i = s.doc.indexOf(stage.lifted?.page ?: s.current); if (i >= 0) list.requestScrollToItem(i) }
+        }
+    }
+    LaunchedEffect(stage) {
+        snapshotFlow { stage.centred() }.distinctUntilChanged().collect { i ->
+            if (i == null || stage.lifted != null || stage.going || stage.wide.isRunning || stage.small.isRunning) return@collect
+            s.doc.pages.getOrNull(i)?.let { if (it.id != s.current) { s.finishTyping(); s.selected = null; stage.zoom = 1f; stage.pan = Offset.Zero; s.current = it.id } }
+        }
+    }
+    LaunchedEffect(s.go) {
+        val g = s.go ?: return@LaunchedEffect
+        val i = s.doc.indexOf(g.page)
+        if (i < 0) return@LaunchedEffect
+        stage.zoom = 1f; stage.pan = Offset.Zero
+        stage.going = true
+        try {
+            if (g.soft && motion && abs(i - (stage.centred() ?: i)) in 0..8) list.animateScrollToItem(i) else list.scrollToItem(i)
+        } finally { stage.going = false }
+        if (s.go === g) s.go = null
+    }
+    LaunchedEffect(s.current) { stage.zoom = 1f; stage.pan = Offset.Zero; stage.draft = null }
+
+    var carrying by remember { mutableStateOf<Job?>(null) }
+    fun lift(at: Offset) {
+        val p = s.page ?: return
+        val f = stage.placed(p)
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        s.finishTyping()
+        s.selected = null
+        val held = Lifted(p.id, s.index, at, (at - Offset(f.left + f.width / 2, f.top + f.height / 2)) / f.width)
+        stage.zoom = 1f; stage.pan = Offset.Zero
+        stage.lifted = held
+        carrying?.cancel()
+        carrying = scope.launch {
+            launch { held.height.animateTo(1f, spatial) }
+            launch { stage.small.animateTo(1f, spatial) }
+            carry(s, stage, held, density.density) { haptic.performHapticFeedback(HapticFeedbackType.SegmentTick) }
+        }
+    }
+    fun drop() {
+        val held = stage.lifted ?: return
+        carrying?.cancel()
+        carrying = scope.launch {
+            held.released = heldAt(s, stage, held)
+            haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
+            val to = s.doc.indexOf(held.page)
+            s.current = held.page
+            launch { held.height.animateTo(0f, spatial) }
+            launch { stage.small.animateTo(0f, spatial) }
+            held.landing.animateTo(1f, spatial)
+            stage.lifted = null
+            s.settle()
+            if (to != held.from) s.say("Page ${held.from + 1} is now page ${to + 1}", "Undo") { s.undo() }
+        }
+    }
+    val settle: () -> Unit = {
+        s.page?.let { p ->
+            val (z, at) = stage.bounded(p, if (stage.zoom < 1.08f) 1f else stage.zoom, stage.pan, s.tool == LiveTool.CROP)
+            if (z != stage.zoom || at != stage.pan) scope.launch { stage.zoomTo(z, at, spatial) }
+        }
+    }
+
+    Box(modifier.clipToBounds().onSizeChanged { stage.area = it }) {
+        if (stage.area.width == 0) return@Box
+        val cell = with(density) { stage.cell.toDp() }
+        val side = with(density) { ((stage.area.width - stage.cell) / 2).coerceAtLeast(0f).toDp() }
+        Box(Modifier.fillMaxSize().pointerInput(s, stage, hands) { liveTouches(s, stage, hands, touch, ::lift, ::drop, settle) }) {
+            LazyRow(
+                state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = side),
+                flingBehavior = rememberSnapFlingBehavior(list, SnapPosition.Center),
+                userScrollEnabled = s.tool == null && s.typing == null && stage.zoom <= 1.02f && stage.lifted == null,
+            ) {
+                items(s.doc.pages, key = { it.id }) { p ->
+                    val moving = stage.lifted?.page == p.id
+                    PageCell(
+                        s, stage, p,
+                        (if (motion && !moving) Modifier.animateItem(placementSpec = motionSpatial()) else Modifier)
+                            .width(cell).fillMaxHeight().zIndex(if (p.id == s.current) 1f else 0f),
+                    )
+                }
+                item(key = "add") { AddCell(Modifier.width(cell).fillMaxHeight().graphicsLayer { alpha = 1f - maxOf(stage.wide.value, stage.small.value) }, onAdd) }
+            }
+        }
+        if (page != null && stage.lifted == null) {
+            PageButtons(s, stage, page)
+            SelectionFrame(s, stage, page, touch)
+            if (s.tool == LiveTool.CROP) CropFrame(stage, page)
+        }
+        PageArrows(s, stage)
+        stage.lifted?.let { LiftedPage(s, stage, it) }
+    }
+}
+
+/** Middle of the held page: where the finger holds it, or on its way down into its new place. */
+private fun heldAt(s: LiveSession, stage: LiveStage, held: Lifted): Offset {
+    val p = s.doc.page(held.page) ?: return held.at
+    val f = stage.fit(p)
+    val from = held.released ?: return held.at - held.hold * (f.width * 1.08f)
+    val to = Offset(stage.area.width / 2f, f.top + f.height / 2)
+    return from + (to - from) * held.landing.value
+}
+
+/** While a page is held: the place under the finger opens for it, and near the edges the row moves on, faster the longer it stays there. */
+private suspend fun carry(s: LiveSession, stage: LiveStage, held: Lifted, dp: Float, tick: () -> Unit) {
+    val edge = 72 * dp
+    var before = withFrameNanos { it }
+    var pushing = 0f
+    while (true) {
+        val now = withFrameNanos { it }
+        val dt = ((now - before) / 1e9f).coerceAtMost(0.05f)
+        before = now
+        val x = held.at.x
+        val w = stage.area.width.toFloat()
+        val deep = when { x < edge -> -(1f - (x / edge).coerceAtLeast(0f)); x > w - edge -> 1f - ((w - x) / edge).coerceAtLeast(0f); else -> 0f }
+        if (deep != 0f && !stage.small.isRunning) {
+            pushing += dt
+            val speed = (260 + 1500 * (pushing / 2.2f).coerceAtMost(1f)) * dp * deep
+            stage.list.scrollBy(speed * dt)
+        } else if (deep == 0f) pushing = 0f
+        // Not while the pages are still getting small: everything moves under the finger then.
+        if (stage.small.value < 0.95f) continue
+        val i = stage.placeAt(x) ?: continue
+        val at = s.doc.indexOf(held.page)
+        if (at < 0 || i == at) continue
+        // Without this the row would follow the page that's taken out of its first place.
+        stage.list.requestScrollToItem(stage.list.firstVisibleItemIndex, stage.list.firstVisibleItemScrollOffset)
+        s.live { it.move(held.page, i) }
+        tick()
+    }
+}
+
+@Composable
+private fun PageCell(s: LiveSession, stage: LiveStage, p: LivePage, modifier: Modifier) {
+    val index = s.doc.indexOf(p.id)
+    val cs = MaterialTheme.colorScheme
+    val here = p.id == s.current
+    val picture by pagePicture(s, p, (stage.area.width * if (stage.small.value > 0.5f) LiveStage.SMALL else 1f).toInt())
+    val whole = here && s.tool == LiveTool.CROP
+    val sharp = if (here) sharpPart(s, p, stage.zoom, stage.pan, stage.area, stage.wide.value, whole) { seenPart(stage, p, whole) } else null
+    val held = stage.lifted?.page == p.id
+    Canvas(modifier.semantics { contentDescription = "Page ${index + 1}" }) {
+        val offset = (stage.area.width - size.width) / 2
+        val at = if (here && !held) stage.placed(p, whole).let { Placed(it.map, it.scale, it.left - offset, it.top) } else stage.fit(p)
+        if (held) {
+            // The place that's kept free for it.
+            val r = CornerRadius(8.dp.toPx())
+            drawRoundRect(cs.primary.copy(alpha = 0.12f), Offset(at.left, at.top), Size(at.width, at.height), r)
+            drawRoundRect(cs.primary, Offset(at.left, at.top), Size(at.width, at.height), r, style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 6.dp.toPx()))))
+            return@Canvas
+        }
+        shadow(at)
+        val draft: LiveMark? = if (here) stage.draft else null
+        drawSheet(s, if (draft != null) p.copy(marks = p.marks + draft) else p, index, at, picture, sharp, bare = whole)
+        if (s.renderer.isBroken(p.from)) note("This page can't be shown", at)
+        if (here && s.tool == LiveTool.FORM) fields(s, p, at, cs.primary)
+        if (here) stage.eraser?.let { drawCircle(Color.Gray.copy(alpha = 0.35f), 14.dp.toPx(), Offset(it.x - offset, it.y)) }
+        if (here) guides(stage, at, cs.tertiary)
+    }
+}
+
+/** The part of a page that's in view and how many pixels it covers; null when its ordinary picture is sharp enough. */
+private fun seenPart(stage: LiveStage, p: LivePage, whole: Boolean): Triple<PdfBox, Int, Int>? {
+    if (stage.zoom < 1.15f) return null
+    val at = stage.placed(p, whole)
+    val w = stage.area.width.toFloat(); val h = stage.area.height.toFloat()
+    val a = at.toPage(Offset(maxOf(at.left, 0f), maxOf(at.top, 0f)))
+    val b = at.toPage(Offset(minOf(at.left + at.width, w), minOf(at.top + at.height, h)))
+    val r = at.map.ratio
+    val box = PdfBox(minOf(a.x, b.x).coerceIn(0f, 1f), (minOf(a.y, b.y) / r).coerceIn(0f, 1f), maxOf(a.x, b.x).coerceIn(0f, 1f), (maxOf(a.y, b.y) / r).coerceIn(0f, 1f))
+    if (box.right <= box.left || box.bottom <= box.top) return null
+    return Triple(box, ((box.right - box.left) * at.unit).roundToInt().coerceIn(1, 4096), ((box.bottom - box.top) * r * at.unit).roundToInt().coerceIn(1, 4096))
+}
+
+internal fun DrawScope.shadow(at: Placed, strength: Float = 1f) {
+    // Two soft edges: paper lying on a table.
+    drawRoundRect(Color.Black.copy(alpha = 0.05f * strength), Offset(at.left - 3.dp.toPx(), at.top - 1.dp.toPx()), Size(at.width + 6.dp.toPx(), at.height + 6.dp.toPx()), CornerRadius(4.dp.toPx()))
+    drawRoundRect(Color.Black.copy(alpha = 0.10f * strength), Offset(at.left - 1.dp.toPx(), at.top), Size(at.width + 2.dp.toPx(), at.height + 2.dp.toPx()), CornerRadius(2.dp.toPx()))
+}
+
+internal fun DrawScope.note(text: String, at: Placed) {
+    val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.GRAY; textSize = 14.dp.toPx(); textAlign = android.graphics.Paint.Align.CENTER }
+    drawContext.canvas.nativeCanvas.drawText(text, at.left + at.width / 2, at.top + at.height / 2, p)
+}
+
+private fun DrawScope.fields(s: LiveSession, p: LivePage, at: Placed, color: Color) {
+    val from = p.from as? PageFrom.Pdf ?: return
+    for (spot in s.spots[from].orEmpty()) {
+        val b = at.toScreen(spot.box.inWidths(at.map.ratio))
+        drawRoundRect(color.copy(alpha = 0.10f), Offset(b.left, b.top), Size(b.right - b.left, b.bottom - b.top), CornerRadius(3.dp.toPx()))
+        drawRoundRect(color.copy(alpha = 0.65f), Offset(b.left, b.top), Size(b.right - b.left, b.bottom - b.top), CornerRadius(3.dp.toPx()), style = Stroke(1.dp.toPx()))
+    }
+}
+
+private fun DrawScope.guides(stage: LiveStage, at: Placed, color: Color) {
+    val (down, across) = stage.guides
+    val mid = Offset(at.left + at.width / 2, at.top + at.height / 2)
+    if (down) drawLine(color, Offset(mid.x, at.top), Offset(mid.x, at.top + at.height), 1.dp.toPx())
+    if (across) drawLine(color, Offset(at.left, mid.y), Offset(at.left + at.width, mid.y), 1.dp.toPx())
+}
+
+/** The page in the hand: a little bigger than the others, tilted, following the finger. */
+@Composable
+private fun LiftedPage(s: LiveSession, stage: LiveStage, held: Lifted) {
+    val p = s.doc.page(held.page) ?: return
+    val cs = MaterialTheme.colorScheme
+    val picture by pagePicture(s, p, (stage.area.width * LiveStage.SMALL).toInt())
+    val to = s.doc.indexOf(p.id)
+    Canvas(Modifier.fillMaxSize()) {
+        val f = stage.fit(p)
+        val k = f.scale * (1f + 0.08f * held.height.value)
+        val mid = heldAt(s, stage, held)
+        val at = Placed(f.map, k, mid.x - f.map.width * k / 2, mid.y - f.map.height * k / 2)
+        // The row goes on past both edges.
+        val edge = 40.dp.toPx() * held.height.value
+        if (edge > 0f && held.released == null) {
+            val c = cs.primary.copy(alpha = 0.16f)
+            drawRect(Brush.horizontalGradient(listOf(c, Color.Transparent), 0f, edge), Offset.Zero, Size(edge, size.height))
+            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, c), size.width - edge, size.width), Offset(size.width - edge, 0f), Size(edge, size.height))
+        }
+        rotate(-2.2f * held.height.value, mid) {
+            shadow(at, 1f + 2.5f * held.height.value)
+            drawSheet(s, p, to, at, picture)
+        }
+    }
+    if (held.released == null) Box(Modifier.fillMaxSize().padding(top = 8.dp), contentAlignment = Alignment.TopCenter) {
+        Surface(shape = CircleShape, color = cs.primary, contentColor = cs.onPrimary) {
+            Text(if (to == held.from) "Page ${held.from + 1}" else "Page ${held.from + 1} → ${to + 1}", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/** Turn and remove, on top of the page they belong to, with its number in between. */
+@Composable
+private fun PageButtons(s: LiveSession, stage: LiveStage, page: LivePage) {
+    val f = stage.fit(page)
+    val density = LocalDensity.current
+    val many = s.doc.pages.size
+    Row(
+        Modifier.offset {
+            val x = (stage.middleOf(s.index) ?: (stage.area.width / 2f)) - stage.area.width / 2f
+            IntOffset((stage.area.width / 2f - maxOf(f.width, 170.dp.toPx()) / 2 + x).roundToInt(), (f.top - 46.dp.toPx()).roundToInt())
+        }.width(with(density) { maxOf(f.width.toDp(), 170.dp) }).graphicsLayer { alpha = (1f - stage.wide.value * 2).coerceIn(0f, 1f) },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        val on = stage.wide.value < 0.5f
+        FilledTonalIconButton(onClick = { s.turnPages(setOf(page.id)) }, enabled = on, modifier = Modifier.size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.RotateRight, "Turn page ${s.index + 1}", Modifier.size(20.dp)) }
+        Text("${s.index + 1} of $many", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FilledTonalIconButton(
+            onClick = { s.removePages(setOf(page.id)) }, enabled = on, modifier = Modifier.size(40.dp),
+            colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer),
+        ) { Icon(Icons.Rounded.DeleteOutline, "Remove page ${s.index + 1}", Modifier.size(20.dp)) }
+    }
+}
+
+/** From page to page while a tool has the finger. */
+@Composable
+private fun PageArrows(s: LiveSession, stage: LiveStage) {
+    val show = s.tool != null && s.doc.pages.size > 1 && stage.zoom < 1.05f
+    AnimatedVisibility(show, Modifier.fillMaxSize(), enter = fadeIn(motionEffects()), exit = fadeOut(motionEffects())) {
+        Box(Modifier.fillMaxSize().padding(horizontal = 6.dp)) {
+            val i = s.index
+            if (i > 0) FilledTonalIconButton({ s.show(s.doc.pages[i - 1].id) }, Modifier.align(Alignment.CenterStart).size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous page") }
+            if (i < s.doc.pages.size - 1) FilledTonalIconButton({ s.show(s.doc.pages[i + 1].id) }, Modifier.align(Alignment.CenterEnd).size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next page") }
+            Surface(Modifier.align(Alignment.TopCenter).padding(top = 6.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)) {
+                Text("${i + 1} of ${s.doc.pages.size}", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+/** After the last page: more of them. */
+@Composable
+private fun AddCell(modifier: Modifier, onAdd: () -> Unit) {
+    Box(modifier.padding(horizontal = 12.dp, vertical = 56.dp), contentAlignment = Alignment.Center) {
+        Surface(onClick = onAdd, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Column(Modifier.padding(horizontal = 28.dp, vertical = 26.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Rounded.Add, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
+                Text("Add pages", style = MaterialTheme.typography.titleMedium)
+                Text("Another PDF, pictures or empty pages", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            }
+        }
+    }
+}
+
+/** The frame around what's selected, with its buttons. Touches are handled by [LiveHands]. */
+@Composable
+private fun SelectionFrame(s: LiveSession, stage: LiveStage, page: LivePage, touch: Touch) {
+    val m = s.selection ?: return
+    if (s.typing != null) return
+    val cs = MaterialTheme.colorScheme
+    val icons = mapOf(
+        Grip.DELETE to rememberVectorPainter(Icons.Rounded.Close),
+        Grip.COPY to rememberVectorPainter(Icons.Rounded.ContentCopy),
+        Grip.EDIT to rememberVectorPainter(Icons.Rounded.Edit),
+        Grip.SIZE to rememberVectorPainter(Icons.Rounded.OpenInFull),
+    )
+    Canvas(Modifier.fillMaxSize()) {
+        val at = stage.placed(page, s.tool == LiveTool.CROP)
+        val c = frame(m, at, touch)
+        val line = Stroke(1.5.dp.toPx())
+        val path = androidx.compose.ui.graphics.Path().apply { moveTo(c[0].x, c[0].y); for (i in 1..3) lineTo(c[i].x, c[i].y); close() }
+        drawPath(path, Color.White.copy(alpha = 0.7f), style = Stroke(3.dp.toPx()))
+        drawPath(path, cs.primary, style = line)
+        for ((grip, p) in grips(m, c)) {
+            if (grip == Grip.WIDE || grip == Grip.TALL) {
+                drawCircle(Color.White, 7.dp.toPx(), p); drawCircle(cs.primary, 7.dp.toPx(), p, style = Stroke(2.dp.toPx()))
+                continue
+            }
+            val bad = grip == Grip.DELETE
+            drawCircle(Color.Black.copy(alpha = 0.15f), 14.5.dp.toPx(), p + Offset(0f, 1.dp.toPx()))
+            drawCircle(if (bad) cs.error else cs.primary, 13.5.dp.toPx(), p)
+            val icon = icons[grip] ?: continue
+            val z = 16.dp.toPx()
+            translate(p.x - z / 2, p.y - z / 2) { with(icon) { draw(Size(z, z), colorFilter = ColorFilter.tint(if (bad) cs.onError else cs.onPrimary)) } }
+        }
+    }
+}
+
+/** What stays of the page, with everything around it dimmed. */
+@Composable
+private fun CropFrame(stage: LiveStage, page: LivePage) {
+    val cs = MaterialTheme.colorScheme
+    Canvas(Modifier.fillMaxSize()) {
+        val at = stage.placed(page, whole = true)
+        val m = stage.crop
+        val l = at.left + m.left * at.width; val r = at.left + at.width * (1 - m.right)
+        val t = at.top + m.top * at.height; val b = at.top + at.height * (1 - m.bottom)
+        val dim = Color.Black.copy(alpha = 0.5f)
+        drawRect(dim, Offset(at.left, at.top), Size(at.width, t - at.top))
+        drawRect(dim, Offset(at.left, b), Size(at.width, at.top + at.height - b))
+        drawRect(dim, Offset(at.left, t), Size(l - at.left, b - t))
+        drawRect(dim, Offset(r, t), Size(at.left + at.width - r, b - t))
+        val thin = 1.dp.toPx()
+        for (i in 1..2) {
+            drawLine(Color.White.copy(alpha = 0.55f), Offset(l + (r - l) * i / 3, t), Offset(l + (r - l) * i / 3, b), thin)
+            drawLine(Color.White.copy(alpha = 0.55f), Offset(l, t + (b - t) * i / 3), Offset(r, t + (b - t) * i / 3), thin)
+        }
+        drawRect(cs.primary, Offset(l, t), Size(r - l, b - t), style = Stroke(2.dp.toPx()))
+        val arm = 20.dp.toPx().coerceAtMost(minOf(r - l, b - t) / 3); val w = 5.dp.toPx()
+        for ((x, dx) in listOf(l to 1f, r to -1f)) for ((y, dy) in listOf(t to 1f, b to -1f)) {
+            drawLine(cs.primary, Offset(x, y), Offset(x + dx * arm, y), w, StrokeCap.Round)
+            drawLine(cs.primary, Offset(x, y), Offset(x, y + dy * arm), w, StrokeCap.Round)
+        }
+        val mx = (l + r) / 2; val my = (t + b) / 2
+        for ((x, y, down) in listOf(Triple(mx, t, false), Triple(mx, b, false), Triple(l, my, true), Triple(r, my, true)))
+            if (down) drawLine(cs.primary, Offset(x, y - arm / 2), Offset(x, y + arm / 2), w, StrokeCap.Round)
+            else drawLine(cs.primary, Offset(x - arm / 2, y), Offset(x + arm / 2, y), w, StrokeCap.Round)
+    }
+}

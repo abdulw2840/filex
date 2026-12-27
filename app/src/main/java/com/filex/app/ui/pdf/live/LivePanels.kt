@@ -1,0 +1,475 @@
+package com.filex.app.ui.pdf.live
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.BorderColor
+import androidx.compose.material.icons.rounded.BrandingWatermark
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.CropSquare
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FlipToBack
+import androidx.compose.material.icons.rounded.FlipToFront
+import androidx.compose.material.icons.rounded.FormatAlignCenter
+import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.HideSource
+import androidx.compose.material.icons.rounded.HorizontalRule
+import androidx.compose.material.icons.rounded.Interests
+import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.NorthEast
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Title
+import androidx.compose.material.icons.rounded.VerticalAlignTop
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush as Shade
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.filex.app.core.pdf.Anchor
+import com.filex.app.core.pdf.BandStyle
+import com.filex.app.core.pdf.LiveBand
+import com.filex.app.core.pdf.LiveFonts
+import com.filex.app.core.pdf.LiveHide
+import com.filex.app.core.pdf.LiveInk
+import com.filex.app.core.pdf.LiveLines
+import com.filex.app.core.pdf.LiveMark
+import com.filex.app.core.pdf.LiveNumbers
+import com.filex.app.core.pdf.LivePicture
+import com.filex.app.core.pdf.LiveShape
+import com.filex.app.core.pdf.LiveSign
+import com.filex.app.core.pdf.LiveText
+import com.filex.app.core.pdf.LiveThing
+import com.filex.app.core.pdf.PdfSearch
+import com.filex.app.core.pdf.ShapeKind
+import com.filex.app.core.pdf.WatermarkSpec
+import com.filex.app.ui.common.BalancedGrid
+import com.filex.app.ui.common.ColorPickerDialog
+import com.filex.app.ui.common.FxLabel
+import com.filex.app.ui.common.FxSwitchRow
+import com.filex.app.ui.common.GridAction
+import com.filex.app.ui.common.IconOption
+import com.filex.app.ui.common.OptionGrid
+import com.filex.app.ui.theme.motionEffects
+import com.filex.app.ui.theme.motionFastEffects
+import com.filex.app.ui.theme.motionSpatial
+import kotlin.math.roundToInt
+
+/** What the strip can't do by itself: open pickers and dialogs of the screen. */
+internal class LiveActions(
+    val add: () -> Unit, val picture: () -> Unit, val sign: () -> Unit, val info: () -> Unit,
+    val watermarkPicture: () -> Unit, val startCrop: () -> Unit, val finishCrop: (Boolean) -> Unit,
+)
+
+private val inks = listOf(0xFF000000, 0xFF1565C0, 0xFFD32F2F, 0xFF2E7D32, 0xFF6A1B9A, 0xFFEF6C00, 0xFFFFFFFF).map { it.toInt() }
+private val markers = listOf(0xFFFFEB3B, 0xFFA5F26B, 0xFF7FD8FF, 0xFFFFA6C9, 0xFFFFC46B, 0xFFD0B3FF).map { it.toInt() }
+
+/** Everything below the page: the strip of tools, the open tool's options, or those of the thing that's selected. */
+@Composable
+internal fun LiveBottom(s: LiveSession, stage: LiveStage, does: LiveActions) {
+    val what: Any = s.tool ?: if (s.selection != null) "thing" else "strip"
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        AnimatedContent(
+            what, Modifier.fillMaxWidth().navigationBarsPadding().animateContentSize(motionSpatial()),
+            transitionSpec = { fadeIn(EnterFade) togetherWith fadeOut(ExitFade) }, contentKey = { it }, label = "panel",
+        ) { now ->
+            when (now) {
+                is LiveTool -> ToolPanel(s, stage, now, does)
+                "thing" -> s.selection?.let { ThingPanel(s, it) } ?: Spacer(Modifier.fillMaxWidth().heightIn(min = 92.dp))
+                else -> Strip(s, does)
+            }
+        }
+    }
+}
+
+private val EnterFade = androidx.compose.animation.core.tween<Float>(180, 40)
+private val ExitFade = androidx.compose.animation.core.tween<Float>(90)
+
+// ------------------------------------------------------------------------------------------------ the strip
+
+@Composable
+private fun Strip(s: LiveSession, does: LiveActions) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (s.hasForm) StripItem(Icons.Rounded.Checklist, "Fill form", strong = true) { s.start(LiveTool.FORM) }
+        StripItem(Icons.Rounded.Add, "Add", strong = !s.hasForm) { does.add() }
+        StripItem(Icons.Rounded.TextFields, "Text") { s.addText() }
+        StripItem(Icons.Rounded.Draw, "Sign") { does.sign() }
+        StripItem(Icons.Rounded.Brush, "Draw") { s.start(LiveTool.DRAW) }
+        StripItem(Icons.Rounded.BorderColor, "Highlight") { s.start(LiveTool.MARK) }
+        StripItem(Icons.Rounded.AddPhotoAlternate, "Picture") { does.picture() }
+        StripItem(Icons.Rounded.Interests, "Shapes") { s.start(LiveTool.SHAPE) }
+        StripItem(Icons.Rounded.HideSource, "Black out") { s.start(LiveTool.HIDE) }
+        StripItem(Icons.Rounded.Crop, "Crop") { does.startCrop() }
+        StripItem(Icons.AutoMirrored.Rounded.RotateRight, "Turn") { s.page?.let { s.turnPages(setOf(it.id)) } }
+        StripItem(Icons.Rounded.LibraryAdd, "Copy page") { s.page?.let { s.duplicatePage(it.id) } }
+        StripItem(Icons.Rounded.BrandingWatermark, "Watermark") { s.start(LiveTool.WATERMARK); if (s.doc.watermark == null) s.edit { it.copy(watermark = WatermarkSpec()) } }
+        StripItem(Icons.Rounded.FormatListNumbered, "Numbers") { s.start(LiveTool.NUMBERS); if (s.doc.numbers == null) s.edit { it.copy(numbers = LiveNumbers()) } }
+        StripItem(Icons.Rounded.VerticalAlignTop, "Header") { s.start(LiveTool.LINES) }
+        StripItem(Icons.Rounded.EditNote, "Details") { does.info() }
+    }
+}
+
+@Composable
+private fun StripItem(icon: ImageVector, label: String, strong: Boolean = false, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        Modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).widthIn(min = 66.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(if (strong) cs.primary else cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(24.dp), tint = if (strong) cs.onPrimary else cs.onSurface)
+        }
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ parts of the panels
+
+/** Cancel (or, for a thing on the page, [onDelete]), what it is, done. */
+@Composable
+private fun PanelHead(title: String, onCancel: () -> Unit = {}, onDelete: (() -> Unit)? = null, onDone: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, "Delete $title", tint = MaterialTheme.colorScheme.error) }
+        else IconButton(onClick = onCancel) { Icon(Icons.Rounded.Close, "Cancel $title") }
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        FilledIconButton(onClick = onDone, modifier = Modifier.size(44.dp)) { Icon(Icons.Rounded.Check, "Done") }
+    }
+}
+
+@Composable
+private fun PanelBody(content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+}
+
+/** Colours to tap, and the wheel for any other. */
+@Composable
+internal fun Dots(colors: List<Int>, value: Int, onPick: (Int) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    var wheel by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        (if (value in colors) colors else listOf(value) + colors).forEach { c ->
+            val on = c == value
+            Box(Modifier.size(44.dp).clip(CircleShape).clickable { onPick(c) }.semantics { contentDescription = "Colour ${"%06X".format(c and 0xFFFFFF)}" + if (on) ", chosen" else "" }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(if (on) 34.dp else 28.dp).clip(CircleShape).background(Color(c)).border(if (on) 3.dp else 1.dp, if (on) cs.primary else cs.outlineVariant, CircleShape))
+            }
+        }
+        Box(Modifier.size(44.dp).clip(CircleShape).clickable { wheel = true }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(28.dp).clip(CircleShape).background(Shade.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red))), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Palette, "Another colour", Modifier.size(16.dp), tint = Color.White)
+            }
+        }
+    }
+    if (wheel) ColorPickerDialog(value, onDismiss = { wheel = false }) { wheel = false; onPick(it or 0xFF000000.toInt()) }
+}
+
+/** A slider whose whole move is one step to undo. */
+@Composable
+private fun Slide(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onDone: () -> Unit, onChange: (Float) -> Unit) {
+    Column {
+        FxLabel(label)
+        Slider(value.coerceIn(range), onChange, valueRange = range, onValueChangeFinished = onDone)
+    }
+}
+
+/** Thickness feels even when it grows by the square: the thin end needs the finer steps. */
+private fun toSlider(v: Float) = kotlin.math.sqrt((v / 0.06f).coerceIn(0f, 1f))
+private fun fromSlider(v: Float) = (v * v * 0.06f).coerceAtLeast(0.0008f)
+
+// ------------------------------------------------------------------------------------------------ the open tool
+
+@Composable
+private fun ToolPanel(s: LiveSession, stage: LiveStage, tool: LiveTool, does: LiveActions) {
+    Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+        PanelHead(
+            tool.title,
+            onCancel = { if (tool == LiveTool.CROP) does.finishCrop(false) else s.leaveTool(keep = false) },
+            onDone = { if (tool == LiveTool.CROP) does.finishCrop(true) else s.leaveTool(keep = true) },
+        )
+        PanelBody {
+            // Something drawn a moment ago can be changed right here.
+            val m = s.selection
+            when (tool) {
+                LiveTool.DRAW -> DrawPanel(s)
+                LiveTool.MARK -> if (m is LiveBand || m is LiveInk) ThingOptions(s, m) else MarkPanel(s)
+                LiveTool.SHAPE -> if (m != null) ThingOptions(s, m) else ShapePanel(s)
+                LiveTool.HIDE -> HidePanel(s)
+                LiveTool.CROP -> CropPanel(s, stage)
+                LiveTool.WATERMARK -> WatermarkPanel(s, does)
+                LiveTool.NUMBERS -> NumbersPanel(s)
+                LiveTool.LINES -> LinesPanel(s)
+                LiveTool.FORM -> Hint("Tap a field on the page to fill it in.")
+            }
+        }
+    }
+}
+
+@Composable
+internal fun Hint(text: String) = Text(text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun DrawPanel(s: LiveSession) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        IconOption(!s.eraser, Icons.Rounded.Brush, "Pen", { s.eraser = false })
+        IconOption(s.eraser, Icons.Rounded.CheckBoxOutlineBlank, "Eraser", { s.eraser = true })
+    }
+    if (s.eraser) Hint("Wipe over a line to remove it. Two fingers zoom.")
+    else {
+        Dots(inks, s.penColor) { s.penColor = it }
+        Slide("Thickness", toSlider(s.penWidth), 0.06f..1f, {}) { s.penWidth = fromSlider(it) }
+    }
+}
+
+@Composable
+private fun MarkPanel(s: LiveSession) {
+    OptionGrid(BandStyle.entries.map { it to it.label }, s.markStyle, columns = 3) { st ->
+        // Each kind has colours that suit it: light to mark with, strong for a line.
+        if ((st == BandStyle.MARK) != (s.markStyle == BandStyle.MARK)) s.markColor = if (st == BandStyle.MARK) markers[0] else inks[2]
+        s.markStyle = st
+    }
+    Dots(if (s.markStyle == BandStyle.MARK) markers else inks.dropLast(1), s.markColor) { s.markColor = it }
+    FxSwitchRow("Draw freely", "Off: it follows the words of the text", s.freehand) { s.freehand = it }
+}
+
+private fun icon(k: ShapeKind) = when (k) {
+    ShapeKind.BOX -> Icons.Rounded.CropSquare; ShapeKind.CIRCLE -> Icons.Rounded.RadioButtonUnchecked; ShapeKind.LINE -> Icons.Rounded.HorizontalRule
+    ShapeKind.ARROW -> Icons.Rounded.NorthEast; ShapeKind.TICK -> Icons.Rounded.Check; ShapeKind.CROSS -> Icons.Rounded.Close
+}
+
+@Composable
+private fun ShapePanel(s: LiveSession) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ShapeKind.entries.forEach { k -> IconOption(s.shape == k, icon(k), k.label, { s.shape = k }) }
+    }
+    Dots(inks, s.shapeColor) { s.shapeColor = it }
+    Slide("Thickness", toSlider(s.shapeLine), 0.06f..1f, {}) { s.shapeLine = fromSlider(it) }
+    if (s.shape == ShapeKind.BOX || s.shape == ShapeKind.CIRCLE) FxSwitchRow("Filled", null, s.shapeFilled) { s.shapeFilled = it }
+    Hint("Drag on the page to draw it, or tap to place it.")
+}
+
+@Composable
+private fun HidePanel(s: LiveSession) {
+    OptionGrid(listOf(false to "Areas", true to "Words"), s.hideWords) { s.hideWords = it; s.selected = null }
+    if (s.hideWords) {
+        var word by remember { mutableStateOf("") }
+        val clean = word.trim()
+        val short = clean.isNotEmpty() && PdfSearch.squash(clean).length < 2
+        fun add() { if (clean.isNotEmpty() && !short && clean !in s.doc.words) { s.edit { it.copy(words = it.words + clean) }; word = "" } }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                word, { word = it }, Modifier.weight(1f), singleLine = true, label = { Text("Word or phrase") }, isError = short,
+                supportingText = if (short) ({ Text("At least 2 letters") }) else null, shape = MaterialTheme.shapes.large,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }),
+            )
+            Spacer(Modifier.width(8.dp))
+            FilledIconButton(onClick = ::add, enabled = clean.isNotEmpty() && !short, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Add, "Black out this word") }
+        }
+        if (s.doc.words.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            s.doc.words.forEach { w ->
+                val n = s.count(w)
+                InputChip(
+                    selected = false, onClick = { s.edit { d -> d.copy(words = d.words - w) } },
+                    label = { Text(if (n == null) w else if (n == 0) "$w · not found" else "$w · $n") },
+                    trailingIcon = { Icon(Icons.Rounded.Close, "Don't black out $w", Modifier.size(18.dp)) },
+                )
+            }
+        }
+        s.searching?.let { Row(verticalAlignment = Alignment.CenterVertically) { LoadingIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(8.dp)); Text(it, style = MaterialTheme.typography.bodySmall) } }
+        Hint("Everywhere in the PDF: text, comments, answers and bookmarks. Capitals and accents don't matter.")
+    } else {
+        Dots(listOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt()), s.hideColor) { c ->
+            s.hideColor = c
+            (s.selection as? LiveHide)?.let { s.replace(it.copy(color = c)) }
+        }
+        Hint("Drag over what should go.")
+    }
+    Hint("When you save, what's covered is removed for good. Those pages become pictures.")
+}
+
+@Composable
+private fun CropPanel(s: LiveSession, stage: LiveStage) {
+    if (s.doc.pages.size > 1) OptionGrid(listOf(false to "This page", true to "All pages"), s.cropAll) { s.cropAll = it }
+    val m = stage.crop
+    val any = m.top + m.bottom + m.left + m.right > 0.001f
+    BalancedGrid { GridAction("Whole page", { stage.crop = com.filex.app.core.pdf.Margins(0f, 0f, 0f, 0f) }, enabled = any) }
+    Hint("Drag the edges. What's outside is hidden, not deleted.")
+}
+
+@Composable
+private fun WatermarkPanel(s: LiveSession, does: LiveActions) {
+    val w = s.doc.watermark
+    if (w == null) { BalancedGrid { GridAction("Add a watermark", { s.edit { it.copy(watermark = WatermarkSpec()) } }, icon = Icons.Rounded.Add) }; return }
+    fun set(how: (WatermarkSpec) -> WatermarkSpec) = s.live { d -> d.copy(watermark = d.watermark?.let(how)) }
+    fun now(how: (WatermarkSpec) -> WatermarkSpec) { s.edit { d -> d.copy(watermark = d.watermark?.let(how)) } }
+    OptionGrid(listOf(false to "Text", true to "Picture"), w.image != null) { if (it) does.watermarkPicture() else now { x -> x.copy(image = null) } }
+    if (w.image == null) {
+        OutlinedTextField(w.text, { t -> set { it.copy(text = t) } }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Text") }, shape = MaterialTheme.shapes.large)
+        Dots(inks, w.color) { c -> now { it.copy(color = c) } }
+    }
+    Slide("Visible ${(w.opacity * 100).roundToInt()}%", w.opacity, 0.05f..1f, s::settle) { v -> set { it.copy(opacity = v) } }
+    Slide("Size", w.scale, 0.3f..3f, s::settle) { v -> set { it.copy(scale = v) } }
+    Slide("Angle ${-w.rotation.roundToInt()}°", w.rotation, -90f..90f, s::settle) { v -> set { it.copy(rotation = if (kotlin.math.abs(v) < 2.5f) 0f else v) } }
+    FxSwitchRow("Repeat over the page", null, w.tiled) { on -> now { it.copy(tiled = on) } }
+    BalancedGrid { GridAction("Remove watermark", { s.edit { it.copy(watermark = null) } }, icon = Icons.Rounded.DeleteOutline) }
+    Hint("Goes on every page. Drag it to where you want it.")
+}
+
+@Composable
+private fun NumbersPanel(s: LiveSession) {
+    val n = s.doc.numbers
+    if (n == null) { BalancedGrid { GridAction("Number the pages", { s.edit { it.copy(numbers = LiveNumbers()) } }, icon = Icons.Rounded.Add) }; return }
+    fun now(how: (LiveNumbers) -> LiveNumbers) { s.edit { d -> d.copy(numbers = d.numbers?.let(how)) } }
+    val total = s.doc.pages.size
+    OptionGrid(listOf("{n}", "{n} / {total}", "Page {n} of {total}", "- {n} -").map { it to it.replace("{n}", "${s.index + 1}").replace("{total}", "$total") }, n.format) { f -> now { it.copy(format = f) } }
+    OptionGrid(
+        listOf(Anchor.TOP_LEFT, Anchor.TOP_CENTER, Anchor.TOP_RIGHT, Anchor.BOTTOM_LEFT, Anchor.BOTTOM_CENTER, Anchor.BOTTOM_RIGHT).map { it to it.label },
+        n.anchor, columns = 3,
+    ) { a -> now { it.copy(anchor = a) } }
+    Slide("Size ${n.size.roundToInt()}", n.size, 7f..24f, s::settle) { v -> s.live { d -> d.copy(numbers = d.numbers?.copy(size = v)) } }
+    FxSwitchRow("Not on the first page", null, n.skipFirst) { on -> now { it.copy(skipFirst = on) } }
+    BalancedGrid { GridAction("Remove numbers", { s.edit { it.copy(numbers = null) } }, icon = Icons.Rounded.DeleteOutline) }
+}
+
+@Composable
+private fun LinesPanel(s: LiveSession) {
+    val l = s.doc.lines ?: LiveLines()
+    fun set(new: LiveLines) = s.live { it.copy(lines = new.takeIf { x -> !x.empty }) }
+    val sides = listOf(0 to "Left", 1 to "Centre", 2 to "Right")
+    OutlinedTextField(l.header, { set(l.copy(header = it)) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("At the top") }, shape = MaterialTheme.shapes.large)
+    if (l.header.isNotBlank()) OptionGrid(sides, l.headerAlign, columns = 3) { set(l.copy(headerAlign = it)); s.settle() }
+    OutlinedTextField(l.footer, { set(l.copy(footer = it)) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("At the bottom") }, shape = MaterialTheme.shapes.large)
+    if (l.footer.isNotBlank()) OptionGrid(sides, l.footerAlign, columns = 3) { set(l.copy(footerAlign = it)); s.settle() }
+    if (!l.empty) {
+        Slide("Size ${l.size.roundToInt()}", l.size, 7f..18f, s::settle) { set(l.copy(size = it)) }
+        FxSwitchRow("Not on the first page", null, l.skipFirst) { set(l.copy(skipFirst = it)); s.settle() }
+    }
+    Hint("{n} is the page number, {total} the number of pages, {date} today, {file} the file's name.")
+}
+
+// ------------------------------------------------------------------------------------------------ what's selected
+
+private fun name(m: LiveMark) = when (m) {
+    is LiveText -> "Text"; is LivePicture -> "Picture"; is LiveSign -> "Signature"; is LiveShape -> m.kind.label
+    is LiveInk -> if (m.marker) "Highlighter" else "Drawing"; is LiveBand -> m.style.label; is LiveHide -> "Blacked-out area"
+}
+
+@Composable
+private fun ThingPanel(s: LiveSession, m: LiveMark) {
+    Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+        PanelHead(name(m), onDelete = { s.removeMark(m.id) }, onDone = { s.finishTyping(); s.settle(); s.selected = null })
+        PanelBody { ThingOptions(s, m) }
+    }
+}
+
+@Composable
+private fun ThingOptions(s: LiveSession, m: LiveMark) {
+    when (m) {
+        is LiveText -> {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconOption(false, Icons.Rounded.Edit, "Change the text", { s.typing = m.id })
+                IconOption(m.bold, Icons.Rounded.FormatBold, "Bold", { s.replace(m.copy(bold = !m.bold)) })
+                val (icon, next) = when (m.align) { 0 -> Icons.AutoMirrored.Rounded.FormatAlignLeft to 1; 1 -> Icons.Rounded.FormatAlignCenter to 2; else -> Icons.AutoMirrored.Rounded.FormatAlignRight to 0 }
+                IconOption(false, icon, "Alignment", { s.replace(m.copy(align = next)) })
+                IconOption(m.back != null, Icons.Rounded.Title, "Background", { s.replace(m.copy(back = if (m.back == null) 0xFFFFFFFF.toInt() else null)) })
+            }
+            Dots(inks, m.color) { s.textColor = it; s.replace(m.copy(color = it)) }
+            if (m.back != null) { FxLabel("Behind the text"); Dots(markers + inks, m.back) { s.replace(m.copy(back = it)) } }
+            Slide("Size", (m.size / 0.2f).coerceIn(0f, 1f).let { kotlin.math.sqrt(it) }, 0.2f..1f, s::settle) { v -> val z = v * v * 0.2f; s.liveReplace(m.copy(size = z, wrap = m.wrap * (z / m.size))) }
+            if (LiveFonts.available.size > 1) OptionGrid(LiveFonts.available.map { it to it.label }, m.face) { s.textFace = it; s.replace(m.copy(face = it)) }
+        }
+        is LivePicture -> Slide("Visible ${(m.alpha * 100).roundToInt()}%", m.alpha, 0.05f..1f, s::settle) { s.liveReplace(m.copy(alpha = it)) }
+        is LiveSign -> {
+            Dots(inks, m.color) { s.replace(m.copy(color = it)) }
+            Slide("Thickness", m.pen, 0.004f..0.05f, s::settle) { s.liveReplace(m.copy(pen = it)) }
+        }
+        is LiveShape -> {
+            Dots(inks, m.color) { s.shapeColor = it; s.replace(m.copy(color = it, fill = m.fill?.let { _ -> it })) }
+            Slide("Thickness", toSlider(m.line), 0.06f..1f, s::settle) { s.liveReplace(m.copy(line = fromSlider(it))) }
+            if (m.kind == ShapeKind.BOX || m.kind == ShapeKind.CIRCLE) FxSwitchRow("Filled", null, m.fill != null) { on -> s.replace(m.copy(fill = if (on) m.color else null)) }
+        }
+        is LiveInk -> {
+            Dots(if (m.marker) markers else inks, m.color) { s.replace(m.copy(color = it)) }
+            Slide("Thickness", toSlider(m.width), 0.06f..1f, s::settle) { s.liveReplace(m.copy(width = fromSlider(it))) }
+        }
+        is LiveBand -> {
+            OptionGrid(BandStyle.entries.map { it to it.label }, m.style, columns = 3) { s.replace(m.copy(style = it)) }
+            Dots(if (m.style == BandStyle.MARK) markers else inks.dropLast(1), m.color) { s.replace(m.copy(color = it)) }
+        }
+        is LiveHide -> Dots(listOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt()), m.color) { s.replace(m.copy(color = it)) }
+    }
+    BalancedGrid(columns = 2) {
+        if (m is LiveThing && s.doc.pages.size > 1) GridAction("On every page", { s.onEveryPage(m.id) }, icon = Icons.Rounded.LibraryAdd)
+        if (m !is LiveBand) GridAction("Copy", { s.duplicateMark(m.id) }, icon = Icons.Rounded.ContentCopy)
+        if ((s.page?.marks?.size ?: 0) > 1) {
+            GridAction("To the front", { s.edit { it.reorder(s.current, m.id, front = true) } }, icon = Icons.Rounded.FlipToFront)
+            GridAction("To the back", { s.edit { it.reorder(s.current, m.id, front = false) } }, icon = Icons.Rounded.FlipToBack)
+        }
+    }
+}

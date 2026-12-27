@@ -11,6 +11,13 @@ sealed interface Screen {
     /** [dir] = real folder the PDF lives in (tools write output there even if [path] is a cache copy). */
     data class Pdf(val path: String, val dir: String) : Screen
     data class PdfTools(val paths: List<String>, val dir: String) : Screen
+    /** One PDF, everything on one screen. [paths]: what to open (PDFs, pictures), empty = ask. [page]: where to begin. */
+    data class PdfLive(val paths: List<String>, val dir: String, val page: Int = 0, val read: Boolean = false) : Screen {
+        /** The unfinished work, for as long as this page is open: kept here while another page covers it. */
+        var session: Any? = null
+        var reading: Any? = null
+        var started = false
+    }
     /** QR studio, optionally reading the code in [picture] first. */
     data class Qr(val picture: String? = null) : Screen {
         /** The unfinished work, for as long as this page is open: kept here while another page covers it. */

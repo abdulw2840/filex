@@ -1,0 +1,245 @@
+package com.filex.app.ui.pdf.live
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.filex.app.FilexApp
+import com.filex.app.core.fs.PathUtils
+import com.filex.app.core.fs.StorageRoots
+import com.filex.app.core.media.RecentEdits
+import com.filex.app.core.ops.OpKind
+import com.filex.app.core.ops.TaskContext
+import com.filex.app.core.ops.TaskState
+import com.filex.app.core.ops.TaskStatus
+import com.filex.app.core.pdf.CompressPreset
+import com.filex.app.core.pdf.LiveDoc
+import com.filex.app.core.pdf.LiveJob
+import com.filex.app.core.pdf.LiveLock
+import com.filex.app.core.pdf.LiveOutput
+import com.filex.app.core.pdf.PdfJob
+import com.filex.app.core.pdf.PdfTools
+import com.filex.app.ui.common.BalancedGrid
+import com.filex.app.ui.common.FolderPickerDialog
+import com.filex.app.ui.common.FxLabel
+import com.filex.app.ui.common.FxSwitchRow
+import com.filex.app.ui.common.GridAction
+import com.filex.app.ui.common.LocalLocate
+import com.filex.app.ui.common.OptionGrid
+import com.filex.app.ui.pdf.PasswordField
+import com.filex.app.ui.theme.motionSpatial
+import com.filex.app.util.Format
+import com.filex.app.util.Intents
+import com.filex.app.util.Outputs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private enum class Size(val label: String) { SAME("As it is"), SMALLER("Smaller"), SMALLEST("Smallest") }
+private enum class Kind(val label: String) { PDF("PDF"), JPG("Pictures (JPG)"), PNG("Pictures (PNG)") }
+
+/**
+ * Saving: name and folder, how big it may be, a password, or as pictures. Runs as a filex task; what came of it is said
+ * right here, with what one wants to do next. [only]: just these pages.
+ */
+@Composable
+internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Unit, onOpen: (String) -> Unit, onLeave: () -> Unit) {
+    val context = LocalContext.current
+    val graph = (context.applicationContext as FilexApp).graph
+    val cs = MaterialTheme.colorScheme
+    val doc: LiveDoc = remember(s.doc, only) { if (only == null) s.doc else s.doc.copy(pages = s.doc.pages.filter { it.id in only }, bookmarks = s.doc.bookmarks?.filter { it.page in only }) }
+    val locked = remember { s.sources.firstOrNull { !it.password.isNullOrEmpty() } }
+    var name by remember { mutableStateOf(s.name + if (only != null) "_pages" else if (s.sources.isEmpty()) "" else "_edited") }
+    var dir by remember { mutableStateOf(Outputs.dir(Outputs.PDF).path) }
+    var kind by remember { mutableStateOf(Kind.PDF) }
+    var size by remember { mutableStateOf(Size.SAME) }
+    var gray by remember { mutableStateOf(false) }
+    // A protected PDF stays protected unless that's switched off.
+    var lock by remember { mutableStateOf(locked != null) }
+    var password by remember { mutableStateOf(locked?.password.orEmpty()) }
+    var again by remember { mutableStateOf(locked?.password.orEmpty()) }
+    var print by remember { mutableStateOf(true) }
+    var copy by remember { mutableStateOf(true) }
+    var change by remember { mutableStateOf(true) }
+    var folders by remember { mutableStateOf(false) }
+    var run by remember { mutableStateOf<Long?>(null) }
+    var made by remember { mutableStateOf<List<File>>(emptyList()) }
+    var ended by remember { mutableStateOf<TaskState?>(null) }
+    val tasks by graph.operations.tasks.collectAsState()
+    val running = run?.takeIf { ended == null }?.let { id -> tasks.firstOrNull { it.id == id } }
+
+    LaunchedEffect(run) { ended = null; run?.let { ended = graph.operations.awaitEnd(it) } }
+
+    val nameError = PathUtils.validateName(name.trim())
+    val lockError = if (!lock || kind != Kind.PDF) null else if (password.isEmpty()) "Enter a password" else if (password != again) "The passwords don't match" else null
+
+    fun save() {
+        val out = PdfTools.unique(File(dir), name.trim().removeSuffix(".pdf") + ".pdf")
+        val base = name.trim().removeSuffix(".pdf")
+        val saving = s.doc
+        val files = s.sources.associate { it.id to it.plain }
+        val output = LiveOutput(
+            shrink = when (size) { Size.SAME -> null; Size.SMALLER -> CompressPreset.BALANCED; Size.SMALLEST -> CompressPreset.SMALL },
+            flatten = size == Size.SMALLEST, gray = gray, lock = if (lock && kind == Kind.PDF) LiveLock(password, print, copy, change) else null,
+        )
+        val original = s.sources.firstOrNull()?.file
+        val title = s.name
+        made = emptyList()
+        run = graph.operations.custom(OpKind.PDF, "Save ${if (kind == Kind.PDF) out.name else base}", dir, origin = "pdf") {
+            val result = runInterruptible {
+                if (!File(dir).isDirectory) throw IllegalArgumentException("The folder doesn't exist any more")
+                if (kind == Kind.PDF) PdfTools.run(LiveJob(doc, files, output, title, original, out), this) else pictures(doc, files, output, title, File(dir), base, kind == Kind.JPG, this)
+            }
+            withContext(Dispatchers.Main) {
+                made = result
+                if (only == null && kind == Kind.PDF) s.saved(saving)
+            }
+            result.filter { it.isFile }.forEach { RecentEdits.add(context, it.path, "pdf") }
+            touched(dir)
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.animateContentSize(motionSpatial()).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().imePadding().padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            val end = ended
+            if (end != null) { Ended(end, made, s, onOpen, onAgain = { run = null; ended = null }, onDismiss = onDismiss, onLeave = onLeave); return@Column }
+            Text(if (only != null) "Save ${doc.pages.size} page${if (doc.pages.size == 1) "" else "s"}" else "Save", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            if (run != null) {
+                Text(running?.currentName?.ifEmpty { null } ?: "Saving…", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val p = running?.progress
+                if (p == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth()) else LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                Row { Spacer(Modifier.weight(1f)); TextButton(onClick = { run?.let { graph.operations.cancel(it) } }) { Text("Cancel") } }
+                return@Column
+            }
+            OutlinedTextField(
+                name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name") }, suffix = { if (kind == Kind.PDF) Text(".pdf") }, isError = nameError != null,
+                supportingText = nameError?.let { { Text(it) } }, shape = MaterialTheme.shapes.large,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Folder, null, tint = cs.primary)
+                Spacer(Modifier.width(10.dp))
+                Text(dir.removePrefix(StorageRoots.internal).ifEmpty { "Internal storage" }.removePrefix("/"), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                TextButton(onClick = { folders = true }) { Text("Change") }
+            }
+            OptionGrid(Kind.entries.map { it to it.label }, kind) { kind = it }
+            if (kind == Kind.PDF) {
+                FxLabel("Size")
+                OptionGrid(Size.entries.map { it to it.label }, size, columns = 3) { size = it }
+                if (size != Size.SAME) Hint(if (size == Size.SMALLER) "The pictures inside get smaller. Text stays sharp and can be selected." else "Every page becomes a picture: smallest file, but the text can't be selected any more.")
+            }
+            FxSwitchRow("Black and white", if (gray && kind == Kind.PDF) "The pages become pictures" else null, gray) { gray = it }
+            if (kind == Kind.PDF) {
+                FxSwitchRow("Protect with a password", if (locked != null && lock) "The same as the original" else "Nobody opens it without", lock) { lock = it }
+                AnimatedVisibility(lock) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PasswordField(password, "Password") { password = it }
+                        PasswordField(again, "Repeat password") { again = it }
+                        if (again.isNotEmpty() && password != again) Text("The passwords don't match", color = cs.error, style = MaterialTheme.typography.bodySmall)
+                        FxSwitchRow("Allow printing", null, print) { print = it }
+                        FxSwitchRow("Allow copying text", null, copy) { copy = it }
+                        FxSwitchRow("Allow changes", null, change) { change = it }
+                    }
+                }
+                if (locked != null && !lock) Hint("The original has a password. This copy opens without one.")
+            }
+            if (doc.hides) Hint("What you blacked out is removed for good. Those pages become pictures.")
+            Button(onClick = ::save, enabled = nameError == null && lockError == null, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Save") }
+        }
+    }
+    if (folders) FolderPickerDialog(graph.fs, dir, onDismiss = { folders = false }, memoryKey = "pdf.live") { dir = it; folders = false }
+}
+
+/** What came of it. */
+@Composable
+private fun Ended(t: TaskState, made: List<File>, s: LiveSession, onOpen: (String) -> Unit, onAgain: () -> Unit, onDismiss: () -> Unit, onLeave: () -> Unit) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val locate = LocalLocate.current
+    val failed = t.status as? TaskStatus.Failed
+    val ok = t.status == TaskStatus.Done && made.isNotEmpty()
+    val first = made.firstOrNull()
+    val facts by produceState<Pair<Long, Long>?>(null, made) { value = withContext(Dispatchers.IO) { (made.sumOf { f -> if (f.isDirectory) f.listFiles()?.sumOf { it.length() } ?: 0L else f.length() }) to (s.sources.sumOf { it.file.length() }) } }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.Error, null, Modifier.size(32.dp), tint = if (ok) cs.primary else cs.error)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(if (ok) "Saved ${first?.name}" else if (failed != null) "It wasn't saved" else "Cancelled, nothing was saved", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+            val where = first?.parent?.removePrefix(StorageRoots.internal)?.removePrefix("/")?.ifEmpty { "Internal storage" }
+            val text = if (ok) listOfNotNull(facts?.let { (now, before) -> Format.size(now) + if (before > 0 && now < before * 0.95) " (was ${Format.size(before)})" else "" }, where).joinToString(" · ") else failed?.message
+            if (!text.isNullOrEmpty()) Text(text, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+        }
+    }
+    t.errors.distinct().forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
+    if (ok && first != null) {
+        BalancedGrid(columns = 3) {
+            GridAction("Show", { onDismiss(); locate?.invoke(first.path) }, icon = Icons.Rounded.FolderOpen, enabled = locate != null)
+            if (first.isFile) GridAction("Open", { onOpen(first.path) }, icon = Icons.AutoMirrored.Rounded.OpenInNew)
+            GridAction("Share", { Intents.share(context, made.flatMap { f -> if (f.isDirectory) f.listFiles()?.sorted().orEmpty().map { it.path } else listOf(f.path) }) }, icon = Icons.Rounded.Share)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onDismiss) { Text("Keep editing") }
+            Spacer(Modifier.weight(1f))
+            if (!s.changed) Button(onClick = onLeave) { Text("Done") }
+        }
+    } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = onDismiss) { Text("Keep editing") }
+        Spacer(Modifier.weight(1f))
+        Button(onClick = onAgain) { Text("Try again") }
+    }
+}
+
+/** The pages as pictures, in a folder of their own: the PDF is made first, so they show exactly what it would. */
+private fun pictures(doc: LiveDoc, files: Map<Int, File>, output: LiveOutput, title: String, dir: File, base: String, jpg: Boolean, task: TaskContext): List<File> {
+    val pdf = File(System.getProperty("java.io.tmpdir") ?: throw java.io.IOException("No temporary folder"), "filex_pages_${System.nanoTime()}.pdf")
+    try {
+        PdfTools.run(LiveJob(doc, files, output.copy(shrink = null, flatten = false, lock = null), title, null, pdf), task)
+        return PdfTools.run(PdfJob.ToImages(pdf, 200, jpg, zip = false, pages = "", outDir = dir, baseName = base, password = null), task)
+    } finally {
+        pdf.delete()
+    }
+}

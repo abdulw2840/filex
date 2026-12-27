@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -135,7 +136,7 @@ private val textExt = setOf("txt", "md", "markdown", "log", "csv", "json", "xml"
 @Composable
 fun PdfToolsScreen(
     preselected: List<String>, startDir: String, onClose: () -> Unit, onShowFolder: (String) -> Unit = {},
-    onOpen: (List<String>, Int) -> Unit = { _, _ -> }, onLocate: (String) -> Unit = {},
+    onOpen: (List<String>, Int) -> Unit = { _, _ -> }, onLocate: (String) -> Unit = {}, onLive: () -> Unit = {},
 ) {
     var homeTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
     val context = LocalContext.current
@@ -228,6 +229,7 @@ fun PdfToolsScreen(
                 GridCells.Fixed(2), Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                item(span = { GridItemSpan(2) }) { LiveCard(onLive) }
                 item(span = { GridItemSpan(2) }) {
                     Surface(onClick = { homeTab = 1 }, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -307,6 +309,22 @@ fun PdfToolsScreen(
         }
         Pick.FOLDER -> if (w != null) FolderPickerDialog(graph.fs, w.outDir, onDismiss = { pick = null }) { w.outDir = it; pick = null }
         null -> Unit
+    }
+}
+
+/** The way into live editing, above the single tools. */
+@Composable
+private fun LiveCard(onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(onClick = onClick, shape = RoundedCornerShape(28.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(56.dp).clip(RoundedCornerShape(20.dp)).background(cs.primary), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.AutoAwesomeMotion, null, Modifier.size(30.dp), tint = cs.onPrimary) }
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Live editing", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text("Everything on one screen: move pages, write, sign, black out, read", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
     }
 }
 

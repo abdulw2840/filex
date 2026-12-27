@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
@@ -166,7 +167,7 @@ private fun openCopy(pdf: File, password: String?): Pair<File?, PdfDoc> {
 }
 
 @Composable
-fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
+fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Unit = {}, onTools: () -> Unit) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     var doc by remember { mutableStateOf<PdfDoc?>(null) }
@@ -278,6 +279,7 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onTools: () -> Unit) {
                 actions = {
                     IconButton(onClick = { finding = !finding; if (!finding) query = "" }) { Icon(Icons.Rounded.Search, "Find in document") }
                     com.filex.app.ui.common.MoreMenu(path, listOf(
+                        com.filex.app.ui.common.MoreItem("Live editing", Icons.Rounded.AutoAwesomeMotion) { onLive(list.firstVisibleItemIndex) },
                         com.filex.app.ui.common.MoreItem("PDF tools", Icons.Rounded.Build, onTools),
                         com.filex.app.ui.common.MoreItem("Share", Icons.Rounded.Share) { Intents.share(context, listOf(path)) },
                         com.filex.app.ui.common.MoreItem("Open with", Icons.AutoMirrored.Rounded.OpenInNew) { Intents.open(context, path, forceChooser = true) },
@@ -467,7 +469,7 @@ private fun PageText(
 
 /** A round drag handle hanging below [at] (a corner of the selection); [onDrag] gets the line the finger points at. */
 @Composable
-private fun SelectionHandle(at: Offset, color: Color, onDrag: (Offset) -> Unit) {
+internal fun SelectionHandle(at: Offset, color: Color, onDrag: (Offset) -> Unit) {
     val density = LocalDensity.current
     val half = with(density) { 18.dp.toPx() }
     val origin by rememberUpdatedState(Offset(at.x - half, at.y))
@@ -491,7 +493,7 @@ private fun SelectionHandle(at: Offset, color: Color, onDrag: (Offset) -> Unit) 
 }
 
 @Composable
-private fun PdfPasswordDialog(name: String, error: String?, checking: Boolean, onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
+internal fun PdfPasswordDialog(name: String, error: String?, checking: Boolean, onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
     var pw by remember { mutableStateOf("") }
     var show by remember { mutableStateOf(false) }
     androidx.compose.material3.AlertDialog(

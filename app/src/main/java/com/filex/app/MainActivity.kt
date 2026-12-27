@@ -383,8 +383,11 @@ class MainActivity : ComponentActivity() {
                     is Screen.Music -> key(top) { com.filex.app.ui.viewer.MusicPlayerScreen(top.paths, top.index, pop) }
                     is Screen.Media -> key(top) { MediaPlayerScreen(top.paths, top.index, top.video, pop) }
                     Screen.AppManager -> AppManagerScreen(pop)
-                    is Screen.Pdf -> key(top) { PdfViewerScreen(top.path, pop) { push(Screen.PdfTools(listOf(top.path), top.dir)) } }
-                    is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) }, onOpen = openList, onLocate = locate) }
+                    is Screen.Pdf -> key(top) { PdfViewerScreen(top.path, pop, onLive = { page -> push(Screen.PdfLive(listOf(top.path), top.dir, page)) }) { push(Screen.PdfTools(listOf(top.path), top.dir)) } }
+                    is Screen.PdfLive -> key(top) {
+                        com.filex.app.ui.pdf.live.PdfLiveScreen(top, isOpen = { stack.any { it === top } }, onClose = { pop(); vm.refreshAll() }, onOpen = { p -> push(Screen.Pdf(p, java.io.File(p).parent ?: com.filex.app.core.fs.StorageRoots.internal)) })
+                    }
+                    is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) }, onOpen = openList, onLocate = locate, onLive = { push(Screen.PdfLive(top.paths, top.dir)) }) }
                     is Screen.Qr -> key(top) { QrScreen(top, onServer = { push(Screen.Net(url = it, scanned = true)) }, onClose = pop) }
                     Screen.WifiDns -> com.filex.app.ui.net.WifiDnsScreen(pop)
                     is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }

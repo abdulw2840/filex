@@ -1,0 +1,631 @@
+package com.filex.app.ui.pdf.live
+
+import android.content.Context
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import com.filex.app.core.pdf.BandStyle
+import com.filex.app.core.pdf.Face
+import com.filex.app.core.pdf.FieldKey
+import com.filex.app.core.pdf.LiveBookmark
+import com.filex.app.core.pdf.LiveDoc
+import com.filex.app.core.pdf.LiveDraft
+import com.filex.app.core.pdf.LiveFile
+import com.filex.app.core.pdf.LiveFonts
+import com.filex.app.core.pdf.LiveHistory
+import com.filex.app.core.pdf.LiveJson
+import com.filex.app.core.pdf.LiveLayers
+import com.filex.app.core.pdf.LiveMark
+import com.filex.app.core.pdf.LivePage
+import com.filex.app.core.pdf.LivePainter
+import com.filex.app.core.pdf.LivePicture
+import com.filex.app.core.pdf.LiveText
+import com.filex.app.core.pdf.LiveThing
+import com.filex.app.core.pdf.PageFrom
+import com.filex.app.core.pdf.PdfBox
+import com.filex.app.core.pdf.PdfEdits
+import com.filex.app.core.pdf.PdfSearch
+import com.filex.app.core.pdf.PdfShow
+import com.filex.app.core.pdf.PdfTextLayers
+import com.filex.app.core.pdf.PdfTools
+import com.filex.app.core.pdf.ShapeKind
+import com.filex.app.core.pdf.SheetMap
+import com.filex.app.core.pdf.inWidths
+import com.filex.app.core.pdf.moved
+import com.filex.app.core.pdf.whereChanged
+import com.filex.app.core.pdf.withId
+import com.filex.app.util.Intents
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** The three ways to look at the PDF. */
+enum class LiveView(val label: String) { READ("Read"), EDIT("Edit"), PAGES("Pages") }
+
+/** Tools that take over the page while they're open; the others act at once. */
+enum class LiveTool(val title: String) {
+    DRAW("Draw"), MARK("Highlight"), SHAPE("Shapes"), HIDE("Black out"), CROP("Crop"),
+    WATERMARK("Watermark"), NUMBERS("Page numbers"), LINES("Header & footer"), FORM("Fill form"),
+}
+
+/** An opened file. [plain]: what filex reads (without its password); [view]: what's shown, with comments and answers on the pages. */
+class LiveSource(val id: Int, val file: File, val plain: File, val pages: Int, val password: String?, /** In filex's own folders: gone soon. */ val passing: Boolean) {
+    var view: File = plain
+    /** The answers that are drawn into [view]. */
+    var drawn: Map<String, String> = emptyMap()
+    val locked get() = plain != file
+}
+
+/** A file that needs its password: the screen asks, null = not opened. */
+class PasswordAsk(val name: String, val wrong: Boolean) { val answer = CompletableDeferred<String?>() }
+
+/** Something that was done, said over the page for a moment. */
+class LiveNotice(val text: String, val action: String? = null, val run: () -> Unit = {})
+
+/** "Show page [page]"; [soft]: scroll there instead of jumping. */
+class LiveGo(val page: Long, val soft: Boolean)
+
+/**
+ * One PDF being edited live: everything the screen shows and every change to it. Lives as long as its screen is open,
+ * also while another one covers it. Unsaved work is written down as a draft after each change.
+ */
+@Stable
+internal class LiveSession(context: Context) {
+    private val app: Context = context.applicationContext
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
+        android.util.Log.w("filex", "Live editing", e)
+        say("Something went wrong: ${e.message ?: e.javaClass.simpleName}")
+    })
+    val renderer = LiveRenderer()
+
+    // ------------------------------------------------------------------------------------------ the document
+
+    var doc by mutableStateOf(LiveDoc(emptyList()))
+        private set
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+    /** There's something that would be lost without saving. */
+    var changed by mutableStateOf(false)
+        private set
+    /** Name without ".pdf". */
+    var name by mutableStateOf("document")
+    private var clean: LiveDoc = doc
+    private val history = LiveHistory(doc) { h ->
+        doc = h.doc; canUndo = h.canUndo; canRedo = h.canRedo
+        changed = h.doc != clean
+        afterChange()
+    }
+
+    private var lastId = 0L
+    fun id(): Long = ++lastId
+
+    val sources = mutableStateListOf<LiveSource>()
+    fun source(id: Int) = sources.firstOrNull { it.id == id }
+    val loaded get() = doc.pages.isNotEmpty()
+
+    fun edit(how: (LiveDoc) -> LiveDoc) = history.edit(how)
+    fun live(how: (LiveDoc) -> LiveDoc) = history.live(how)
+    fun settle() { history.settle() }
+
+    fun undo() = step { history.undo() }
+    fun redo() = step { history.redo() }
+
+    /** Undo on another page than the one that's shown would go unnoticed: it's brought into view. */
+    private fun step(how: () -> Boolean) {
+        val before = doc
+        typing = null
+        if (!how()) return
+        if (selected != null && doc.mark(current, selected ?: 0) == null) selected = null
+        whereChanged(before, doc)?.let { if (it != current) show(it) }
+        keepPlace(before)
+    }
+
+    /** The page that was shown may be gone: the one in its place is shown then. */
+    private fun keepPlace(before: LiveDoc) {
+        if (doc.indexOf(current) >= 0 || doc.pages.isEmpty()) return
+        val at = before.indexOf(current).coerceIn(0, doc.pages.size - 1)
+        show(doc.pages[at].id)
+    }
+
+    // ------------------------------------------------------------------------------------------ what's shown
+
+    var view by mutableStateOf(LiveView.EDIT)
+    /** The page being looked at. */
+    var current by mutableStateOf(0L)
+    val index get() = doc.indexOf(current).coerceAtLeast(0)
+    val page: LivePage? get() = doc.page(current)
+    var go by mutableStateOf<LiveGo?>(null)
+
+    fun show(page: Long, soft: Boolean = true) { if (doc.indexOf(page) >= 0) { if (page != current) selected = null; current = page; go = LiveGo(page, soft) } }
+
+    var notice by mutableStateOf<LiveNotice?>(null)
+    fun say(text: String, action: String? = null, run: () -> Unit = {}) { notice = LiveNotice(text, action, run) }
+
+    /** What's being done right now, while nothing else can be. */
+    var busy by mutableStateOf<String?>(null)
+    var ask by mutableStateOf<PasswordAsk?>(null)
+
+    val painter = LivePainter { stamp(it) }
+    val layers = LiveLayers { stamp(it) }
+    private fun stamp(path: String) = renderer.stamp(path) { load -> scope.launch { load() } }
+
+    fun map(p: LivePage, whole: Boolean = false): SheetMap = renderer.size(p.from).let { SheetMap(it.width, it.height, p.turn, if (whole) null else p.crop) }
+
+    // ------------------------------------------------------------------------------------------ tools
+
+    var tool by mutableStateOf<LiveTool?>(null)
+        private set
+    /** The thing on the current page that has the handles. */
+    var selected by mutableStateOf<Long?>(null)
+    /** The text that's being typed. */
+    var typing by mutableStateOf<Long?>(null)
+    /** Steps there were when the tool was opened: cancelling goes back to them. */
+    private var toolDepth = 0
+    val selection: LiveMark? get() = selected?.let { doc.mark(current, it) }
+
+    var penColor by mutableIntStateOf(0xFF1565C0.toInt())
+    var penWidth by mutableFloatStateOf(0.005f)
+    var eraser by mutableStateOf(false)
+    var markColor by mutableIntStateOf(0xFFFFEB3B.toInt())
+    var markStyle by mutableStateOf(BandStyle.MARK)
+    var freehand by mutableStateOf(false)
+    var shape by mutableStateOf(ShapeKind.BOX)
+    var shapeColor by mutableIntStateOf(0xFFD32F2F.toInt())
+    var shapeLine by mutableFloatStateOf(0.005f)
+    var shapeFilled by mutableStateOf(false)
+    var hideColor by mutableIntStateOf(0xFF000000.toInt())
+    var hideWords by mutableStateOf(false)
+    var cropAll by mutableStateOf(false)
+    var textColor by mutableIntStateOf(0xFF000000.toInt())
+    var textFace by mutableStateOf(Face.SANS)
+
+    fun start(t: LiveTool) {
+        finishTyping()
+        settle()
+        selected = null
+        toolDepth = history.depth
+        eraser = false
+        tool = t
+    }
+
+    /** [keep] false: whatever was done since the tool was opened is taken back. */
+    fun leaveTool(keep: Boolean) {
+        if (tool == null) return
+        settle()
+        selected = null
+        if (!keep) history.rewind(toolDepth)
+        tool = null
+    }
+
+    // ------------------------------------------------------------------------------------------ opening files
+
+    /** Opens [paths] (PDFs and pictures, in that order) as the document, or adds them to it after page [after]. */
+    suspend fun open(paths: List<String>, after: Long? = null): Boolean {
+        val starting = !loaded
+        val new = ArrayList<LivePage>()
+        val failed = ArrayList<String>()
+        try {
+            for (path in paths) {
+                val f = File(path)
+                busy = "Opening ${f.name}…"
+                val r = runCatching { if (f.extension.lowercase() in pictureTypes) listOf(picturePage(f)) else pdfPages(f) }
+                r.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+                r.onSuccess { if (it == null) failed += "${f.name} wasn't opened" else new += it }.onFailure { failed += "${f.name}: ${it.message ?: "can't be read"}" }
+            }
+        } finally { busy = null }
+        if (new.isEmpty()) { say(failed.firstOrNull() ?: "Nothing to open"); return false }
+        if (starting) {
+            name = File(paths.first()).nameWithoutExtension.ifEmpty { "document" }
+            // One file as it is counts as unchanged; put together from several, it's already something to save.
+            val d = LiveDoc(new)
+            clean = if (sources.size == 1 && new.all { it.from is PageFrom.Pdf } && paths.size == 1) d else LiveDoc(emptyList())
+            history.reset(d)
+            current = new.first().id
+            show(new.first().id, soft = false)
+        } else {
+            val at = after?.let { doc.indexOf(it) + 1 } ?: doc.pages.size
+            edit { it.insert(at, new) }
+            show(new.first().id)
+            say("Added ${new.size} page${if (new.size == 1) "" else "s"}" + (if (at > 0) " after page $at" else " at the start"), "Undo") { undo() }
+        }
+        if (failed.isNotEmpty()) say(failed.joinToString("\n"))
+        return true
+    }
+
+    /** Null: the user didn't give its password. */
+    private suspend fun pdfPages(f: File): List<LivePage>? {
+        // The same file again: its pages once more, without opening it twice.
+        sources.firstOrNull { it.file == f }?.let { s -> return List(s.pages) { LivePage(id(), PageFrom.Pdf(s.id, it)) } }
+        if (!withContext(Dispatchers.IO) { f.isFile }) throw java.io.FileNotFoundException("it isn't there any more")
+        var password: String? = null
+        var wrong = false
+        while (true) {
+            val r = withContext(Dispatchers.IO) { runCatching { PdfTools.decryptedCopy(f, password) } }
+            val e = r.exceptionOrNull()
+            if (e is PdfTools.WrongPassword) {
+                val a = PasswordAsk(f.name, wrong)
+                ask = a
+                val given = try { a.answer.await() } finally { ask = null }
+                password = given ?: return null
+                wrong = true
+                continue
+            }
+            val plain = r.getOrThrow()
+            val id = (sources.maxOfOrNull { it.id } ?: -1) + 1
+            val n = try { renderer.open(id, plain) } catch (e: Throwable) { if (plain != f) plain.delete(); throw java.io.IOException("this PDF can't be shown on Android", e) }
+            if (n == 0) throw java.io.IOException("it has no pages")
+            val s = LiveSource(id, f, plain, n, password, withContext(Dispatchers.IO) { Intents.isPrivate(app, f.path) })
+            sources += s
+            prepare(s)
+            return List(n) { LivePage(id(), PageFrom.Pdf(id, it)) }
+        }
+    }
+
+    private suspend fun picturePage(f: File): LivePage {
+        val (copy, w, h) = keepPicture(f)
+        // On paper: as large as fits on A4 (turned for a wide picture), so it prints like the pages next to it.
+        val long = 842f; val short = 595f
+        val (pw, ph) = if (w > h) long to short else short to long
+        val k = minOf(pw / w, ph / h)
+        return LivePage(id(), PageFrom.Picture(copy.path, w * k, h * k))
+    }
+
+    // ------------------------------------------------------------------------------------------ what's in the files
+
+    /** Places to answer in a form, by page. */
+    val spots = mutableStateMapOf<PageFrom.Pdf, List<PdfEdits.Spot>>()
+    val hasForm get() = spots.isNotEmpty()
+    /** The files' own bookmarks. */
+    private val contents = mutableStateMapOf<Int, List<com.filex.app.core.pdf.BookmarkEntry>>()
+    private val redraw = HashMap<Int, Job>()
+
+    /** Reads what a page's picture doesn't show: form, bookmarks, comments. Editing doesn't wait for it. */
+    private fun prepare(s: LiveSource) {
+        scope.launch {
+            val found = withContext(Dispatchers.IO) { runCatching { PdfEdits.readSpots(s.plain) }.getOrDefault(emptyList()) }
+            found.groupBy { it.page }.forEach { (p, l) -> spots[PageFrom.Pdf(s.id, p)] = l }
+            contents[s.id] = withContext(Dispatchers.IO) { runCatching { PdfEdits.readBookmarks(s.plain, null) }.getOrDefault(emptyList()) }
+            drawAnswers(s, emptyMap())
+        }
+    }
+
+    /** Shows file [s] with [answers] and its comments drawn into the pages. */
+    private suspend fun drawAnswers(s: LiveSource, answers: Map<String, String>) {
+        val copy = withContext(Dispatchers.IO) { PdfShow.copy(s.plain, null, answers) }
+        if (copy == null) { s.drawn = answers; return }
+        if (!renderer.swap(s.id, copy)) { copy.delete(); return }
+        val old = s.view
+        s.view = copy
+        s.drawn = answers
+        texts.remove(s.id)?.close()
+        if (old != s.plain) old.delete()
+    }
+
+    private fun answers(source: Int) = doc.form.filterKeys { it.source == source }.mapKeys { it.key.name }
+
+    fun answer(key: FieldKey, value: String) = live { d -> d.copy(form = d.form + (key to value)) }
+
+    /** What the field says now. */
+    fun answerOf(source: Int, spot: PdfEdits.Spot): String = doc.form[FieldKey(source, spot.field.name)] ?: spot.field.value
+
+    /** The answer isn't in the page's picture yet: the screen draws it. */
+    fun pending(source: Int, spot: PdfEdits.Spot): Boolean {
+        val now = doc.form[FieldKey(source, spot.field.name)] ?: spot.field.value
+        return now != (this.source(source)?.drawn?.get(spot.field.name) ?: spot.field.value)
+    }
+
+    private fun afterChange() {
+        // Answers typed or undone: the page is drawn again with them once things are quiet.
+        for (s in sources) {
+            val now = answers(s.id)
+            if (now == s.drawn || (now.isEmpty() && s.drawn.isEmpty())) continue
+            redraw.remove(s.id)?.cancel()
+            redraw[s.id] = scope.launch { delay(700); drawAnswers(s, answers(s.id)) }
+        }
+        if (doc.words != searched) findWords()
+        writeDraft()
+    }
+
+    // ---- text of the pages, for selecting, searching and marking
+
+    private val texts = HashMap<Int, PdfTextLayers>()
+    suspend fun text(from: PageFrom) = (from as? PageFrom.Pdf)?.let { f -> source(f.source)?.let { s -> texts.getOrPut(s.id) { PdfTextLayers(s.view) }.get(f.index) } }
+
+    /** Bookmarks as they'd be saved: the user's own list, else the first file's. */
+    val bookmarks: List<LiveBookmark> get() = doc.bookmarks ?: run {
+        val base = sources.firstOrNull { s -> doc.pages.any { (it.from as? PageFrom.Pdf)?.source == s.id } } ?: return@run emptyList()
+        val at = HashMap<Int, Long>()
+        for (p in doc.pages) { val f = p.from as? PageFrom.Pdf ?: continue; if (f.source == base.id && f.index !in at) at[f.index] = p.id }
+        contents[base.id].orEmpty().mapNotNull { b -> at[b.page]?.let { LiveBookmark(b.title, it, b.level) } }
+    }
+
+    // ---- words to black out
+
+    private var searched: List<String> = emptyList()
+    /** Word → page → where it is, in page widths. */
+    var hidden by mutableStateOf<Map<String, Map<PageFrom.Pdf, List<PdfBox>>>>(emptyMap())
+        private set
+    var searching by mutableStateOf<String?>(null)
+        private set
+    private var search: Job? = null
+
+    private fun findWords() {
+        searched = doc.words
+        search?.cancel()
+        val words = searched
+        if (words.isEmpty()) { hidden = emptyMap(); searching = null; return }
+        search = scope.launch {
+            delay(150)
+            val out = words.associateWith { HashMap<PageFrom.Pdf, List<PdfBox>>() }
+            for (s in sources.toList()) {
+                searching = "Looking for ${if (words.size == 1) "\"${words[0]}\"" else "the words"}…"
+                val found = runInterruptible(Dispatchers.IO) {
+                    runCatching {
+                        PdfSearch.findWords(s.view, words, { p, n -> if (n > 20) searching = "Looking on page ${p + 1} of $n…" }, { Thread.currentThread().isInterrupted })
+                    }.getOrDefault(emptyMap())
+                }
+                for ((w, pages) in found) for ((p, boxes) in pages) {
+                    val from = PageFrom.Pdf(s.id, p)
+                    val ratio = renderer.measure(from).ratio
+                    out.getValue(w)[from] = boxes.map { it.inWidths(ratio) }
+                }
+            }
+            hidden = out
+            searching = null
+        }
+    }
+
+    /** How often [word] is on the pages that are left; null while it's being looked for. */
+    fun count(word: String): Int? {
+        val h = hidden[word] ?: return null
+        return doc.pages.sumOf { p -> (p.from as? PageFrom.Pdf)?.let { h[it]?.size } ?: 0 }
+    }
+
+    // ------------------------------------------------------------------------------------------ pages
+
+    fun removePages(ids: Set<Long>) {
+        val left = doc.pages.count { it.id !in ids }
+        if (left == 0) { say("A PDF needs at least one page"); return }
+        val before = doc
+        val n = doc.indexOf(ids.first()) + 1
+        selected = null
+        if (!edit { it.remove(ids) }) return
+        keepPlace(before)
+        say(if (ids.size == 1) "Page $n removed" else "${ids.size} pages removed", "Undo") { undo() }
+    }
+
+    fun turnPages(ids: Set<Long>, by: Int = 90) = edit { it.turn(ids, by) }
+
+    fun duplicatePage(id: Long) {
+        val at = doc.indexOf(id)
+        edit { it.duplicate(id, ::id) }
+        doc.pages.getOrNull(at + 1)?.let { show(it.id) }
+        say("Page ${at + 1} copied", "Undo") { undo() }
+    }
+
+    /** Copies of all [ids], each after its original. */
+    fun duplicatePages(ids: Set<Long>) {
+        edit { d -> ids.fold(d) { x, i -> x.duplicate(i, ::id) } }
+        say(if (ids.size == 1) "Page copied" else "${ids.size} pages copied", "Undo") { undo() }
+    }
+
+    /** Empty pages after page [after] (null: at the end), the size of the page before them. */
+    fun addBlank(count: Int, after: Long?) {
+        val at = after?.let { doc.indexOf(it) + 1 } ?: doc.pages.size
+        val like = doc.pages.getOrNull((at - 1).coerceAtLeast(0))?.let { map(it) }
+        val new = List(count) { LivePage(id(), PageFrom.Blank(like?.width ?: 595f, like?.height ?: 842f)) }
+        edit { it.insert(at, new) }
+        show(new.first().id)
+        say(if (count == 1) "Empty page added" else "$count empty pages added", "Undo") { undo() }
+    }
+
+    /** Starts with an empty page instead of a file. */
+    fun startBlank() {
+        val p = LivePage(id(), PageFrom.Blank(595f, 842f))
+        clean = LiveDoc(emptyList())
+        history.reset(LiveDoc(listOf(p)))
+        show(p.id, soft = false)
+    }
+
+    // ------------------------------------------------------------------------------------------ things on the pages
+
+    /** Where new things go: the middle of what's in view. Set by the page. */
+    var middle: () -> Offset = { Offset(0.5f, 0.6f) }
+
+    fun put(mark: LiveMark, select: Boolean = true) {
+        edit { it.put(current, mark) }
+        if (select) selected = mark.id
+    }
+
+    fun replace(mark: LiveMark) = edit { it.replace(current, mark) }
+    /** Part of a longer move (a drag, a slider); [settle] ends it. */
+    fun liveReplace(mark: LiveMark) = live { it.replace(current, mark) }
+
+    fun removeMark(id: Long) { if (selected == id) selected = null; typing = null; edit { it.take(current, setOf(id)) } }
+
+    fun duplicateMark(id: Long) {
+        val m = doc.mark(current, id) ?: return
+        put(moved(m, 0.03f, 0.03f).withId(id()))
+    }
+
+    /** The same thing on every page, at the same place. */
+    fun onEveryPage(id: Long) {
+        val m = doc.mark(current, id) ?: return
+        val from = page?.let { map(it, whole = true).ratio } ?: return
+        scope.launch {
+            // Pages can have different shapes: the place is kept relative to the page's height.
+            val ratios = doc.pages.filter { it.id != current }.associate { it.id to renderer.measure(it.from).ratio }
+            edit { d ->
+                d.copy(pages = d.pages.map { p ->
+                    val r = ratios[p.id] ?: return@map p
+                    val y = when (m) { is LiveThing -> m.cy; else -> 0f }
+                    p.copy(marks = p.marks + (if (m is LiveThing) moved(m, 0f, y / from * r - y) else m).withId(id()))
+                })
+            }
+            say("Now on all ${doc.pages.size} pages", "Undo") { undo() }
+        }
+    }
+
+    fun addText() {
+        val at = middle()
+        val t = LiveText(id(), at.x, at.y, -(page?.turn ?: 0).toFloat(), "", 0.045f, textColor, textFace)
+        live { it.put(current, t) }
+        selected = t.id
+        typing = t.id
+    }
+
+    /** Typing is over. A text without a letter in it goes again. */
+    fun finishTyping() {
+        val id = typing ?: return
+        typing = null
+        val t = doc.mark(current, id) as? LiveText
+        if (t != null && t.text.isBlank()) { selected = null; live { it.take(current, setOf(id)) } }
+        settle()
+    }
+
+    suspend fun addPicture(f: File) {
+        val (copy, w, h) = runCatching { keepPicture(f) }.getOrElse { say("${f.name} can't be read as a picture"); return }
+        val at = middle()
+        val ratio = h / w
+        val width = minOf(0.45f, 0.5f / ratio)
+        put(LivePicture(id(), at.x, at.y, -(page?.turn ?: 0).toFloat(), copy.path, width, ratio))
+    }
+
+    suspend fun watermarkPicture(f: File) {
+        val (copy, _, _) = runCatching { keepPicture(f) }.getOrElse { say("${f.name} can't be read as a picture"); return }
+        edit { d -> d.copy(watermark = (d.watermark ?: com.filex.app.core.pdf.WatermarkSpec()).copy(image = copy, rotation = 0f)) }
+    }
+
+    // ------------------------------------------------------------------------------------------ filex's own copies
+
+    private val home = File(app.filesDir, "live")
+    private val assets get() = File(home, "assets").apply { mkdirs() }
+    private val draftFile = File(home, "draft.json")
+
+    /** A copy of picture [f] that stays, whatever happens to the original; with its size in pixels, the right way up. */
+    private suspend fun keepPicture(f: File): Triple<File, Float, Float> = withContext(Dispatchers.IO) {
+        val copy = File(assets, "p${System.nanoTime()}.${f.extension.lowercase().ifEmpty { "img" }}")
+        try {
+            f.inputStream().use { i -> copy.outputStream().use { i.copyTo(it) } }
+            val small = PdfTools.decodeSampled(copy, 400) ?: throw java.io.IOException("not a picture Android can read")
+            val r = Triple(copy, small.width.toFloat(), small.height.toFloat())
+            small.recycle()
+            r
+        } catch (e: Throwable) { copy.delete(); throw e }
+    }
+
+    /** A picture filex made itself (a cut-out signature). */
+    suspend fun keepPicture(b: android.graphics.Bitmap): File = withContext(Dispatchers.IO) {
+        File(assets, "p${System.nanoTime()}.png").also { f -> f.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
+    }
+
+    // ------------------------------------------------------------------------------------------ the draft
+
+    private var writing: Job? = null
+
+    /** Files in filex's own folders (from the vault, a server, an archive) are only there for a while: no draft for them. */
+    private val keepsDraft get() = sources.none { it.passing }
+
+    private fun writeDraft() {
+        writing?.cancel()
+        if (!keepsDraft) return
+        if (!changed || !loaded) { writing = scope.launch(Dispatchers.IO) { draftFile.delete() }; return }
+        writing = scope.launch {
+            delay(800)
+            val d = LiveDraft(doc, sources.map { LiveFile(it.id, it.file.path, 0, 0) }, name, System.currentTimeMillis())
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val files = d.files.map { it.copy(size = File(it.path).length(), time = File(it.path).lastModified()) }
+                    home.mkdirs()
+                    val tmp = File(home, "draft.new")
+                    tmp.writeText(LiveJson.write(LiveDraft(d.doc, files, d.name, d.saved)))
+                    tmp.renameTo(draftFile)
+                }
+            }
+        }
+    }
+
+    /** Unsaved work from last time, if its files are still the same. Without any, leftovers of it are cleared away. */
+    suspend fun findDraft(): LiveDraft? = withContext(Dispatchers.IO) {
+        readDraft(app) ?: null.also { draftFile.delete(); File(home, "assets").deleteRecursively() }
+    }
+
+    /** Goes on with [d]. */
+    suspend fun resume(d: LiveDraft): Boolean {
+        val ids = HashMap<Int, Int>()
+        try {
+            for (f in d.files) {
+                busy = "Opening ${File(f.path).name}…"
+                val pages = runCatching { pdfPages(File(f.path)) }.getOrElse { say("${File(f.path).name}: ${it.message ?: "can't be read"}"); null } ?: return false
+                ids[f.id] = (pages.first().from as PageFrom.Pdf).source
+            }
+        } finally { busy = null }
+        val doc = d.doc.copy(
+            pages = d.doc.pages.map { p -> (p.from as? PageFrom.Pdf)?.let { p.copy(from = PageFrom.Pdf(ids.getValue(it.source), it.index)) } ?: p },
+            form = d.doc.form.mapKeys { (k, _) -> k.copy(source = ids.getValue(k.source)) },
+        )
+        lastId = maxOf(lastId, doc.pages.maxOf { p -> maxOf(p.id, p.marks.maxOfOrNull { it.id } ?: 0L) })
+        name = d.name
+        clean = LiveDoc(emptyList())
+        history.reset(doc)
+        show(doc.pages.first().id, soft = false)
+        return true
+    }
+
+    fun forgetDraft() { writing?.cancel(); scope.launch(Dispatchers.IO) { draftFile.delete() } }
+
+    /** [d] is saved (or not wanted any more): what's changed counts from there. */
+    fun saved(d: LiveDoc = doc) { clean = d; changed = doc != d; if (changed) writeDraft() else forgetDraft() }
+
+    // ------------------------------------------------------------------------------------------ the end
+
+    private var over = false
+
+    /** [keepDraft]: the user didn't decide against the changes (another part of filex was opened, say). */
+    fun close(keepDraft: Boolean) {
+        if (over) return
+        over = true
+        val draft = keepDraft && changed && keepsDraft
+        scope.cancel()
+        texts.values.forEach { it.close() }
+        val mine = sources.flatMap { listOfNotNull(it.plain.takeIf { p -> p != it.file }, it.view.takeIf { v -> v != it.plain }) }
+        @Suppress("OPT_IN_USAGE")
+        kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+            renderer.close()
+            mine.forEach { it.delete() }
+            if (!draft) { draftFile.delete(); File(home, "assets").deleteRecursively() }
+        }
+    }
+
+    companion object {
+        val pictureTypes = setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif")
+
+        /** Unsaved work whose files are all still there, unchanged. */
+        fun readDraft(context: Context): LiveDraft? {
+            val f = File(context.applicationContext.filesDir, "live/draft.json")
+            if (!f.isFile) return null
+            val d = runCatching { LiveJson.read(f.readText()) }.getOrNull() ?: return null
+            val there = d.files.all { x -> File(x.path).let { it.isFile && it.length() == x.size && it.lastModified() == x.time } }
+            return d.takeIf { there }
+        }
+    }
+}
+
+/** Size of a text on the page. */
+internal val textSize = LiveFonts.size

@@ -1,0 +1,301 @@
+package com.filex.app
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.filex.app.Samples.dark
+import com.filex.app.Samples.everything
+import com.filex.app.Samples.keep
+import com.filex.app.Samples.keepBoth
+import com.filex.app.Samples.render
+import com.filex.app.Samples.texts
+import com.filex.app.Samples.unlike
+import com.filex.app.Samples.write
+import com.filex.app.core.pdf.Anchor
+import com.filex.app.core.pdf.BandStyle
+import com.filex.app.core.pdf.CompressPreset
+import com.filex.app.core.pdf.Face
+import com.filex.app.core.pdf.FieldKey
+import com.filex.app.core.pdf.FillFormJob
+import com.filex.app.core.pdf.LiveBand
+import com.filex.app.core.pdf.LiveBookmark
+import com.filex.app.core.pdf.LiveDoc
+import com.filex.app.core.pdf.LiveHide
+import com.filex.app.core.pdf.LiveInfo
+import com.filex.app.core.pdf.LiveInk
+import com.filex.app.core.pdf.LiveJob
+import com.filex.app.core.pdf.LiveLines
+import com.filex.app.core.pdf.LiveLock
+import com.filex.app.core.pdf.LiveMark
+import com.filex.app.core.pdf.LiveNumbers
+import com.filex.app.core.pdf.LiveOutput
+import com.filex.app.core.pdf.LivePage
+import com.filex.app.core.pdf.LivePicture
+import com.filex.app.core.pdf.LiveShape
+import com.filex.app.core.pdf.LiveSign
+import com.filex.app.core.pdf.LiveText
+import com.filex.app.core.pdf.Margins
+import com.filex.app.core.pdf.PageFrom
+import com.filex.app.core.pdf.PdfBox
+import com.filex.app.core.pdf.PdfEdits
+import com.filex.app.core.pdf.PdfJob
+import com.filex.app.core.pdf.PdfShow
+import com.filex.app.core.pdf.PdfTools
+import com.filex.app.core.pdf.ShapeKind
+import com.filex.app.core.pdf.Trail
+import com.filex.app.core.pdf.WatermarkSpec
+import com.filex.app.core.pdf.beforeTurn
+import com.filex.app.ui.pdf.live.LiveSession
+import com.filex.app.ui.pdf.live.Placed
+import com.filex.app.ui.pdf.live.paintSheet
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** What live editing writes, read back with the PDF library and with Android's own renderer. */
+@RunWith(AndroidJUnit4::class)
+class LiveExportTest {
+    private val dir = Samples.dir("export")
+    private var last = 0L
+    private fun id() = ++last
+    private fun page(source: Int, index: Int, turn: Int = 0, crop: Margins? = null, vararg marks: LiveMark) = LivePage(id(), PageFrom.Pdf(source, index), turn, crop, marks.toList())
+    private fun text(s: String, x: Float, y: Float, turn: Float = 0f, size: Float = 0.05f, color: Int = 0xFF000000.toInt(), face: Face = Face.SANS, back: Int? = null, bold: Boolean = false, wrap: Float = 0f) =
+        LiveText(id(), x, y, turn, s, size, color, face, bold, 0, back, wrap)
+
+    private fun save(doc: LiveDoc, files: Map<Int, File>, name: String, output: LiveOutput = LiveOutput(), log: Samples.Log = Samples.Log(), original: File? = null): File {
+        val out = File(dir, "$name.pdf")
+        PdfTools.run(LiveJob(doc, files, output, "report", original, out), log)
+        assertEquals("progress adds up", log.total, log.steps)
+        return out
+    }
+
+    @Test fun everythingAtOnce() {
+        val a = Samples.report(File(dir, "a.pdf"))
+        val b = Samples.report(File(dir, "b.pdf"), listOf("ECHO", "FOXTROT"), form = false)
+        val pic = Samples.picture(File(dir, "p.jpg"))
+        val doc = LiveDoc(
+            listOf(
+                page(0, 2, 0, null, text("Hello there", 0.5f, 0.9f), LiveShape(id(), 0.5f, 1.1f, 20f, ShapeKind.ARROW, 0.3f, 0f, 0xFFD32F2F.toInt(), 0.006f)),
+                page(1, 0),
+                page(0, 0, 90),
+                LivePage(id(), PageFrom.Blank(595f, 842f), marks = listOf(text("On an empty page", 0.5f, 0.2f))),
+                LivePage(id(), PageFrom.Picture(pic.path, 595f, 372f)),
+                page(0, 3),
+            ),
+            numbers = LiveNumbers("{n} of {total}", Anchor.BOTTOM_CENTER), lines = LiveLines(header = "Top {n}", footer = ""), watermark = WatermarkSpec("DRAFT"),
+            form = mapOf(FieldKey(0, "name") to "Ada Lovelace"), info = LiveInfo("New title", "Me", "", ""),
+        )
+        val out = save(doc, mapOf(0 to a, 1 to b), "all", LiveOutput(lock = LiveLock("pass word")))
+        assertTrue("it can't be opened without the password", runCatching { PDDocument.load(out).close() }.isFailure)
+        val t = texts(out, "pass word")
+        assertEquals(6, t.size)
+        assertTrue("CHARLIE" in t[0] && "Hello there" in t[0]); assertTrue("ECHO" in t[1]); assertTrue("ALPHA" in t[2]); assertTrue("On an empty page" in t[3]); assertTrue("DELTA" in t[5])
+        for (i in 0..5) { assertTrue("number on ${i + 1}", "${i + 1} of 6" in t[i]); assertTrue("Top ${i + 1}" in t[i]); assertTrue("DRAFT" in t[i]) }
+        PDDocument.load(out, "pass word").use { d ->
+            assertEquals(90, d.getPage(2).rotation)
+            assertEquals("New title", d.documentInformation.title)
+            // The form is still a form, with the answer in it.
+            assertEquals("Ada Lovelace", (d.documentCatalog.acroForm.getField("name") as PDTextField).value)
+            // Bookmarks lead to the same pages as before, wherever those are now; the one to a page that's gone is gone.
+            d.isAllSecurityToBeRemoved = true
+            d.save(File(dir, "open.pdf"))
+        }
+        val open = File(dir, "open.pdf")
+        assertEquals(listOf("Chapter ALPHA" to 2, "Chapter CHARLIE" to 0, "Chapter DELTA" to 5), PdfEdits.readBookmarks(open, null).map { it.title to it.page })
+        val all = everything(open)
+        assertFalse("a page that was left out is still in the file", "BRAVO" in all); assertFalse("FOXTROT" in all)
+        for (i in 0..5) keep(render(open, i, 700), "export-${i + 1}")
+    }
+
+    /** The screen and the file show the same, however the page is turned and cropped. */
+    @Test fun whatYouSeeIsWhatIsSaved() = runBlocking {
+        val a = Samples.report(File(dir, "w.pdf"), listOf("ALPHA", "BRAVO"), form = false)
+        // One page that's stored lying on its side.
+        PDDocument.load(a).use { d -> d.getPage(1).rotation = 90; d.save(a) }
+        val pic = Samples.picture(File(dir, "s.png"), 300, 300)
+        fun marks() = listOf(
+            LiveBand(id(), listOf(PdfBox(0.12f, 0.24f, 0.7f, 0.27f)), 0xFFFFEB3B.toInt(), BandStyle.MARK), LiveBand(id(), listOf(PdfBox(0.12f, 0.31f, 0.6f, 0.34f)), 0xFFD32F2F.toInt(), BandStyle.UNDER),
+            LivePicture(id(), 0.75f, 0.65f, 15f, pic.path, 0.3f, 1f, 0.8f),
+            text("Plain words", 0.35f, 0.5f), text("Bold on blue\ntwo lines", 0.4f, 0.75f, 0f, 0.04f, 0xFFFFFFFF.toInt(), Face.SERIF, 0xFF1565C0.toInt(), true),
+            text("Turned", 0.8f, 0.4f, -90f, 0.06f, 0xFF2E7D32.toInt()), text("سلام दुनिया 😀", 0.3f, 0.93f, 0f, 0.06f), text("This is broken into lines by its width", 0.75f, 0.95f, 0f, 0.03f, wrap = 0.25f),
+            LiveSign(id(), 0.3f, 1.05f, -8f, listOf(Trail(floatArrayOf(0f, 0.3f, 0.2f, 0f, 0.35f, 0.35f, 0.5f, 0.05f, 0.7f, 0.3f, 1f, 0.1f))), 0.4f, 0.35f, 0xFF0D47A1.toInt(), 0.02f),
+            LiveShape(id(), 0.7f, 1.15f, 0f, ShapeKind.BOX, 0.2f, 0.08f, 0xFFD32F2F.toInt(), 0.006f), LiveShape(id(), 0.85f, 1.25f, 30f, ShapeKind.CIRCLE, 0.15f, 0.08f, 0xFF6A1B9A.toInt(), 0.004f, 0xFFFFC46B.toInt()),
+            LiveShape(id(), 0.25f, 1.25f, 0f, ShapeKind.ARROW, 0.3f, 0f, 0xFF000000.toInt(), 0.006f), LiveShape(id(), 0.5f, 1.25f, 0f, ShapeKind.TICK, 0.07f, 0.07f, 0xFF2E7D32.toInt(), 0.008f),
+            LiveInk(id(), Trail(FloatArray(60) { i -> if (i % 2 == 0) 0.1f + i * 0.012f else 0.6f + kotlin.math.sin(i / 3f) * 0.03f }), 0xFFEF6C00.toInt(), 0.006f, false),
+            LiveInk(id(), Trail(floatArrayOf(0.12f, 0.36f, 0.6f, 0.37f)), 0xFFA5F26B.toInt(), 0.024f, true),
+        )
+        val pages = ArrayList<LivePage>()
+        for (turn in listOf(0, 90, 180, 270)) pages += LivePage(id(), PageFrom.Pdf(0, 0), turn, null, marks())
+        pages += LivePage(id(), PageFrom.Pdf(0, 0), 0, Margins(0.1f, 0.05f, 0.15f, 0.02f), marks())
+        pages += LivePage(id(), PageFrom.Pdf(0, 0), 90, Margins(0.1f, 0.05f, 0.15f, 0.02f).beforeTurn(90), marks())
+        pages += LivePage(id(), PageFrom.Pdf(0, 1), 0, null, marks().map { m -> if (m is LiveText) m.copy(cy = m.cy * 0.5f) else m })
+        pages += LivePage(id(), PageFrom.Pdf(0, 1), 270, Margins(0f, 0.2f, 0f, 0f), marks().take(6))
+        // And with something blacked out, which takes the page through a picture on its way.
+        pages += LivePage(id(), PageFrom.Pdf(0, 0), 90, Margins(0.05f, 0f, 0f, 0f), marks().take(5) + LiveHide(id(), PdfBox(0.1f, 0.22f, 0.5f, 0.3f), 0xFF000000.toInt()) + text("Over it", 0.3f, 0.26f, -90f, 0.04f, 0xFFFFFFFF.toInt()) + marks().drop(9))
+        val doc = LiveDoc(pages, numbers = LiveNumbers(), lines = LiveLines(header = "The header", headerAlign = 0, footer = "{file}", footerAlign = 2), watermark = WatermarkSpec("COPY", nx = 0.5f, ny = 0.45f))
+        val out = save(doc, mapOf(0 to a), "wysiwyg")
+
+        // The same pages, painted by the very code that paints the screen.
+        val s = withContext(Dispatchers.Main) { LiveSession(Samples.ctx) }
+        assertTrue(withContext(Dispatchers.Main) { s.open(listOf(a.path)) })
+        withContext(Dispatchers.Main) { s.name = "report"; s.edit { doc } }
+        val worst = StringBuilder()
+        var bad = 0f
+        for ((i, p) in pages.withIndex()) {
+            val saved = render(out, i, 620)
+            val shown = withContext(Dispatchers.Main) {
+                val picture = s.renderer.picture(p.from, 1080)
+                val map = s.map(p)
+                // Stamps are loaded the first time they're drawn.
+                repeat(2) { paintSheet(Canvas(Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)), s, p, i, Placed(map, 0.01f, 0f, 0f), picture); delay(400) }
+                Bitmap.createBitmap(620, (620 * map.height / map.width).toInt(), Bitmap.Config.ARGB_8888).also { paintSheet(Canvas(it), s, p, i, Placed(map, 620f / map.width, 0f, 0f), picture) }
+            }
+            val off = unlike(shown, saved)
+            keepBoth(shown, saved, "wysiwyg-${i + 1}")
+            worst.append("page ${i + 1}: ${"%.4f".format(off)}\n")
+            bad = maxOf(bad, off)
+        }
+        withContext(Dispatchers.Main) { s.close(keepDraft = false) }
+        File(Samples.shots, "wysiwyg.txt").writeText(worst.toString())
+        assertTrue("the saved pages look different from the screen:\n$worst", bad < 0.006f)
+    }
+
+    @Test fun whatIsBlackedOutIsReallyGone() {
+        val a = Samples.report(File(dir, "h.pdf"))
+        val log = Samples.Log()
+        val doc = LiveDoc(
+            listOf(page(0, 0, 0, null, LiveHide(id(), PdfBox(0.1f, 0.13f, 0.5f, 0.19f), 0xFF000000.toInt()), text("Checked", 0.5f, 1.3f)), page(0, 1), page(0, 3)),
+            words = listOf("jane example", "not in there"), form = mapOf(FieldKey(0, "city") to "Jane Example City"),
+        )
+        val out = save(doc, mapOf(0 to a), "hidden", log = log)
+        val t = texts(out)
+        assertEquals(3, t.size)
+        assertFalse(t.any { "Jane" in it || "ALPHA" in it })
+        assertTrue("what's written afterwards stays text", "Checked" in t[0])
+        val all = everything(out)
+        for (w in listOf("Jane", "ALPHA", "4711")) assertFalse("$w is still in the file", w in all)
+        val p = render(out, 0, 600)
+        keep(p, "hidden-1"); keep(render(out, 2, 600), "hidden-3")
+        assertTrue("the area is black", dark(p, 0.12f, 0.1f, 0.48f, 0.13f, 40) > 2000)
+        // The answer that was typed is on the page, except for the hidden word in it.
+        assertTrue(dark(render(out, 2, 600), 0.2f, 0.66f, 0.66f, 0.73f) > 100)
+    }
+
+    @Test fun whiteCoversTooAndRemoves() {
+        val a = Samples.report(File(dir, "v.pdf"), listOf("ALPHA"), form = false)
+        val out = save(LiveDoc(listOf(page(0, 0, 0, null, LiveHide(id(), PdfBox(0.05f, 0.1f, 0.9f, 0.2f), 0xFFFFFFFF.toInt())))), mapOf(0 to a), "white")
+        val p = render(out, 0, 600)
+        assertEquals("nothing left to see there", 0, dark(p, 0.06f, 0.08f, 0.89f, 0.135f, 200))
+        assertFalse("ALPHA" in everything(out))
+    }
+
+    @Test fun answersAndCommentsAreShown() {
+        val a = Samples.report(File(dir, "f.pdf"), listOf("ALPHA", "FORM"))
+        assertNotNull("a form is something Android doesn't draw", PdfShow.copy(a))
+        assertNull("nothing to add", PdfShow.copy(Samples.report(File(dir, "plain.pdf"), listOf("X"), form = false)))
+        val spots = PdfEdits.readSpots(a)
+        assertEquals(listOf("name", "city"), spots.map { it.field.name }); assertTrue(spots.all { it.page == 1 })
+        val v = PdfShow.copy(a, null, mapOf("name" to "Grace Hopper"))!!
+        val b = spots[0].box
+        val before = dark(render(a, 1, 600), b.left, b.top, b.right, b.bottom); val after = dark(render(v, 1, 600), b.left, b.top, b.right, b.bottom)
+        assertTrue("the answer shows up: $before → $after", after > before + 100)
+        keep(render(v, 1, 600), "answers")
+        Samples.addHighlight(a)
+        val h = render(PdfShow.copy(a)!!, 0, 600)
+        keep(h, "comment")
+        val c = h.getPixel((365f / 595 * 600).toInt(), (152f / 595 * 600).toInt())
+        assertTrue("a highlight from another app is yellow: ${Integer.toHexString(c)}", android.graphics.Color.blue(c) < 160 && android.graphics.Color.red(c) > 200)
+    }
+
+    @Test fun theOtherToolsKeepNothingOfDeletedPages() {
+        val a = Samples.report(File(dir, "o.pdf"))
+        val filled = File(dir, "filled.pdf")
+        PdfTools.run(FillFormJob(a, mapOf("name" to "ANSWER"), false, filled, null), Samples.Log())
+        for ((name, job) in listOf<Pair<String, (File) -> PdfJob>>(
+            "organize" to { o -> PdfJob.Organize(filled, listOf(2, 0), mapOf(0 to 90), o, null) }, "extract" to { o -> PdfJob.Extract(filled, "3, 1", o, null) },
+        )) {
+            val out = File(dir, "$name.pdf")
+            PdfTools.run(job(out), Samples.Log())
+            assertEquals(name, listOf("CHARLIE", "ALPHA"), texts(out).map { it.substringBefore('\n').trim() })
+            val all = everything(out)
+            for (w in listOf("BRAVO", "DELTA", "ANSWER")) assertFalse("$name: $w is still in the file", w in all)
+        }
+        val parts = PdfTools.run(PdfJob.SplitEvery(filled, 1, dir, "part", null), Samples.Log())
+        assertEquals(4, parts.size)
+        assertFalse("BRAVO" in everything(parts[0])); assertFalse("ANSWER" in everything(parts[0]))
+        // The answer is on its own page, and it can be seen there.
+        assertTrue(dark(render(parts[3], 0, 600), 0.22f, 0.63f, 0.6f, 0.67f) > 100)
+        // Turning a filled form into a picture keeps the answer as well.
+        val pics = PdfTools.run(PdfJob.ToImages(filled, 96, false, false, "4", dir, "pics", null), Samples.Log())
+        val b = android.graphics.BitmapFactory.decodeFile(pics[0].listFiles()!!.single().path)
+        assertTrue(dark(b, 0.22f, 0.63f, 0.6f, 0.67f) > 100)
+    }
+
+    @Test fun fontsHandedDownFromAboveComeAlong() {
+        val f = File(dir, "inherit.pdf")
+        PDDocument().use { d ->
+            repeat(2) { i -> val p = PDPage(PDRectangle.A4); d.addPage(p); d.write(p, "PAGE$i") }
+            // Fonts and size listed once for all pages, in the tree above them: common in older files.
+            val root = d.documentCatalog.pages.cosObject
+            root.setItem(COSName.RESOURCES, d.getPage(0).cosObject.getDictionaryObject(COSName.RESOURCES))
+            root.setItem(COSName.MEDIA_BOX, d.getPage(0).cosObject.getDictionaryObject(COSName.MEDIA_BOX))
+            for (p in d.pages) { p.cosObject.removeItem(COSName.RESOURCES); p.cosObject.removeItem(COSName.MEDIA_BOX) }
+            d.save(f)
+        }
+        // What the library does by itself: the page comes up empty.
+        val naive = File(dir, "naive.pdf")
+        PDDocument.load(f).use { src -> PDDocument().use { dst -> dst.importPage(src.getPage(0)); dst.save(naive) } }
+        assertEquals("the library alone loses the letters", 0, dark(render(naive, 0, 600), 0f, 0f, 1f, 1f))
+        for ((name, job) in listOf<Pair<String, (File) -> PdfJob>>(
+            "org" to { o -> PdfJob.Organize(f, listOf(1), emptyMap(), o, null) }, "ext" to { o -> PdfJob.Extract(f, "2", o, null) },
+            "live" to { o -> LiveJob(LiveDoc(listOf(page(0, 1), page(0, 1, 90))), mapOf(0 to f), LiveOutput(), "x", null, o) },
+        )) {
+            val out = File(dir, "$name.pdf")
+            PdfTools.run(job(out), Samples.Log())
+            assertTrue("$name shows its text", dark(render(out, 0, 600), 0f, 0f, 1f, 1f) > 200)
+        }
+    }
+
+    @Test fun theSamePageTwiceIsTwoPages() {
+        val a = Samples.report(File(dir, "t.pdf"), listOf("ALPHA", "BRAVO"))
+        val out = save(LiveDoc(listOf(page(0, 1, 0, null, text("First", 0.5f, 1.2f)), page(0, 1), page(0, 1, 0, null, text("Third", 0.5f, 1.2f)))), mapOf(0 to a), "twice")
+        val t = texts(out)
+        assertTrue("First" in t[0] && "Third" !in t[0]); assertTrue("First" !in t[1] && "Third" !in t[1] && "BRAVO" in t[1]); assertTrue("Third" in t[2] && "First" !in t[2])
+        assertFalse("ALPHA" in everything(out))
+    }
+
+    @Test fun smallerAndBlackAndWhite() {
+        val pic = Samples.picture(File(dir, "big.png"), 2400, 1600)
+        val doc = LiveDoc(listOf(LivePage(id(), PageFrom.Picture(pic.path, 595f, 397f), marks = listOf(text("Words", 0.5f, 0.1f)))), bookmarks = emptyList())
+        val same = save(doc, emptyMap(), "same"); val small = save(doc, emptyMap(), "small", LiveOutput(shrink = CompressPreset.SMALL)); val flat = save(doc, emptyMap(), "flat", LiveOutput(shrink = CompressPreset.SMALL, flatten = true)); val gray = save(doc, emptyMap(), "gray", LiveOutput(gray = true))
+        assertTrue("${same.length()} → ${small.length()}", small.length() < same.length())
+        assertTrue("Words" in texts(small)[0]); assertEquals("", texts(flat)[0])
+        val b = render(gray, 0, 300)
+        for (x in listOf(20, 150, 280)) { val c = b.getPixel(x, 100); assertTrue(kotlin.math.abs(android.graphics.Color.red(c) - android.graphics.Color.blue(c)) < 12) }
+    }
+
+    @Test fun ownBookmarksAndAGoneFile() {
+        val a = Samples.report(File(dir, "g.pdf"), listOf("ALPHA", "BRAVO"), form = false)
+        val p1 = page(0, 0); val p2 = page(0, 1)
+        val out = save(LiveDoc(listOf(p2, p1), bookmarks = listOf(LiveBookmark("To alpha", p1.id), LiveBookmark("Under it", p2.id, 1), LiveBookmark("Gone", 9999))), mapOf(0 to a), "marks")
+        assertEquals(listOf(Triple("To alpha", 1, 0), Triple("Under it", 0, 1)), PdfEdits.readBookmarks(out, null).map { Triple(it.title, it.page, it.level) })
+        a.delete()
+        val target = File(dir, "never.pdf")
+        assertTrue(runCatching { PdfTools.run(LiveJob(LiveDoc(listOf(p1)), mapOf(0 to a), LiveOutput(), "x", null, target), Samples.Log()) }.isFailure)
+        assertFalse("nothing half-done is left", target.exists()); assertFalse(dir.listFiles()!!.any { "filex_tmp" in it.name })
+    }
+}

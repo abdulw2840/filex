@@ -64,7 +64,11 @@ data class TextToPdfJob(val input: File, val paper: String, val fontSize: Float,
 data class CompareJob(val a: File, val b: File, val out: File, override val password: String?) : PdfJob
 data class BookmarksJob(val input: File, val items: List<BookmarkEntry>, val out: File, override val password: String?) : PdfJob
 data class FillFormJob(val input: File, val values: Map<String, String>, val flatten: Boolean, val out: File, override val password: String?) : PdfJob
-data class RedactJob(val input: File, val terms: List<String>, val boxes: Map<Int, List<PdfBox>>, val out: File, override val password: String?) : PdfJob
+/** [mustFind]: an error when there's nothing to black out. [colors]: areas covered in another colour than black. */
+data class RedactJob(
+    val input: File, val terms: List<String>, val boxes: Map<Int, List<PdfBox>>, val out: File, override val password: String?,
+    val mustFind: Boolean = true, val colors: Map<PdfBox, Int> = emptyMap(),
+) : PdfJob
 data class AnnotateJob(val input: File, val marks: Map<Int, List<PdfMark>>, val out: File, override val password: String?) : PdfJob
 
 /** The editing tools beyond the basic set: run through [PdfTools.run], so outputs get the same temp-then-swap safety. */
@@ -75,6 +79,7 @@ internal object PdfEdits {
     fun outputOf(job: PdfJob): File? = when (job) {
         is InsertPagesJob -> job.out; is PageSizeJob -> job.out; is HeaderFooterJob -> job.out; is TextToPdfJob -> job.out
         is CompareJob -> job.out; is BookmarksJob -> job.out; is FillFormJob -> job.out; is RedactJob -> job.out; is AnnotateJob -> job.out
+        is LiveJob -> job.out
         else -> null
     }
 
@@ -82,6 +87,7 @@ internal object PdfEdits {
     fun inputOf(job: PdfJob): File? = when (job) {
         is InsertPagesJob -> job.input; is PageSizeJob -> job.input; is HeaderFooterJob -> job.input; is BookmarksJob -> job.input
         is FillFormJob -> job.input; is RedactJob -> job.input; is AnnotateJob -> job.input
+        is LiveJob -> job.original
         else -> null
     }
 
@@ -89,6 +95,7 @@ internal object PdfEdits {
         is InsertPagesJob -> job.copy(out = out); is PageSizeJob -> job.copy(out = out); is HeaderFooterJob -> job.copy(out = out)
         is TextToPdfJob -> job.copy(out = out); is CompareJob -> job.copy(out = out); is BookmarksJob -> job.copy(out = out)
         is FillFormJob -> job.copy(out = out); is RedactJob -> job.copy(out = out); is AnnotateJob -> job.copy(out = out)
+        is LiveJob -> job.copy(out = out)
         else -> job
     }
 
@@ -136,7 +143,7 @@ internal object PdfEdits {
                     .also { p -> ref?.let { p.rotation = it.rotation } }
             }
             // Imported pages arrive at the end; they're taken out and put in place with the blank ones.
-            val imported = other?.pages?.map { doc.importPage(it) }.orEmpty()
+            val imported = other?.let { o -> PdfShow.bake(o, answersOnly = true); PdfPages.bring(doc, o, (0 until o.numberOfPages).toList()) }.orEmpty()
             imported.forEach { doc.pages.remove(it) }
             pages += imported
             task.setTotals(pages.size, 0)
@@ -161,15 +168,7 @@ internal object PdfEdits {
         val m = j.crop
         if (m != null) {
             if (m.top + m.bottom >= 0.9f || m.left + m.right >= 0.9f) throw IllegalArgumentException("Those margins would leave almost nothing of the page")
-            src.pages.forEachIndexed { i, page ->
-                val box = page.cropBox
-                val r = unrotated(m, ((page.rotation % 360) + 360) % 360)
-                page.cropBox = PDRectangle(
-                    box.lowerLeftX + r.left * box.width, box.lowerLeftY + r.bottom * box.height,
-                    box.width * (1f - r.left - r.right), box.height * (1f - r.top - r.bottom),
-                )
-                task.tick("Page ${i + 1}")
-            }
+            src.pages.forEachIndexed { i, page -> crop(page, m); task.tick("Page ${i + 1}") }
             src.save(j.out)
             return@use j.out
         }
@@ -190,12 +189,15 @@ internal object PdfEdits {
         j.out
     }
 
-    /** Margins of the page as shown → margins of the page as stored (its /Rotate turns it clockwise). */
-    private fun unrotated(m: Margins, rot: Int) = when (rot) {
-        90 -> Margins(top = m.right, bottom = m.left, left = m.top, right = m.bottom)
-        180 -> Margins(top = m.bottom, bottom = m.top, left = m.right, right = m.left)
-        270 -> Margins(top = m.left, bottom = m.right, left = m.bottom, right = m.top)
-        else -> m
+    /** Hides margins [m] (of the page as shown) of [page]. */
+    fun crop(page: PDPage, m: Margins) {
+        val box = page.cropBox
+        // Of the page as stored: its /Rotate turns it clockwise.
+        val r = m.beforeTurn(page.rotation)
+        page.cropBox = PDRectangle(
+            box.lowerLeftX + r.left * box.width, box.lowerLeftY + r.bottom * box.height,
+            box.width * (1f - r.left - r.right), box.height * (1f - r.top - r.bottom),
+        )
     }
 
     /** The area a page imported as a form covers once its own matrix (rotation, crop offset) is applied. */
@@ -229,23 +231,30 @@ internal object PdfEdits {
 
     private fun headerFooter(j: HeaderFooterJob, task: TaskContext): File = edit(j.input, j.password).use { doc ->
         if (j.header.isBlank() && j.footer.isBlank()) throw IllegalArgumentException("Type a header or a footer")
-        val font = PdfFont(doc)
-        val n = doc.numberOfPages
-        val date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-        task.setTotals(n, 0)
-        doc.pages.forEachIndexed { i, page ->
-            if (j.skipFirst && i == 0) { task.tick("Page 1"); return@forEachIndexed }
-            fun fill(t: String) = t.replace("{n}", "${i + 1}").replace("{total}", "$n").replace("{date}", date).replace("{file}", j.input.nameWithoutExtension)
-            val g = PageGeometry(page)
-            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
-                if (j.header.isNotBlank()) line(cs, font, g, fill(j.header), j.headerAlign, top = true, j.fontSize)
-                if (j.footer.isNotBlank()) line(cs, font, g, fill(j.footer), j.footerAlign, top = false, j.fontSize)
-            }
-            task.tick("Page ${i + 1}")
-        }
-        font.tell(task)
+        task.setTotals(doc.numberOfPages, 0)
+        stampLines(doc, LiveLines(j.header, j.headerAlign, j.footer, j.footerAlign, j.fontSize, j.skipFirst), j.input.nameWithoutExtension, task) { task.tick("Page ${it + 1}") }
         doc.save(j.out)
         j.out
+    }
+
+    /** What {n}, {total}, {date} and {file} in a header or footer stand for. */
+    fun fillIn(t: String, page: Int, pages: Int, file: String): String = t.replace("{n}", "${page + 1}").replace("{total}", "$pages")
+        .replace("{date}", SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())).replace("{file}", file)
+
+    fun stampLines(doc: PDDocument, j: LiveLines, file: String, task: TaskContext, each: (Int) -> Unit) {
+        val font = PdfFont(doc)
+        val n = doc.numberOfPages
+        doc.pages.forEachIndexed { i, page ->
+            if (j.skipFirst && i == 0) { each(0); return@forEachIndexed }
+            fun fill(t: String) = fillIn(t, i, n, file)
+            val g = PageGeometry(page)
+            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                if (j.header.isNotBlank()) line(cs, font, g, fill(j.header), j.headerAlign, top = true, j.size)
+                if (j.footer.isNotBlank()) line(cs, font, g, fill(j.footer), j.footerAlign, top = false, j.size)
+            }
+            each(i)
+        }
+        font.tell(task)
     }
 
     private fun line(cs: PDPageContentStream, font: PdfFont, g: PageGeometry, text: String, align: Int, top: Boolean, size: Float) {
@@ -472,14 +481,20 @@ internal object PdfEdits {
     }
 
     private fun bookmarks(j: BookmarksJob, task: TaskContext): File = edit(j.input, j.password).use { doc ->
-        val n = doc.numberOfPages
         task.setTotals(j.items.size.coerceAtLeast(1), 0)
-        if (j.items.isEmpty()) {
+        writeBookmarks(doc, j.items) { task.tick(it) }
+        doc.save(j.out)
+        j.out
+    }
+
+    fun writeBookmarks(doc: PDDocument, items: List<BookmarkEntry>, each: (String) -> Unit = {}) {
+        val n = doc.numberOfPages
+        if (items.isEmpty()) {
             doc.documentCatalog.documentOutline = null
         } else {
             val outline = PDDocumentOutline()
             val chain = arrayListOf<PDOutlineNode>(outline)
-            j.items.forEachIndexed { k, e ->
+            items.forEach { e ->
                 val item = PDOutlineItem()
                 item.title = e.title.ifBlank { "Page ${e.page + 1}" }
                 item.setDestination(doc.getPage(e.page.coerceIn(0, n - 1)))
@@ -487,27 +502,28 @@ internal object PdfEdits {
                 chain[lvl].addLast(item)
                 while (chain.size > lvl + 1) chain.removeAt(chain.lastIndex)
                 chain += item
-                task.tick(item.title)
+                each(item.title)
             }
             outline.openNode()
             doc.documentCatalog.documentOutline = outline
             doc.documentCatalog.pageMode = PageMode.USE_OUTLINES
         }
-        doc.save(j.out)
-        j.out
     }
 
     // ------------------------------------------------------------ forms
 
     /** The form's fields filex can fill (not buttons or signature fields). */
-    fun readForm(file: File, password: String?): List<FormField> = PdfTools.load(file, password).use { doc ->
-        val form = doc.documentCatalog.acroForm ?: return@use emptyList()
-        val out = ArrayList<FormField>()
+    fun readForm(file: File, password: String?): List<FormField> = PdfTools.load(file, password).use { doc -> readFields(doc).values.toList() }
+
+    /** The fields filex can fill, by their full name. */
+    private fun readFields(doc: PDDocument): Map<String, FormField> {
+        val form = doc.documentCatalog.acroForm ?: return emptyMap()
+        val out = LinkedHashMap<String, FormField>()
         for (f in form.fieldTree) {
             if (f !is PDTerminalField || f is PDPushButton || f is PDSignatureField || f.isReadOnly) continue
             val name = f.fullyQualifiedName ?: continue
             val label = f.alternateFieldName?.takeIf { it.isNotBlank() } ?: f.partialName ?: name
-            out += when (f) {
+            out[name] = when (f) {
                 is PDCheckBox -> FormField(name, label, FieldKind.CHECK, if (f.isChecked) "true" else "false", emptyList(), false)
                 is PDRadioButton -> FormField(name, label, FieldKind.RADIO, f.valueAsString ?: "", f.onValues.toList(), false)
                 is PDChoice -> FormField(name, label, FieldKind.CHOICE, f.value.firstOrNull() ?: "", f.options, false)
@@ -515,14 +531,27 @@ internal object PdfEdits {
                 else -> continue
             }
         }
-        out
+        return out
     }
 
     private fun fillForm(j: FillFormJob, task: TaskContext): File = edit(j.input, j.password).use { doc ->
         val form = doc.documentCatalog.acroForm ?: throw IllegalArgumentException("This PDF has no form to fill")
         task.setTotals(j.values.size.coerceAtLeast(1), 0)
         var failed = 0
-        for ((name, v) in j.values) {
+        fill(doc, j.values) { name, problem ->
+            if (problem != null) { failed++; task.warn("$name: $problem") }
+            task.tick(name)
+        }
+        if (j.flatten) runCatching { form.flatten() }.onFailure { task.warn("The answers were saved, but couldn't be locked in: ${it.message}") }
+        doc.save(j.out)
+        if (failed > 0 && failed == j.values.size) throw IllegalStateException("None of the fields could be filled")
+        j.out
+    }
+
+    /** Writes [values] into the form of [doc]; [each] is told every field, with what went wrong if something did. */
+    fun fill(doc: PDDocument, values: Map<String, String>, each: (String, String?) -> Unit) {
+        val form = doc.documentCatalog.acroForm ?: return
+        for ((name, v) in values) {
             val f = form.getField(name) ?: continue
             val ok = runCatching {
                 when (f) {
@@ -533,13 +562,36 @@ internal object PdfEdits {
                     else -> Unit
                 }
             }
-            if (ok.isFailure) { failed++; task.warn("$name: ${ok.exceptionOrNull()?.message ?: "couldn't be filled"}") }
-            task.tick(name)
+            each(name, ok.exceptionOrNull()?.let { it.message ?: "couldn't be filled" })
         }
-        if (j.flatten) runCatching { form.flatten() }.onFailure { task.warn("The answers were saved, but couldn't be locked in: ${it.message}") }
-        doc.save(j.out)
-        if (failed > 0 && failed == j.values.size) throw IllegalStateException("None of the fields could be filled")
-        j.out
+    }
+
+    /** A place to answer on a page: the field's box, in fractions of the page as shown. [on]: what a tick box or button stands for. */
+    data class Spot(val page: Int, val box: PdfBox, val field: FormField, val on: String?)
+
+    /** Every place in the form of [file] that can be filled in. */
+    fun readSpots(file: File): List<Spot> = PdfTools.load(file, null).use { doc ->
+        val fields = readFields(doc)
+        if (fields.isEmpty()) return@use emptyList()
+        val form = doc.documentCatalog.acroForm ?: return@use emptyList()
+        val owner = java.util.IdentityHashMap<Any, FormField>()
+        for (f in form.fieldTree) { val known = fields[f.fullyQualifiedName ?: continue] ?: continue; f.widgets.forEach { owner[it.cosObject] = known } }
+        val out = ArrayList<Spot>()
+        doc.pages.forEachIndexed { p, page ->
+            for (w in runCatching { page.annotations }.getOrDefault(emptyList())) {
+                val field = owner[w.cosObject] ?: continue
+                if (w.isHidden || w.isNoView) continue
+                val r = w.rectangle ?: continue
+                val c = page.cropBox
+                val box = PdfSearch.shown(page, (r.lowerLeftX - c.lowerLeftX) / c.width, (r.lowerLeftY - c.lowerLeftY) / c.height,
+                    (r.upperRightX - c.lowerLeftX) / c.width, (r.upperRightY - c.lowerLeftY) / c.height)
+                val on = if (field.kind == FieldKind.CHECK || field.kind == FieldKind.RADIO) runCatching {
+                    w.appearance?.normalAppearance?.takeIf { it.isSubDictionary }?.subDictionary?.keys?.map { it.name }?.firstOrNull { it != "Off" }
+                }.getOrNull() else null
+                out += Spot(p, box, field, on)
+            }
+        }
+        out
     }
 
     // ------------------------------------------------------------ redact
@@ -549,10 +601,12 @@ internal object PdfEdits {
      * really gone (not just covered). Then the rest of the file is cleaned of it ([PdfScrub]), and the saved file is
      * searched once more: if a word is still there, nothing is kept.
      */
-    private fun redact(j: RedactJob, task: TaskContext): File {
+    fun redact(j: RedactJob, task: TaskContext): File {
         val terms = j.terms.map { it.trim() }.filter { PdfSearch.squash(it).length >= 2 }
         if (terms.isEmpty() && j.terms.any { it.isNotBlank() }) throw IllegalArgumentException("Each word to black out needs at least 2 letters")
         val plain = PdfTools.decryptedCopy(j.input, j.password)
+        // What the pictures are made from: with the comments and answers that Android's renderer leaves out.
+        val look = PdfShow.copy(plain)
         try {
             PdfTools.load(plain, null).use { doc ->
                 val n = doc.numberOfPages
@@ -576,20 +630,20 @@ internal object PdfEdits {
                 }
                 val unreadText = if (unread.isEmpty()) null else "Page${if (unread.size == 1) "" else "s"} ${ranges(unread.map { it + 1 })}: " +
                     "a picture or unreadable text, so the words can't be looked for there. Check ${if (unread.size == 1) "it" else "them"} and mark areas by hand."
-                if (boxes.isEmpty()) throw IllegalArgumentException("Nothing to black out: none of the words were found. " + unreadText.orEmpty())
+                if (boxes.isEmpty() && j.mustFind) throw IllegalArgumentException("Nothing to black out: none of the words were found. " + unreadText.orEmpty())
                 unreadText?.let(task::warn)
 
                 scrub.separateResources()
                 task.status("Blacking out…")
-                ParcelFileDescriptor.open(plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                ParcelFileDescriptor.open(look ?: plain, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                     PdfRenderer(pfd).use { r ->
                         for (i in boxes.keys.sorted()) {
-                            r.openPage(i).use { p -> blackOut(doc, scrub, doc.getPage(i), p, boxes.getValue(i)) }
+                            r.openPage(i).use { p -> blackOut(doc, scrub, doc.getPage(i), p, boxes.getValue(i), j.colors) }
                             task.tick("Page ${i + 1}")
                         }
                         // Pages that stay may list pictures of the replaced ones. When it can't be told which, they become pictures too.
                         for (i in 0 until n) if (i !in boxes) {
-                            runCatching { scrub.dropUnused(doc.getPage(i)) }.onFailure { r.openPage(i).use { p -> blackOut(doc, scrub, doc.getPage(i), p, emptyList()) } }
+                            runCatching { scrub.dropUnused(doc.getPage(i)) }.onFailure { r.openPage(i).use { p -> blackOut(doc, scrub, doc.getPage(i), p, emptyList(), emptyMap()) } }
                             task.tick("Page ${i + 1}")
                         }
                     }
@@ -607,6 +661,7 @@ internal object PdfEdits {
                 if (left.isNotEmpty()) throw IllegalStateException("A word was still readable on page ${ranges(left.map { it + 1 })} afterwards, so nothing was saved. Mark it by hand and try again.")
             }
         } finally {
+            look?.delete()
             if (plain != j.input) plain.delete()
         }
         return j.out
@@ -618,7 +673,7 @@ internal object PdfEdits {
 
     private fun hasPictures(page: PDPage): Boolean = runCatching { page.resources?.xObjectNames?.any() == true }.getOrDefault(true)
 
-    private fun blackOut(doc: PDDocument, scrub: PdfScrub, target: PDPage, p: PdfRenderer.Page, marks: List<PdfBox>) {
+    private fun blackOut(doc: PDDocument, scrub: PdfScrub, target: PDPage, p: PdfRenderer.Page, marks: List<PdfBox>, colors: Map<PdfBox, Int>) {
         val scale = (200f / 72f).coerceAtMost(3000f / maxOf(p.width, p.height).coerceAtLeast(1))
         val bmp = Bitmap.createBitmap((p.width * scale).toInt().coerceAtLeast(1), (p.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         try {
@@ -626,8 +681,11 @@ internal object PdfEdits {
             // As shown on the screen: a comment that only appears in print would come up unseen, and uncovered.
             p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             val c = android.graphics.Canvas(bmp)
-            val paint = android.graphics.Paint().apply { color = android.graphics.Color.BLACK }
-            for (b in marks) c.drawRect(b.left * bmp.width - 2, b.top * bmp.height - 2, b.right * bmp.width + 2, b.bottom * bmp.height + 2, paint)
+            val paint = android.graphics.Paint()
+            for (b in marks) {
+                paint.color = colors[b] ?: android.graphics.Color.BLACK
+                c.drawRect(b.left * bmp.width - 2, b.top * bmp.height - 2, b.right * bmp.width + 2, b.bottom * bmp.height + 2, paint)
+            }
             val img = JPEGFactory.createFromImage(doc, bmp, 0.9f)
             scrub.empty(target, p.width.toFloat(), p.height.toFloat())
             PDPageContentStream(doc, target).use { it.drawImage(img, 0f, 0f, p.width.toFloat(), p.height.toFloat()) }
@@ -718,12 +776,18 @@ internal class PageGeometry(page: PDPage) {
  * A font for text filex writes into PDFs: the phone's own Roboto/Noto when it can be embedded (most scripts),
  * else Helvetica. Characters the font can't show become "?" instead of failing the whole job.
  */
-internal class PdfFont(doc: PDDocument) {
-    val font: PDFont = listOf("/system/fonts/Roboto-Regular.ttf", "/system/fonts/NotoSans-Regular.ttf", "/system/fonts/DroidSans.ttf")
-        .asSequence().map(::File).filter { it.isFile }
+internal class PdfFont(doc: PDDocument, files: List<File> = Face.SANS.files.map { File("/system/fonts", it) }) {
+    val font: PDFont = files
+        .asSequence().filter { it.isFile }
         .mapNotNull { f -> runCatching { PDType0Font.load(doc, f) }.getOrNull() }
         .firstOrNull() ?: PDType1Font.HELVETICA
     private val ok = HashMap<Int, Boolean>()
+
+    /** Every letter of [s] can be written with this font, and stands alone: joined scripts have to be drawn instead. */
+    fun has(s: String): Boolean {
+        if (s.any { Character.getDirectionality(it).let { d -> d == Character.DIRECTIONALITY_RIGHT_TO_LEFT || d == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC } }) return false
+        return s.codePoints().allMatch { cp -> cp < 0x20 || ok.getOrPut(cp) { runCatching { font.encode(String(Character.toChars(cp))); true }.getOrDefault(false) } }
+    }
     private val missing = LinkedHashSet<String>()
 
     /** Letters the font doesn't have (Arabic, Hindi, Chinese, emoji…) came out as "?": said, not left to be found later. */
