@@ -69,6 +69,9 @@ class LiveRenderer {
         }
     }
 
+    /** Closes file [id]. */
+    suspend fun drop(id: Int) = withContext(Dispatchers.IO) { turn.withLock { docs.remove(id)?.close() } }
+
     /** Shows file [id] from [file] from now on: the same pages with their comments and answers on them. */
     suspend fun swap(id: Int, file: File): Boolean {
         val ok = withContext(Dispatchers.IO) {

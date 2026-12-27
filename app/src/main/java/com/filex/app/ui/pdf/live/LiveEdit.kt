@@ -72,7 +72,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -87,7 +89,6 @@ import com.filex.app.ui.theme.LocalMotion
 import com.filex.app.ui.theme.motionEffects
 import com.filex.app.ui.theme.motionSpatial
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -138,21 +139,22 @@ internal fun LiveEdit(s: LiveSession, stage: LiveStage, modifier: Modifier = Mod
         }
     }
     LaunchedEffect(stage) {
-        snapshotFlow { stage.centred() }.distinctUntilChanged().collect { i ->
-            if (i == null || stage.lifted != null || stage.going || stage.wide.isRunning || stage.small.isRunning) return@collect
-            s.doc.pages.getOrNull(i)?.let { if (it.id != s.current) { s.finishTyping(); s.selected = null; stage.zoom = 1f; stage.pan = Offset.Zero; s.current = it.id } }
+        snapshotFlow { if (stage.resting) stage.centredPage() else null }.collect { id ->
+            if (id != null && id != s.current && s.doc.indexOf(id) >= 0) { s.finishTyping(); s.selected = null; stage.zoom = 1f; stage.pan = Offset.Zero; s.current = id }
         }
     }
     LaunchedEffect(s.go) {
         val g = s.go ?: return@LaunchedEffect
         val i = s.doc.indexOf(g.page)
-        if (i < 0) return@LaunchedEffect
         stage.zoom = 1f; stage.pan = Offset.Zero
-        stage.going = true
+        stage.going = g
+        // A finger can stop it halfway: then the page it stopped at is the one that counts.
         try {
-            if (g.soft && motion && abs(i - (stage.centred() ?: i)) in 0..8) list.animateScrollToItem(i) else list.scrollToItem(i)
-        } finally { stage.going = false }
-        if (s.go === g) s.go = null
+            if (i >= 0) { if (g.soft && motion && abs(i - (stage.centred() ?: i)) in 0..8) list.animateScrollToItem(i) else list.scrollToItem(i) }
+        } finally {
+            if (stage.going === g) stage.going = null
+            if (s.go === g) s.go = null
+        }
     }
     LaunchedEffect(s.current) { stage.zoom = 1f; stage.pan = Offset.Zero; stage.draft = null }
 
@@ -274,7 +276,14 @@ private fun PageCell(s: LiveSession, stage: LiveStage, p: LivePage, modifier: Mo
     val whole = here && s.tool == LiveTool.CROP
     val sharp = if (here) sharpPart(s, p, stage.zoom, stage.pan, stage.area, stage.wide.value, whole) { seenPart(stage, p, whole) } else null
     val held = stage.lifted?.page == p.id
-    Canvas(modifier.semantics { contentDescription = "Page ${index + 1}" }) {
+    Canvas(modifier.semantics {
+        contentDescription = "Page ${index + 1}"
+        // The same without holding and carrying, for those who can't.
+        customActions = listOfNotNull(
+            if (index > 0) CustomAccessibilityAction("Move one place back") { s.edit { it.move(p.id, index - 1) }; s.show(p.id); true } else null,
+            if (index < s.doc.pages.size - 1) CustomAccessibilityAction("Move one place on") { s.edit { it.move(p.id, index + 1) }; s.show(p.id); true } else null,
+        )
+    }) {
         val offset = (stage.area.width - size.width) / 2
         val at = if (here && !held) stage.placed(p, whole).let { Placed(it.map, it.scale, it.left - offset, it.top) } else stage.fit(p)
         if (held) {
@@ -372,7 +381,7 @@ private fun PageButtons(s: LiveSession, stage: LiveStage, page: LivePage) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         val on = stage.wide.value < 0.5f
-        FilledTonalIconButton(onClick = { s.turnPages(setOf(page.id)) }, enabled = on, modifier = Modifier.size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.RotateRight, "Turn page ${s.index + 1}", Modifier.size(20.dp)) }
+        FilledTonalIconButton(onClick = { s.turnPages(setOf(page.id)) }, enabled = on, modifier = Modifier.size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.RotateRight, "Rotate page ${s.index + 1}", Modifier.size(20.dp)) }
         Text("${s.index + 1} of $many", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FilledTonalIconButton(
             onClick = { s.removePages(setOf(page.id)) }, enabled = on, modifier = Modifier.size(40.dp),
@@ -384,7 +393,8 @@ private fun PageButtons(s: LiveSession, stage: LiveStage, page: LivePage) {
 /** From page to page while a tool has the finger. */
 @Composable
 private fun PageArrows(s: LiveSession, stage: LiveStage) {
-    val show = s.tool != null && s.doc.pages.size > 1 && stage.zoom < 1.05f
+    // A crop is finished first: it belongs to the page it was started on.
+    val show = s.tool != null && s.tool != LiveTool.CROP && s.doc.pages.size > 1 && stage.zoom < 1.05f
     AnimatedVisibility(show, Modifier.fillMaxSize(), enter = fadeIn(motionEffects()), exit = fadeOut(motionEffects())) {
         Box(Modifier.fillMaxSize().padding(horizontal = 6.dp)) {
             val i = s.index

@@ -89,6 +89,7 @@ import com.filex.app.core.pdf.PdfBox
 import com.filex.app.core.pdf.PdfLinkTarget
 import com.filex.app.core.pdf.PdfPageLayer
 import com.filex.app.core.pdf.PdfSearch
+import com.filex.app.core.pdf.SheetMap
 import com.filex.app.core.pdf.inWidths
 import com.filex.app.core.pdf.webLink
 import com.filex.app.ui.theme.motionEffects
@@ -145,13 +146,22 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
     BackHandler(enabled = r.alone && r.chosen == null) { r.alone = false }
 
     // The page nearest to the middle of the screen; null until something is laid out.
-    val top by remember { derivedStateOf { list.layoutInfo.let { i -> val mid = (i.viewportStartOffset + i.viewportEndOffset) / 2; i.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2 - mid) }?.index } } }
-    LaunchedEffect(Unit) { snapshotFlow { top }.collect { i -> if (i != null && s.go == null) s.doc.pages.getOrNull(i)?.let { if (it.id != s.current) { s.selected = null; s.current = it.id } } } }
+    val top by remember { derivedStateOf { list.layoutInfo.let { i -> val mid = (i.viewportStartOffset + i.viewportEndOffset) / 2; i.visibleItemsInfo.minByOrNull { x -> maxOf(x.offset - mid, mid - x.offset - x.size, 0) }?.key as? Long } } }
+    // Not on the way to a page that was asked for: what passes by then isn't meant.
+    LaunchedEffect(Unit) { snapshotFlow { if (s.go == null) top else null }.collect { id -> if (id != null && id != s.current && s.doc.indexOf(id) >= 0) { s.selected = null; s.current = id } } }
     LaunchedEffect(s.go) {
         val g = s.go ?: return@LaunchedEffect
         val i = s.doc.indexOf(g.page)
-        if (i >= 0) { if (g.soft && abs(i - (top ?: i)) < 6) list.animateScrollToItem(i) else list.scrollToItem(i) }
-        if (s.go === g) s.go = null
+        // A finger can stop it halfway.
+        try {
+            if (i >= 0) {
+                val far = abs(i - (top?.let { s.doc.indexOf(it) } ?: i)) >= 6
+                val down = g.at?.let { downTo(it, s.map(s.doc.pages[i]), list) } ?: 0
+                // Zoomed in, it could be beside what's in view.
+                if (g.at != null && zoom.contentTransformation.scale.scaleX > 1.01f) zoom.resetZoom()
+                if (g.soft && !far) list.animateScrollToItem(i, down) else list.scrollToItem(i, down)
+            }
+        } finally { if (s.go === g) s.go = null }
     }
     LaunchedEffect(Unit) {
         snapshotFlow { listOf(zoom.contentTransformation.scale.scaleX, zoom.contentTransformation.offset, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) }.collectLatest { delay(160); quiet++ }
@@ -174,9 +184,9 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
         }
         r.found = out.sortedBy { it.first }.map { it.second }
         r.searching = null
-        r.found.firstOrNull()?.let { s.show(it.page) }
+        r.found.firstOrNull()?.let { s.showMatch(it) }
     }
-    fun next(by: Int) { if (r.found.isNotEmpty()) { r.at = (r.at + by + r.found.size) % r.found.size; s.show(r.found[r.at].page) } }
+    fun next(by: Int) { if (r.found.isNotEmpty()) { r.at = (r.at + by + r.found.size) % r.found.size; s.showMatch(r.found[r.at]) } }
 
     fun follow(t: PdfLinkTarget, from: PageFrom) {
         when (t) {
@@ -216,6 +226,7 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
                     ReadPage(s, r, p, i, { root }, quiet, onLink = { follow(it, p.from) })
                 }
             }
+            LiveNotices(s, Modifier.align(Alignment.BottomCenter).padding(bottom = if (r.chosen != null) 64.dp else 0.dp).then(if (r.alone) Modifier.navigationBarsPadding() else Modifier))
             // Everything one can do with the selected text, floating over the pages.
             if (r.chosen != null) Surface(
                 shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh, shadowElevation = 6.dp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
@@ -255,6 +266,20 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
         }
     }
     if (contents) ContentsSheet(s, onDismiss = { contents = false })
+}
+
+/** Goes to the page with [f], and down to where on it the words are. */
+private fun LiveSession.showMatch(f: Found) {
+    val p = doc.page(f.page) ?: return
+    val b = map(p).shownBox(f.box)
+    show(p.id, at = b?.let { (it.top + it.bottom) / 2 } ?: 0f)
+}
+
+/** How far a page has to be pushed up so that what's [at] this part of it is in view, with something above it; 0 when all of it fits. */
+private fun downTo(at: Float, map: SheetMap, list: LazyListState): Int {
+    val view = list.layoutInfo.viewportSize
+    val tall = view.width * map.height / map.width
+    return if (tall <= view.height) 0 else (tall * at - view.height * 0.35f).roundToInt().coerceAtLeast(0)
 }
 
 /** One page to read, with its text to select and its links to tap. */

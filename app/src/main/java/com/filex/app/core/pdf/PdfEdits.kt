@@ -463,7 +463,9 @@ internal object PdfEdits {
     // ------------------------------------------------------------ bookmarks
 
     /** The PDF's current bookmarks, top to bottom, with their nesting level. */
-    fun readBookmarks(file: File, password: String?): List<BookmarkEntry> = PdfTools.load(file, password).use { doc ->
+    fun readBookmarks(file: File, password: String?): List<BookmarkEntry> = PdfTools.load(file, password).use(::bookmarksOf)
+
+    fun bookmarksOf(doc: PDDocument): List<BookmarkEntry> {
         val out = ArrayList<BookmarkEntry>()
         fun walk(node: PDOutlineNode, level: Int) {
             if (level > 12 || out.size > 2000) return
@@ -474,7 +476,7 @@ internal object PdfEdits {
             }
         }
         doc.documentCatalog.documentOutline?.let { walk(it, 0) }
-        out
+        return out
     }
 
     private fun bookmarks(j: BookmarksJob, task: TaskContext): File = edit(j.input, j.password).use { doc ->
@@ -567,10 +569,12 @@ internal object PdfEdits {
     data class Spot(val page: Int, val box: PdfBox, val field: FormField, val on: String?)
 
     /** Every place in the form of [file] that can be filled in. */
-    fun readSpots(file: File): List<Spot> = PdfTools.load(file, null).use { doc ->
+    fun readSpots(file: File): List<Spot> = PdfTools.load(file, null).use(::spotsOf)
+
+    fun spotsOf(doc: PDDocument): List<Spot> {
         val fields = readFields(doc)
-        if (fields.isEmpty()) return@use emptyList()
-        val form = doc.documentCatalog.acroForm ?: return@use emptyList()
+        if (fields.isEmpty()) return emptyList()
+        val form = doc.documentCatalog.acroForm ?: return emptyList()
         val owner = java.util.IdentityHashMap<Any, FormField>()
         for (f in form.fieldTree) { val known = fields[f.fullyQualifiedName ?: continue] ?: continue; f.widgets.forEach { owner[it.cosObject] = known } }
         val out = ArrayList<Spot>()
@@ -588,7 +592,7 @@ internal object PdfEdits {
                 out += Spot(p, box, field, on)
             }
         }
-        out
+        return out
     }
 
     // ------------------------------------------------------------ redact

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.InsertPageBreak
@@ -61,7 +62,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,9 +75,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.filex.app.FilexApp
 import com.filex.app.core.fs.StorageRoots
-import com.filex.app.core.pdf.LiveDraft
 import com.filex.app.core.pdf.LiveText
 import com.filex.app.core.pdf.Margins
 import com.filex.app.core.pdf.PageFrom
@@ -93,6 +93,7 @@ import com.filex.app.ui.common.IconOption
 import com.filex.app.ui.pdf.PdfPasswordDialog
 import com.filex.app.ui.theme.motionEffects
 import com.filex.app.ui.theme.motionSpatial
+import com.filex.app.util.Format
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -111,7 +112,6 @@ fun PdfLiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> 
     val s = remember(screen) { (screen.session as? LiveSession) ?: LiveSession(context).also { screen.session = it } }
     val reading = remember(s) { (screen.reading as? LiveReading) ?: LiveReading().also { screen.reading = it } }
     DisposableEffect(s) { onDispose { if (!isOpen()) { s.close(keepDraft = true); screen.session = null } } }
-    val scope = rememberCoroutineScope()
     var pick by remember { mutableStateOf<Pick?>(null) }
     var adding by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
@@ -120,31 +120,23 @@ fun PdfLiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> 
     var saving by remember { mutableStateOf(false) }
     var savingPages by remember { mutableStateOf<Set<Long>?>(null) }
     var leaving by remember { mutableStateOf(false) }
-    var draft by remember { mutableStateOf<LiveDraft?>(null) }
-    var askDraft by remember { mutableStateOf(false) }
     var spot by remember { mutableStateOf<Pair<PageFrom.Pdf, PdfEdits.Spot>?>(null) }
 
-    LaunchedEffect(s) {
-        if (s.loaded || screen.started) return@LaunchedEffect
-        screen.started = true
-        draft = s.findDraft()
-        if (screen.paths.isEmpty()) return@LaunchedEffect
-        if (draft != null) askDraft = true
-        else if (s.open(screen.paths)) { s.doc.pages.getOrNull(screen.page)?.let { s.show(it.id, soft = false) }; if (screen.read) s.view = LiveView.READ }
-    }
+    LaunchedEffect(s) { s.begin(screen.paths, screen.page, screen.read) }
 
-    fun leave() { if (s.changed) leaving = true else onClose() }
+    fun leave() { if (s.saveRun != null) s.say("Still saving, one moment…") else if (s.changed) leaving = true else onClose() }
     BackHandler(onBack = ::leave)
 
     // The table the pages lie on: paper has to stand out from it, in daylight too.
     val table = if (!s.loaded) MaterialTheme.colorScheme.surface else if (s.view == LiveView.PAGES) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerHighest
     Surface(Modifier.fillMaxSize(), color = table) {
-        if (!s.loaded) StartPage(s, draft?.takeIf { !askDraft }, onClose, onPdf = { pick = Pick.OPEN_PDF }, onPictures = { pick = Pick.OPEN_PICTURES }, onBlank = { s.startBlank() }, onDraft = { d -> scope.launch { if (s.resume(d)) draft = null } })
+        // What takes a while belongs to the session: it goes on when another screen covers this one.
+        if (!s.loaded) StartPage(s, onClose, onPdf = { pick = Pick.OPEN_PDF }, onPictures = { pick = Pick.OPEN_PICTURES })
         else Column(Modifier.fillMaxSize()) {
             val quiet = s.view == LiveView.READ && reading.alone
             AnimatedVisibility(!quiet, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
                 Column(Modifier.background(MaterialTheme.colorScheme.surface)) {
-                    Bar(s, reading, ::leave) { s.finishTyping(); if (s.tool == LiveTool.CROP) s.leaveTool(true); saving = true }
+                    Bar(s, reading, ::leave) { s.finishTyping(); s.leaveTool(keep = true); saving = true }
                     AnimatedVisibility(s.tool == null, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) { Views(s) }
                 }
             }
@@ -168,19 +160,20 @@ fun PdfLiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> 
             }
         }
         Box(Modifier.fillMaxSize()) {
-            Notices(s, Modifier.align(Alignment.BottomCenter))
+            if (!s.loaded) LiveNotices(s, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
             s.busy?.let { Busy(it) }
         }
     }
 
     // ---- questions and pickers
     s.ask?.let { a -> PdfPasswordDialog(a.name, if (a.wrong) "Wrong password" else null, false, onDismiss = { a.answer.complete(null) }, onSubmit = { a.answer.complete(it) }) }
-    if (askDraft) draft?.let { d ->
+    s.again?.let { k ->
         AlertDialog(
-            onDismissRequest = {}, icon = { Icon(Icons.Rounded.Restore, null) }, title = { Text("Go on with \"${d.name}\"?") },
-            text = { Text("You changed it (${com.filex.app.util.Format.fullDate(d.saved)}) and didn't save it. If you open ${File(screen.paths.first()).name} now, those changes are gone.") },
-            confirmButton = { TextButton(onClick = { askDraft = false; scope.launch { s.resume(d); draft = null } }) { Text("Go on with it") } },
-            dismissButton = { TextButton(onClick = { askDraft = false; draft = null; s.forgetDraft(); scope.launch { s.open(screen.paths) } }) { Text("Drop the changes") } },
+            onDismissRequest = { s.again = null; onClose() }, properties = DialogProperties(dismissOnClickOutside = false),
+            icon = { Icon(Icons.Rounded.Restore, null) }, title = { Text("Go on where you left off?") },
+            text = { Text("You changed \"${k.draft.name}\" (${Format.fullDate(k.draft.saved)}) and didn't save it. If you start again, those changes are gone.") },
+            confirmButton = { TextButton(onClick = { s.again = null; s.scope.launch { s.resume(k) } }) { Text("Go on") } },
+            dismissButton = { TextButton(onClick = { s.again = null; s.forget(k); s.scope.launch { s.start(screen.paths, screen.page, screen.read) } }) { Text("Start again") } },
         )
     }
     if (leaving) AlertDialog(
@@ -208,11 +201,11 @@ fun PdfLiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> 
             pick = null
             if (paths.isEmpty()) return@FilePickerDialog
             when (what) {
-                Pick.OPEN_PDF, Pick.OPEN_PICTURES -> scope.launch { s.open(paths) }
-                Pick.ADD_PDF, Pick.ADD_PICTURES -> scope.launch { s.open(paths, after = s.current) }
-                Pick.PICTURE -> scope.launch { s.addPicture(File(paths.first())) }
+                Pick.OPEN_PDF, Pick.OPEN_PICTURES -> s.scope.launch { s.open(paths) }
+                Pick.ADD_PDF, Pick.ADD_PICTURES -> s.scope.launch { s.open(paths, after = s.current) }
+                Pick.PICTURE -> s.scope.launch { s.addPicture(File(paths.first())) }
                 Pick.SIGN -> { signPhoto = File(paths.first()); signing = true }
-                Pick.WATERMARK -> scope.launch { s.watermarkPicture(File(paths.first())) }
+                Pick.WATERMARK -> s.scope.launch { s.watermarkPicture(File(paths.first())) }
             }
         }
     }
@@ -252,7 +245,7 @@ private fun Bar(s: LiveSession, r: LiveReading, onBack: () -> Unit, onSave: () -
             if (s.view == LiveView.READ) IconButton(onClick = { r.finding = !r.finding; if (!r.finding) r.query = "" }) { Icon(Icons.Rounded.Search, "Find in document") }
             IconButton(onClick = { s.undo() }, enabled = s.canUndo) { Icon(Icons.AutoMirrored.Rounded.Undo, "Undo") }
             IconButton(onClick = { s.redo() }, enabled = s.canRedo) { Icon(Icons.AutoMirrored.Rounded.Redo, "Redo") }
-            Button(onClick = onSave, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), modifier = Modifier.padding(end = 8.dp)) { Text("Save") }
+            Button(onClick = onSave, enabled = s.tool != LiveTool.CROP, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), modifier = Modifier.padding(end = 8.dp)) { Text("Save") }
         },
     )
 }
@@ -298,7 +291,10 @@ private fun EditArea(s: LiveSession, stage: LiveStage, spot: Pair<PageFrom.Pdf, 
 
     Box(Modifier.fillMaxSize().onSizeChanged { tall = it.height }.onGloballyPositioned { root = it.positionInRoot().y }) {
         Column(Modifier.fillMaxSize()) {
-            LiveEdit(s, stage, Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { if (push == 0f) start = it.positionInRoot().y }.graphicsLayer { translationY = push }, onAdd = does.add, onSpot = onSpot)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LiveEdit(s, stage, Modifier.fillMaxSize().onGloballyPositioned { if (push == 0f) start = it.positionInRoot().y }.graphicsLayer { translationY = push }, onAdd = does.add, onSpot = onSpot)
+                LiveNotices(s, Modifier.align(Alignment.BottomCenter))
+            }
             LiveBottom(s, stage, does)
         }
         if (typing != null) TypingBar(s, typing, Modifier.align(Alignment.BottomCenter).onSizeChanged { bar = it.height })
@@ -307,15 +303,15 @@ private fun EditArea(s: LiveSession, stage: LiveStage, spot: Pair<PageFrom.Pdf, 
     }
 }
 
-/** What was just done, with the way back. */
+/** What was just done, with the way back. Always over the pages, never over an open tool. */
 @Composable
-private fun Notices(s: LiveSession, modifier: Modifier) {
+internal fun LiveNotices(s: LiveSession, modifier: Modifier) {
     val n = s.notice
     var shown by remember { mutableStateOf(n) }
     if (n != null) shown = n
     LaunchedEffect(n) { if (n != null) { delay(if (n.action != null) 5_000 else 3_500 + n.text.length * 25L); if (s.notice === n) s.notice = null } }
     AnimatedVisibility(
-        n != null, modifier.navigationBarsPadding().padding(bottom = 112.dp, start = 16.dp, end = 16.dp),
+        n != null, modifier.padding(16.dp),
         enter = slideInVertically(motionSpatial()) { it } + fadeIn(motionEffects()), exit = slideOutVertically(motionSpatial()) { it } + fadeOut(motionEffects()),
     ) {
         val x = shown ?: return@AnimatedVisibility
@@ -341,8 +337,9 @@ private fun Busy(text: String) {
 
 /** Before there's a document. */
 @Composable
-private fun StartPage(s: LiveSession, draft: LiveDraft?, onClose: () -> Unit, onPdf: () -> Unit, onPictures: () -> Unit, onBlank: () -> Unit, onDraft: (LiveDraft) -> Unit) {
+private fun StartPage(s: LiveSession, onClose: () -> Unit, onPdf: () -> Unit, onPictures: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    var forget by remember { mutableStateOf<KeptWork?>(null) }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } }, title = { Text("Live editing") })
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -351,20 +348,31 @@ private fun StartPage(s: LiveSession, draft: LiveDraft?, onClose: () -> Unit, on
             Text("Your PDF, live", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             Text("Move pages with a finger. Write, sign, draw, black out. All on one screen, all on your phone.", style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(Modifier.height(4.dp))
-            if (draft != null) FxCard("Not saved yet") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(draft.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                        Text("${draft.doc.pages.size} page${if (draft.doc.pages.size == 1) "" else "s"} · ${com.filex.app.util.Format.fullDate(draft.saved)}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            if (s.kept.isNotEmpty()) FxCard("Not saved yet") {
+                s.kept.forEach { k ->
+                    val n = k.draft.doc.pages.size
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(k.draft.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                            Text(if (k.there) "$n page${if (n == 1) "" else "s"} · ${Format.fullDate(k.draft.saved)}" else "Its file was changed or moved since then", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { forget = k }) { Icon(Icons.Rounded.Close, "Drop the changes to ${k.draft.name}") }
+                        FilledTonalButton(onClick = { s.scope.launch { s.resume(k) } }, enabled = k.there && s.busy == null) { Text("Go on") }
                     }
-                    Button(onClick = { onDraft(draft) }, enabled = s.busy == null) { Text("Go on") }
                 }
             }
             Button(onClick = onPdf, enabled = s.busy == null, modifier = Modifier.fillMaxWidth().height(56.dp)) { Icon(Icons.Rounded.PictureAsPdf, null); Spacer(Modifier.width(10.dp)); Text("Open a PDF") }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilledTonalButton(onClick = onPictures, enabled = s.busy == null, modifier = Modifier.weight(1f).height(52.dp)) { Icon(Icons.Rounded.AddPhotoAlternate, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Pictures") }
-                FilledTonalButton(onClick = onBlank, enabled = s.busy == null, modifier = Modifier.weight(1f).height(52.dp)) { Icon(Icons.Rounded.InsertPageBreak, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Empty page") }
+                FilledTonalButton(onClick = { s.startBlank() }, enabled = s.busy == null, modifier = Modifier.weight(1f).height(52.dp)) { Icon(Icons.Rounded.InsertPageBreak, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Empty page") }
             }
         }
+    }
+    forget?.let { k ->
+        AlertDialog(
+            onDismissRequest = { forget = null }, title = { Text("Drop your changes?") }, text = { Text("What you changed in \"${k.draft.name}\" and didn't save will be gone. The PDF itself stays as it is.") },
+            confirmButton = { TextButton(onClick = { forget = null; s.forget(k) }) { Text("Drop them", color = cs.error) } },
+            dismissButton = { TextButton(onClick = { forget = null }) { Text("Keep them") } },
+        )
     }
 }

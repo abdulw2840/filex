@@ -23,11 +23,10 @@ class FilexApp : Application(), SingletonImageLoader.Factory {
         com.filex.app.util.CrashLog.install(this)
         com.filex.app.core.apps.CorePackages.init(this)
         graph = AppGraph(this)
-        // Temporary copies from earlier sessions and PdfBox resource setup run off the main thread for faster start.
-        Thread {
-            runCatching { com.filex.app.util.TempFiles.sweep(this) }
-            runCatching { com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(applicationContext) }
-        }.apply { priority = Thread.MIN_PRIORITY }.start()
+        // Right away, it only remembers where its fonts are: a PDF opened before this breaks everything about PDFs until filex is restarted.
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(this)
+        // Temporary copies from earlier sessions are cleared off the main thread for faster start.
+        Thread { runCatching { com.filex.app.util.TempFiles.sweep(this) } }.apply { priority = Thread.MIN_PRIORITY }.start()
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

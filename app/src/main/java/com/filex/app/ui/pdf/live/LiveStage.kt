@@ -79,7 +79,9 @@ internal class LiveStage(val session: LiveSession, val list: LazyListState) {
     /** What's being cropped off, as fractions of the page as it's shown. */
     var crop by mutableStateOf(Margins(0f, 0f, 0f, 0f))
     /** The row is on its way to a page that was asked for: what passes by meanwhile isn't "the current page". */
-    var going = false
+    var going by mutableStateOf<LiveGo?>(null)
+    /** Everything has come to rest: the page in the middle is the one that's meant. */
+    val resting get() = lifted == null && going == null && !wide.isRunning && !small.isRunning
 
     /** Margins around a page, in pixels; set by the view. */
     var gap = 0f
@@ -170,6 +172,13 @@ internal class LiveStage(val session: LiveSession, val list: LazyListState) {
         val info = list.layoutInfo
         val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2
         return info.visibleItemsInfo.minByOrNull { kotlin.math.abs(it.offset + it.size / 2 - mid) }?.index
+    }
+
+    /** The page nearest to the middle, the way they lie on the screen right now; null for the place behind the last one. */
+    fun centredPage(): Long? {
+        val info = list.layoutInfo
+        val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2
+        return info.visibleItemsInfo.minByOrNull { kotlin.math.abs(it.offset + it.size / 2 - mid) }?.key as? Long
     }
 
     /** Middle of place [index] in the area, or null when it isn't on the screen. */

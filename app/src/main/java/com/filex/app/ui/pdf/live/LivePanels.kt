@@ -15,8 +15,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -74,6 +77,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,9 +85,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush as Shade
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -130,10 +136,13 @@ private val markers = listOf(0xFFFFEB3B, 0xFFA5F26B, 0xFF7FD8FF, 0xFFFFA6C9, 0xF
 /** Everything below the page: the strip of tools, the open tool's options, or those of the thing that's selected. */
 @Composable
 internal fun LiveBottom(s: LiveSession, stage: LiveStage, does: LiveActions) {
-    val what: Any = s.tool ?: if (s.selection != null) "thing" else "strip"
+    // While a text is typed, everything about it is right above the keyboard.
+    val what: Any = s.tool ?: if (s.selection != null && s.typing == null) "thing" else "strip"
+    // The keyboard only pushes this up for a field in here.
+    var writing by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         AnimatedContent(
-            what, Modifier.fillMaxWidth().navigationBarsPadding().animateContentSize(motionSpatial()),
+            what, Modifier.fillMaxWidth().onFocusChanged { writing = it.hasFocus }.navigationBarsPadding().then(if (writing) Modifier.imePadding() else Modifier).animateContentSize(motionSpatial()),
             transitionSpec = { fadeIn(EnterFade) togetherWith fadeOut(ExitFade) }, contentKey = { it }, label = "panel",
         ) { now ->
             when (now) {
@@ -164,9 +173,9 @@ private fun Strip(s: LiveSession, does: LiveActions) {
         StripItem(Icons.Rounded.BorderColor, "Highlight") { s.start(LiveTool.MARK) }
         StripItem(Icons.Rounded.AddPhotoAlternate, "Picture") { does.picture() }
         StripItem(Icons.Rounded.Interests, "Shapes") { s.start(LiveTool.SHAPE) }
-        StripItem(Icons.Rounded.HideSource, "Black out") { s.start(LiveTool.HIDE) }
+        StripItem(Icons.Rounded.HideSource, "Redact") { s.start(LiveTool.HIDE) }
         StripItem(Icons.Rounded.Crop, "Crop") { does.startCrop() }
-        StripItem(Icons.AutoMirrored.Rounded.RotateRight, "Turn") { s.page?.let { s.turnPages(setOf(it.id)) } }
+        StripItem(Icons.AutoMirrored.Rounded.RotateRight, "Rotate") { s.page?.let { s.turnPages(setOf(it.id)) } }
         StripItem(Icons.Rounded.LibraryAdd, "Copy page") { s.page?.let { s.duplicatePage(it.id) } }
         StripItem(Icons.Rounded.BrandingWatermark, "Watermark") { s.start(LiveTool.WATERMARK); if (s.doc.watermark == null) s.edit { it.copy(watermark = WatermarkSpec()) } }
         StripItem(Icons.Rounded.FormatListNumbered, "Numbers") { s.start(LiveTool.NUMBERS); if (s.doc.numbers == null) s.edit { it.copy(numbers = LiveNumbers()) } }
@@ -204,7 +213,11 @@ private fun PanelHead(title: String, onCancel: () -> Unit = {}, onDelete: (() ->
 
 @Composable
 private fun PanelBody(content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    val keyboard by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
+    // The page has to stay in view, above the keyboard too.
+    Column(Modifier.fillMaxWidth().heightIn(max = if (keyboard) 160.dp else 300.dp).verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
 }
 
 /** Colours to tap, and the wheel for any other. */
@@ -346,7 +359,7 @@ private fun HidePanel(s: LiveSession) {
             s.hideColor = c
             (s.selection as? LiveHide)?.let { s.replace(it.copy(color = c)) }
         }
-        Hint("Drag over what should go.")
+        Hint("Drag over what should be blacked out.")
     }
     Hint("When you save, what's covered is removed for good. Those pages become pictures.")
 }

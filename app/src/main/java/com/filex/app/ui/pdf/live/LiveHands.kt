@@ -94,6 +94,8 @@ internal abstract class Grab {
     abstract fun end()
     /** It lifted again without moving. */
     open fun tap() = end()
+    /** Counts from the very first dot, not only once the finger has clearly moved: small letters are small moves. */
+    open val eager = false
     /** A second finger came: it was the start of a pinch. */
     open fun cancel() {}
 }
@@ -267,6 +269,7 @@ internal class LiveHands(
         private var xy = FloatArray(256)
         private var n = 0
         private val began = System.nanoTime()
+        override val eager get() = !straight
         init { add(start); show() }
         private fun add(p: Offset) {
             val q = at.toPage(p)
@@ -555,7 +558,7 @@ internal suspend fun PointerInputScope.liveTouches(
         val g = grab
         if (g != null) {
             c.consume()
-            if (moved) g.move(c.position, c.historical.map { it.position })
+            if (moved || g.eager) g.move(c.position, c.historical.map { it.position })
         } else if (moved && stage.zoom > 1.01f) {
             c.consume()
             panned = true
@@ -565,7 +568,7 @@ internal suspend fun PointerInputScope.liveTouches(
     when {
         held -> drop()
         two -> { if (thing != null) s.settle(); settle() }
-        grab != null -> if (moved) grab.end() else grab.tap()
+        grab != null -> if (moved || grab.eager) grab.end() else grab.tap()
         panned -> settle()
         !moved && !rolling -> hands.tap(first.position, time)
     }

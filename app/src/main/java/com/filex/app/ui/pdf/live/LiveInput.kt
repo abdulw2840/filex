@@ -57,7 +57,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -252,13 +251,15 @@ internal fun signOf(lines: List<List<Offset>>, penPx: Float, color: Int): KeptSi
     return KeptSign(lines.filter { it.isNotEmpty() }.map { p -> Trail(FloatArray(p.size * 2) { i -> if (i % 2 == 0) (p[i / 2].x - l) / w else (p[i / 2].y - t) / w }) }, h / w, penPx / w, color)
 }
 
+/** A signature cut out of a photo; [ink] null: there was none in it. */
+private class CutOut(val ink: Bitmap?)
+
 private enum class SignBy(val label: String) { DRAW("Draw"), TYPE("Type"), PHOTO("Photo") }
 
 /** Making a signature, or taking one that was kept. [onPhoto] picks a picture of one; [photo] is what was picked. */
 @Composable
 internal fun SignSheet(s: LiveSession, photo: File?, onPhoto: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val kept = remember { mutableStateListOf<KeptSign>() }
     LaunchedEffect(Unit) { kept += withContext(Dispatchers.IO) { KeptSigns.read(context) } }
     val lines = remember { mutableStateListOf<List<Offset>>() }
@@ -269,7 +270,8 @@ internal fun SignSheet(s: LiveSession, photo: File?, onPhoto: () -> Unit, onDism
     var keep by remember { mutableStateOf(true) }
     var by by remember { mutableStateOf(if (photo != null) SignBy.PHOTO else SignBy.DRAW) }
     var typed by remember { mutableStateOf("") }
-    val cut by produceState<Bitmap?>(null, photo, color) { value = null; value = photo?.let { withContext(Dispatchers.IO) { runCatching { cutOut(it, color) }.getOrNull() } } }
+    // Null: still at work. No ink in it: there was none to be found.
+    val cut by produceState<CutOut?>(null, photo, color) { value = null; value = photo?.let { withContext(Dispatchers.IO) { CutOut(runCatching { cutOut(it, color) }.getOrNull()) } } }
     val hand = Face.HAND in LiveFonts.available
     val turn = -(s.page?.turn ?: 0).toFloat()
 
@@ -291,7 +293,7 @@ internal fun SignSheet(s: LiveSession, photo: File?, onPhoto: () -> Unit, onDism
                                 s.painter.draw(drawContext.canvas.nativeCanvas, LiveSign(0, size.width / 2 / w, size.height / 2 / w, 0f, k.lines, k.ratio, 1f, k.color, k.pen), w)
                             }
                         }
-                        IconButton(onClick = { kept.remove(k); scope.launch(Dispatchers.IO) { KeptSigns.write(context, kept.toList()) } }, modifier = Modifier.align(Alignment.TopEnd).size(32.dp)) {
+                        IconButton(onClick = { kept.remove(k); val left = kept.toList(); s.scope.launch(Dispatchers.IO) { KeptSigns.write(context, left) } }, modifier = Modifier.align(Alignment.TopEnd).size(32.dp)) {
                             Icon(Icons.Rounded.Close, "Forget this signature", Modifier.size(16.dp), tint = Color.DarkGray)
                         }
                     }
@@ -339,7 +341,8 @@ internal fun SignSheet(s: LiveSession, photo: File?, onPhoto: () -> Unit, onDism
                 ) {
                     val c = cut
                     when {
-                        c != null -> Image(c.asImageBitmap(), "Your signature, cut out", Modifier.fillMaxSize().padding(12.dp), contentScale = ContentScale.Fit)
+                        c?.ink != null -> Image(c.ink.asImageBitmap(), "Your signature, cut out", Modifier.fillMaxSize().padding(12.dp), contentScale = ContentScale.Fit)
+                        c != null -> Text("No ink found in this photo. Take it closer, on plain paper and in good light.", Modifier.padding(24.dp), color = Color.Gray, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         photo != null -> LoadingIndicator()
                         else -> Text("Choose a photo of your signature on white paper", Modifier.padding(24.dp), color = Color.Gray, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     }
@@ -355,16 +358,17 @@ internal fun SignSheet(s: LiveSession, photo: File?, onPhoto: () -> Unit, onDism
                 } else if (by == SignBy.PHOTO) TextButton(onClick = onPhoto) { Text(if (photo == null) "Choose" else "Another photo") }
                 Spacer(Modifier.weight(1f))
                 Button(
-                    enabled = when (by) { SignBy.DRAW -> lines.isNotEmpty(); SignBy.TYPE -> typed.isNotBlank(); SignBy.PHOTO -> cut != null },
+                    enabled = when (by) { SignBy.DRAW -> lines.isNotEmpty(); SignBy.TYPE -> typed.isNotBlank(); SignBy.PHOTO -> cut?.ink != null },
                     onClick = {
                         val at = s.middle()
                         when (by) {
                             SignBy.DRAW -> signOf(lines.toList(), pen * pad, color)?.let { k ->
-                                if (keep) { val all = listOf(k) + kept; scope.launch(Dispatchers.IO) { KeptSigns.write(context, all) } }
+                                // Not this sheet's job to finish: it's closed in a moment.
+                                if (keep) { val all = listOf(k) + kept; s.scope.launch(Dispatchers.IO) { KeptSigns.write(context, all) } }
                                 place(k)
                             }
                             SignBy.TYPE -> { s.put(LiveText(s.id(), at.x, at.y, turn, typed.trim(), 0.075f, color, Face.HAND)); onDismiss() }
-                            SignBy.PHOTO -> cut?.let { b ->
+                            SignBy.PHOTO -> cut?.ink?.let { b ->
                                 s.scope.launch {
                                     val f = s.keepPicture(b)
                                     val ratio = b.height.toFloat() / b.width

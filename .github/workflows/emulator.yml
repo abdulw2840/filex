@@ -72,7 +72,7 @@ jobs:
       fail-fast: false
       matrix:
         tests:
-          - com.filex.app.PdfFactsTest,com.filex.app.LiveExportTest
+          - com.filex.app.PdfFactsTest,com.filex.app.PdfPicturesTest,com.filex.app.LiveExportTest,com.filex.app.LiveDraftTest
           - com.filex.app.LiveUiTest
     steps:
       - uses: actions/checkout@v4

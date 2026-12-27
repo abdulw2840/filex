@@ -120,8 +120,18 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - Optional Hardened mode that locks the vault to the phone's security chip
 - Hidden from the menu: long-press "filex" in the side menu to open it
 
+### ✍️ Live PDF editing
+- One PDF, everything on one screen: read it, work on its pages, or see all pages at once
+- Pages move like on a home screen: hold one, carry it to the edge, the row moves on, let go where it belongs
+- Rotate or remove a page right on the page; add another PDF, pictures or empty pages anywhere
+- Write, sign (drawn, typed or cut out of a photo), draw, highlight along the text, pictures, shapes, crop, watermark, page numbers, header and footer
+- Redact areas or words: they're removed from the file for good, not just covered
+- Fill in a form by tapping its fields
+- What you see is what gets saved, and every step can be undone; unsaved work survives closing the app
+- Save as it is, smaller, in black and white, with a password, or as pictures. The original is never touched
+
 ### 📄 Documents
-- PDF viewer: search, select and copy text, tap links
+- PDF viewer: search, select and copy text, tap links; shows filled-in forms and highlights from other apps
 - Word, Excel and PowerPoint (DOCX, XLSX, PPTX), OpenDocument and RTF
 - EPUB reader that remembers your place
 - Markdown, CSV tables, text editor

@@ -1,5 +1,6 @@
 package com.filex.app.ui.pdf.live
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
@@ -74,51 +75,55 @@ internal fun LiveGrid(s: LiveSession, modifier: Modifier = Modifier, onSavePages
         haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
     }
     LaunchedEffect(Unit) { state.scrollToItem((s.index - 3).coerceAtLeast(0)) }
+    BackHandler(enabled = picked.isNotEmpty()) { ticked = emptySet() }
     Column(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (picked.isEmpty()) "Hold a page to move it" else "${picked.size} of ${s.doc.pages.size} chosen", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
             TextButton(onClick = { ticked = if (picked.size == s.doc.pages.size) emptySet() else s.doc.pages.map { it.id }.toSet() }) { Text(if (picked.size == s.doc.pages.size) "None" else "All") }
         }
-        LazyVerticalGrid(
-            GridCells.Adaptive(104.dp), Modifier.weight(1f), state = state, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            itemsIndexed(s.doc.pages, key = { _, p -> p.id }) { i, p ->
-                ReorderableItem(reorder, key = p.id) { dragging ->
-                    val lift by animateDpAsState(if (dragging) 10.dp else 0.dp, motionSpatial(), label = "lift")
-                    val on = p.id in picked
-                    Column(
-                        Modifier.longPressDraggableHandle(
-                            onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
-                            onDragStopped = { s.settle(); haptic.performHapticFeedback(HapticFeedbackType.GestureEnd) },
-                        ),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box {
-                            Surface(
-                                onClick = { if (picked.isEmpty()) { s.show(p.id, soft = false); s.view = LiveView.EDIT } else ticked = if (on) picked - p.id else picked + p.id },
-                                shape = RoundedCornerShape(10.dp), color = if (on) cs.primaryContainer else cs.surfaceContainerHigh, shadowElevation = lift,
-                                modifier = Modifier.fillMaxWidth().aspectRatio(0.76f).then(if (on) Modifier.border(3.dp, cs.primary, RoundedCornerShape(10.dp)) else Modifier)
-                                    .semantics { contentDescription = "Page ${i + 1}" + if (on) ", chosen" else "" },
-                            ) { SmallPage(s, p, i, Modifier.fillMaxSize().padding(8.dp)) }
-                            Box(
-                                Modifier.align(Alignment.TopEnd).size(44.dp).clip(CircleShape).clickable { ticked = if (on) picked - p.id else picked + p.id }.semantics { contentDescription = "Choose page ${i + 1}" },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(Modifier.size(24.dp).clip(CircleShape).background(if (on) cs.primary else cs.surface.copy(alpha = 0.85f)).border(1.5.dp, if (on) cs.primary else cs.outline, CircleShape), contentAlignment = Alignment.Center) {
-                                    if (on) Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = cs.onPrimary)
+        Box(Modifier.weight(1f)) {
+            LazyVerticalGrid(
+                GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                itemsIndexed(s.doc.pages, key = { _, p -> p.id }) { i, p ->
+                    ReorderableItem(reorder, key = p.id) { dragging ->
+                        val lift by animateDpAsState(if (dragging) 10.dp else 0.dp, motionSpatial(), label = "lift")
+                        val on = p.id in picked
+                        Column(
+                            Modifier.longPressDraggableHandle(
+                                onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                onDragStopped = { s.settle(); haptic.performHapticFeedback(HapticFeedbackType.GestureEnd) },
+                            ),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box {
+                                Surface(
+                                    onClick = { if (picked.isEmpty()) { s.show(p.id, soft = false); s.view = LiveView.EDIT } else ticked = if (on) picked - p.id else picked + p.id },
+                                    shape = RoundedCornerShape(10.dp), color = if (on) cs.primaryContainer else cs.surfaceContainerHigh, shadowElevation = lift,
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(0.76f).then(if (on) Modifier.border(3.dp, cs.primary, RoundedCornerShape(10.dp)) else Modifier)
+                                        .semantics { contentDescription = "Page ${i + 1}" + if (on) ", chosen" else "" },
+                                ) { SmallPage(s, p, i, Modifier.fillMaxSize().padding(8.dp)) }
+                                Box(
+                                    Modifier.align(Alignment.TopEnd).size(44.dp).clip(CircleShape).clickable { ticked = if (on) picked - p.id else picked + p.id }.semantics { contentDescription = "Choose page ${i + 1}" },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(Modifier.size(24.dp).clip(CircleShape).background(if (on) cs.primary else cs.surface.copy(alpha = 0.85f)).border(1.5.dp, if (on) cs.primary else cs.outline, CircleShape), contentAlignment = Alignment.Center) {
+                                        if (on) Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = cs.onPrimary)
+                                    }
                                 }
                             }
+                            Text("${i + 1}", style = MaterialTheme.typography.labelMedium, color = if (p.id == s.current) cs.primary else cs.onSurfaceVariant)
                         }
-                        Text("${i + 1}", style = MaterialTheme.typography.labelMedium, color = if (p.id == s.current) cs.primary else cs.onSurfaceVariant)
                     }
                 }
             }
+            LiveNotices(s, Modifier.align(Alignment.BottomCenter))
         }
         AnimatedVisibility(picked.isNotEmpty(), enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
             Surface(color = cs.surfaceContainer) {
                 BalancedGrid(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).navigationBarsPadding()) {
-                    GridAction("Turn", { s.turnPages(picked) }, icon = Icons.AutoMirrored.Rounded.RotateRight)
+                    GridAction("Rotate", { s.turnPages(picked) }, icon = Icons.AutoMirrored.Rounded.RotateRight)
                     GridAction("Copy", { s.duplicatePages(picked) }, icon = Icons.Rounded.LibraryAdd)
                     GridAction("Save as a new PDF", { onSavePages(picked) }, icon = Icons.Rounded.Save)
                     GridAction("Remove", { s.removePages(picked); ticked = emptySet() }, icon = Icons.Rounded.DeleteOutline)

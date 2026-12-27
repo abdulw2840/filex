@@ -6,6 +6,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /*
  * A PDF while it's being edited live: which pages it has, in what order, and everything put on them. Nothing here
@@ -290,6 +291,19 @@ fun LiveThing.scaled(by: Float): LiveThing = when (this) {
         val k = (max(width, height) * by).coerceIn(0.01f, 3f) / max(width, height).coerceAtLeast(1e-6f)
         copy(width = width * k, height = height * k)
     }
+}
+
+/**
+ * The same thing on another page ([from] → [to]), where it's seen at the same place and as large: pages can have other
+ * sizes, and be turned or cropped differently.
+ */
+fun LiveThing.onPage(from: SheetMap, to: SheetMap): LiveThing {
+    val x = from.toShown.x(cx, cy) / from.width * to.width
+    val y = from.toShown.y(cx, cy) / from.height * to.height
+    // As large on paper of the same size, whichever way it lies; larger on larger paper.
+    val k = sqrt(to.width * to.height / (from.width * from.height)) * from.baseW / to.baseW
+    val t = placed(to.toPage.x(x, y), to.toPage.y(x, y), turn + from.turn - to.turn)
+    return if (abs(k - 1f) < 1e-4f) t else t.scaled(k).let { if (it is LiveShape) it.copy(line = it.line * k) else it }
 }
 
 /** [mark] moved by (dx, dy). Marked text stays with its text. */

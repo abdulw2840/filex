@@ -37,6 +37,7 @@ import com.filex.app.core.pdf.afterTurn
 import com.filex.app.core.pdf.beforeTurn
 import com.filex.app.core.pdf.hits
 import com.filex.app.core.pdf.moved
+import com.filex.app.core.pdf.onPage
 import com.filex.app.core.pdf.scaled
 import com.filex.app.core.pdf.whereChanged
 import com.filex.app.ui.pdf.live.inkOf
@@ -115,6 +116,26 @@ class LiveModelTest {
         assertNull(m.shownBox(PdfBox(0.1f, 0.1f, 0.9f, 0.3f)))
         val half = m.shownBox(PdfBox(0f, 0.5f, 1f, 1f))!!
         near(half.top, 0f); near(half.bottom, (600f - 400f) / 400f)
+    }
+
+    @Test fun onEveryPageItIsSeenAtTheSamePlace() {
+        val from = SheetMap(600f, 800f)
+        val t = LiveShape(1, 0.25f, 0.2f, 0f, ShapeKind.BOX, 0.2f, 0.1f, 0, 0.004f)
+        for (turn in listOf(0, 90, 180, 270)) {
+            val to = SheetMap(600f, 800f, turn, Margins(0.1f, 0f, 0.05f, 0f))
+            val x = t.onPage(from, to) as LiveShape
+            near(to.toShown.x(x.cx, x.cy) / to.width, from.toShown.x(t.cx, t.cy) / from.width)
+            near(to.toShown.y(x.cx, x.cy) / to.height, from.toShown.y(t.cx, t.cy) / from.height)
+            near(((x.turn + turn) % 360 + 360) % 360, 0f)
+        }
+        val same = t.onPage(from, SheetMap(600f, 800f)) as LiveShape
+        near(same.cx, t.cx); near(same.cy, t.cy); near(same.width, t.width)
+        // On paper twice as large it's twice as large, so it takes up the same part of it.
+        val big = t.onPage(from, SheetMap(1200f, 1600f)) as LiveShape
+        near(big.cx, t.cx); near(big.width, t.width); near(big.line, t.line)
+        // The same sheet lying on its side: as large as before to the eye.
+        val side = t.onPage(from, SheetMap(800f, 600f)) as LiveShape
+        near(side.width * 800f, t.width * 600f, 0.1f); near(side.line * 800f, t.line * 600f, 0.01f)
     }
 
     // ---- pages

@@ -32,7 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,8 +81,8 @@ private enum class Size(val label: String) { SAME("As it is"), SMALLER("Smaller"
 private enum class Kind(val label: String) { PDF("PDF"), JPG("Pictures (JPG)"), PNG("Pictures (PNG)") }
 
 /**
- * Saving: name and folder, how big it may be, a password, or as pictures. Runs as a filex task; what came of it is said
- * right here, with what one wants to do next. [only]: just these pages.
+ * Saving: name and folder, how big it may be, a password, or as pictures. Runs as a filex task that goes on when this is
+ * closed; what came of it is said right here, with what one wants to do next. [only]: just these pages.
  */
 @Composable
 internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Unit, onOpen: (String) -> Unit, onLeave: () -> Unit) {
@@ -90,7 +90,8 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
     val graph = (context.applicationContext as FilexApp).graph
     val cs = MaterialTheme.colorScheme
     val doc: LiveDoc = remember(s.doc, only) { if (only == null) s.doc else s.doc.copy(pages = s.doc.pages.filter { it.id in only }, bookmarks = s.doc.bookmarks?.filter { it.page in only }) }
-    val locked = remember { s.sources.firstOrNull { !it.password.isNullOrEmpty() } }
+    val locked = remember { s.used.firstOrNull { !it.password.isNullOrEmpty() } }
+    val locate = LocalLocate.current
     var name by remember { mutableStateOf(s.name + if (only != null) "_pages" else if (s.sources.isEmpty()) "" else "_edited") }
     var dir by remember { mutableStateOf(Outputs.dir(Outputs.PDF).path) }
     var kind by remember { mutableStateOf(Kind.PDF) }
@@ -104,13 +105,11 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
     var copy by remember { mutableStateOf(true) }
     var change by remember { mutableStateOf(true) }
     var folders by remember { mutableStateOf(false) }
-    var run by remember { mutableStateOf<Long?>(null) }
-    var made by remember { mutableStateOf<List<File>>(emptyList()) }
-    var ended by remember { mutableStateOf<TaskState?>(null) }
     val tasks by graph.operations.tasks.collectAsState()
-    val running = run?.takeIf { ended == null }?.let { id -> tasks.firstOrNull { it.id == id } }
+    val run = s.saveRun
+    val running = run?.let { id -> tasks.firstOrNull { it.id == id } }
 
-    LaunchedEffect(run) { ended = null; run?.let { ended = graph.operations.awaitEnd(it) } }
+    DisposableEffect(s) { s.saveShown = true; onDispose { s.saveShown = false; s.saveEnd = null } }
 
     val nameError = PathUtils.validateName(name.trim())
     val lockError = if (!lock || kind != Kind.PDF) null else if (password.isEmpty()) "Enter a password" else if (password != again) "The passwords don't match" else null
@@ -124,21 +123,22 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
             shrink = when (size) { Size.SAME -> null; Size.SMALLER -> CompressPreset.BALANCED; Size.SMALLEST -> CompressPreset.SMALL },
             flatten = size == Size.SMALLEST, gray = gray, lock = if (lock && kind == Kind.PDF) LiveLock(password, print, copy, change) else null,
         )
-        val original = s.sources.firstOrNull()?.file
+        val original = s.used.firstOrNull()?.file
         val title = s.name
-        made = emptyList()
-        run = graph.operations.custom(OpKind.PDF, "Save ${if (kind == Kind.PDF) out.name else base}", dir, origin = "pdf") {
+        s.made = emptyList()
+        val id = graph.operations.custom(OpKind.PDF, "Save ${if (kind == Kind.PDF) out.name else base}", dir, origin = "pdf") {
             val result = runInterruptible {
                 if (!File(dir).isDirectory) throw IllegalArgumentException("The folder doesn't exist any more")
                 if (kind == Kind.PDF) PdfTools.run(LiveJob(doc, files, output, title, original, out), this) else pictures(doc, files, output, title, File(dir), base, kind == Kind.JPG, this)
             }
             withContext(Dispatchers.Main) {
-                made = result
+                s.made = result
                 if (only == null && kind == Kind.PDF) s.saved(saving)
             }
             result.filter { it.isFile }.forEach { RecentEdits.add(context, it.path, "pdf") }
             touched(dir)
         }
+        s.saving(id, graph.operations::awaitEnd, locate)
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -146,14 +146,14 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
             Modifier.animateContentSize(motionSpatial()).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().imePadding().padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            val end = ended
-            if (end != null) { Ended(end, made, s, onOpen, onAgain = { run = null; ended = null }, onDismiss = onDismiss, onLeave = onLeave); return@Column }
+            val end = s.saveEnd
+            if (end != null) { Ended(end, s.made, s, all = only == null, onOpen, onAgain = { s.saveEnd = null }, onDismiss = onDismiss, onLeave = onLeave); return@Column }
             Text(if (only != null) "Save ${doc.pages.size} page${if (doc.pages.size == 1) "" else "s"}" else "Save", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             if (run != null) {
                 Text(running?.currentName?.ifEmpty { null } ?: "Saving…", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val p = running?.progress
                 if (p == null) LinearWavyProgressIndicator(Modifier.fillMaxWidth()) else LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-                Row { Spacer(Modifier.weight(1f)); TextButton(onClick = { run?.let { graph.operations.cancel(it) } }) { Text("Cancel") } }
+                Row { Spacer(Modifier.weight(1f)); TextButton(onClick = { graph.operations.cancel(run) }) { Text("Cancel") } }
                 return@Column
             }
             OutlinedTextField(
@@ -194,16 +194,16 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
     if (folders) FolderPickerDialog(graph.fs, dir, onDismiss = { folders = false }, memoryKey = "pdf.live") { dir = it; folders = false }
 }
 
-/** What came of it. */
+/** What came of it. [all]: it was the whole document. */
 @Composable
-private fun Ended(t: TaskState, made: List<File>, s: LiveSession, onOpen: (String) -> Unit, onAgain: () -> Unit, onDismiss: () -> Unit, onLeave: () -> Unit) {
+private fun Ended(t: TaskState, made: List<File>, s: LiveSession, all: Boolean, onOpen: (String) -> Unit, onAgain: () -> Unit, onDismiss: () -> Unit, onLeave: () -> Unit) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val locate = LocalLocate.current
     val failed = t.status as? TaskStatus.Failed
     val ok = t.status == TaskStatus.Done && made.isNotEmpty()
     val first = made.firstOrNull()
-    val facts by produceState<Pair<Long, Long>?>(null, made) { value = withContext(Dispatchers.IO) { (made.sumOf { f -> if (f.isDirectory) f.listFiles()?.sumOf { it.length() } ?: 0L else f.length() }) to (s.sources.sumOf { it.file.length() }) } }
+    val facts by produceState<Pair<Long, Long>?>(null, made) { value = withContext(Dispatchers.IO) { (made.sumOf { f -> if (f.isDirectory) f.listFiles()?.sumOf { it.length() } ?: 0L else f.length() }) to (if (all) s.used.sumOf { it.size } else 0L) } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.Error, null, Modifier.size(32.dp), tint = if (ok) cs.primary else cs.error)
         Spacer(Modifier.width(12.dp))

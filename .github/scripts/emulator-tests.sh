@@ -5,6 +5,8 @@ mkdir -p out
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell appops set com.filex.app MANAGE_EXTERNAL_STORAGE allow
+# "Pixel Launcher isn't responding" and the like: the emulator's own trouble, right across the screenshots.
+adb shell settings put global hide_error_dialogs 1
 adb logcat -c
 ONLY=()
 if [ -n "${TESTS:-}" ]; then ONLY=(-e class "$TESTS"); fi

@@ -81,7 +81,9 @@ class LiveUiTest {
         rule.onRoot().performTouchInput { swipeLeft(startX = width * 0.8f, endX = width * 0.2f) }
         settle()
         assertEquals("the next page", 1, s.index)
-        // Hold page 2, carry it to the right edge, wait there while the row moves on, let go.
+        // Hold page 2, carry it to the right edge, wait there while the row moves on, let go. While it's held something
+        // moves in every frame, so nothing is ever "idle": time only goes on when it's told to.
+        rule.mainClock.autoAdvance = false
         rule.onRoot().performTouchInput { down(Offset(width * 0.5f, height * 0.5f)) }
         settle(700)
         rule.onRoot().performTouchInput { moveBy(Offset(30f, 0f)) }
@@ -94,6 +96,8 @@ class LiveUiTest {
         settle(300)
         rule.onRoot().performTouchInput { up() }
         settle(1200)
+        rule.mainClock.autoAdvance = true
+        settle(300)
         shot("04-dropped")
         val now = ids()
         assertTrue("page 2 moved to the right: $now", now.indexOf(1) >= 2)
@@ -103,7 +107,7 @@ class LiveUiTest {
         rule.onNodeWithContentDescription("Undo").performClick(); settle()
         assertEquals(listOf(0, 1, 2, 3, 4), ids())
         // Turn and remove, right on the page.
-        rule.onNodeWithContentDescription("Turn page ${s.index + 1}").performClick(); settle()
+        rule.onNodeWithContentDescription("Rotate page ${s.index + 1}").performClick(); settle()
         assertEquals(90, s.page!!.turn)
         shot("05-turned")
         val at = s.index
@@ -160,17 +164,17 @@ class LiveUiTest {
         shot("16-shape")
         rule.onNodeWithContentDescription("Done").performClick(); settle(500)
 
-        tool("Black out")
+        tool("Redact")
         rule.onRoot().performTouchInput { down(Offset(width * 0.15f, height * 0.36f)); for (i in 1..10) moveBy(Offset(width * 0.04f, height * 0.006f), 16); up() }
         settle(400)
         assertTrue(s.page!!.marks.last() is LiveHide)
         shot("17-blacked-out")
         // Cancelling a tool takes back what it did, and nothing else.
         val before = s.page!!.marks.size
-        rule.onNodeWithContentDescription("Cancel Black out").performClick(); settle(500)
+        rule.onNodeWithContentDescription("Cancel Redact").performClick(); settle(500)
         assertEquals(before - 1, s.page!!.marks.size)
 
-        tool("Black out")
+        tool("Redact")
         rule.onNodeWithText("Words").performClick(); settle(300)
         rule.onNode(hasSetTextAction()).performTextInput("Jane Example")
         rule.onNodeWithContentDescription("Black out this word").performClick()

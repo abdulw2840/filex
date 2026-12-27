@@ -570,15 +570,13 @@ object PdfTools {
         val n = com.tom_roush.pdfbox.cos.COSName.getPDFName("SMask"); val m = com.tom_roush.pdfbox.cos.COSName.getPDFName("Mask")
         if (img.isStencil || img.bitsPerComponent == 1 || cos.getDictionaryObject(n) != null || cos.getDictionaryObject(m) != null) return null
         if (img.suffix in setOf("jpx", "jb2", "tiff")) return null
-        if (runCatching { img.colorSpace.numberOfComponents }.getOrDefault(3) == 4) return null
         val w = img.width; val h = img.height
         if (w <= 0 || h <= 0 || w.toLong() * h < 128 * 128) return null
         // Never more pixels than the whole page needs at the preset's resolution.
         val maxSide = (maxOf(box.width, box.height) / 72f * preset.dpi).toInt().coerceAtLeast(400)
         if (maxOf(w, h) <= maxSide && img.suffix == "jpg" && preset.quality >= 80) return null
-        var sub = 1
-        while (maxOf(w, h) / (sub * 2) >= maxSide) sub *= 2
-        val raw = img.getImage(android.graphics.Rect(0, 0, w, h), sub) ?: return null
+        // Null: a kind of picture that can't be read for sure (printing colours, say). It stays as it is.
+        val raw = PdfPictures.read(img, maxSide) ?: return null
         val scale = minOf(1f, maxSide / maxOf(raw.width, raw.height).toFloat())
         val sized = if (scale < 0.98f) Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt().coerceAtLeast(1), (raw.height * scale).toInt().coerceAtLeast(1), true)
             .also { if (it !== raw) raw.recycle() } else raw
@@ -587,13 +585,14 @@ object PdfTools {
             Canvas(o).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(sized, 0f, 0f, null) }; sized.recycle()
         } else sized
         val jpg = try { JPEGFactory.createFromImage(doc, flat, preset.quality / 100f) } finally { flat.recycle() }
+        PdfPictures.profile(img)?.let { jpg.cosObject.setItem(com.tom_roush.pdfbox.cos.COSName.COLORSPACE, it) }
         // Only worth it when clearly smaller.
         if (jpg.cosObject.length >= cos.length * 0.9) null else jpg
     }.getOrNull()
 
     /**
      * Saves every picture inside the PDF once (a logo on every page is one file). JPEG pictures are copied byte for
-     * byte, so nothing is lost; others become PNG. Pictures Android can't read (JPEG 2000, JBIG2) are counted and named.
+     * byte, so nothing is lost; others become PNG. Pictures nothing on this phone can read are counted and named.
      */
     private fun extractImages(j: PdfJob.ExtractImages, task: TaskContext): List<File> = load(j.input, j.password).use { doc ->
         val folder = unique(j.outDir, j.baseName)
@@ -607,15 +606,14 @@ object PdfTools {
             val room = com.filex.app.core.fs.SpaceGuard { folder.usableSpace }
             room.wrote(com.filex.app.core.fs.SpaceGuard.STEP)
             val ok = runCatching {
-                val cmyk = runCatching { img.colorSpace.numberOfComponents }.getOrDefault(3) == 4
-                if (img.suffix == "jpg" && !cmyk) {
+                if (img.suffix == "jpg") {
                     val f = File(folder, "$name.jpg")
                     img.createInputStream(listOf(com.tom_roush.pdfbox.cos.COSName.DCT_DECODE.name)).use { i -> f.outputStream().use { i.copyTo(it) } }
                 } else {
                     // About 160 MB unpacked: more than filex may use at once on many phones.
                     if (img.width.toLong() * img.height > 40_000_000) error("too big")
-                    val bmp = img.image ?: error("unreadable")
-                    try { File(folder, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } } finally { bmp.recycle() }
+                    val bmp = PdfPictures.whole(img) ?: PdfPictures.drawn(img) ?: error("unreadable")
+                    try { File(folder, "$name.png").outputStream().use { check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) } } finally { bmp.recycle() }
                 }
             }.isSuccess
             if (ok) saved++ else { skipped++; File(folder, "$name.jpg").delete(); File(folder, "$name.png").delete() }
@@ -634,7 +632,7 @@ object PdfTools {
         doc.pages.forEachIndexed { i, p -> walk(p.resources, i, 0); task.tick("Page ${i + 1}") }
         if (saved == 0) {
             folder.deleteRecursively()
-            throw IllegalStateException(if (skipped > 0) "The pictures in this PDF are in a format Android can't read" else "This PDF has no pictures inside")
+            throw IllegalStateException(if (skipped > 0) "The pictures in this PDF are in a format this phone can't read" else "This PDF has no pictures inside")
         }
         if (skipped > 0) task.warn("$skipped picture${if (skipped == 1) "" else "s"} couldn't be read (or ${if (skipped == 1) "is" else "are"} too big) and ${if (skipped == 1) "was" else "were"} left out")
         listOf(folder)
