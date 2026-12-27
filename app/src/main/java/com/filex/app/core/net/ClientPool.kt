@@ -20,7 +20,13 @@ internal class ClientPool<T : Any>(
     private val open: () -> T,
     /** Still usable after sitting idle for [idleMs]? May talk to the server. */
     private val healthy: (client: T, idleMs: Long) -> Boolean,
-    private val dispose: (T) -> Unit,
+    /**
+     * Closes one. [politely]: it's idle and fine, so it may say goodbye first. Otherwise it's cut off at once: it failed,
+     * or another thread is still in the middle of something on it.
+     */
+    private val dispose: (client: T, politely: Boolean) -> Unit,
+    /** Still usable after what was just done with it? Only looks; says nothing to the server. */
+    private val intact: (T) -> Boolean = { true },
 ) : Closeable {
     private class Idle<T>(val client: T, val since: Long)
 
@@ -45,7 +51,7 @@ internal class ClientPool<T : Any>(
                 val i = idle.pollLast() ?: break
                 val ok = runCatching { healthy(i.client, System.currentTimeMillis() - i.since) }.getOrDefault(false)
                 if (ok) return lend(i.client)
-                runCatching { dispose(i.client) }
+                runCatching { dispose(i.client, false) }
             }
             return lend(open())
         } catch (t: Throwable) {
@@ -58,7 +64,7 @@ internal class ClientPool<T : Any>(
     private fun lend(client: T): T {
         lent += client
         // Closed meanwhile: close() may already have gone through the lent ones.
-        if (closed) { lent -= client; runCatching { dispose(client) }; throw IOException("Disconnected") }
+        if (closed) { lent -= client; runCatching { dispose(client, false) }; throw IOException("Disconnected") }
         return client
     }
 
@@ -92,8 +98,9 @@ internal class ClientPool<T : Any>(
     fun giveBack(client: T, reusable: Boolean) {
         lent -= client
         try {
-            if (reusable && !closed) idle.addLast(Idle(client, System.currentTimeMillis()))
-            else runCatching { dispose(client) }
+            val good = reusable && runCatching { intact(client) }.getOrDefault(false)
+            if (good && !closed) idle.addLast(Idle(client, System.currentTimeMillis()))
+            else runCatching { dispose(client, good) }
             // Closed while this one was being returned: close() may already have emptied the list.
             if (closed) drain()
         } finally {
@@ -122,14 +129,14 @@ internal class ClientPool<T : Any>(
     private fun drain() {
         while (true) {
             val i = idle.pollFirst() ?: break
-            runCatching { dispose(i.client) }
+            runCatching { dispose(i.client, true) }
         }
     }
 
     override fun close() {
         closed = true
         drain()
-        for (c in lent.toList()) runCatching { dispose(c) }
+        for (c in lent.toList()) runCatching { dispose(c, false) }
     }
 }
 

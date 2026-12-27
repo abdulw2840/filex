@@ -4,6 +4,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketAddress
 import java.net.SocketException
@@ -12,6 +13,7 @@ import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.text.SimpleDateFormat
 import java.util.Locale
+import javax.net.ServerSocketFactory
 import javax.net.SocketFactory
 import javax.net.ssl.HandshakeCompletedListener
 import javax.net.ssl.SSLSession
@@ -131,20 +133,43 @@ internal class ResumingTlsSocketFactory(
         createSocket().apply { bind(InetSocketAddress(local, localPort)); connect(InetSocketAddress(a, p)) }
 }
 
+/** The same for active mode, where the server connects to the phone for every file: those connections resume the session too. */
+internal class ResumingTlsServerSocketFactory(
+    private val tls: SSLSocketFactory,
+    private val host: String,
+    private val port: Int,
+) : ServerSocketFactory() {
+    override fun createServerSocket(p: Int): ServerSocket = createServerSocket(p, 1, null)
+    override fun createServerSocket(p: Int, backlog: Int): ServerSocket = createServerSocket(p, backlog, null)
+    override fun createServerSocket(p: Int, backlog: Int, at: InetAddress?): ServerSocket = object : ServerSocket(p, backlog, at) {
+        override fun accept(): Socket = LateTlsSocket(tls, host, port, super.accept()).apply { begin() }
+    }
+}
+
 /** A plain socket until it connects, then TLS on top of it (the handshake starts when the FTP code asks for it). */
-private class LateTlsSocket(
+internal class LateTlsSocket(
     private val factory: SSLSocketFactory,
     private val sessionHost: String,
     private val sessionPort: Int,
+    private val plain: Socket = Socket(),
 ) : SSLSocket() {
-    private val plain = Socket()
     @Volatile private var tls: SSLSocket? = null
+
+    /** TLS goes on top of the connection that's there now. */
+    fun begin() { tls = factory.createSocket(plain, sessionHost, sessionPort, true) as SSLSocket }
+
+    /** Cuts the connection under the encryption, without a goodbye: the other side sees a break, not a proper end. */
+    fun cut() {
+        runCatching { plain.setSoLinger(true, 0) }
+        runCatching { plain.close() }
+    }
+
     private fun t(): SSLSocket = tls ?: throw SocketException("Not connected")
 
     override fun connect(endpoint: SocketAddress?) = connect(endpoint, 0)
     override fun connect(endpoint: SocketAddress?, timeout: Int) {
         plain.connect(endpoint, timeout)
-        tls = factory.createSocket(plain, sessionHost, sessionPort, true) as SSLSocket
+        begin()
     }
     override fun bind(bindpoint: SocketAddress?) = plain.bind(bindpoint)
 

@@ -42,11 +42,14 @@ object PrivatePlaces {
 
     /** True when the folder [dir] has one of filex's places in it, so moving it would carry that place along. */
     fun holdsPrivate(dir: File): Boolean {
-        if (names.any { File(dir, it).exists() }) return true
+        // By the folder's real entries, compared the way the storage compares names, not by one spelling.
+        fun inside(d: File, wanted: (String) -> Boolean) = d.list().orEmpty().filter { wanted(fold(it)) }.map { File(d, it) }
+        if (inside(dir) { it in names }.isNotEmpty()) return true
+        fun inAndroid(android: File) = inside(android) { it in appFolders }.any { f -> inside(f) { it == PACKAGE }.isNotEmpty() }
         val here = fold(dir.name)
-        if (appFolders.any { File(dir, "Android/$it/$PACKAGE").exists() }) return true
-        if (here == "android" && appFolders.any { File(dir, "$it/$PACKAGE").exists() }) return true
-        return here in appFolders && fold(dir.parentFile?.name ?: "") == "android" && File(dir, PACKAGE).exists()
+        if (inside(dir) { it == "android" }.any(::inAndroid)) return true
+        if (here == "android" && inAndroid(dir)) return true
+        return here in appFolders && fold(dir.parentFile?.name ?: "") == "android" && inside(dir) { it == PACKAGE }.isNotEmpty()
     }
 
     private fun same(a: File, b: File) = runCatching { a.exists() && b.exists() && Files.isSameFile(a.toPath(), b.toPath()) }.getOrDefault(false)

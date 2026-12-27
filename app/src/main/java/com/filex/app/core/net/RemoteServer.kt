@@ -84,6 +84,11 @@ interface RemoteSession : Closeable {
     fun read(path: String, offset: Long = 0): InputStream
     /** Creates or replaces the file. The upload is complete once the stream is closed without an error. */
     fun write(path: String): OutputStream
+    /** Makes an empty file where there's nothing yet; a [ServerRefusal] when there is something. */
+    fun create(path: String) {
+        if (stat(path) != null) throw ServerRefusal("\"${path.substringAfterLast('/')}\" already exists")
+        write(path).close()
+    }
     fun setModified(path: String, time: Long)
     /** Changes the permission bits; false = this server can't. */
     fun chmod(path: String, mode: Int): Boolean

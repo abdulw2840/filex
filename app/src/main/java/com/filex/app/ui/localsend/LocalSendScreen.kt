@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,7 +67,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     val status by ls.status.collectAsState()
     val tasks by graph.operations.tasks.collectAsState()
     var tab by remember { mutableIntStateOf(if (initial.isNotEmpty()) 1 else 0) }
-    var files by remember { mutableStateOf(initial) }
+    var files by remember { mutableStateOf(initial.distinct()) }
     var picking by remember { mutableStateOf(false) }
     var pickingFolder by remember { mutableStateOf(false) }
     var writingText by remember { mutableStateOf(false) }
@@ -78,10 +79,12 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     // Unsaved name / PIN edits live here, so switching tabs doesn't wipe them.
     var aliasDraft by remember { mutableStateOf(settings.alias) }
     var pinDraft by remember { mutableStateOf(settings.pin) }
+    var showPin by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val scanning by ls.scanning.collectAsState()
+    val refused by ls.refused.collectAsState()
     fun scanNow() {
         if (scanning) return
         ls.scan()
@@ -99,7 +102,19 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
             kotlinx.coroutines.delay(5_000)
         }
     }
-    val shortFp = ls.fingerprint.take(6).uppercase()
+    val identity by ls.identity.collectAsState()
+    val encrypted by ls.encrypted.collectAsState()
+    val shortFp = identity.take(6).uppercase()
+    // Without notifications, an offer that comes in while filex is closed would never be seen. Asked once; receiving works either way.
+    val askNotifications = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        val asked = context.getSharedPreferences("localsend", android.content.Context.MODE_PRIVATE)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !asked.getBoolean("askedNotifications", false) &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            asked.edit().putBoolean("askedNotifications", true).apply()
+            runCatching { askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+        }
+    }
 
     LaunchedEffect(Unit) { if (!running) LocalSendService.start(context); kotlinx.coroutines.delay(800); ls.scan() }
     val goBack: () -> Unit = { if (tab != 0 && initial.isEmpty()) tab = 0 else onClose() }
@@ -211,11 +226,11 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                             Text(settings.alias, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Surface(shape = CircleShape, color = cs.secondaryContainer) {
-                                Text("#$shortFp · $ip", style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer,
+                                Text(if (shortFp.isEmpty()) ip else "#$shortFp · $ip", style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp), maxLines = 1)
                             }
                             Text(
-                                if (running) "Ready to receive (encrypted)" else "Offline: tap the circle to receive",
+                                if (!running) "Offline: tap the circle to receive" else if (encrypted) "Ready to receive (encrypted)" else "Ready to receive (not encrypted)",
                                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
                             )
                             status?.let { Text(it, color = cs.error, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center) }
@@ -313,8 +328,19 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                             }
                         }
                     }
-                    items(peers, key = { "p" + it.fingerprint + it.ip }) { p ->
-                        val fav = p.fingerprint in settings.favorites
+                    refused?.let { r ->
+                        item(key = "refused") {
+                            com.filex.app.ui.common.FxCard("${r.alias} isn't shown") {
+                                Text("filex knows this device with encryption. Now something at ${r.ip} answers in its name without proving it, so it could be somebody else. " +
+                                    "If you turned encryption off on that device yourself, forget what filex knew about it.",
+                                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                OutlinedButton(onClick = { ls.forget(r); settings = ls.settings }, modifier = Modifier.fillMaxWidth()) { Text("Forget and show it") }
+                            }
+                        }
+                    }
+                    items(peers, key = { "p${it.fingerprint}|${it.ip}|${it.port}" }) { p ->
+                        val fp = p.fingerprint.trim().lowercase()
+                        val fav = fp in settings.favorites
                         Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(44.dp).clip(CircleShape).background(cs.secondaryContainer), contentAlignment = Alignment.Center) {
@@ -326,8 +352,15 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                                     Text(p.alias, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(listOfNotNull(p.model, p.ip).joinToString(" · "), style = MaterialTheme.typography.labelSmall,
                                         color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    // Encryption is turned off on that device: anyone on the network could read along.
+                                    if (!p.https) Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Rounded.LockOpen, null, Modifier.size(12.dp), tint = cs.error)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Not encrypted", style = MaterialTheme.typography.labelSmall, color = cs.error, maxLines = 1)
+                                    }
                                 }
-                                IconButton(onClick = { save(settings.copy(favorites = if (fav) settings.favorites - p.fingerprint else settings.favorites + p.fingerprint)) }) {
+                                // Only a device with its own certificate can be recognised again.
+                                if (p.https && fp.isNotEmpty()) IconButton(onClick = { save(settings.copy(favorites = if (fav) settings.favorites - fp else settings.favorites + fp)) }) {
                                     Icon(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (fav) "Remove favourite" else "Favourite", tint = if (fav) cs.tertiary else cs.onSurfaceVariant)
                                 }
                                 Button(onClick = { sendTo(p) }, enabled = files.isNotEmpty(), contentPadding = PaddingValues(horizontal = 16.dp)) { Text("Send", maxLines = 1, softWrap = false) }
@@ -349,20 +382,22 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                     }
                     item {
                         Card("Network & security") {
-                            com.filex.app.ui.common.FxSwitchRow("Receive server", "Port ${com.filex.app.core.localsend.LocalSend.PORT} · encrypted (HTTPS)", running) { on ->
+                            com.filex.app.ui.common.FxSwitchRow("Receive server", "Port ${com.filex.app.core.localsend.LocalSend.PORT} · " + if (encrypted) "encrypted (HTTPS)" else "not encrypted", running) { on ->
                                 if (on) LocalSendService.start(context) else LocalSendService.stop(context)
                             }
                             OutlinedTextField(pinDraft, { pinDraft = it.take(12) }, singleLine = true, label = { Text("PIN for senders (optional)") }, modifier = Modifier.fillMaxWidth(),
+                                visualTransformation = if (showPin) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                leadingIcon = { IconButton(onClick = { showPin = !showPin }) { Icon(if (showPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showPin) "Hide the PIN" else "Show the PIN") } },
                                 trailingIcon = { if (pinDraft != settings.pin) TextButton(onClick = { save(settings.copy(pin = pinDraft.trim())) }) { Text("Save") } },
                                 supportingText = { Text("If set, others must type it before sending to you") })
-                            Text("This phone's fingerprint: #${ls.fingerprint.take(16).uppercase()}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            if (identity.isNotEmpty()) Text("This phone's fingerprint: #${identity.take(16).uppercase()}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                         }
                     }
                     item {
                         Card("Favourites (${settings.favorites.size})") {
                             if (settings.favorites.isEmpty()) Text("Star a device in Send to trust it for Quick save.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                             settings.favorites.forEach { fp ->
-                                val name = peers.firstOrNull { it.fingerprint == fp }?.alias ?: "#${fp.take(12).uppercase()}"
+                                val name = peers.firstOrNull { it.fingerprint.equals(fp, ignoreCase = true) }?.alias ?: "#${fp.take(12).uppercase()}"
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Rounded.Star, null, tint = cs.tertiary, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
@@ -379,8 +414,6 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     }
 
     // ---------------------------------------------------------------- dialogs
-    val offer by ls.offer.collectAsState()
-    offer?.let { o -> OfferDialog(o, { ls.answer(o, it) }) }
     if (picking) FilePickerDialog(graph.fs, StorageRoots.internal, emptySet(), multiple = true, title = "Files to send", onDismiss = { picking = false }, memoryKey = "localsend") { p ->
         picking = false; files = (files + p).distinct()
     }
@@ -396,12 +429,19 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
             text = { OutlinedTextField(text, { text = it }, label = { Text("Message or link") }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)) },
             confirmButton = {
                 TextButton(enabled = text.isNotBlank(), onClick = {
-                    val f = File(context.cacheDir, "localsend/Message ${java.text.SimpleDateFormat("HH.mm.ss", java.util.Locale.US).format(java.util.Date())}.txt")
+                    val time = java.text.SimpleDateFormat("HH.mm.ss", java.util.Locale.US).format(java.util.Date())
                     val body = text
                     writingText = false
                     scope.launch {
-                        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { f.parentFile?.mkdirs(); f.writeText(body) }.isSuccess }
-                        if (ok) files = files + f.path else snackbar.showSnackbar("Couldn't add the message")
+                        val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching {
+                                val dir = File(context.cacheDir, "localsend").apply { mkdirs() }
+                                // Two messages in the same second are two files.
+                                val free = generateSequence(1) { it + 1 }.map { File(dir, if (it == 1) "Message $time.txt" else "Message $time ($it).txt") }.first { it.createNewFile() }
+                                free.also { it.writeText(body) }
+                            }.getOrNull()
+                        }
+                        if (f != null) files = (files + f.path).distinct() else snackbar.showSnackbar("Couldn't add the message")
                     }
                 }) { Text("Add") }
             },
@@ -423,9 +463,9 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                 TextButton(enabled = !busy && addr.count { it == '.' } == 3, onClick = {
                     busy = true; err = null
                     scope.launch {
-                        val p = ls.addByIp(addr)
+                        val r = runCatching { ls.addByIp(addr) }
                         busy = false
-                        if (p != null) { manualIp = false; snackbar.showSnackbar("Added ${p.alias}") } else err = "No LocalSend found at $addr"
+                        r.onSuccess { p -> manualIp = false; snackbar.showSnackbar("Added ${p.alias}") }.onFailure { err = it.message ?: "No LocalSend found at $addr" }
                     }
                 }) { Text(if (busy) "Checking…" else "Add") }
             },
@@ -437,7 +477,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
         AlertDialog(
             onDismissRequest = { pinFor = null },
             title = { Text("PIN for ${p.alias}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            text = { OutlinedTextField(pin, { pin = it }, singleLine = true, label = { Text("PIN shown on the other device") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) },
+            text = { OutlinedTextField(pin, { pin = it }, singleLine = true, label = { Text("PIN set on the other device") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)) },
             confirmButton = { TextButton(enabled = pin.isNotEmpty(), onClick = { pinFor = null; sendTo(p, pin) }) { Text("Send") } },
             dismissButton = { TextButton(onClick = { pinFor = null }) { Text("Cancel") } },
         )
@@ -450,6 +490,17 @@ private fun Card(title: String, content: @Composable ColumnScope.() -> Unit) = c
 
 private fun Modifier.androidxClickable(onClick: () -> Unit) = this.clickable(onClick = onClick)
 
+/** Someone wants to send something: asked over whatever screen is open. With filex in the background, a notification asks instead. */
+@Composable
+fun LocalSendOffers() {
+    androidx.lifecycle.compose.LifecycleStartEffect(Unit) {
+        com.filex.app.core.localsend.Offers.onScreen.value = true
+        onStopOrDispose { com.filex.app.core.localsend.Offers.onScreen.value = false }
+    }
+    val offer by com.filex.app.core.localsend.Offers.open.collectAsState()
+    offer?.let { o -> key(o.id) { OfferDialog(o) { com.filex.app.core.localsend.Offers.answer(o, it) } } }
+}
+
 @Composable
 private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
     val context = LocalContext.current
@@ -459,7 +510,13 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
             onDismissRequest = { onAnswer(false) },
             icon = { Icon(Icons.Rounded.Chat, null) },
             title = { Text("Message from ${o.sender.alias}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(text) } },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (o.doubtful) Doubt()
+                    // Copy takes all of it; laying out a whole book here would freeze the screen.
+                    androidx.compose.foundation.text.selection.SelectionContainer { Text(if (text.length > 20_000) text.take(20_000) + "…" else text) }
+                }
+            },
             confirmButton = { TextButton(onClick = { Intents.copyText(context, "message", text); Intents.toast(context, "Copied"); onAnswer(true) }) { Text("Copy") } },
             dismissButton = { TextButton(onClick = { onAnswer(true) }) { Text("Close") } },
         )
@@ -471,6 +528,7 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
         title = { Text("${o.sender.alias} wants to send you ${o.files.size} file${if (o.files.size == 1) "" else "s"}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (o.doubtful) Doubt()
                 Text("${Format.size(o.files.sumOf { it.size })} · ${o.sender.model ?: o.sender.ip}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 o.files.take(8).forEach { Text("• ${it.name} (${Format.size(it.size)})", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
                 if (o.files.size > 8) Text("…and ${o.files.size - 8} more", style = MaterialTheme.typography.bodySmall)
@@ -483,6 +541,16 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
 
 
 
+
+@Composable
+private fun Doubt() {
+    Row {
+        Icon(Icons.Rounded.GppMaybe, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
+        Spacer(Modifier.width(8.dp))
+        Text("It says it's a device you know, but couldn't prove it. Only accept if you're expecting this.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
+}
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable

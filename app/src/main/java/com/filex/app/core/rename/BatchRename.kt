@@ -4,6 +4,7 @@ import com.filex.app.core.archive.ArchivePaths
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.FileSystem
 import com.filex.app.core.fs.PathUtils
+import com.filex.app.core.fs.RemotePaths
 import java.io.File
 
 enum class NameCase(val label: String) { KEEP("Keep"), LOWER("lower"), UPPER("UPPER"), TITLE("Title") }
@@ -90,8 +91,19 @@ object BatchRename {
     ) {
         /** Items inside an archive ("a.zip!/x"): archives are read-only, so these can't be renamed. */
         val inArchive: Set<String> = paths.filterTo(HashSet()) { ArchivePaths.isInside(it) }
-        private val stats: Map<String, FileItem?> = if (fs == null) emptyMap() else
-            paths.filter { it !in inArchive }.associateWith { p -> runCatching { fs.stat(p) }.getOrNull() }
+        /** Folders on a server that couldn't be read, and why: a name clash there couldn't be seen, so nothing is renamed. */
+        val unread = HashMap<String, String>()
+        /** Folders on a server, read once each (one question per file would take minutes over a slow line). */
+        private val listed: Map<String, List<FileItem>> = if (fs == null) emptyMap() else
+            paths.filter { RemotePaths.isInside(it) }.mapNotNull { File(it).parent }.distinct().associateWith { d ->
+                runCatching { fs.list(d) }.getOrElse { e -> unread[d] = e.message ?: "The server can't be reached"; emptyList() }
+            }
+        private val stats: Map<String, FileItem?> = if (fs == null) emptyMap() else {
+            val remote = listed.values.flatten().associateBy { it.path }
+            paths.filter { it !in inArchive }.associateWith { p ->
+                if (File(p).parent in listed) remote[p] else runCatching { fs.stat(p) }.getOrNull()
+            }
+        }
         val dirs: Set<String> = paths.filterTo(HashSet()) {
             if (it in inArchive) false
             else if (fs != null) stats[it]?.let { s -> s.isDirectory && !s.isSymlink } == true
@@ -104,7 +116,7 @@ object BatchRename {
         /** Each folder's names exactly as they are (a.txt and A.txt are two files on case-sensitive storage). */
         val rawNames: Map<String, Set<String>> = paths.filter { it !in inArchive }.mapNotNull { File(it).parent }.distinct()
             .associateWith { d ->
-                (if (fs != null) runCatching { fs.list(d).mapTo(HashSet()) { it.name } }.getOrNull() else null)
+                listed[d]?.mapTo(HashSet()) { it.name } ?: (if (fs != null) runCatching { fs.list(d).mapTo(HashSet()) { it.name } }.getOrNull() else null)
                     ?: File(d).list()?.toHashSet() ?: emptySet()
             }
         val names: Map<String, Set<String>> = rawNames.mapValues { (_, s) -> s.mapTo(HashSet()) { it.lowercase() } }
@@ -219,6 +231,7 @@ object BatchRename {
         fun basicError(i: Int): String? {
             val to = names[i]
             return when {
+                File(paths[i]).parent in snap.unread -> "Couldn't read the folder: ${snap.unread[File(paths[i]).parent]}"
                 paths[i] in snap.inArchive -> "Can't rename inside an archive (extract it first)"
                 regexError -> "Invalid pattern"
                 replaceErrors[i] != null -> replaceErrors[i]
@@ -280,8 +293,13 @@ object BatchRename {
         fs: FileSystem? = defaultFs,
     ): Pair<List<Pair<String, String>>, List<String>> {
         // Through the app's file system when there is one: Android/data and root-only folders can't be renamed the plain way.
-        fun mv(a: String, b: String): Boolean =
-            if (fs != null) runCatching { fs.rename(a, b) }.getOrDefault(false) else File(a).renameTo(File(b))
+        /** Why the last rename didn't work, when it's known (": the server closed the connection"). */
+        var why = ""
+        fun mv(a: String, b: String): Boolean {
+            why = ""
+            return if (fs == null) File(a).renameTo(File(b))
+            else runCatching { fs.rename(a, b) }.getOrElse { e -> why = e.message?.let { ": $it" }.orEmpty(); false }
+        }
         // A link pointing nowhere still holds the name (File.exists() says no; rename would replace it).
         // Returns null if fs.stat throws so callers abort instead of looping forever when root/Shizuku drops.
         fun presentOrNull(p: String): Boolean? =
@@ -307,16 +325,17 @@ object BatchRename {
                 attempts++
             }
             if (!ready) { if (attempts >= 8) errors += "$name: couldn't pick a temporary name"; continue }
-            if (mv(src, tmp)) temp += Triple(src, tmp, PathUtils.join(dir, it.to)) else errors += "$name: couldn't rename"
+            if (mv(src, tmp)) temp += Triple(src, tmp, PathUtils.join(dir, it.to)) else errors += "$name: couldn't rename$why"
         }
         val done = ArrayList<Pair<String, String>>()
         for ((src, tmp, dest) in temp) {
             val name = PathUtils.name(src)
             val exists = presentOrNull(dest)
-            if (exists == false && mv(tmp, dest)) { done += dest to src; onStep(PathUtils.name(dest)) }
-            else if (mv(tmp, src)) errors += "$name: couldn't rename to ${PathUtils.name(dest)}"
-            // Couldn't even put the old name back: say where it is, it's hidden under the temporary name.
-            else errors += "$name: couldn't rename; it is now \"${PathUtils.name(tmp)}\" in the same folder"
+            if (exists == false && mv(tmp, dest)) { done += dest to src; onStep(PathUtils.name(dest)); continue }
+            val reason = if (exists == true) ": that name is taken" else why
+            if (mv(tmp, src)) errors += "$name: couldn't rename to ${PathUtils.name(dest)}$reason"
+            // Couldn't even put the old name back: say where it is, it's hidden under the temporary name. Said first.
+            else errors.add(0, "$name: couldn't rename; it is now \"${PathUtils.name(tmp)}\" in the same folder$why")
         }
         return done to errors
     }

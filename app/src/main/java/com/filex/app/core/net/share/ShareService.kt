@@ -59,16 +59,38 @@ class ShareService : Service() {
                 // Stopped (or started again) meanwhile: onDestroy closes the servers, nothing is held.
                 if (current != me) return@post
                 if (!ok) { stopSelf(); return@post }
-                val st = share.state.value
-                val where = st.addresses.firstOrNull()
-                foreground(
-                    if (where == null) "Connect this phone to Wi-Fi or turn on its hotspot"
-                    else listOfNotNull(st.sftpPort?.let { "sftp://$where:$it" }, st.ftpPort?.let { "ftp://$where:$it" }).joinToString("  ·  "),
-                )
+                told = where()
+                foreground(told)
                 hold()
+                main.removeCallbacks(watch)
+                main.postDelayed(watch, WATCH_MS)
             }
         }
         return START_NOT_STICKY
+    }
+
+    private var told = ""
+
+    private fun where(): String {
+        val st = share.state.value
+        val at = st.addresses.firstOrNull() ?: return "Connect this phone to Wi-Fi or turn on its hotspot"
+        return listOfNotNull(st.sftpPort?.let { "sftp://$at:$it" }, st.ftpPort?.let { "ftp://$at:$it" }).joinToString("  ·  ")
+    }
+
+    /** Another Wi-Fi, or the hotspot turned on: the notification says the address that works now. */
+    private val watch = object : Runnable {
+        override fun run() {
+            val me = current
+            if (me == 0) return
+            work.execute {
+                share.refreshAddresses()
+                main.post {
+                    if (current != me) return@post
+                    where().let { if (it != told) { told = it; foreground(it) } }
+                    main.postDelayed(this, WATCH_MS)
+                }
+            }
+        }
     }
 
     private fun foreground(text: String): Boolean {
@@ -116,6 +138,7 @@ class ShareService : Service() {
     /** Every way of stopping ends here (the button, the notification, Android itself). */
     override fun onDestroy() {
         current = 0
+        main.removeCallbacks(watch)
         release()
         val share = share
         share.stopping()
@@ -126,6 +149,7 @@ class ShareService : Service() {
 
     companion object {
         private const val CHANNEL = "share"
+        private const val WATCH_MS = 15_000L
         /**
          * Servers start and stop here, one after the other: never on the main thread, never at the same time. One for all
          * instances of the service: stopped and started again quickly, the old one's stop must not hit the new servers.

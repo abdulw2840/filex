@@ -32,7 +32,8 @@ internal class ShareGuard(folder: String) {
      */
     fun entriesOf(dir: File): (File) -> Boolean {
         val at = real(dir)?.takeIf { it.startsWith(root) && !PrivatePlaces.isPrivate(it.toString()) } ?: return { false }
-        return { f -> if (Files.isSymbolicLink(f.toPath())) allowed(f) else !PrivatePlaces.isPrivate(at.resolve(f.name).toString()) }
+        // A name Java can't make a path of can't be judged, so it isn't shown.
+        return { f -> runCatching { if (Files.isSymbolicLink(f.toPath())) allowed(f) else !PrivatePlaces.isPrivate(at.resolve(f.name).toString()) }.getOrDefault(false) }
     }
 
     /** True when [file] may be deleted, or moved away: not the shared folder itself, nor a folder with a private place in it. */
@@ -57,9 +58,17 @@ internal class ShareGuard(folder: String) {
 
 /** Which networks sharing answers on: Wi-Fi, the hotspot, Ethernet and USB. Never mobile data or a VPN. */
 internal object ShareNetworks {
-    private val away = listOf("rmnet", "ccmni", "seth", "pdp", "dummy", "tun", "tap", "wg", "ppp", "ipsec", "clat", "v4-", "xfrm", "vti")
+    // Named one by one, and not the other way round: what a phone calls its hotspot differs from maker to maker, and
+    // sharing would just not work on one that isn't in the list.
+    private val away = listOf(
+        "rmnet", "rev_rmnet", "ccmni", "seth", "pdp", "wwan", "wwp", "qmi", "dummy", "ip6tnl", "sit", "gre", "clat", "v4-", "xfrm", "vti",
+        "tun", "utun", "tap", "wg", "ppp", "ipsec", "tailscale", "nebula", "zt", "nordlynx", "proton", "docker", "veth", "virbr", "lxc",
+    )
 
-    fun isNearby(name: String): Boolean = away.none { name.startsWith(it) }
+    fun isNearby(name: String): Boolean = away.none { name.startsWith(it, ignoreCase = true) }
+
+    /** Also by kind: a tunnel is a line to one other end, a Wi-Fi or hotspot never is. */
+    fun isNearby(n: NetworkInterface): Boolean = isNearby(n.name) && !runCatching { n.isPointToPoint }.getOrDefault(false)
 
     /** True when a connection that arrived at this phone's address [local] came over a nearby network. */
     fun accepts(local: InetAddress?): Boolean {
@@ -73,6 +82,6 @@ internal object ShareNetworks {
         }
         if (!privateAddress) return false
         val n = runCatching { NetworkInterface.getByInetAddress(local) }.getOrNull() ?: return false
-        return isNearby(n.name)
+        return isNearby(n)
     }
 }

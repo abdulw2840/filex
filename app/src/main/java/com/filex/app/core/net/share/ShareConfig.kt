@@ -3,7 +3,6 @@ package com.filex.app.core.net.share
 import java.net.InetAddress
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * What "Share this phone" serves: one folder, to one user name and password, over FTP and/or SFTP.
@@ -28,7 +27,7 @@ data class ShareConfig(
         user.isBlank() -> "Enter a user name"
         user.any { it.isWhitespace() || it == ':' } -> "The user name can't contain spaces or ':'"
         user.equals("anonymous", ignoreCase = true) || user.equals("ftp", ignoreCase = true) -> "Pick another user name"
-        password.length < 6 -> "Use a password of at least 6 characters"
+        password.length < 8 -> "Use a password of at least 8 characters"
         !ftp && !sftp -> "Turn on FTP, SFTP or both"
         ftp && ftpPort !in 1024..65535 -> "FTP port: pick a number from 1024 to 65535"
         sftp && sftpPort !in 1024..65535 -> "SFTP port: pick a number from 1024 to 65535"
@@ -58,28 +57,55 @@ internal fun sameSecret(a: String?, b: String?): Boolean {
  * Slows password guessing to a crawl: after 5 wrong logins from one address within 10 minutes, that address is
  * refused for 5 minutes (even with the right password, so guessing can't continue in the background). FTP and SFTP
  * share one, so trying both doesn't give twice the guesses.
+ *
+ * Checking and counting are one step ([attempt]): thirty guesses sent at the same moment are still counted one by one.
+ * An IPv6 device can take any address in its network, so there the network (/64) is what counts. The clock is the
+ * phone's uptime: setting the time doesn't end a wait.
  */
-internal class LoginGuard {
-    private class Record(var failures: Int, var first: Long, @Volatile var lockedUntil: Long)
-    private val byAddress = ConcurrentHashMap<String, Record>()
+internal class LoginGuard(private val clock: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    enum class Verdict { OK, WRONG, LOCKED }
 
-    fun locked(address: InetAddress?): Boolean {
-        val r = byAddress[key(address)] ?: return false
-        return synchronized(r) { System.currentTimeMillis() < r.lockedUntil }
+    private class Record(var failures: Int, var first: Long, var lockedUntil: Long?)
+    private val records = HashMap<String, Record>()
+
+    /** Lets [address] try once: [right] says whether what it gave is correct, and isn't even asked while it's locked out. */
+    @Synchronized
+    fun attempt(address: InetAddress?, right: () -> Boolean): Verdict {
+        if (locked(address)) return Verdict.LOCKED
+        if (right()) { records.remove(key(address)); return Verdict.OK }
+        failed(address)
+        return Verdict.WRONG
     }
 
-    fun failed(address: InetAddress?) {
-        val now = System.currentTimeMillis()
-        val r = byAddress.getOrPut(key(address)) { Record(0, now, 0) }
-        synchronized(r) {
-            if (now - r.first > 10 * 60_000L) { r.failures = 0; r.first = now }
-            r.failures++
-            if (r.failures >= 5) { r.lockedUntil = now + 5 * 60_000L; r.failures = 0; r.first = now }
-        }
-        if (byAddress.size > 1000) byAddress.entries.removeIf { now > it.value.lockedUntil && now - it.value.first > 10 * 60_000L }
+    @Synchronized
+    fun locked(address: InetAddress?): Boolean = records[slot(address)]?.lockedUntil?.let { clock() - it < 0 } == true
+
+    private fun failed(address: InetAddress?) {
+        val now = clock()
+        val r = records.getOrPut(slot(address)) { Record(0, now, null) }
+        if (now - r.first > WINDOW) { r.failures = 0; r.first = now }
+        if (++r.failures >= TRIES) { r.lockedUntil = now + LOCK; r.failures = 0; r.first = now }
     }
 
-    fun succeeded(address: InetAddress?) { byAddress.remove(key(address)) }
+    /** The record [address] counts on. With too many to keep apart, newcomers share one: memory stays small and guessing stays slow. */
+    private fun slot(address: InetAddress?): String {
+        val k = key(address)
+        if (k in records || records.size < MAX) return k
+        val now = clock()
+        records.values.removeIf { r -> now - r.first > WINDOW && r.lockedUntil.let { it == null || now - it >= 0 } }
+        return if (records.size < MAX) k else "many"
+    }
 
-    private fun key(a: InetAddress?) = a?.hostAddress ?: "?"
+    private fun key(a: InetAddress?): String = when (a) {
+        null -> "?"
+        is java.net.Inet6Address -> a.address.take(8).joinToString("") { "%02x".format(it.toInt() and 0xff) } + "/64"
+        else -> a.hostAddress ?: "?"
+    }
+
+    private companion object {
+        const val TRIES = 5
+        const val WINDOW = 10 * 60_000L
+        const val LOCK = 5 * 60_000L
+        const val MAX = 500
+    }
 }

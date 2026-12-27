@@ -38,6 +38,12 @@ class RemoteFileSystem(
         fun trust(id: String, fingerprint: String)
         /** A server that keeps its password got a new one typed in (the old one was refused). */
         fun savePassword(id: String, password: String)
+        /**
+         * The same, unless [still] says no: asked at the very moment of saving, so a login that was under way can't put
+         * its old answers into settings that were changed meanwhile.
+         */
+        fun trust(id: String, fingerprint: String, still: () -> Boolean) { if (still()) trust(id, fingerprint) }
+        fun savePassword(id: String, password: String, still: () -> Boolean) { if (still()) savePassword(id, password) }
         /** The server's private key file (filex's own copy), or null. */
         fun key(server: RemoteServer): ByteArray?
     }
@@ -52,7 +58,18 @@ class RemoteFileSystem(
     }
 
     private class Live(val session: RemoteSession) {
-        @Volatile var used = System.currentTimeMillis()
+        private var used = System.currentTimeMillis()
+        private var retired = false
+
+        /** Marks it used just now; false when it's already being closed for having been idle. */
+        @Synchronized fun take(): Boolean { if (!retired) used = System.currentTimeMillis(); return !retired }
+
+        /** True, once and for good, when nobody has used it for [idleMs]: whoever comes next gets a new connection. */
+        @Synchronized fun retire(idleMs: Long): Boolean {
+            if (session.isOpen && (session.busy || System.currentTimeMillis() - used <= idleMs)) return false
+            retired = true
+            return true
+        }
     }
 
     private class Failure(val error: FsException, val until: Long)
@@ -180,7 +197,7 @@ class RemoteFileSystem(
 
     private fun current(id: String): RemoteSession? {
         val l = live[id] ?: return null
-        if (l.session.isOpen) { l.used = System.currentTimeMillis(); return l.session }
+        if (l.session.isOpen && l.take()) return l.session
         live.remove(id, l)
         runCatching { l.session.close() }
         return null
@@ -207,9 +224,12 @@ class RemoteFileSystem(
             if (!wanted()) throw Cancelled("Not connected")
             try {
                 val s = open(server, p, directory.key(server))
-                if (!anonymous && wanted()) {
-                    if (!server.savePassword) typed[server.id] = p
-                    else if (p.isNotEmpty() && p != server.password) runCatching { directory.savePassword(server.id, p) }
+                if (!anonymous) {
+                    if (!server.savePassword) {
+                        typed[server.id] = p
+                        // Disconnecting forgets it, after saying so: either that finds it, or it's seen here.
+                        if (!wanted()) typed.remove(server.id, p)
+                    } else if (p.isNotEmpty() && p != server.password) runCatching { directory.savePassword(server.id, p, wanted) }
                 }
                 return s
             } catch (e: UntrustedServerException) {
@@ -219,7 +239,7 @@ class RemoteFileSystem(
                     throw Cancelled(if (e.ask.changed) "Not connected: the server's identity changed and you didn't accept it" else "Not connected: the server wasn't trusted")
                 }
                 if (!wanted()) throw Cancelled("Not connected")
-                directory.trust(server.id, e.ask.fingerprint)
+                directory.trust(server.id, e.ask.fingerprint, wanted)
                 server = server.copy(trusted = e.ask.fingerprint)
                 pass = p
             } catch (e: RemoteAuthException) {
@@ -263,12 +283,8 @@ class RemoteFileSystem(
             if (reaper != null) return
             reaper = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "filex-servers").apply { isDaemon = true } }.also { ex ->
                 ex.scheduleWithFixedDelay({
-                    val now = System.currentTimeMillis()
                     for ((id, l) in live.entries.toList()) {
-                        val idle = !l.session.busy && now - l.used > IDLE_MS
-                        if (idle || !l.session.isOpen) {
-                            if (live.remove(id, l)) runCatching { l.session.close() }
-                        }
+                        if (l.retire(IDLE_MS) && live.remove(id, l)) runCatching { l.session.close() }
                     }
                 }, 60, 60, TimeUnit.SECONDS)
             }
@@ -288,13 +304,16 @@ class RemoteFileSystem(
                 return block(s, remote)
             } catch (e: ServerRefusal) {
                 throw FsException(e.message ?: "The server refused", e)
+            } catch (e: UntrustedDataException) {
+                live[id]?.takeIf { it.session === s }?.let { if (live.remove(id, it)) runCatching { s.close() } }
+                throw FsException(e.message ?: "The server's identity wasn't confirmed", e)
             } catch (e: IOException) {
                 // The connection itself failed: it's not used again.
                 live[id]?.takeIf { it.session === s }?.let { if (live.remove(id, it)) runCatching { s.close() } }
                 if (again) { again = false; continue }
                 throw FsException("Lost the connection to ${RemotePaths.label(id)}: ${e.message ?: e.javaClass.simpleName}", e)
             } finally {
-                live[id]?.used = System.currentTimeMillis()
+                live[id]?.take()
             }
         }
     }
@@ -361,9 +380,10 @@ class RemoteFileSystem(
 
     override fun createFile(path: String) {
         guardServerList(path, "Open a server first")
+        if (RemotePaths.isServerRoot(path)) throw FsException("Give the file a name")
         on(path, false) { s, r ->
             if (s.stat(r) != null) throw FsException("\"${r.substringAfterLast('/')}\" already exists")
-            s.write(r).close()
+            s.create(r)
         }
     }
 
@@ -395,25 +415,25 @@ class RemoteFileSystem(
         val b = RemotePaths.split(to) ?: return false
         // Another server: nothing can be swapped there, so the old file isn't touched.
         if (a.first != b.first || a.second == "/" || b.second == "/") return false
-        run {
-            // The new file keeps the old one's permissions (a script stays runnable), where the server can say and set them.
-            runCatching {
-                on(from, false) { s, r ->
-                    val old = s.stat(b.second)
-                    val m = old?.takeIf { !it.isDirectory }?.mode
-                    if (m != null && s.stat(r)?.mode != m) s.chmod(r, m)
-                }
+        // The new file keeps the old one's permissions (a script stays runnable), where the server can say and set them.
+        // Set before the swap, on filex's own new file: the old name never has the wrong ones, not even for a moment.
+        val swapped = try {
+            on(from, false) { s, r ->
+                val target = s.stat(b.second)
+                if (target != null && target.isDirectory && !target.isLink) return false
+                val m = target?.takeIf { !it.isLink }?.mode
+                if (m != null) s.stat(r)?.let { new -> if (!new.isLink && new.mode != m) s.chmod(r, m) }
+                (s as? SftpConnection)?.posixReplace(r, b.second) ?: false
             }
-            val done = runCatching {
-                on(from, false) { s, r ->
-                    val sftp = s as? SftpConnection ?: return@on false
-                    val target = s.stat(b.second)
-                    if (target != null && target.isDirectory && !target.isLink) return@on false
-                    sftp.posixReplace(r, b.second)
-                }
-            }.getOrDefault(false)
-            if (done) return true
+        } catch (e: FsException) {
+            // The server said no to this way: there's the careful one below, which says what goes wrong.
+            if (e.cause is ServerRefusal) false
+            // The connection dropped: it may have been done all the same. Looked up, never guessed; if the server can't
+            // be reached at all, nothing else is tried on it.
+            else if (stat(from) == null && stat(to) != null) true
+            else throw e
         }
+        if (swapped) return true
         return super.replace(from, to)
     }
 

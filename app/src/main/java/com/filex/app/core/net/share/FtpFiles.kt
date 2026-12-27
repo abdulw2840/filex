@@ -48,7 +48,8 @@ internal class FtpFiles(private val guard: ShareGuard) : FileSystemFactory {
         override fun getLastModified(): Long = if (visible) f.lastModified else 0
         override fun setLastModified(time: Long): Boolean = visible && f.isWritable && f.setLastModified(time)
         override fun getSize(): Long = if (visible) f.size else 0
-        override fun getPhysicalFile(): Any = f.physicalFile
+        /** Nothing in the server asks for it; if something ever does, a refused file isn't handed out. */
+        override fun getPhysicalFile(): Any = if (visible) f.physicalFile else gone()
         override fun mkdir(): Boolean = visible && f.mkdir()
         override fun delete(): Boolean = guard.removable(real) && f.delete()
         override fun move(to: FtpFile?): Boolean {
@@ -56,7 +57,14 @@ internal class FtpFiles(private val guard: ShareGuard) : FileSystemFactory {
             return guard.removable(real) && dest.visible && f.move(dest.f)
         }
         override fun listFiles(): List<FtpFile>? = if (!visible) null else guard.entriesOf(real).let { ok -> f.listFiles()?.filter { ok(it.physicalFile as File) }?.map { Guarded(it, listed = true) } }
-        override fun createOutputStream(offset: Long): OutputStream = if (visible) f.createOutputStream(offset) else gone()
+        /** [offset] comes from the other device (REST): continuing works up to where the file ends. Past it, the phone would first write up to that point, however far. */
+        override fun createOutputStream(offset: Long): OutputStream {
+            if (!visible) gone()
+            if (offset < 0 || offset > f.size) throw IOException("Can't continue there: the file is shorter")
+            val free = { real.absoluteFile.parentFile?.usableSpace ?: 0L }
+            Roomy.need(0, free)
+            return Roomy.stream(f.createOutputStream(offset), free)
+        }
         override fun createInputStream(offset: Long): InputStream = if (visible) f.createInputStream(offset) else gone()
         private fun gone(): Nothing = throw IOException("Not available")
     }

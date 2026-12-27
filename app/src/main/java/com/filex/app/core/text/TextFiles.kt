@@ -1,5 +1,6 @@
 package com.filex.app.core.text
 
+import com.filex.app.core.fs.wholeOrNothing
 import com.filex.app.core.fs.FileSystem
 import com.filex.app.core.fs.FsException
 import com.filex.app.core.fs.PathUtils
@@ -88,20 +89,20 @@ object TextFiles {
         } else path
         // Settings of the running system, not files: they take what's written to them, and nothing can be made beside them.
         if (listOf("/sys/", "/proc/", "/dev/", "/config/").any { target.startsWith(it) }) {
-            fs.openWrite(target).use { it.write(text.toByteArray(charset)) }
+            fs.openWrite(target).use { out -> out.wholeOrNothing { out.write(text.toByteArray(charset)) } }
             return
         }
         val dir = PathUtils.parent(target) ?: throw FsException("Invalid path")
         val tmp = PathUtils.join(dir, com.filex.app.util.FileNames.temp(PathUtils.name(target), "filex-save"))
         var written = false
         try {
-            fs.openWrite(tmp).use { out ->
+            fs.openWrite(tmp).use { out -> out.wholeOrNothing {
                 bom?.let { out.write(it) }
                 out.write(text.toByteArray(charset))
                 out.flush()
                 // On the disk before the swap: otherwise a crash right after saving can leave an empty file.
                 (out as? java.io.FileOutputStream)?.let { runCatching { it.fd.sync() } }
-            }
+            } }
             written = true
         } catch (e: OutOfMemoryError) {
             throw FsException("Not enough memory to save this file")
@@ -121,7 +122,7 @@ object TextFiles {
         }
         if (!replaced) {
             // Last resort: write over the original. The complete new text stays in tmp if this fails.
-            fs.openRead(tmp).use { input -> fs.openWrite(target).use { input.copyTo(it) } }
+            fs.openRead(tmp).use { input -> fs.openWrite(target).use { out -> out.wholeOrNothing { input.copyTo(out) } } }
             runCatching { fs.deleteSingle(tmp) }
         }
     }

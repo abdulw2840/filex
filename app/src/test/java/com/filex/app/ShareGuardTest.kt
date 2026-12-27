@@ -227,7 +227,7 @@ class ShareGuardTest {
     @Test fun closingThePoolHangsUpRunningTransfers() {
         val gone = ArrayList<Int>()
         var n = 0
-        val pool = ClientPool(2, open = { ++n }, healthy = { _, _ -> true }, dispose = { gone += it })
+        val pool = ClientPool(2, open = { ++n }, healthy = { _, _ -> true }, dispose = { c, _ -> gone += c })
         pool.adopt(100)
         assertFalse("the first login isn't in use", pool.busy)
         val a = pool.borrow(); val b = pool.borrow()

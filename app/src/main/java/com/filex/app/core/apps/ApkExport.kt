@@ -1,5 +1,6 @@
 package com.filex.app.core.apps
 
+import com.filex.app.core.fs.wholeOrNothing
 import com.filex.app.core.fs.FileSystem
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.ops.TaskContext
@@ -33,12 +34,12 @@ object ApkExport {
             }
             val target = PathUtils.join(destDir, name)
             try {
-                fs.openWrite(target).use { out ->
+                fs.openWrite(target).use { out -> out.wholeOrNothing {
                     if (!app.isSplit) {
                         copy(File(app.apks[0]).inputStream(), out, task)
                         task.step(app.label)
                     } else {
-                        ZipOutputStream(out).use { zip ->
+                        ZipOutputStream(out).use { zip -> out.wholeOrNothing {
                             app.apks.forEachIndexed { i, apk ->
                                 val entry = if (i == 0) "base.apk" else File(apk).name
                                 // APKs are already compressed: store them (fast, and installers prefer it).
@@ -51,9 +52,9 @@ object ApkExport {
                                 zip.closeEntry()
                                 task.step("${app.label}: $entry")
                             }
-                        }
+                        } }
                     }
-                }
+                } }
                 made += target
             } catch (e: Exception) {
                 runCatching { fs.deleteSingle(target) }

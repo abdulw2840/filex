@@ -1,5 +1,6 @@
 package com.filex.app.core.ops
 
+import com.filex.app.core.fs.wholeOrNothing
 import com.filex.app.core.archive.applyEncryption
 import kotlinx.coroutines.delay
 
@@ -690,7 +691,7 @@ class OperationManager(
                             }
                         }
                     } else fs.openRead(item.path).use { input ->
-                        fs.openWrite(dest).also { created = true }.use { out ->
+                        fs.openWrite(dest).also { created = true }.use { out -> out.wholeOrNothing {
                             var sinceSync = 0L
                             // Past the size this item said it holds (a single .gz, or an archive entry with a false
                             // size), the space check before the copy no longer covers it: stop before the storage fills.
@@ -708,7 +709,7 @@ class OperationManager(
                             }
                             out.flush()
                             if (fullSync) forceToDisk(out, full = true)
-                        }
+                        } }
                     }
                     // Less came than there is. (An archive entry can lie about its size; those are checked by their checksum.)
                     if (written < item.size && !ArchivePaths.isInside(item.path) && !madeUp(item.path)) {
@@ -726,7 +727,8 @@ class OperationManager(
                     if (created) runCatching { fs.deleteSingle(dest) }
                     state = state.copy(doneBytes = state.doneBytes - written)
                     publish()
-                    val retry = e is IOException && e !is FsException && attempt < 3 && !isFatal(e)
+                    // A server that says no (no room, not allowed) says it again; only a connection that broke is worth another try.
+                    val retry = e is IOException && e !is FsException && e !is com.filex.app.core.net.ServerRefusal && attempt < 3 && !isFatal(e)
                     if (!retry) throw if (e is IOException && com.filex.app.core.fs.SpaceGuard.isFull(e)) {
                         FsException("${item.name}: your storage is full. Free some space and try again.", e)
                     } else e
@@ -785,7 +787,7 @@ class OperationManager(
                     runCatching { out.close() }
                     throw t
                 }
-                zos.use { z -> for (item in items) zipItem(z, item, item.name, password != null) }
+                zos.use { z -> out.wholeOrNothing { for (item in items) zipItem(z, item, item.name, password != null) } }
                 ok = true
             } finally {
                 if (!ok && created) runCatching { fs.deleteSingle(destZip) }

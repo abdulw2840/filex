@@ -1,5 +1,6 @@
 package com.filex.app.core.provider
 
+import com.filex.app.core.fs.wholeOrNothing
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Point
@@ -137,7 +138,7 @@ class FilexDocumentsProvider : DocumentsProvider() {
             var readClosed = false
             var swapping = false
             try {
-                fs.openWrite(tmp).use { java.io.FileInputStream(readEnd.fileDescriptor).copyTo(it, 256 * 1024) }
+                fs.openWrite(tmp).use { out -> out.wholeOrNothing { java.io.FileInputStream(readEnd.fileDescriptor).copyTo(out, 256 * 1024) } }
                 // The other app crashed or gave up: the pipe says so, and the original must stay as it was.
                 readEnd.checkError()
                 swapping = true

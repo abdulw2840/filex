@@ -205,7 +205,13 @@ private fun PermissionsDialog(item: FileItem, start: Int, onDismiss: () -> Unit,
                         if (remote == null) Perms.write(item.path, mode, useRoot)
                         // On a server: set there, then read back (some servers accept the command and keep their own).
                         else if (!remote.chmod(item.path, mode)) "The server didn't allow this (not every server can change permissions)"
-                        else remote.mode(item.path).let { now -> if (now == null || now == mode) null else "The server kept its own permissions (" + Integer.toOctalString(now) + ")" }
+                        else remote.mode(item.path).let { now ->
+                            when (now) {
+                                mode -> null
+                                null -> "The server took the change, but filex couldn't read it back to check it"
+                                else -> "The server kept its own permissions (" + Integer.toOctalString(now) + ")"
+                            }
+                        }
                     }
                     busy = false
                     if (e == null) onDone(mode) else error = e

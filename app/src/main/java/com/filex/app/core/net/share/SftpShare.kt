@@ -13,6 +13,8 @@ import org.apache.sshd.server.auth.password.PasswordAuthenticator
 import org.apache.sshd.server.auth.pubkey.RejectAllPublickeyAuthenticator
 import org.apache.sshd.server.forward.RejectAllForwardingFilter
 import org.apache.sshd.server.session.ServerSession
+import org.apache.sshd.sftp.SftpModuleProperties
+import org.apache.sshd.sftp.common.SftpConstants
 import org.apache.sshd.sftp.server.DirectoryHandle
 import org.apache.sshd.sftp.server.FileHandle
 import org.apache.sshd.sftp.server.Handle
@@ -24,6 +26,8 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.nio.channels.Channel
+import java.nio.channels.FileLock
 import java.nio.channels.SeekableByteChannel
 import java.nio.file.AccessDeniedException
 import java.nio.file.CopyOption
@@ -72,11 +76,7 @@ class SftpShare internal constructor(
         sshd.keyPairProvider = KeyPairProvider.wrap(key)
         sshd.passwordAuthenticator = PasswordAuthenticator { user, password, session ->
             val from = (session.clientAddress as? InetSocketAddress)?.address
-            when {
-                guard.locked(from) -> false
-                user == config.user && sameSecret(password, config.password) -> { guard.succeeded(from); true }
-                else -> { guard.failed(from); false }
-            }
+            guard.attempt(from) { user == config.user && sameSecret(password, config.password) } == LoginGuard.Verdict.OK
         }
         sshd.publickeyAuthenticator = RejectAllPublickeyAuthenticator.INSTANCE
         sshd.keyboardInteractiveAuthenticator = KeyboardInteractiveAuthenticator.NONE
@@ -102,6 +102,9 @@ class SftpShare internal constructor(
                 if ((session as? ServerSession)?.isAuthenticated == true) event("${who(session)} disconnected (SFTP)")
             }
         })
+        // Version 3 is what every client speaks (OpenSSH has no other). Version 6 can put a path together from parts
+        // on the server, past the check every path goes through here.
+        SftpModuleProperties.SFTP_VERSION.set(sshd, SftpConstants.SFTP_V3)
         CoreModuleProperties.IDLE_TIMEOUT.set(sshd, Duration.ofMinutes(15))
         CoreModuleProperties.AUTH_TIMEOUT.set(sshd, Duration.ofMinutes(1))
         CoreModuleProperties.MAX_AUTH_REQUESTS.set(sshd, 4)
@@ -154,8 +157,10 @@ class SftpShare internal constructor(
     private class Guarded(private val guard: ShareGuard, private val folder: String, private val readOnly: Boolean) : SftpFileSystemAccessor {
         /** The file on this phone behind the share's "/a/b". */
         private fun real(p: Path) = File(folder, p.toAbsolutePath().toString().trimStart('/'))
-        private val justListed = ThreadLocal<String?>()
+        /** The entry this thread listed last, and when: its attributes are read right after. */
+        private val justListed = ThreadLocal<Pair<String, Long>?>()
         private fun gone(p: Path?): Nothing = throw NoSuchFileException(p?.toString() ?: "")
+        private fun free(p: Path?) = { p?.let { real(it).absoluteFile.parentFile?.usableSpace } ?: 0L }
         private fun see(p: Path?): Path = if (p != null && guard.allowed(real(p))) p else gone(p)
         private fun change(p: Path?): Path {
             see(p)
@@ -176,9 +181,23 @@ class SftpShare internal constructor(
             subsystem: SftpSubsystemProxy?, fileHandle: FileHandle?, file: Path?, handle: String?,
             options: MutableSet<out OpenOption>?, vararg attrs: FileAttribute<*>?,
         ): SeekableByteChannel {
-            if (options.orEmpty().all { it == StandardOpenOption.READ || it is LinkOption }) see(file) else change(file)
-            return super.openFile(subsystem, fileHandle, file, handle, options, *attrs)
+            if (options.orEmpty().all { it == StandardOpenOption.READ || it is LinkOption }) {
+                see(file)
+                return super.openFile(subsystem, fileHandle, file, handle, options, *attrs)
+            }
+            change(file)
+            Roomy.need(0, free(file))
+            return Roomy.Channel(super.openFile(subsystem, fileHandle, file, handle, options, *attrs), free(file))
         }
+        /** The file itself, for what only works on that (saving to disk, locking). */
+        private fun plain(channel: Channel?) = (channel as? Roomy.Channel)?.file ?: channel
+        override fun syncFileData(subsystem: SftpSubsystemProxy?, fileHandle: FileHandle?, file: Path?, handle: String?, channel: Channel?) =
+            super.syncFileData(subsystem, fileHandle, file, handle, plain(channel))
+        override fun tryLock(
+            subsystem: SftpSubsystemProxy?, fileHandle: FileHandle?, file: Path?, handle: String?, channel: Channel?, position: Long, size: Long, shared: Boolean,
+        ): FileLock = super.tryLock(subsystem, fileHandle, file, handle, plain(channel), position, size, shared)
+        override fun closeFile(subsystem: SftpSubsystemProxy?, fileHandle: FileHandle?, file: Path?, handle: String?, channel: Channel?, options: MutableSet<out OpenOption>?) =
+            super.closeFile(subsystem, fileHandle, file, handle, plain(channel), options)
         override fun openDirectory(subsystem: SftpSubsystemProxy?, dirHandle: DirectoryHandle?, dir: Path?, handle: String?, vararg options: LinkOption?): DirectoryStream<Path> {
             see(dir)
             val all = super.openDirectory(subsystem, dirHandle, dir, handle, *options)
@@ -188,7 +207,7 @@ class SftpShare internal constructor(
                     val seen = all.asSequence().filter { ok(real(it)) }.iterator()
                     return object : MutableIterator<Path> {
                         override fun hasNext() = seen.hasNext()
-                        override fun next() = seen.next().also { justListed.set(it.toString()) }
+                        override fun next() = seen.next().also { justListed.set(it.toString() to System.nanoTime()) }
                         override fun remove() = throw UnsupportedOperationException()
                     }
                 }
@@ -196,9 +215,11 @@ class SftpShare internal constructor(
             }
         }
         override fun readFileAttributes(subsystem: SftpSubsystemProxy?, file: Path?, view: String?, vararg options: LinkOption?): MutableMap<String, *> {
-            // Right after listing it, on the same thread: it has just been checked.
-            if (file == null || justListed.get() != file.toString()) see(file)
+            // Right after listing it, on the same thread: it has just been checked. A mark left behind (the listing failed
+            // in between) is soon too old to count.
+            val last = justListed.get()
             justListed.remove()
+            if (file == null || last == null || last.first != file.toString() || System.nanoTime() - last.second > 1_000_000_000L) see(file)
             return super.readFileAttributes(subsystem, file, view, *options)
         }
         override fun resolveLinkTarget(subsystem: SftpSubsystemProxy?, link: Path?): String { see(link); return super.resolveLinkTarget(subsystem, link) }
@@ -212,22 +233,35 @@ class SftpShare internal constructor(
         override fun createLink(subsystem: SftpSubsystemProxy?, link: Path?, existing: Path?, symLink: Boolean): Unit =
             throw AccessDeniedException(link?.toString() ?: "", null, "Links can't be made on this share")
         override fun renameFile(subsystem: SftpSubsystemProxy?, oldPath: Path?, newPath: Path?, opts: MutableCollection<CopyOption>?) { remove(oldPath); change(newPath); super.renameFile(subsystem, oldPath, newPath, opts) }
-        override fun copyFile(subsystem: SftpSubsystemProxy?, src: Path?, dst: Path?, opts: MutableCollection<CopyOption>?) { see(src); change(dst); super.copyFile(subsystem, src, dst, opts) }
+        override fun copyFile(subsystem: SftpSubsystemProxy?, src: Path?, dst: Path?, opts: MutableCollection<CopyOption>?) {
+            see(src); change(dst)
+            Roomy.need(real(src!!).length(), free(dst))
+            super.copyFile(subsystem, src, dst, opts)
+        }
         override fun removeFile(subsystem: SftpSubsystemProxy?, path: Path?, isDirectory: Boolean) { remove(path); super.removeFile(subsystem, path, isDirectory) }
     }
 
     companion object {
-        /** The phone's SFTP identity: made once (ECDSA P-256), kept in filex's private folder. */
+        /**
+         * The phone's SFTP identity: made once (ECDSA P-256), kept in filex's private folder. Every device that connected
+         * before checks it, so it's only made anew when there is none or the file is damaged, never because reading it
+         * failed this once.
+         */
         @Synchronized
         fun hostKey(file: File): KeyPair {
-            runCatching {
-                val lines = file.readLines().map { it.trim() }.filter { it.isNotEmpty() }
-                if (lines.size >= 2) {
+            if (file.exists()) {
+                val text = try { file.readText() } catch (e: IOException) {
+                    throw IOException("This phone's SFTP identity couldn't be read just now: try again", e)
+                }
+                runCatching {
+                    val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
                     val kf = KeyFactory.getInstance("EC")
                     val priv = kf.generatePrivate(PKCS8EncodedKeySpec(Base64.getDecoder().decode(lines[0])))
                     val pub = kf.generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(lines[1])))
                     return KeyPair(pub, priv)
                 }
+                // Not a key any more: set aside, not lost.
+                file.renameTo(File(file.parentFile, file.name + ".damaged"))
             }
             val g = KeyPairGenerator.getInstance("EC")
             g.initialize(ECGenParameterSpec("secp256r1"))
@@ -235,7 +269,7 @@ class SftpShare internal constructor(
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, file.name + ".new")
             tmp.writeText(Base64.getEncoder().encodeToString(kp.private.encoded) + "\n" + Base64.getEncoder().encodeToString(kp.public.encoded) + "\n")
-            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+            if (!tmp.renameTo(file)) throw IOException("This phone's SFTP identity couldn't be saved")
             return kp
         }
 

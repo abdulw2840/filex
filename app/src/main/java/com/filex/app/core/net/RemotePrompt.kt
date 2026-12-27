@@ -15,13 +15,16 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class RemotePrompt : RemoteFileSystem.Asker {
     sealed interface Ask {
+        val serverId: String
         val serverName: String
 
         data class Trust(val ask: TrustAsk, val answer: CompletableDeferred<Boolean>) : Ask {
+            override val serverId get() = ask.serverId
             override val serverName get() = ask.serverName
         }
 
         data class Password(
+            override val serverId: String,
             override val serverName: String,
             val user: String,
             val wrong: Boolean,
@@ -29,6 +32,7 @@ class RemotePrompt : RemoteFileSystem.Asker {
         ) : Ask
 
         data class Question(
+            override val serverId: String,
             override val serverName: String,
             val prompt: String,
             val echo: Boolean,
@@ -43,14 +47,15 @@ class RemotePrompt : RemoteFileSystem.Asker {
     override fun trust(ask: TrustAsk): Boolean = wait<Boolean> { Ask.Trust(ask, it) } ?: false
 
     override fun password(server: RemoteServer, wrong: Boolean): String? =
-        wait<String?> { Ask.Password(server.title, if (server.protocol.isFtp && server.anonymous) "anonymous" else server.user, wrong, it) }
+        wait<String?> { Ask.Password(server.id, server.title, if (server.protocol.isFtp && server.anonymous) "anonymous" else server.user, wrong, it) }
 
     override fun question(server: RemoteServer, prompt: String, echo: Boolean): String? =
-        wait<String?> { Ask.Question(server.title, prompt, echo, it) }
+        // Shorter than the others: a server hangs up when a login takes too long (OpenSSH after two minutes).
+        wait<String?>(110_000) { Ask.Question(server.id, server.title, prompt, echo, it) }
 
-    /** The user gave up on connecting: the question on screen is answered with "no". */
-    fun dismiss() {
-        when (val a = _current.value) {
+    /** The user gave up on connecting to [serverId]: its question on screen is answered with "no". Another server's stays. */
+    fun dismiss(serverId: String) {
+        when (val a = _current.value?.takeIf { it.serverId == serverId }) {
             is Ask.Trust -> a.answer.complete(false)
             is Ask.Password -> a.answer.complete(null)
             is Ask.Question -> a.answer.complete(null)
@@ -58,14 +63,14 @@ class RemotePrompt : RemoteFileSystem.Asker {
         }
     }
 
-    private fun <T> wait(make: (CompletableDeferred<T>) -> Ask): T? {
+    private fun <T> wait(ms: Long = 180_000, make: (CompletableDeferred<T>) -> Ask): T? {
         if (Looper.myLooper() == Looper.getMainLooper()) return null
         synchronized(one) {
             val answer = CompletableDeferred<T>()
             val ask = make(answer)
             _current.value = ask
             try {
-                return runBlocking { withTimeoutOrNull(180_000) { answer.await() } }
+                return runBlocking { withTimeoutOrNull(ms) { answer.await() } }
             } finally {
                 _current.compareAndSet(ask, null)
             }

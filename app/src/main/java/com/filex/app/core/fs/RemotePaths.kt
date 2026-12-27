@@ -41,7 +41,8 @@ object RemotePaths {
 
     /** The browser path for [remote] on server [id]. */
     fun of(id: String, remote: String): String {
-        val r = remote.trim().let { if (it.startsWith("/")) it else "/$it" }.trimEnd('/')
+        // As it is: a name on a server may begin or end with a space.
+        val r = remote.let { if (it.startsWith("/")) it else "/$it" }.trimEnd('/')
         return "$ROOT/$id" + r
     }
 

@@ -266,7 +266,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         // First, so the login sees it's over when the question comes back unanswered. Done right here and not in the
         // background: later it would hit the next login to the same server instead.
         graph.remoteFs.cancelLogin(id)
-        graph.remotePrompt.dismiss()
+        graph.remotePrompt.dismiss(id)
     }
     @Volatile private var connectingId: String? = null
 
@@ -1164,15 +1164,16 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             show(id)
             if (watch != null) viewModelScope.launch(failed) {
                 val (t, conflicted) = watch.await(id)
-                if (t.status is TaskStatus.Done && t.errors.isEmpty() && !conflicted && sources.any { RemotePaths.isInside(it) }) {
-                    // On a server: deleted there, as its own task with progress.
-                    show(operations.delete(sources))
-                } else if (t.status is TaskStatus.Done && t.errors.isEmpty() && !conflicted) {
+                if (t.status is TaskStatus.Done && t.errors.isEmpty() && !conflicted) {
+                    // On a server: deleted there, as its own task with progress. The ones on this phone go to the recycle bin as always.
+                    val (remote, local) = sources.partition { RemotePaths.isInside(it) }
+                    if (remote.isNotEmpty()) show(operations.delete(remote))
+                    if (local.isEmpty()) return@launch
                     var links = 0
                     var failed = 0
                     var firstProblem: String? = null
                     withContext(Dispatchers.IO) {
-                        sources.forEach { p ->
+                        local.forEach { p ->
                             val f = File(p)
                             // Links aren't stored in the archive: deleting them (or a folder holding them) would lose them.
                             if (java.nio.file.Files.isSymbolicLink(f.toPath()) || (f.isDirectory && containsSymlink(f))) { links++; return@forEach }
@@ -1183,7 +1184,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     panes.forEach { it.refresh() }
-                    if (failed > 0) _messages.tryEmit("Couldn't delete $failed of ${sources.size} originals ($firstProblem)")
+                    if (failed > 0) _messages.tryEmit("Couldn't delete $failed of ${local.size} originals ($firstProblem)")
                     if (links > 0) _messages.tryEmit("Kept $links original${if (links == 1) "" else "s"} that are or contain links (links aren't stored in archives)")
                 } else _messages.tryEmit("Kept the originals: compressing didn't finish cleanly")
             }
@@ -1210,8 +1211,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val path = raw.trim().removePrefix("file://").let { if (it.startsWith("/sdcard")) StorageRoots.internal + it.removePrefix("/sdcard") else it }.trimEnd('/').ifEmpty { "/" }
         viewModelScope.launch(failed) {
             // Through the file layer: folders only root or Shizuku can see (Android/data…) are found too.
-            val st = withContext(Dispatchers.IO) { runCatching { fs.stat(path) }.getOrNull() }
+            val found = withContext(Dispatchers.IO) { runCatching { fs.stat(path) } }
+            val st = found.getOrNull()
+            val why = found.exceptionOrNull()
             when {
+                // On a server that can't be reached right now: opened like a folder, which logs in again or says why not.
+                why != null && RemotePaths.split(path) != null -> navigateActive(path)
+                why != null -> _messages.tryEmit("Couldn't open $path: ${why.message ?: why.javaClass.simpleName}")
                 st == null -> _messages.tryEmit("No such folder or file: $path")
                 st.isDirectory -> navigateActive(path)
                 else -> locate(path)
@@ -1313,8 +1319,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (readOnlyGuard(dest) || (c.cut && readOnlyGuard(*c.paths.toTypedArray())) || serverListGuard(dest)) return
         viewModelScope.launch(failed) {
             // Items deleted, renamed or moved since they were copied are left out (and said so).
-            val present = withContext(Dispatchers.IO) { c.paths.filter { p -> runCatching { fs.exists(p) }.getOrDefault(false) } }
-            _clip.value = null
+            val checked = withContext(Dispatchers.IO) { runCatching { c.paths.filter { p -> fs.exists(p) } } }
+            // Not being able to look (the server is away) isn't the same as gone: what was copied stays ready to paste.
+            val present = checked.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _messages.tryEmit("Nothing pasted: ${e.message ?: "couldn't read the copied items"}. They're still ready to paste")
+                return@launch
+            }
+            // A second tap on Paste while the first was still looking pastes nothing twice.
+            if (!_clip.compareAndSet(c, null)) return@launch
             if (present.isEmpty()) { _messages.tryEmit("Nothing to paste: the copied items are gone"); return@launch }
             if (present.size < c.paths.size) _messages.tryEmit("${c.paths.size - present.size} of ${c.paths.size} copied items are gone; pasting the rest")
             show(if (c.cut) operations.move(present, dest) else operations.copy(present, dest))

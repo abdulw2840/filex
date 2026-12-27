@@ -46,6 +46,8 @@ fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, mem
     val pane = remember(fs, start, memoryKey) { PaneController(fs, scope, start) {} }
     LaunchedEffect(pane) { pane.navigate(PickerMemory.get(ctx, memoryKey, fs) ?: start) }
     val state by pane.state.collectAsState()
+    // The list of saved servers is only passed through: nothing can be saved or made in it.
+    val servers = com.filex.app.core.fs.RemotePaths.isServerList(state.path)
     var naming by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     if (naming) NewFolderDialog(onDismiss = { naming = false }) { name ->
         naming = false
@@ -64,7 +66,7 @@ fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, mem
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Choose folder", Modifier.weight(1f))
-                androidx.compose.material3.IconButton(onClick = { naming = true }) {
+                androidx.compose.material3.IconButton(onClick = { naming = true }, enabled = !servers) {
                     Icon(androidx.compose.material.icons.Icons.Rounded.CreateNewFolder, "New folder")
                 }
                 androidx.compose.material3.IconButton(onClick = { pane.navigate(com.filex.app.core.fs.StorageRoots.internal) }) {
@@ -79,7 +81,7 @@ fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, mem
                 // Up to 360 dp, less on short / landscape screens so the buttons stay visible.
                 LazyColumn(Modifier.fillMaxWidth().weight(1f).heightIn(max = 360.dp)) {
                     // The list of servers is a top level of its own: "up" from it isn't the phone's root.
-                    if (PathUtils.parent(state.path) != null && !com.filex.app.core.fs.RemotePaths.isServerList(state.path)) {
+                    if (PathUtils.parent(state.path) != null && !servers) {
                         item { Row1(Icons.Rounded.ArrowUpward, "..") { pane.up() } }
                     }
                     val dirs = state.items.filter { it.isDirectory }
@@ -90,7 +92,7 @@ fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, mem
                     // Never a blank list: say it's loading, or that there are no folders here.
                     else if (dirs.isEmpty()) item {
                         Text(
-                            if (state.loading) "Loading…" else "No folders here. Select this one, or make a new folder.",
+                            if (state.loading) "Loading…" else if (servers) "No servers saved yet." else "No folders here. Select this one, or make a new folder.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 12.dp),
                         )
@@ -98,7 +100,7 @@ fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, mem
                 }
             }
         },
-        confirmButton = { TextButton(enabled = state.error == null, onClick = { PickerMemory.set(ctx, memoryKey, state.path); onPick(state.path) }) { Text("Select") } },
+        confirmButton = { TextButton(enabled = state.error == null && !servers, onClick = { PickerMemory.set(ctx, memoryKey, state.path); onPick(state.path) }) { Text("Select") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

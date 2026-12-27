@@ -26,7 +26,8 @@ class RemoteStore(context: Context) : RemoteFileSystem.Directory {
     private val _servers = MutableStateFlow<List<RemoteServer>>(emptyList())
     /** The saved servers, without their passwords. */
     val servers: StateFlow<List<RemoteServer>> = _servers.asStateFlow()
-    private val sealed = HashMap<String, Sealed>()
+    /** Only changed together with the file, by [write]. */
+    private var sealed: Map<String, Sealed> = emptyMap()
 
     /** A server's settings were changed or it was removed: its open connection must go. */
     @Volatile var onChanged: (String) -> Unit = {}
@@ -47,17 +48,25 @@ class RemoteStore(context: Context) : RemoteFileSystem.Directory {
         return s.copy(password = Secrets.open(x.password) ?: "", keyPassphrase = Secrets.open(x.passphrase) ?: "")
     }
 
-    override fun trust(id: String, fingerprint: String) = update(id) { it.copy(trusted = fingerprint) }
+    override fun trust(id: String, fingerprint: String) = trust(id, fingerprint) { true }
+
+    /** [save] and [remove] hold the same lock and drop running logins first: [still] can't change its mind in between. */
+    @Synchronized
+    override fun trust(id: String, fingerprint: String, still: () -> Boolean) {
+        if (still()) update(id) { it.copy(trusted = fingerprint) }
+    }
+
+    override fun savePassword(id: String, password: String) = savePassword(id, password) { true }
 
     @Synchronized
-    override fun savePassword(id: String, password: String) {
+    override fun savePassword(id: String, password: String, still: () -> Boolean) {
         val s = _servers.value.firstOrNull { it.id == id } ?: return
-        if (!s.savePassword) return
-        sealed[id] = Sealed(Secrets.seal(password), sealed[id]?.passphrase ?: "")
-        write(_servers.value)
+        if (!s.savePassword || !still()) return
+        write(_servers.value, sealed + (id to Sealed(Secrets.seal(password), sealed[id]?.passphrase ?: "")))
     }
 
     /** Kept encrypted like the passwords ([Secrets]); one saved before that was so is encrypted on first use. */
+    @Synchronized
     override fun key(server: RemoteServer): ByteArray? {
         val f = server.keyFile?.let { File(it) }?.takeIf { it.isFile } ?: return null
         val b = f.readBytes()
@@ -75,7 +84,7 @@ class RemoteStore(context: Context) : RemoteFileSystem.Directory {
         val sealed = Secrets.seal(android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
         val tmp = File(to.path + ".new")
         tmp.writeText(KEY_HEAD + sealed, Charsets.ISO_8859_1)
-        if (!tmp.renameTo(to)) { to.delete(); if (!tmp.renameTo(to)) throw java.io.IOException("Couldn't save the key") }
+        if (!tmp.renameTo(to)) throw java.io.IOException("Couldn't save the key")
     }
 
     fun newId(): String {
@@ -98,20 +107,24 @@ class RemoteStore(context: Context) : RemoteFileSystem.Directory {
         val keyFile = File(keys, s.id)
         // Before and after: a login under way for the old settings can't save its password into the new ones.
         onChanged(s.id)
-        when {
-            keyBytes != null -> {
-                keys.mkdirs()
-                writeKey(keyFile, keyBytes)
-                s = s.copy(keyFile = keyFile.path)
-            }
-            dropKey || s.protocol != RemoteProtocol.SFTP -> { keyFile.delete(); s = s.copy(keyFile = null, keyPassphrase = "") }
-        }
-        sealed[s.id] = Sealed(if (s.savePassword) Secrets.seal(s.password) else "", Secrets.seal(s.keyPassphrase))
+        val noKey = keyBytes == null && (dropKey || s.protocol != RemoteProtocol.SFTP)
+        if (noKey) s = s.copy(keyFile = null, keyPassphrase = "")
+        if (keyBytes != null) s = s.copy(keyFile = keyFile.path)
+        val seals = sealed + (s.id to Sealed(if (s.savePassword) Secrets.seal(s.password) else "", Secrets.seal(s.keyPassphrase)))
         val plain = s.copy(password = "", keyPassphrase = "")
         val list = _servers.value.toMutableList()
         val i = list.indexOfFirst { it.id == s.id }
         if (i >= 0) list[i] = plain else list += plain
-        write(list)
+        // The new key first, and back to the old one when the list then can't be saved: the two always fit together.
+        val before = if (keyBytes != null && keyFile.isFile) keyFile.readBytes() else null
+        try {
+            if (keyBytes != null) { keys.mkdirs(); writeKey(keyFile, keyBytes) }
+            write(list, seals)
+        } catch (e: Exception) {
+            if (keyBytes != null) runCatching { if (before != null) keyFile.writeBytes(before) else keyFile.delete() }
+            throw e
+        }
+        if (noKey) keyFile.delete()
         onChanged(s.id)
     }
 
@@ -121,9 +134,9 @@ class RemoteStore(context: Context) : RemoteFileSystem.Directory {
 
     @Synchronized
     fun remove(id: String) {
+        require(goodId(id)) { "Bad server id" }
         onChanged(id)
-        sealed.remove(id)
-        write(_servers.value.filterNot { it.id == id })
+        write(_servers.value.filterNot { it.id == id }, sealed - id)
         File(keys, id).delete()
         onChanged(id)
     }
@@ -141,28 +154,31 @@ class RemoteStore(context: Context) : RemoteFileSystem.Directory {
         if (list != _servers.value) write(list)
     }
 
-    private fun write(list: List<RemoteServer>) {
+    /** Saves [list] and [seals]; what filex goes by only changes once they're safely in the file. */
+    private fun write(list: List<RemoteServer>, seals: Map<String, Sealed> = sealed) {
         dir.mkdirs()
         val arr = JSONArray()
         for (s in list) arr.put(JSONObject().apply {
             put("id", s.id); put("name", s.name); put("protocol", s.protocol.name)
             put("host", s.host); put("port", s.port); put("user", s.user)
-            put("password", sealed[s.id]?.password ?: "")
+            put("password", seals[s.id]?.password ?: "")
             put("savePassword", s.savePassword); put("anonymous", s.anonymous)
             s.keyFile?.let { put("keyFile", it) }
-            put("keyPassphrase", sealed[s.id]?.passphrase ?: "")
+            put("keyPassphrase", seals[s.id]?.passphrase ?: "")
             put("startPath", s.startPath); put("passive", s.passive); put("encoding", s.encoding)
             s.trusted?.let { put("trusted", it) }
         })
         val tmp = File(dir, "servers.json.new")
-        tmp.writeText(JSONObject().put("v", 1).put("servers", arr).toString())
-        if (!tmp.renameTo(file)) { file.delete(); if (!tmp.renameTo(file)) throw java.io.IOException("Couldn't save the server list") }
+        java.io.FileOutputStream(tmp).use { it.write(JSONObject().put("v", 1).put("servers", arr).toString().toByteArray()); it.fd.sync() }
+        if (!tmp.renameTo(file)) throw java.io.IOException("Couldn't save the server list")
+        sealed = seals
         _servers.value = list
         publish()
     }
 
     private fun read() {
         val list = ArrayList<RemoteServer>()
+        val seals = HashMap<String, Sealed>()
         var damaged = false
         runCatching {
             if (!file.isFile) return@runCatching
@@ -188,13 +204,14 @@ class RemoteStore(context: Context) : RemoteFileSystem.Directory {
                         encoding = o.optString("encoding", "UTF-8").ifEmpty { "UTF-8" },
                         trusted = o.optString("trusted").ifEmpty { null },
                     )
-                    sealed[s.id] = Sealed(o.optString("password"), o.optString("keyPassphrase"))
+                    seals[s.id] = Sealed(o.optString("password"), o.optString("keyPassphrase"))
                     list += s
                 }.onFailure { damaged = true }
             }
         }.onFailure { damaged = true }
         // Something couldn't be read: the file is kept aside, so the next save can't wipe what was in it.
         if (damaged) runCatching { file.copyTo(File(dir, "servers.json.damaged"), overwrite = true) }
+        sealed = seals
         _servers.value = list
     }
 

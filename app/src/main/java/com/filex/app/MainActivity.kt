@@ -288,6 +288,8 @@ class MainActivity : ComponentActivity() {
                     com.filex.app.ui.common.InterruptedWorkDialog()
                     // A server connection asking to be trusted, for a password or a code: over whatever screen is open.
                     com.filex.app.ui.net.RemotePromptDialog()
+                    // Another device wants to send something: also over any screen.
+                    com.filex.app.ui.localsend.LocalSendOffers()
                     val leaving by vm.vaultExternal.collectAsState()
                     leaving?.let { p ->
                         androidx.compose.material3.AlertDialog(

@@ -228,7 +228,8 @@ private sealed interface TestResult {
     data object Running : TestResult
     data class Ok(val home: String) : TestResult
     data class Failed(val message: String) : TestResult
-    data class Trust(val ask: TrustAsk) : TestResult
+    /** [address]: the one that was tested, the only one this identity can be trusted for. */
+    data class Trust(val ask: TrustAsk, val address: String) : TestResult
 }
 
 private val encodings = listOf("UTF-8", "ISO-8859-1", "windows-1252", "windows-1251", "KOI8-R", "GBK", "Big5", "Shift_JIS", "EUC-KR", "ISO-8859-2", "windows-1250")
@@ -242,7 +243,12 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
     val scope = rememberCoroutineScope()
     val cs = MaterialTheme.colorScheme
     val ownId = remember { initial?.id ?: store.newId() }
-    var id by remember { mutableStateOf(ownId) }
+    /** A saved server that a scanned code belongs to (it has the same key): updated on Save, unless that's switched off. */
+    var match by remember { mutableStateOf<RemoteServer?>(null) }
+    var updating by remember { mutableStateOf(false) }
+    var codeName by remember { mutableStateOf("") }
+    val base = initial ?: match.takeIf { updating }
+    val id = base?.id ?: ownId
     var scanning by remember { mutableStateOf(edit.scan) }
     /** What the scanned code did to the form. */
     var note by remember { mutableStateOf<String?>(null) }
@@ -274,7 +280,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
     var test by remember { mutableStateOf<TestResult?>(null) }
     var tried by remember { mutableStateOf(false) }
     var discardAsk by remember { mutableStateOf(false) }
-    var autoTest by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     /** Fills the form from an address (pasted into the address field, or handed over). */
     fun fill(u: ServerUrl) {
@@ -308,7 +314,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
         return RemoteServer(
             id = id, name = name.trim(), protocol = protocol, host = h, port = portNo ?: protocol.defaultPort,
             user = if (guest) "" else user.trim(), password = if (guest) "" else password, savePassword = savePassword,
-            anonymous = guest, keyFile = if (protocol == RemoteProtocol.SFTP && !dropKey) initial?.keyFile else null,
+            anonymous = guest, keyFile = if (protocol == RemoteProtocol.SFTP && !dropKey) base?.keyFile else null,
             keyPassphrase = if (protocol == RemoteProtocol.SFTP) passphrase else "", startPath = startPath.trim(),
             passive = passive, encoding = encoding,
             trusted = trusted?.takeIf { trustedFor == address(protocol, h, portNo ?: protocol.defaultPort) },
@@ -322,51 +328,87 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
         tried = true
         if (!valid) return
         val s = build()
+        // What's tested: a result that comes after one of these was changed says nothing about the form any more.
+        fun fields() = listOf(protocol, host, port, user, password, anonymous)
+        val at = fields()
+        testing?.cancel()
         test = TestResult.Running
-        scope.launch {
+        testing = scope.launch {
             val k = withContext(Dispatchers.IO) { key(s) }
             if (!guest && s.password.isEmpty() && k == null) { test = TestResult.Failed("Enter the password (or choose a key) to test the login"); return@launch }
             val r = withContext(Dispatchers.IO) { runCatching { graph.remoteFs.test(s, s.password, k) } }
+            if (fields() != at) { if (test == TestResult.Running) test = null; return@launch }
             test = r.fold(
                 onSuccess = { TestResult.Ok(it) },
                 onFailure = { e ->
-                    if (e is UntrustedServerException) TestResult.Trust(e.ask)
+                    if (e is UntrustedServerException) TestResult.Trust(e.ask, address(s.protocol, s.host, s.port))
                     else TestResult.Failed(e.message ?: "Couldn't connect")
                 },
             )
         }
     }
 
-    /** The code of a shared phone (or any sftp:// / ftp:// address): fills everything in and tries it. Says what's wrong otherwise. */
+    /** Saves into the entry the scanned code belongs to, or as a server of its own. */
+    fun update(known: RemoteServer, on: Boolean) {
+        updating = on
+        keyName = if (on && known.keyFile != null) "Saved key" else null
+        passphrase = ""
+        if (!on) { name = codeName; startPath = ""; return }
+        name = known.name; startPath = known.startPath; savePassword = known.savePassword
+        passive = known.passive; encoding = known.encoding
+        // What the code doesn't have stays as it was saved. Only ever sent to a server that proves it has the trusted key.
+        scope.launch {
+            val full = withContext(Dispatchers.IO) { runCatching { store.get(known.id) }.getOrNull() } ?: return@launch
+            if (match?.id != known.id || !updating) return@launch
+            if (passphrase.isEmpty()) passphrase = full.keyPassphrase
+            if (user.isEmpty()) user = full.user
+            if (password.isEmpty() && user == full.user) password = full.password
+        }
+    }
+
+    /**
+     * The code of a shared phone (or any sftp:// / ftp:// address): fills the form in. Nothing is connected to until the
+     * user has seen the address and taps Test or Save. Says what's wrong with the code otherwise.
+     */
     fun scanned(text: String): String? {
         if (!ServerUrl.looksLikeOne(text)) return "That code isn't a server's address. On the other phone, open FTP & SFTP → Share this phone"
         val u = ServerUrl.parse(text) ?: return "The address in that code can't be read"
-        // The same phone at a new address (routers hand them out anew): its saved entry is updated, not doubled.
-        val known = if (initial == null && u.key.isNotEmpty()) store.servers.value.firstOrNull { it.trusted == u.key && it.protocol == u.protocol } else null
-        // Only what the code says counts: nothing left over from a server typed in before.
-        user = ""; password = ""; anonymous = false; startPath = known?.startPath ?: ""
-        fill(u)
-        // Back to its own id otherwise: a second scan of another phone must not overwrite the entry the first one matched.
-        id = known?.id ?: ownId
-        if (known != null) { name = known.name; savePassword = known.savePassword } else if (initial == null || name.isBlank()) name = u.name
-        // The key was read off that phone's own screen, so it needn't be compared by hand. One already trusted for this
-        // very address is never replaced quietly: if it differs, connecting says so.
         val here = address(u.protocol, u.host, u.port)
-        if (u.key.isNotEmpty() && (trusted == null || trustedFor != here)) { trusted = u.key; trustedFor = here }
+        // The same phone at a new address (routers hand them out anew): its saved entry can be updated instead of doubled.
+        val known = if (initial != null || u.key.isEmpty()) null else store.servers.value
+            .filter { it.trusted == u.key && it.protocol == u.protocol }.let { l -> l.firstOrNull { it.user == u.user } ?: l.firstOrNull() }
+        // Editing a saved server: is the code still about that one?
+        val same = initial != null && (address(initial.protocol, initial.host, initial.port) == here || (u.key.isNotEmpty() && u.key == initial.trusted))
+        // Only what the code says counts: nothing left over from another server, least of all its login or private key.
+        testing?.cancel(); test = null
+        user = ""; password = ""; anonymous = false; startPath = if (same) initial.startPath else ""
+        keyBytes = null; keyError = null
+        dropKey = !same && initial?.keyFile != null
+        keyName = if (same && initial.keyFile != null) "Saved key" else null
+        passphrase = if (same) initial.keyPassphrase else ""
+        if (initial == null) { passive = true; encoding = "UTF-8" }
+        fill(u)
+        codeName = u.name
+        if (same && user.isEmpty()) user = initial.user
+        if (same && password.isEmpty() && user == initial.user) password = initial.password
+        if (initial == null || name.isBlank()) name = u.name
+        // The key was read off that phone's own screen, so it needn't be compared by hand. One already trusted for this
+        // very address is never replaced quietly: if it differs, connecting asks.
+        val differs = trusted != null && trustedFor == here && u.key.isNotEmpty() && trusted != u.key
+        if (!differs && (u.key.isNotEmpty() || trustedFor != here)) { trusted = u.key.ifEmpty { null }; trustedFor = here }
+        match = known
+        updating = false
+        if (known != null) update(known, true)
         note = when {
-            known != null -> "This is \"${known.title}\", saved before: its address is updated when you save."
-            u.password.isEmpty() -> "Filled in from the code. It has no password in it, so type that yourself."
-            else -> "Filled in from the code."
+            differs -> "Filled in from the code. Its key isn't the one you trusted for this address before, so filex asks you when it connects."
+            password.isEmpty() && known == null && !anonymous -> "Filled in from the code. It has no password in it, so type that yourself."
+            else -> "Filled in from the code. Check the address, then tap Test or Save."
         }
         scanning = false
-        test = null
-        autoTest = u.password.isNotEmpty()
         return null
     }
     // Handed over: a code read in the QR studio counts like one scanned here.
     LaunchedEffect(Unit) { edit.url?.let { u -> if (edit.scanned) scanned(u)?.let { note = it } else ServerUrl.parse(u)?.let(::fill) } }
-    // Once the fields hold the new values.
-    LaunchedEffect(autoTest) { if (autoTest) { autoTest = false; runTest() } }
 
     if (scanning) {
         // The form's fields stay as they are behind it.
@@ -433,9 +475,9 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
             // Lifted above the keyboard; the test result sits here, always in view.
             Surface(color = cs.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AnimatedVisibility(test != null) { TestCard(test, startPath, onTrust = { ask ->
-                        trusted = ask.fingerprint
-                        trustedFor = build().let { address(it.protocol, it.host, it.port) }
+                    AnimatedVisibility(test != null) { TestCard(test, startPath, onRefuse = { test = null }, onTrust = { r ->
+                        trusted = r.ask.fingerprint
+                        trustedFor = r.address
                         runTest()
                     }) }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -451,7 +493,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                        ) { Text("Save") }
+                        ) { Text(if (initial == null && updating) "Update" else "Save") }
                     }
                 }
             }
@@ -467,6 +509,15 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                 Icon(Icons.Rounded.QrCodeScanner, null); Spacer(Modifier.width(10.dp)); Text("Scan QR code")
             }
             note?.let { Text(it, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = cs.primary) }
+            match?.let { m ->
+                FxCard("Saved before") {
+                    FxSwitchRow(
+                        "Update \"${m.title}\"",
+                        if (updating) "It has the same key. Its address and login are replaced when you save." else "Off: saved as another server, \"${m.title}\" stays as it is.",
+                        updating,
+                    ) { update(m, it); test = null }
+                }
+            }
             FxCard("Server") {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     val kinds = listOf("SFTP" to RemoteProtocol.SFTP, "FTP" to RemoteProtocol.FTP, "FTPS" to RemoteProtocol.FTPS)
@@ -612,7 +663,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
 }
 
 @Composable
-private fun TestCard(shown: TestResult?, startPath: String, onTrust: (TrustAsk) -> Unit) {
+private fun TestCard(shown: TestResult?, startPath: String, onRefuse: () -> Unit, onTrust: (TestResult.Trust) -> Unit) {
     val cs = MaterialTheme.colorScheme
     // Keeps the last result while the card slides away.
     var test by remember { mutableStateOf(shown) }
@@ -637,16 +688,25 @@ private fun TestCard(shown: TestResult?, startPath: String, onTrust: (TrustAsk) 
         }
         is TestResult.Trust -> Surface(shape = RoundedCornerShape(20.dp), color = if (r.ask.changed) cs.errorContainer else cs.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
             // Scrolls on its own: with the keyboard open or big text it must not push the buttons off the screen.
-            Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val what = if (r.ask.kind == TrustAsk.Kind.HOST_KEY) "key" else "certificate"
                 Text(
                     if (r.ask.changed) "The server shows a different $what than the one trusted before. Continue only if you know why."
                     else "Compare the server's $what with the one it shows, then trust it:",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                r.ask.before?.let {
+                    Text("Trusted until now", style = MaterialTheme.typography.labelMedium)
+                    SelectionContainer { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+                    Text("Shown now", style = MaterialTheme.typography.labelMedium)
+                }
                 SelectionContainer { Text(r.ask.fingerprint, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
                 if (r.ask.detail.isNotBlank()) Text(r.ask.detail, style = MaterialTheme.typography.labelSmall)
-                Button(onClick = { onTrust(r.ask) }) { Text("Trust and test again") }
+                // When it changed, the safe answer is the one that stands out.
+                if (r.ask.changed) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onRefuse) { Text("Don't trust it") }
+                    TextButton(onClick = { onTrust(r) }, colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = cs.onErrorContainer)) { Text("Trust the new $what") }
+                } else Button(onClick = { onTrust(r) }) { Text("Trust and test again") }
             }
         }
         null -> Unit

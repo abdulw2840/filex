@@ -183,8 +183,10 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
     }
     fun readPicture(file: File) {
         scope.launch {
-            val text = withContext(Dispatchers.IO) { runCatching { readQrPicture(file) }.getOrNull() }
-            if (text.isNullOrBlank()) say("No QR code found in ${file.name}") else take(text)
+            val read = withContext(Dispatchers.IO) { runCatching { readQrPicture(context, fs, file.path) } }
+            val text = read.getOrNull()
+            if (!text.isNullOrBlank()) take(text)
+            else say(read.exceptionOrNull()?.let { "Couldn't open ${file.name}: ${it.message}" } ?: "No QR code found in ${file.name}")
         }
     }
     androidx.compose.runtime.LaunchedEffect(Unit) { if (left == null) page.picture?.let { readPicture(File(it)) } }

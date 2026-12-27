@@ -142,8 +142,10 @@ fun QrScanner(title: String, hint: String, onClose: () -> Unit, accept: (String)
         picking = false
         val path = picked.firstOrNull() ?: return@FilePickerDialog
         scope.launch {
-            val text = withContext(Dispatchers.IO) { runCatching { readQrPicture(File(path)) }.getOrNull() }
-            if (text == null) problem = "No QR code found in that picture" else found(text)
+            val read = withContext(Dispatchers.IO) { runCatching { readQrPicture(context, graph.fs, path) } }
+            val text = read.getOrNull()
+            if (text != null) found(text)
+            else problem = read.exceptionOrNull()?.let { "Couldn't open that picture: ${it.message}" } ?: "No QR code found in that picture"
         }
     }
 
@@ -273,6 +275,34 @@ private fun fromFrame(frame: ImageProxy): String? {
 
 /** Kinds of pictures a code can be read from. */
 internal val qrPictures = setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif")
+
+/**
+ * The same for any file filex can show: one that only root, Shizuku or a server can read is copied into the cache first.
+ * Null = no code in it; throws when it can't be read.
+ */
+internal fun readQrPicture(context: android.content.Context, fs: com.filex.app.core.fs.FileSystem, path: String): String? {
+    val f = File(path)
+    if (!com.filex.app.core.fs.RemotePaths.isInside(path) && f.canRead()) return readQrPicture(f)
+    val copy = File.createTempFile("qr", "." + f.extension, context.cacheDir)
+    try {
+        fs.openRead(path).use { input ->
+            copy.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > 64L * 1024 * 1024) throw java.io.IOException("it's too big")
+                    out.write(buf, 0, n)
+                }
+            }
+        }
+        return readQrPicture(copy)
+    } finally {
+        copy.delete()
+    }
+}
 
 /** A code in a big photo is often found more easily in a smaller copy, and the other way round for a small one. */
 internal fun readQrPicture(f: File): String? {

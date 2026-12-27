@@ -117,15 +117,33 @@ class Share(private val context: Context) {
 
     fun clearEvents() { _state.update { it.copy(events = emptyList()) } }
 
+    private var second = 0L
+    private var inSecond = 0
+
+    /** One line per event. File names come from other devices: kept to one line; and a flood of them is counted, not shown. */
+    @Synchronized
     private fun log(e: String) {
+        val now = System.nanoTime() / 1_000_000_000L
+        if (now != second) {
+            val more = inSecond - MAX_PER_SECOND
+            second = now
+            inSecond = 0
+            if (more > 0) add("…and $more more")
+        }
+        if (++inSecond <= MAX_PER_SECOND) add(com.filex.app.util.PlainText.line(e, 200))
+    }
+
+    private fun add(e: String) {
         val t = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         _state.update { it.copy(events = (listOf("$t  $e") + it.events).take(100)) }
     }
 
+    private companion object { const val MAX_PER_SECOND = 20 }
+
     /** IPv4 addresses on Wi-Fi, hotspot, Ethernet or USB tethering (not mobile data: nobody there can reach it). */
     fun addresses(): List<String> = runCatching {
         NetworkInterface.getNetworkInterfaces().toList().filter { n ->
-            n.isUp && !n.isLoopback && !n.isVirtual && ShareNetworks.isNearby(n.name)
+            n.isUp && !n.isLoopback && !n.isVirtual && ShareNetworks.isNearby(n)
         }.sortedBy { n -> when { n.name.startsWith("wlan0") -> 0; n.name.startsWith("wlan") || n.name.startsWith("ap") || n.name.startsWith("swlan") -> 1; else -> 2 } }
             .flatMap { n -> n.inetAddresses.toList().filter { it is Inet4Address && it.isSiteLocalAddress }.mapNotNull { it.hostAddress } }
             .distinct()
@@ -144,7 +162,7 @@ class Share(private val context: Context) {
                 password = saved ?: fresh.password,
                 readOnly = o.optBoolean("readOnly", false),
                 anonymous = o.optBoolean("anonymous", false),
-                ftp = o.optBoolean("ftp", true),
+                ftp = o.optBoolean("ftp", false),
                 ftpPort = o.optInt("ftpPort", 2121),
                 sftp = o.optBoolean("sftp", true),
                 sftpPort = o.optInt("sftpPort", 2222),

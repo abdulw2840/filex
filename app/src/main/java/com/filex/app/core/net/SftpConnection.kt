@@ -47,6 +47,7 @@ class SftpConnection(
 
     @Volatile private var ask: TrustAsk? = null
     @Volatile private var questionCancelled = false
+    @Volatile private var asking = false
 
     private val client: SshClient = SshClient.setUpDefaultClient().apply {
         // Nothing from a ~/.ssh folder: only what this server's settings say.
@@ -77,7 +78,8 @@ class SftpConnection(
         CoreModuleProperties.HEARTBEAT_INTERVAL.set(this, Duration.ofSeconds(30))
         CoreModuleProperties.HEARTBEAT_NO_REPLY_MAX.set(this, 4)
         CoreModuleProperties.IDLE_TIMEOUT.set(this, Duration.ofHours(1))
-        CoreModuleProperties.AUTH_TIMEOUT.set(this, Duration.ofSeconds(60))
+        // Long enough for the user to look up a one-time code; how long the server may take is watched below.
+        CoreModuleProperties.AUTH_TIMEOUT.set(this, Duration.ofMinutes(5))
         CoreModuleProperties.PASSWORD_PROMPTS.set(this, 1)
         start()
     }
@@ -96,7 +98,11 @@ class SftpConnection(
             if (password.isNotEmpty()) session.addPasswordIdentity(password)
             if (key != null) for (kp in loadKey(key, server.keyPassphrase)) session.addPublicKeyIdentity(kp)
             try {
-                session.auth().verify(Duration.ofSeconds(60))
+                val login = session.auth()
+                // A minute for the server. The time the user takes to answer its question doesn't count.
+                var waited = 0
+                while (!login.await(Duration.ofSeconds(1))) if (!asking && ++waited > 60) throw IOException("the server didn't answer")
+                login.verify(Duration.ofSeconds(1))
             } catch (e: IOException) {
                 ask?.let { throw UntrustedServerException(it) }
                 // The one-time code was cancelled: that isn't a wrong password, and asking for one again helps nobody.
@@ -111,7 +117,7 @@ class SftpConnection(
                 max = 4,
                 open = { SftpClientFactory.instance().createSftpClient(session) },
                 healthy = { c, _ -> c.isOpen && session.isOpen },
-                dispose = { c -> runCatching { c.close() } },
+                dispose = { c, _ -> runCatching { c.close() } },
             )
             home = pool.use { c -> c.canonicalPath(".") }.trimEnd('/').ifEmpty { "/" }
         } catch (t: Throwable) {
@@ -254,13 +260,18 @@ class SftpConnection(
         val c = pool.borrow()
         try {
             val out = c.write(path, BUFFER)
-            return object : FilterOutputStream(out) {
+            return object : FilterOutputStream(out), com.filex.app.core.fs.Abortable {
                 private var closed = false
+                private var broken = false
+                override fun abort() { broken = true }
+                override fun flush() = try { out.flush() } catch (e: SftpException) { throw refusal(e) }
                 override fun write(b: Int) = try { out.write(b) } catch (e: SftpException) { throw refusal(e) }
                 override fun write(b: ByteArray, off: Int, len: Int) = try { out.write(b, off, len) } catch (e: SftpException) { throw refusal(e) }
                 override fun close() {
                     if (closed) return
                     closed = true
+                    // Not the whole file: the channel goes, without waiting for blocks nobody needs any more.
+                    if (broken) { pool.giveBack(c, false); return }
                     var ok = false
                     try {
                         // Waits for the server to confirm every block: an error in any of them surfaces here.
@@ -281,6 +292,11 @@ class SftpConnection(
             pool.giveBack(c, false)
             throw t
         }
+    }
+
+    /** Makes an empty file, only where there's nothing yet: the server itself checks, so nothing can come in between. */
+    override fun create(path: String) = sftp { c ->
+        c.open(path, SftpClient.OpenMode.Write, SftpClient.OpenMode.Create, SftpClient.OpenMode.Exclusive).close()
     }
 
     override fun close() {
@@ -313,11 +329,15 @@ class SftpConnection(
             for (i in prompts.indices) {
                 val p = prompts[i]
                 val shown = echo?.getOrNull(i) ?: false
-                if (!shown && !gavePassword && password.isNotEmpty() && p.contains("password", ignoreCase = true)) {
+                if (!shown && !gavePassword && password.isNotEmpty() && asksForPassword(p)) {
                     gavePassword = true
                     answers += password
                 } else {
-                    answers += question?.invoke(p.trim().ifEmpty { "Answer" }, shown) ?: run { questionCancelled = true; return null }
+                    // With what the server says about it: "Enter the code from your app" is often there, not in the question.
+                    val about = listOf(name, instruction, p).mapNotNull { t -> t?.let { com.filex.app.util.PlainText.line(it, 300) }?.takeIf { it.isNotEmpty() } }.distinct()
+                    asking = true
+                    val a = try { question?.invoke(about.joinToString("\n").ifEmpty { "Answer" }, shown) } finally { asking = false }
+                    answers += a ?: run { questionCancelled = true; return null }
                 }
             }
             return answers.toTypedArray()
@@ -327,6 +347,18 @@ class SftpConnection(
 
     companion object {
         private const val BUFFER = 128 * 1024
+
+        /**
+         * Is this the question for the account's password? Only the usual ways of asking count. "One-time password:", a
+         * "password token" or a new password is something else, and the saved password isn't sent there: the user is asked.
+         */
+        internal fun asksForPassword(prompt: String): Boolean =
+            prompt.trim().trimEnd(':', '：', ' ').matches(plainPassword)
+
+        private val plainPassword = Regex(
+            "(?:\\([^()]*\\) ?)?(?:(?:enter |type )?(?:your |the )?)?(?:\\S+'s |unix |linux |ssh |sftp |login |account |user |ldap |ad |windows )?password(?: for \\S+)?",
+            RegexOption.IGNORE_CASE,
+        )
 
         private val missing = setOf(SftpConstants.SSH_FX_NO_SUCH_FILE, SftpConstants.SSH_FX_NO_SUCH_PATH)
 

@@ -9,10 +9,14 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.Socket
 import java.time.Duration
 import java.util.Calendar
 import java.util.TimeZone
 import javax.net.ssl.SSLContext
+
+/** The connection for a file didn't belong to the server the user trusted. */
+class UntrustedDataException(message: String) : IOException(message)
 
 /**
  * An FTP or FTPS server. A small pool of logged-in connections: FTP does one thing at a time per connection, so a
@@ -27,9 +31,17 @@ class FtpConnection(
     private val pool = ClientPool(
         max = 3,
         open = ::login,
-        healthy = { c, idleMs -> c.isConnected && (idleMs < 20_000 || runCatching { c.sendNoOp() }.getOrDefault(false)) },
-        dispose = { c -> runCatching { if (c.isConnected) c.logout() }; runCatching { c.disconnect() } },
+        healthy = { c, idleMs -> usable(c) && (idleMs < 20_000 || runCatching { c.sendNoOp() }.getOrDefault(false)) },
+        dispose = { c, politely ->
+            // A goodbye has to be answered: only where nothing is wrong, and not for long.
+            if (politely) runCatching { c.soTimeout = 2_000; if (c.isConnected) c.logout() } else (c as? Cuttable)?.cut()
+            runCatching { c.disconnect() }
+        },
+        intact = ::usable,
     )
+
+    /** 421 is the server saying goodbye, also when it came as the answer to something that doesn't matter. */
+    private fun usable(c: FTPClient) = c.isConnected && c.replyCode != FTPReply.SERVICE_NOT_AVAILABLE
 
     /** The first connection is made right away: a wrong password or an untrusted server is reported now. */
     private val home: String
@@ -57,9 +69,9 @@ class FtpConnection(
         val trust = if (server.protocol.isTls) TlsTrust(server) else null
         val ctx = trust?.let { t -> SSLContext.getInstance("TLS").apply { init(null, arrayOf(t), null) } }
         val c: FTPClient = when (server.protocol) {
-            RemoteProtocol.FTPS -> FTPSClient(false, ctx)
-            RemoteProtocol.FTPS_IMPLICIT -> FTPSClient(true, ctx)
-            else -> FTPClient()
+            RemoteProtocol.FTPS -> TlsClient(false, ctx!!, trust)
+            RemoteProtocol.FTPS_IMPLICIT -> TlsClient(true, ctx!!, trust)
+            else -> PlainClient()
         }
         // TLS 1.0 and 1.1 are broken; Android 8 and 9 would still offer them.
         if (c is FTPSClient) runCatching {
@@ -96,6 +108,7 @@ class FtpConnection(
                 c.execPROT("P")
                 // Data connections resume the login's TLS session; most FTPS servers refuse them otherwise.
                 c.setSocketFactory(ResumingTlsSocketFactory(ctx!!.socketFactory, server.host, server.port))
+                c.setServerSocketFactory(ResumingTlsServerSocketFactory(ctx.socketFactory, server.host, server.port))
             }
             if (!c.setFileType(FTP.BINARY_FILE_TYPE)) throw ServerRefusal("The server refused binary transfers: ${reply(c)}")
             if (server.passive) c.enterLocalPassiveMode() else c.enterLocalActiveMode()
@@ -316,6 +329,7 @@ class FtpConnection(
                     var reusable = false
                     var failed: String? = null
                     try {
+                        if (!ended) (c as? Cuttable)?.cut()
                         runCatching { input.close() }
                         // Read to the end: the server's last word says whether that really was all of it.
                         // Stopped early: the connection is closed rather than resynchronised.
@@ -349,9 +363,11 @@ class FtpConnection(
                 pool.giveBack(c, true)
                 throw e
             }
-            return object : OutputStream() {
+            return object : OutputStream(), com.filex.app.core.fs.Abortable {
                 private var broken = false
                 private var closed = false
+                /** To an FTP server the end of the data is the end of the file: only a cut connection says that it isn't. */
+                override fun abort() { broken = true; if (!closed) (c as? Cuttable)?.cut() }
                 override fun write(b: Int) = guard { out.write(b) }
                 override fun write(b: ByteArray, off: Int, len: Int) = guard { out.write(b, off, len) }
                 override fun flush() = guard { out.flush() }
@@ -363,9 +379,9 @@ class FtpConnection(
                     closed = true
                     var reusable = false
                     try {
+                        if (broken) { (c as? Cuttable)?.cut(); runCatching { out.close() }; return }
                         // Closing the data connection is what tells the server the file is complete.
                         out.close()
-                        if (broken) return
                         val ok = c.completePendingCommand()
                         reusable = true
                         if (!ok) throw IOException("The server didn't accept the upload: ${reply(c)}")
@@ -393,7 +409,37 @@ class FtpConnection(
 
     private fun refusal(c: FTPClient, what: String) = ServerRefusal("$what: ${reply(c)}")
 
+    /** A connection that can be cut off in the middle of a transfer, from any thread. */
+    private interface Cuttable { fun cut() }
+
+    private class PlainClient : FTPClient(), Cuttable {
+        @Volatile private var data: Socket? = null
+        override fun _openDataConnection_(command: String?, arg: String?): Socket? = super._openDataConnection_(command, arg).also { data = it }
+        override fun cut() = cutOff(data)
+    }
+
+    private class TlsClient(implicit: Boolean, ctx: SSLContext, private val trust: TlsTrust?) : FTPSClient(implicit, ctx), Cuttable {
+        @Volatile private var data: Socket? = null
+        override fun _openDataConnection_(command: String?, arg: String?): Socket? = try {
+            super._openDataConnection_(command, arg).also { data = it }
+        } catch (e: IOException) {
+            // The login showed the right certificate and the connection for the files another one. Trusting that one instead
+            // would only make the next login fail, so it isn't offered: something in between answers for the server.
+            if (trust?.ask != null) throw UntrustedDataException("The server shows a different certificate for files than for the login, so nothing was transferred. Something may be answering in its place.")
+            throw e
+        }
+        override fun cut() = cutOff(data)
+    }
+
     companion object {
+        private fun cutOff(s: Socket?) {
+            when (s) {
+                null -> Unit
+                is LateTlsSocket -> s.cut()
+                else -> { runCatching { s.setSoLinger(true, 0) }; runCatching { s.close() } }
+            }
+        }
+
         /** The server's last answer without its number ("550 Permission denied." → "Permission denied."). */
         internal fun reply(c: FTPClient): String {
             val s = c.replyString?.trim().orEmpty()
@@ -407,7 +453,7 @@ class FtpConnection(
         internal fun parseTime(s: String?): Long {
             val t = s?.trim()?.substringAfterLast(' ') ?: return 0L
             if (t.length < 14 || !t.substring(0, 14).all { it.isDigit() }) return 0L
-            val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+            val cal = java.util.GregorianCalendar(TimeZone.getTimeZone("UTC"), java.util.Locale.US)
             cal.clear()
             cal.set(t.substring(0, 4).toInt(), t.substring(4, 6).toInt() - 1, t.substring(6, 8).toInt(),
                 t.substring(8, 10).toInt(), t.substring(10, 12).toInt(), t.substring(12, 14).toInt())
@@ -416,9 +462,11 @@ class FtpConnection(
         }
 
         internal fun formatTime(ms: Long): String {
-            val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+            val cal = java.util.GregorianCalendar(TimeZone.getTimeZone("UTC"), java.util.Locale.US)
             cal.timeInMillis = ms
-            return "%04d%02d%02d%02d%02d%02d".format(
+            // Not in the phone's language: Arabic or Persian digits mean nothing to a server.
+            return String.format(
+                java.util.Locale.US, "%04d%02d%02d%02d%02d%02d",
                 cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH),
                 cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), cal.get(Calendar.SECOND),
             )

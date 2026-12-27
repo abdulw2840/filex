@@ -105,13 +105,11 @@ class FtpShare internal constructor(
             when (a) {
                 is UsernamePasswordAuthentication -> {
                     val from = a.userMetadata?.inetAddress
-                    if (guard.locked(from)) throw AuthenticationFailedException("Too many wrong passwords; try again in a few minutes")
-                    if (a.username == config.user && sameSecret(a.password, config.password)) {
-                        guard.succeeded(from)
-                        return user(config.user, !config.readOnly)
+                    return when (guard.attempt(from) { a.username == config.user && sameSecret(a.password, config.password) }) {
+                        LoginGuard.Verdict.OK -> user(config.user, !config.readOnly)
+                        LoginGuard.Verdict.WRONG -> throw AuthenticationFailedException("Wrong user name or password")
+                        LoginGuard.Verdict.LOCKED -> throw AuthenticationFailedException("Too many wrong passwords; try again in a few minutes")
                     }
-                    guard.failed(from)
-                    throw AuthenticationFailedException("Wrong user name or password")
                 }
                 is AnonymousAuthentication -> {
                     if (guard.locked(a.userMetadata?.inetAddress)) throw AuthenticationFailedException("Too many wrong passwords; try again in a few minutes")
