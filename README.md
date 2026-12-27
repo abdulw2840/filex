@@ -108,9 +108,11 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 ### 🖧 FTP & SFTP
 - Open a PC, NAS, web host or another phone over SFTP, FTP or FTPS, like any other folder: copy, move, rename, delete and edit, in either pane
 - Log in with a password or a private key; logins are encrypted on the phone and never part of a settings backup
-- The identity of an SFTP or FTPS server is checked on every connection, and filex warns you if it changes
+- The identity of an SFTP or FTPS server is checked on every connection; if it changes, filex shows the old and the new one side by side
+- An upload that breaks off never replaces a file: the old one stays until the new one is complete
 - Share this phone over SFTP or FTP: choose the folder, read-only or full access, and stop it from the notification
-- Add a shared phone by scanning its QR code: address, login and key are filled in for you
+- Sharing locks out password guessing, keeps the vault and recycle bin out of reach, and stops before your storage is full
+- Add a shared phone by scanning its QR code: address, login and key are filled in, and nothing connects until you say so
 
 ### 🔐 Vault
 - AES-256-GCM encryption; file and folder names are encrypted too
@@ -137,6 +139,9 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - FileX Downloader: up to 16 connections per file, pause and resume
 - Built-in browser with an ad and tracker blocker that hands downloads to the downloader
 - LocalSend built in, compatible with the official LocalSend app
+  - Requests reach you on any screen, or as a notification with Accept and Decline
+  - A device you've exchanged files with has to prove it's the same one next time
+  - Optional PIN, and it tells you when a device doesn't encrypt
 
 ### 🧹 Storage
 - Storage analyzer with a visual breakdown by file type
