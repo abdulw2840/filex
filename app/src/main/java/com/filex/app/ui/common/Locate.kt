@@ -38,6 +38,9 @@ fun LocateButton(path: String?, tint: androidx.compose.ui.graphics.Color = andro
 /** Opens a file in the matching tool: pictures/videos/audio → Media tools, PDFs → PDF tools. */
 val LocalOpenInTool = staticCompositionLocalOf<((String) -> Unit)?> { null }
 
+/** Reads the QR code in a picture and opens it in the QR studio. */
+val LocalReadQr = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
 /** Top-bar button "Edit in Media tools" for viewers and players. */
 @Composable
 fun MediaToolButton(path: String?, tint: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified) {

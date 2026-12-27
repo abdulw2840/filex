@@ -1,7 +1,5 @@
 package com.filex.app.core.qr
 
-import android.net.Uri
-
 /** What a QR code can carry, and how each type is encoded (the formats phone cameras understand). */
 enum class QrType(val label: String) {
     TEXT("Text"), URL("Link"), WIFI("Wi-Fi"), CONTACT("Contact"), EMAIL("Email"),
@@ -17,7 +15,7 @@ data class QrFields(
     val website: String = "", val address: String = "", val note: String = "",
     val subject: String = "", val body: String = "",
     val lat: String = "", val lon: String = "", val place: String = "",
-    val eventTitle: String = "", val eventStart: String = "", val eventEnd: String = "", val eventLocation: String = "",
+    val eventTitle: String = "", val eventStart: String = "", val eventEnd: String = "", val eventLocation: String = "", val eventNote: String = "",
 )
 
 object QrPayload {
@@ -25,6 +23,17 @@ object QrPayload {
     private fun esc(s: String) = buildString { s.filterNot { it.isISOControl() }.forEach { c -> if (c in "\\;,:\"") append('\\'); append(c) } }
     /** vCard text escaping. */
     private fun vc(s: String) = s.replace("\r", "").replace("\\", "\\\\").replace("\n", "\\n").replace(",", "\\,").replace(";", "\\;")
+
+    /** Percent-encoded for a link; letters, digits and _-!.~'()* stay readable. */
+    private fun enc(s: String) = buildString {
+        for (x in s.toByteArray(Charsets.UTF_8)) {
+            val c = (x.toInt() and 0xff).toChar()
+            if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "_-!.~'()*") append(c) else append('%').append("%02X".format(x.toInt() and 0xff))
+        }
+    }
+
+    /** A coordinate as maps read it (never "1.0E-5"); 7 decimals are about a centimetre. */
+    private fun degrees(d: Double) = "%.7f".format(java.util.Locale.US, d).trimEnd('0').trimEnd('.').let { if (it == "-0") "0" else it }
 
     /** One-line value: line breaks would let a field inject extra vCard / URL lines. */
     private fun line(s: String) = s.trim().replace(Regex("[\\r\\n]+"), " ")
@@ -74,8 +83,8 @@ object QrPayload {
         }
         QrType.EMAIL -> line(f.email).ifEmpty { null }?.let {
             val q = listOfNotNull(
-                f.subject.takeIf { s -> s.isNotEmpty() }?.let { s -> "subject=${Uri.encode(s)}" },
-                f.body.takeIf { s -> s.isNotEmpty() }?.let { s -> "body=${Uri.encode(s)}" },
+                f.subject.takeIf { s -> s.isNotEmpty() }?.let { s -> "subject=${enc(s)}" },
+                f.body.takeIf { s -> s.isNotEmpty() }?.let { s -> "body=${enc(s)}" },
             )
             "mailto:$it" + if (q.isEmpty()) "" else "?" + q.joinToString("&")
         }
@@ -84,7 +93,7 @@ object QrPayload {
         QrType.LOCATION -> {
             val lat = f.lat.trim().toDoubleOrNull(); val lon = f.lon.trim().toDoubleOrNull()
             if (lat == null || lon == null || lat !in -90.0..90.0 || lon !in -180.0..180.0) null
-            else "geo:$lat,$lon" + if (f.place.isNotBlank()) "?q=$lat,$lon(${Uri.encode(f.place)})" else ""
+            else (degrees(lat) + "," + degrees(lon)).let { at -> "geo:$at" + if (f.place.isNotBlank()) "?q=$at(${enc(f.place)})" else "" }
         }
         QrType.EVENT -> f.eventTitle.ifBlank { null }?.let {
             buildString {
@@ -92,6 +101,7 @@ object QrPayload {
                 icsDate(f.eventStart)?.let { d -> append("DTSTART:$d\n") }
                 icsDate(f.eventEnd)?.let { d -> append("DTEND:$d\n") }
                 if (f.eventLocation.isNotBlank()) append("LOCATION:${vc(f.eventLocation)}\n")
+                if (f.eventNote.isNotBlank()) append("DESCRIPTION:${vc(f.eventNote)}\n")
                 append("END:VEVENT")
             }
         }

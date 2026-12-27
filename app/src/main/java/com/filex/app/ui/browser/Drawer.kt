@@ -259,7 +259,7 @@ fun BrowserDrawer(
             }
             bookmarks.forEach { p ->
                 FolderItem(
-                    icon = folderIcon(p), label = PathUtils.name(p), selected = currentPath == p,
+                    icon = folderIcon(p), label = bookmarkName(p), selected = currentPath == p,
                     onClick = { onNavigate(p) }, onLongClick = { confirmRemove = p },
                 )
             }
@@ -280,7 +280,7 @@ fun BrowserDrawer(
                 Tool("media", Icons.Rounded.PhotoLibrary, "Media tools", onMediaTools),
                 Tool("bin", Icons.Rounded.DeleteOutline, "Recycle bin", onRecycleBin),
                 Tool("pdf", Icons.Rounded.PictureAsPdf, "PDF tools", onPdfTools),
-                Tool("qr", Icons.Rounded.QrCode2, "QR generator", onQr),
+                Tool("qr", Icons.Rounded.QrCode2, "QR studio", onQr),
                 Tool("wifidns", Icons.Rounded.Wifi, "Wi-Fi & DNS", onWifiDns),
                 Tool("net", Icons.Rounded.Lan, "FTP & SFTP", onNet),
             )
@@ -328,15 +328,18 @@ fun BrowserDrawer(
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
             icon = { Icon(folderIcon(p), null) },
-            title = { Text("Remove “${PathUtils.name(p)}”?", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            text = { Text("It is only removed from this list — the folder and its files stay untouched.\n\n$p") },
+            title = { Text("Remove “${bookmarkName(p)}”?", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+            text = { Text("It is only removed from this list — the folder and its files stay untouched.\n\n${com.filex.app.core.fs.RemotePaths.shown(p)}") },
             confirmButton = { TextButton(onClick = { onRemoveFolder(p); confirmRemove = null }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } },
         )
     }
 }
 
-private fun folderIcon(path: String): ImageVector = when (PathUtils.name(path).lowercase()) {
+/** A server's top folder goes by the server's name, not by the id filex gave it. */
+private fun bookmarkName(path: String) = com.filex.app.core.fs.RemotePaths.title(path) ?: PathUtils.name(path)
+
+private fun folderIcon(path: String): ImageVector = if (com.filex.app.core.fs.RemotePaths.isInside(path)) Icons.Rounded.Dns else when (PathUtils.name(path).lowercase()) {
     "download", "downloads" -> Icons.Rounded.Download
     "dcim", "camera" -> Icons.Rounded.PhotoCamera
     "pictures", "screenshots" -> Icons.Rounded.Image

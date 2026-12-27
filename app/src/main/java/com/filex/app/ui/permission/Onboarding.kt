@@ -82,6 +82,9 @@ fun OnboardingScreen(onDone: () -> Unit) {
             { AppStorage.granted(ctx) }) { open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, pkg), Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
         add(Perm(Icons.Rounded.Mic, ctx.getString(R.string.onb_perm_mic), ctx.getString(R.string.onb_perm_mic_why), false, AutoGrant.Key.MICROPHONE,
             { ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }) { runtime.launch(Manifest.permission.RECORD_AUDIO) })
+        // A device without any camera has nothing to allow.
+        if (ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) add(Perm(Icons.Rounded.PhotoCamera, ctx.getString(R.string.onb_perm_camera), ctx.getString(R.string.onb_perm_camera_why), false, AutoGrant.Key.CAMERA,
+            { ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED }) { runtime.launch(Manifest.permission.CAMERA) })
         add(Perm(Icons.Rounded.BatteryChargingFull, ctx.getString(R.string.onb_perm_background), ctx.getString(R.string.onb_perm_background_why), false, AutoGrant.Key.BATTERY,
             { ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) }) {
             @Suppress("BatteryLife")
@@ -100,14 +103,14 @@ fun OnboardingScreen(onDone: () -> Unit) {
             tick++
         }
     }
-    // With root or Shizuku there's nothing to tap: everything but the microphone is allowed straight away.
+    // With root or Shizuku there's nothing to tap: everything but the microphone and the camera is allowed straight away.
     androidx.compose.runtime.LaunchedEffect(tick, privOk) {
         if (!privOk) return@LaunchedEffect
         val granted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             var any = false
             for (p in perms) {
                 val k = p.key ?: continue
-                if (k == AutoGrant.Key.MICROPHONE || p.granted()) continue
+                if (k == AutoGrant.Key.MICROPHONE || k == AutoGrant.Key.CAMERA || p.granted()) continue
                 if (com.filex.app.core.apps.AutoGrant.grant(ctx.packageName, k)) any = true
             }
             any
@@ -327,11 +330,11 @@ private fun featurePages() = listOf(
     ),
     FeaturePage(
         stringResource(R.string.onb_cloud_eyebrow), stringResource(R.string.onb_cloud_headline), stringResource(R.string.onb_cloud_tagline),
-        Icons.Rounded.CloudUpload, listOf(Icons.Rounded.Cloud, Icons.Rounded.Speed, Icons.Rounded.Wifi, Icons.Rounded.Share), TileToneLike.TERTIARY,
+        Icons.Rounded.CloudUpload, listOf(Icons.Rounded.Cloud, Icons.Rounded.Lan, Icons.Rounded.Speed, Icons.Rounded.Share), TileToneLike.TERTIARY,
         listOf(
             Icons.Rounded.CloudUpload to stringResource(R.string.onb_cloud_p1),
-            Icons.Rounded.Speed to stringResource(R.string.onb_cloud_p2),
-            Icons.Rounded.Wifi to stringResource(R.string.onb_cloud_p3),
+            Icons.Rounded.Lan to stringResource(R.string.onb_cloud_p2),
+            Icons.Rounded.Speed to stringResource(R.string.onb_cloud_p3),
         ),
     ),
     FeaturePage(

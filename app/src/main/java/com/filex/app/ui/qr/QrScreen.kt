@@ -39,9 +39,12 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -121,29 +124,42 @@ private val palettes = listOf(
 )
 
 
-private fun QrType.icon(): ImageVector = when (this) {
+internal fun QrType.icon(): ImageVector = when (this) {
     QrType.TEXT -> Icons.Rounded.TextFields; QrType.URL -> Icons.Rounded.Link; QrType.WIFI -> Icons.Rounded.Wifi
     QrType.CONTACT -> Icons.Rounded.ContactPhone; QrType.EMAIL -> Icons.Rounded.Email; QrType.PHONE -> Icons.Rounded.Phone
     QrType.SMS -> Icons.AutoMirrored.Rounded.Message; QrType.LOCATION -> Icons.Rounded.LocationOn; QrType.EVENT -> Icons.Rounded.Event
 }
 
-private enum class Picker { LOGO, FOLDER }
+private enum class Picker { LOGO, FOLDER, CODE }
 
+/** The studio as it was left, for when another page (the server form) covers it for a while. */
+private class Draft(
+    val type: QrType, val fields: QrFields, val style: QrStyle, val logo: File?, val sizePx: Int, val outDir: String, val outName: String,
+    val scan: Scanned?, val asForm: Boolean,
+)
+
+/** [page]: may name a picture to read a code from, and keeps the work while the studio is covered. */
 @Composable
-fun QrScreen(onClose: () -> Unit) {
+fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     val fs = (context.applicationContext as FilexApp).graph.fs
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    var type by remember { mutableStateOf(QrType.URL) }
-    var f by remember { mutableStateOf(QrFields()) }
-    var style by remember { mutableStateOf(QrStyle()) }
-    var logo by remember { mutableStateOf<File?>(null) }
-    var sizePx by remember { mutableStateOf(1024) }
-    var outDir by remember { mutableStateOf(com.filex.app.util.Outputs.dir(com.filex.app.util.Outputs.QR).path) }
-    var outName by remember { mutableStateOf("qr_code") }
+    val left = remember { page.draft as? Draft }
+    var type by remember { mutableStateOf(left?.type ?: QrType.URL) }
+    var f by remember { mutableStateOf(left?.fields ?: QrFields()) }
+    var style by remember { mutableStateOf(left?.style ?: QrStyle()) }
+    var logo by remember { mutableStateOf(left?.logo) }
+    var sizePx by remember { mutableStateOf(left?.sizePx ?: 1024) }
+    var outDir by remember { mutableStateOf(left?.outDir ?: com.filex.app.util.Outputs.dir(com.filex.app.util.Outputs.QR).path) }
+    var outName by remember { mutableStateOf(left?.outName ?: "qr_code") }
+    // The code that was read last, and whether one the form can't fully hold is in the form all the same.
+    var scan by remember { mutableStateOf(left?.scan) }
+    var asForm by remember { mutableStateOf(left?.asForm ?: false) }
+    var scanning by remember { mutableStateOf(false) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { page.draft = Draft(type, f, style, logo, sizePx, outDir, outName, scan, asForm) } }
     var picker by remember { mutableStateOf<Picker?>(null) }
 
     val payload = QrPayload.build(type, f)
@@ -158,6 +174,27 @@ fun QrScreen(onClose: () -> Unit) {
 
     fun say(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
     val locate = com.filex.app.ui.common.LocalLocate.current
+
+    /** A read code goes into the form, ready to change. One the form can't fully hold stays text, so nothing is lost. */
+    fun take(text: String) {
+        val s = Scanned(text, type, f)
+        scan = s; asForm = false
+        if (s.read.whole) { type = s.read.type; f = s.read.fields } else { type = QrType.TEXT; f = QrFields(text = text) }
+    }
+    fun readPicture(file: File) {
+        scope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { readQrPicture(file) }.getOrNull() }
+            if (text.isNullOrBlank()) say("No QR code found in ${file.name}") else take(text)
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (left == null) page.picture?.let { readPicture(File(it)) } }
+
+    if (scanning) {
+        QrScanner(title = "Scan a code", hint = "Point the camera at any QR code: you can use it, change it and save it again", onClose = { scanning = false }) { text ->
+            if (text.isBlank()) "That code is empty" else { take(text); scanning = false; null }
+        }
+        return
+    }
 
     /** Renders at full size off the main thread; every failure becomes a message, never a crash. */
     fun export(svg: Boolean, share: Boolean) {
@@ -200,11 +237,11 @@ fun QrScreen(onClose: () -> Unit) {
                 title = {
                     Column {
                         Text("QR studio")
-                        Text("Offline · PNG & SVG", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Scan, edit, design · offline", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 actions = {
-                    IconButton(enabled = payload != null, onClick = { payload?.let { Intents.copyText(context, "QR content", it) } }) { Icon(Icons.Rounded.ContentCopy, "Copy content") }
+                    IconButton(enabled = payload != null, onClick = { payload?.let { Intents.copyText(context, "QR content", it, secret = type == QrType.WIFI) } }) { Icon(Icons.Rounded.ContentCopy, "Copy content") }
                     IconButton(enabled = payload != null && preview?.isSuccess == true, onClick = { export(svg = false, share = true) }) { Icon(Icons.Rounded.Share, "Share") }
                 },
             )
@@ -214,6 +251,19 @@ fun QrScreen(onClose: () -> Unit) {
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            com.filex.app.ui.common.BalancedGrid {
+                com.filex.app.ui.common.GridAction("Scan a code", { scanning = true }, icon = Icons.Rounded.QrCodeScanner)
+                com.filex.app.ui.common.GridAction("Read a picture", { picker = Picker.CODE }, icon = Icons.Rounded.Image)
+            }
+            scan?.let { s ->
+                ScannedCard(
+                    s, asForm,
+                    onForm = { form -> asForm = form; if (form) { type = s.read.type; f = s.read.fields } else { type = QrType.TEXT; f = QrFields(text = s.text) } },
+                    onServer = onServer,
+                    onUndo = { type = s.typeBefore; f = s.fieldsBefore; scan = null },
+                    onDismiss = { scan = null }, say = ::say,
+                )
+            }
             PreviewCard(preview, payload, style, type, problem, onSave = { svg -> export(svg = svg, share = false) }, onShare = { export(svg = false, share = true) })
             Card("What it holds") {
                 // Nine kinds as an even 3 × 3 of tiles.
@@ -298,6 +348,9 @@ fun QrScreen(onClose: () -> Unit) {
             logo = it.firstOrNull()?.let(::File); picker = null
         }
         Picker.FOLDER -> FolderPickerDialog(fs, outDir, onDismiss = { picker = null }, memoryKey = "qr.save") { outDir = it; picker = null }
+        Picker.CODE -> FilePickerDialog(fs, StorageRoots.internal, qrPictures, false, "Choose a picture of the code", onDismiss = { picker = null }, memoryKey = "qr.scan") {
+            picker = null; it.firstOrNull()?.let { p -> readPicture(File(p)) }
+        }
         null -> Unit
     }
 }
@@ -332,7 +385,10 @@ private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrSty
             ) {
                 when {
                     bmp != null -> Image(bmp.asImageBitmap(), "QR preview", Modifier.fillMaxSize())
-                    preview?.isFailure == true -> Text("Too much content for a QR code", color = errorText, modifier = Modifier.padding(16.dp))
+                    preview?.isFailure == true -> Text(
+                        // Stronger codes hold less: the same text can still fit a plainer one.
+                        if (style.ecc == ErrorCorrectionLevel.L) "Too much content for a QR code" else "Too much content for this scan reliability. Choose Basic under Shape, or shorten it",
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = errorText, modifier = Modifier.padding(16.dp))
                     else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Rounded.QrCode2, null, Modifier.size(72.dp), tint = hintText)
                         Text(if (payload == null) (problem ?: "Fill in the fields below") else "Drawing…", color = hintText, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp))
@@ -351,6 +407,7 @@ private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrSty
 
 @Composable
 private fun ContentForm(type: QrType, f: QrFields, set: (QrFields) -> Unit) {
+    var reveal by remember { mutableStateOf(false) }
     @Composable
     fun field(value: String, label: String, kb: KeyboardType = KeyboardType.Text, lines: Int = 1, password: Boolean = false, on: (String) -> Unit) =
         OutlinedTextField(
@@ -358,7 +415,10 @@ private fun ContentForm(type: QrType, f: QrFields, set: (QrFields) -> Unit) {
             // Starts as one line and grows with the text (up to a limit, then scrolls).
             minLines = 1, maxLines = if (lines == 1) 1 else 10,
             keyboardOptions = KeyboardOptions(keyboardType = kb),
-            visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+            visualTransformation = if (password && !reveal) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+            trailingIcon = if (!password) null else { {
+                IconButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (reveal) "Hide the password" else "Show the password") }
+            } },
             modifier = Modifier.fillMaxWidth(),
         )
     when (type) {
@@ -367,7 +427,7 @@ private fun ContentForm(type: QrType, f: QrFields, set: (QrFields) -> Unit) {
         QrType.WIFI -> {
             field(f.ssid, "Network name (SSID)") { set(f.copy(ssid = it)) }
             if (f.wifiSecurity != "nopass") field(f.wifiPassword, "Password", KeyboardType.Password, password = true) { set(f.copy(wifiPassword = it)) }
-            com.filex.app.ui.common.OptionGrid(listOf("WPA" to "WPA/WPA2/3", "WEP" to "WEP", "nopass" to "Open"), f.wifiSecurity) { set(f.copy(wifiSecurity = it)) }
+            com.filex.app.ui.common.OptionGrid(listOf("WPA" to "WPA/WPA2/3", "WEP" to "WEP", "nopass" to "Open"), if (f.wifiSecurity == "SAE") "WPA" else f.wifiSecurity) { set(f.copy(wifiSecurity = it)) }
             com.filex.app.ui.common.FxSwitchRow("Hidden network", null, f.wifiHidden) { set(f.copy(wifiHidden = it)) }
         }
         QrType.CONTACT -> {
@@ -402,6 +462,7 @@ private fun ContentForm(type: QrType, f: QrFields, set: (QrFields) -> Unit) {
             field(f.eventStart, "Starts (2026-12-31 18:30)") { set(f.copy(eventStart = it)) }
             field(f.eventEnd, "Ends (optional)") { set(f.copy(eventEnd = it)) }
             field(f.eventLocation, "Location") { set(f.copy(eventLocation = it)) }
+            field(f.eventNote, "Notes (optional)", lines = 3) { set(f.copy(eventNote = it)) }
         }
     }
 }

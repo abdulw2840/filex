@@ -20,6 +20,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Share
@@ -81,9 +82,11 @@ fun ImageViewerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
                 IconButton(onClick = { info = true }) { Icon(Icons.Rounded.Info, "Details", tint = Color.White) }
                 IconButton(onClick = { if (current.isNotEmpty()) Intents.share(context, listOf(current)) }) { Icon(Icons.Rounded.Share, "Share", tint = Color.White) }
                 val openInTool = com.filex.app.ui.common.LocalOpenInTool.current
+                val readQr = com.filex.app.ui.common.LocalReadQr.current
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
                     com.filex.app.ui.common.MoreMenu(current, listOfNotNull(
                         openInTool?.takeIf { current.isNotEmpty() }?.let { o -> com.filex.app.ui.common.MoreItem("Edit in Media tools", Icons.Rounded.AutoFixHigh) { o(current) } },
+                        readQr?.takeIf { current.isNotEmpty() && !com.filex.app.ui.common.isSvg(current) }?.let { r -> com.filex.app.ui.common.MoreItem("Read QR code", Icons.Rounded.QrCodeScanner) { r(current) } },
                         com.filex.app.ui.common.MoreItem("Open with", Icons.AutoMirrored.Rounded.OpenInNew) { if (current.isNotEmpty()) Intents.open(context, current, forceChooser = true) },
                     ))
                 }

@@ -11,7 +11,11 @@ sealed interface Screen {
     /** [dir] = real folder the PDF lives in (tools write output there even if [path] is a cache copy). */
     data class Pdf(val path: String, val dir: String) : Screen
     data class PdfTools(val paths: List<String>, val dir: String) : Screen
-    data object Qr : Screen
+    /** QR studio, optionally reading the code in [picture] first. */
+    data class Qr(val picture: String? = null) : Screen {
+        /** The unfinished work, for as long as this page is open: kept here while another page covers it. */
+        var draft: Any? = null
+    }
     data object WifiDns : Screen
     data class Markdown(val path: String) : Screen
     data class Table(val path: String) : Screen
@@ -39,6 +43,9 @@ sealed interface Screen {
     /** Music: plays in the background service. Empty [paths] = show what is already playing. */
     data class Music(val paths: List<String>, val index: Int) : Screen
     data class Media(val paths: List<String>, val index: Int, val video: Boolean) : Screen
-    /** FTP & SFTP: saved servers, and sharing this phone. [share] opens the Share tab; [url] starts a new server from that address. */
-    data class Net(val share: Boolean = false, val url: String? = null) : Screen
+    /** FTP & SFTP: saved servers, and sharing this phone. [share] opens the Share tab; [url] starts a new server from that address ([scanned]: it was read from a QR code). */
+    data class Net(val share: Boolean = false, val url: String? = null, val scanned: Boolean = false) : Screen {
+        /** Never with the address: it can hold a password, and this can end up in a crash report. */
+        override fun toString() = "Net(share=$share)"
+    }
 }

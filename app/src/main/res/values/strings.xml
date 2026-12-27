@@ -66,7 +66,7 @@
 
     <!-- Settings → Backup -->
     <string name="backup_title">Backup</string>
-    <string name="backup_text">Save your filex choices to a file and bring them back after a reset or on a new phone: look, panes, sorting, bookmarks, tool order, compression, downloader, LocalSend and more. Never included: the vault, the TeleDrive login, the LocalSend PIN, passwords and browser history.</string>
+    <string name="backup_text">Save your filex choices to a file and bring them back after a reset or on a new phone: look, panes, sorting, bookmarks, tool order, compression, downloader, LocalSend and more. Never included: the vault, the TeleDrive login, the LocalSend PIN, passwords, saved servers and browser history.</string>
     <string name="backup_save">Save to file</string>
     <string name="backup_restore">Restore</string>
     <string name="backup_failed">That didn\'t work: %1$s</string>
@@ -122,16 +122,16 @@
     <string name="onb_vault_p3">Optional Hardened mode locks the vault to this phone\'s security chip</string>
     <string name="onb_cloud_eyebrow">CLOUD &amp; TRANSFER</string>
     <string name="onb_cloud_headline">Your files, everywhere.</string>
-    <string name="onb_cloud_tagline">Unlimited cloud, fast downloads and instant sharing, all built in.</string>
+    <string name="onb_cloud_tagline">A private cloud, your own servers and instant sharing, all built in.</string>
     <string name="onb_cloud_p1">TeleDrive: your Telegram account becomes a private cloud drive with real folders</string>
-    <string name="onb_cloud_p2">Downloader: up to 16 connections per file, with pause and resume</string>
-    <string name="onb_cloud_p3">LocalSend built in: files and text to phones and PCs running the official LocalSend app</string>
+    <string name="onb_cloud_p2">FTP &amp; SFTP: open a PC, NAS or server like a folder, or share this phone with a QR code</string>
+    <string name="onb_cloud_p3">LocalSend to phones and PCs, and a downloader with up to 16 connections per file</string>
     <string name="onb_docs_eyebrow">DOCUMENTS &amp; STUDIO</string>
     <string name="onb_docs_headline">Read it. Edit it. Share it.</string>
     <string name="onb_docs_tagline">A complete document reader and creative studio. Everything is processed on your phone.</string>
     <string name="onb_docs_p1">PDF, Word, Excel, PowerPoint, OpenDocument, EPUB, Markdown and CSV</string>
-    <string name="onb_docs_p2">PDF studio: merge, split, sign and watermark</string>
-    <string name="onb_docs_p3">Media studio: trim, compress, convert and strip photo metadata</string>
+    <string name="onb_docs_p2">PDF studio: annotate, fill forms, sign, redact, merge and split</string>
+    <string name="onb_docs_p3">Media studio: trim, crop, compress and convert. QR studio: scan, edit and design codes</string>
     <string name="onb_clean_eyebrow">CLEAN &amp; CONTROL</string>
     <string name="onb_clean_headline">Space back. Trackers out.</string>
     <string name="onb_clean_tagline">See what fills your phone, clear what you don\'t need and decide what your apps may do.</string>
@@ -160,13 +160,15 @@
     <string name="onb_perm_files">All files access</string>
     <string name="onb_perm_files_why">Browse, copy, move and delete your files. filex can\'t work without it.</string>
     <string name="onb_perm_notifications">Notifications</string>
-    <string name="onb_perm_notifications_why">Progress of copies, downloads and transfers, with Pause and Cancel.</string>
+    <string name="onb_perm_notifications_why">Progress of copies, downloads and transfers with Pause and Cancel, and a Stop button while this phone is shared.</string>
     <string name="onb_perm_install">Install apps</string>
     <string name="onb_perm_install_why">Install APK, APKS and APKM files from the file browser.</string>
     <string name="onb_perm_usage">Usage access</string>
     <string name="onb_perm_usage_why">Only needed without root or Shizuku: shows how much data and cache each app uses in App manager.</string>
     <string name="onb_perm_mic">Microphone</string>
     <string name="onb_perm_mic_why">Voice recorder.</string>
+    <string name="onb_perm_camera">Camera</string>
+    <string name="onb_perm_camera_why">Scan QR codes: connect to another phone, or read and edit any code. Used only while the scanner is open.</string>
     <string name="onb_perm_background">Run in background</string>
     <string name="onb_perm_background_why">Lets long copies, downloads and LocalSend keep going with the screen off.</string>
     <string name="onb_deleting">Deleting files</string>

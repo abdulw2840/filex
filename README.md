@@ -39,7 +39,7 @@ filex is a file manager for people who want their whole phone within reach. With
 
 It is the first root file manager with **Telegram cloud built in**: TeleDrive turns your own Telegram account into an unlimited private drive, with real folders, right next to your local files. No new account, no monthly plan.
 
-Around that core it brings the tools you would normally install separately: an encrypted vault, a cloud drive built on your own Telegram account, a document reader, PDF and media studios, a multi-connection downloader, LocalSend sharing, a storage cleaner and an app manager that can switch off the trackers inside your apps. Everything runs on your phone; nothing is uploaded anywhere unless you send it.
+Around that core it brings the tools you would normally install separately: an encrypted vault, a cloud drive built on your own Telegram account, a document reader, PDF and media studios, FTP and SFTP servers, a multi-connection downloader, LocalSend sharing, a storage cleaner and an app manager that can switch off the trackers inside your apps. Everything runs on your phone; nothing is uploaded anywhere unless you send it.
 
 Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken from your wallpaper.
 
@@ -78,7 +78,8 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - Single or dual pane, switchable in one tap
 - Copy, move, rename, delete with progress, pause and conflict handling
 - Batch rename with templates: `{P}` name, `{S}` extension, `{T}` date, `{N}` / `{zN}` counters, `{AN}` `{AP}` `{AV}` `{AC}` APK details
-- Recycle bin, bookmarks, search, sorting and thumbnails for photos and videos
+- Recycle bin, bookmarks, sorting and thumbnails for photos and videos
+- Search every folder at once, with optional fuzzy search that forgives typos
 - Long-press an item for a floating quick-action bar: share, LocalSend, compress, properties, copy path, vault, tools
 - With two panes, copy, move, extract and compress go to the other pane by default
 - Shows up in Android's own file picker, so other apps can open files through filex
@@ -104,6 +105,13 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - Files up to 2 GB each (4 GB with Telegram Premium)
 - Share from any app straight into TeleDrive, with retry for interrupted uploads
 
+### 🖧 FTP & SFTP
+- Open a PC, NAS, web host or another phone over SFTP, FTP or FTPS, like any other folder: copy, move, rename, delete and edit, in either pane
+- Log in with a password or a private key; logins are encrypted on the phone and never part of a settings backup
+- The identity of an SFTP or FTPS server is checked on every connection, and filex warns you if it changes
+- Share this phone over SFTP or FTP: choose the folder, read-only or full access, and stop it from the notification
+- Add a shared phone by scanning its QR code: address, login and key are filled in for you
+
 ### 🔐 Vault
 - AES-256-GCM encryption; file and folder names are encrypted too
 - PIN strengthened with 210,000 rounds of PBKDF2-SHA256
@@ -111,16 +119,18 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - Hidden from the menu: long-press "filex" in the side menu to open it
 
 ### 📄 Documents
-- PDF viewer
+- PDF viewer: search, select and copy text, tap links
 - Word, Excel and PowerPoint (DOCX, XLSX, PPTX), OpenDocument and RTF
 - EPUB reader that remembers your place
 - Markdown, CSV tables, text editor
 
 ### 🎨 Studio
-- **PDF tools:** merge, split, organise pages, sign, watermark, page numbers, compress, grayscale
-- **Media tools:** resize and convert images, remove location or all photo metadata (keeps the date), compress and trim videos, extract audio, convert audio to MP3 or M4A
+- **PDF tools:** annotate, fill forms, sign, redact, merge, split, organise and insert pages, watermark, page numbers, headers and footers, bookmarks, compare, compress, protect and unlock, PDF to images or text and back
+- **Images:** resize, convert, fit a file size, crop and rotate, watermark, stitch, remove location or all photo metadata (keeps the date)
+- **Video:** trim, crop, compress, filters, watermark, join clips, extract audio
+- **Audio:** convert to MP3 or M4A, join, split, fades, volume and normalize, ringtone maker
 - Voice recorder
-- QR studio with colours, shapes, logos, PNG and SVG export
+- QR studio: scan a code or read one from a picture, use it, edit it and save it again, or design your own with colours, shapes and a logo (PNG and SVG)
 - Everything you make is saved in `Internal storage/FileX`
 
 ### ⚡ Transfer
@@ -135,12 +145,14 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 
 ### 🛡 Apps & privacy
 - App manager: freeze, hide, export, uninstall, clear cache or data, change an app's Android ID
+- Install APK, APKS, APKM and XAPK files, or merge a split app into one APK
 - Detects and blocks tracker SDKs inside apps, with one-tap restore
 - Private DNS presets (Cloudflare, Quad9, AdGuard, Mullvad…) and saved Wi-Fi passwords
 
 ### ⚙️ Everyday
+- Light, dark and pure black themes, your own wallpaper, and Material 3 Expressive animations you can turn off
 - Update reminders: once a day filex reads the newest version number from GitHub, nothing else (can be turned off)
-- Settings backup to a single file, without vault, logins or passwords
+- Settings backup to a single file, without vault, saved servers, logins or passwords
 - Built-in bug report with device info and the last crash, made on the phone and shared only by you
 
 ## Credits
@@ -151,7 +163,7 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - **[LocalSend](https://github.com/localsend/localsend)**: the open protocol behind filex's LocalSend sharing
 - **[Exodus Privacy](https://exodus-privacy.eu.org)**: the idea of finding trackers by their code signatures
 - **[7-Zip](https://www.7-zip.org)** through the [7-Zip-JBinding](https://github.com/WirelessAlien/sevenzipjbinding) Android build by WirelessAlien (LGPL): the engine behind 7z creation
-- Built on open-source libraries: [TDLib](https://github.com/tdlib/td), [libsu](https://github.com/topjohnwu/libsu), [Shizuku](https://github.com/RikkaApps/Shizuku), [Tink](https://github.com/tink-crypto/tink-java), [zip4j](https://github.com/srikanth-lingala/zip4j), [Apache Commons Compress](https://commons.apache.org/proper/commons-compress/), [junrar](https://github.com/junrar/junrar), [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android), [Termux terminal view](https://github.com/termux/termux-app), [Media3](https://github.com/androidx/media), [Coil](https://github.com/coil-kt/coil), [MaterialKolor](https://github.com/jordond/MaterialKolor)
+- Built on open-source libraries: [TDLib](https://github.com/tdlib/td), [libsu](https://github.com/topjohnwu/libsu), [Shizuku](https://github.com/RikkaApps/Shizuku), [Tink](https://github.com/tink-crypto/tink-java), [zip4j](https://github.com/srikanth-lingala/zip4j), [Apache Commons Compress](https://commons.apache.org/proper/commons-compress/), [junrar](https://github.com/junrar/junrar), [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android), [Termux terminal view](https://github.com/termux/termux-app), [Media3](https://github.com/androidx/media), [Apache MINA SSHD](https://mina.apache.org/sshd-project/), [Apache FtpServer](https://mina.apache.org/ftpserver-project/), [Apache Commons Net](https://commons.apache.org/proper/commons-net/), [ZXing](https://github.com/zxing/zxing), [CameraX](https://developer.android.com/media/camera/camerax), [Coil](https://github.com/coil-kt/coil), [MaterialKolor](https://github.com/jordond/MaterialKolor)
 
 ## Requirements
 

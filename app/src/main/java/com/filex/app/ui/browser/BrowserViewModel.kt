@@ -411,7 +411,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openAppManager() { _nav.trySend(Screen.AppManager) }
-    fun openQr() { _nav.trySend(Screen.Qr) }
+    fun openQr() { _nav.trySend(Screen.Qr()) }
     fun openCleaner() { _nav.trySend(Screen.Cleaner) }
     fun openRecycleBin() { _nav.trySend(Screen.RecycleBin) }
     fun openScreen(s: Screen) { _nav.trySend(s) }

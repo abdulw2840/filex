@@ -283,7 +283,8 @@ class MainActivity : ComponentActivity() {
                         granted = StoragePermission.granted(this@MainActivity)
                         if (granted) vm.start()
                     }
-                } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool) {
+                } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool,
+                    com.filex.app.ui.common.LocalReadQr provides { p -> push(Screen.Qr(p)) }) {
                     com.filex.app.ui.common.InterruptedWorkDialog()
                     // A server connection asking to be trusted, for a password or a code: over whatever screen is open.
                     com.filex.app.ui.net.RemotePromptDialog()
@@ -382,7 +383,7 @@ class MainActivity : ComponentActivity() {
                     Screen.AppManager -> AppManagerScreen(pop)
                     is Screen.Pdf -> key(top) { PdfViewerScreen(top.path, pop) { push(Screen.PdfTools(listOf(top.path), top.dir)) } }
                     is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) }, onOpen = openList, onLocate = locate) }
-                    Screen.Qr -> QrScreen(pop)
+                    is Screen.Qr -> key(top) { QrScreen(top, onServer = { push(Screen.Net(url = it, scanned = true)) }, onClose = pop) }
                     Screen.WifiDns -> com.filex.app.ui.net.WifiDnsScreen(pop)
                     is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
@@ -425,7 +426,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     is Screen.Net -> key(top) {
-                        com.filex.app.ui.net.NetScreen(top.share, top.url, onClose = { pop(); vm.refreshAll() }, onOpenServer = { id -> stack.clear(); vm.openServer(id) })
+                        com.filex.app.ui.net.NetScreen(top.share, top.url, top.scanned, onClose = { pop(); vm.refreshAll() }, onOpenServer = { id -> stack.clear(); vm.openServer(id) })
                     }
                     // Never the page itself: it floats over the page below (see after this block).
                     is Screen.Installer -> Unit

@@ -120,7 +120,14 @@ fun QrScanner(title: String, hint: String, onClose: () -> Unit, accept: (String)
     }
 
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> allowed = ok; refused = !ok }
-    LaunchedEffect(Unit) { if (!allowed) ask.launch(Manifest.permission.CAMERA) }
+    /** Root or Shizuku allows the camera without a question (scanning was just asked for); otherwise Android asks. */
+    fun request() {
+        scope.launch {
+            withContext(Dispatchers.IO) { com.filex.app.core.apps.AutoGrant.grant(context.packageName, com.filex.app.core.apps.AutoGrant.Key.CAMERA) }
+            if (granted()) { allowed = true; refused = false } else ask.launch(Manifest.permission.CAMERA)
+        }
+    }
+    LaunchedEffect(Unit) { if (!allowed) request() }
     // Allowed meanwhile in Android's settings.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (granted()) { allowed = true; refused = false } }
     // Android turns the light off when filex leaves the screen: the button must not say it's still on.
@@ -129,13 +136,13 @@ fun QrScanner(title: String, hint: String, onClose: () -> Unit, accept: (String)
     LaunchedEffect(problem) { if (problem != null) { delay(4_000); problem = null } }
 
     if (picking) FilePickerDialog(
-        graph.fs, StorageRoots.internal, setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif"), multiple = false,
+        graph.fs, StorageRoots.internal, qrPictures, multiple = false,
         title = "Choose a picture of the code", onDismiss = { picking = false }, memoryKey = "qr.scan",
     ) { picked ->
         picking = false
         val path = picked.firstOrNull() ?: return@FilePickerDialog
         scope.launch {
-            val text = withContext(Dispatchers.IO) { runCatching { fromPicture(File(path)) }.getOrNull() }
+            val text = withContext(Dispatchers.IO) { runCatching { readQrPicture(File(path)) }.getOrNull() }
             if (text == null) problem = "No QR code found in that picture" else found(text)
         }
     }
@@ -177,7 +184,7 @@ fun QrScanner(title: String, hint: String, onClose: () -> Unit, accept: (String)
                         // Refused for good: Android doesn't show its question again, only its settings can change it.
                         if (refused && activity != null && !activity.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
                             com.filex.app.util.Intents.start(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                        } else ask.launch(Manifest.permission.CAMERA)
+                        } else request()
                     }) { Text("Allow the camera") }
                     OutlinedButton(onClick = { picking = true }) { Icon(Icons.Rounded.Image, null); Spacer(Modifier.width(8.dp)); Text("Use a picture instead") }
                     problem?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
@@ -264,8 +271,11 @@ private fun fromFrame(frame: ImageProxy): String? {
     return QrReader.fromFrame(luma, plane.rowStride, frame.width, frame.height)
 }
 
+/** Kinds of pictures a code can be read from. */
+internal val qrPictures = setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif")
+
 /** A code in a big photo is often found more easily in a smaller copy, and the other way round for a small one. */
-private fun fromPicture(f: File): String? {
+internal fun readQrPicture(f: File): String? {
     for (side in listOf(2048, 1024, 512)) {
         val b = PdfTools.decodeSampled(f, side) ?: return null
         val text = try {

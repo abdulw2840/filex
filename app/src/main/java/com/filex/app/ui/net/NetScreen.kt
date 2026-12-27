@@ -61,14 +61,14 @@ import kotlinx.coroutines.withContext
  * SFTP servers on this phone, so a computer or another phone on the same Wi-Fi can open its files.
  */
 @Composable
-fun NetScreen(startOnShare: Boolean, url: String?, onClose: () -> Unit, onOpenServer: (String) -> Unit) {
+fun NetScreen(startOnShare: Boolean, url: String?, urlScanned: Boolean, onClose: () -> Unit, onOpenServer: (String) -> Unit) {
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     val store = graph.remoteStore
     val servers by store.servers.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(if (startOnShare) 1 else 0) }
     // The server being added or edited (with its saved password, read off the main thread); null = the lists.
-    var editing by remember { mutableStateOf<Edit?>(if (url != null) Edit(null, url) else null) }
+    var editing by remember { mutableStateOf<Edit?>(if (url != null) Edit(null, url, scanned = urlScanned) else null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val connected by produceState(emptySet<String>()) {
@@ -103,7 +103,7 @@ fun NetScreen(startOnShare: Boolean, url: String?, onClose: () -> Unit, onOpenSe
             confirmButton = {
                 TextButton(onClick = {
                     removing = null
-                    scope.launch { withContext(Dispatchers.IO) { store.remove(s.id); graph.leaveServer(s.id) }; say("Removed ${s.title}") }
+                    scope.launch { withContext(Dispatchers.IO) { store.remove(s.id); graph.leaveServer(s.id); graph.settings.forgetServer(s.id) }; say("Removed ${s.title}") }
                 }) { Text("Remove") }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
@@ -184,8 +184,8 @@ fun NetScreen(startOnShare: Boolean, url: String?, onClose: () -> Unit, onOpenSe
     }
 }
 
-/** [server] null = a new one ([url]: an address to start from). */
-private data class Edit(val server: RemoteServer?, val url: String?, val scan: Boolean = false)
+/** [server] null = a new one ([url]: an address to start from; [scanned]: read from a QR code elsewhere). [scan]: opens the scanner first. */
+private class Edit(val server: RemoteServer?, val url: String?, val scan: Boolean = false, val scanned: Boolean = false)
 
 @Composable
 private fun ServerRow(
@@ -283,7 +283,6 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
         if (u.password.isNotEmpty()) password = u.password
         if (u.path.isNotEmpty() && u.path != "/") startPath = u.path
     }
-    LaunchedEffect(Unit) { edit.url?.let { ServerUrl.parse(it) }?.let(::fill) }
 
     fun setProtocol(p: RemoteProtocol) {
         // The port follows the kind of server, unless one of its own was typed.
@@ -364,6 +363,8 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
         autoTest = u.password.isNotEmpty()
         return null
     }
+    // Handed over: a code read in the QR studio counts like one scanned here.
+    LaunchedEffect(Unit) { edit.url?.let { u -> if (edit.scanned) scanned(u)?.let { note = it } else ServerUrl.parse(u)?.let(::fill) } }
     // Once the fields hold the new values.
     LaunchedEffect(autoTest) { if (autoTest) { autoTest = false; runTest() } }
 

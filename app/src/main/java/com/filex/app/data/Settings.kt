@@ -127,7 +127,11 @@ class SettingsRepository(private val context: Context) {
     internal suspend fun backupValues(): Map<String, Any> {
         val p = context.store.data.first()
         return p.asMap().mapKeys { it.key.name }.filterKeys { it in BACKUP_TYPES }
+            .mapValues { (k, v) -> if (k == "bookmarks" && v is Set<*>) onPhone(v) else v }
     }
+
+    /** Bookmarks of folders on this phone. A server's say nothing on another phone, where that server isn't saved. */
+    private fun onPhone(v: Set<*>): Set<String> = v.filterIsInstance<String>().filterNot { com.filex.app.core.fs.RemotePaths.isInside(it) }.toSet()
 
     /** Writes values already checked against [BACKUP_TYPES]; returns how many were written. */
     internal suspend fun restoreValues(values: Map<String, Any>): Int {
@@ -138,7 +142,12 @@ class SettingsRepository(private val context: Context) {
                     'b' -> if (v is Boolean) { p[booleanPreferencesKey(k)] = v; n++ }
                     'f' -> if (v is Float) { p[androidx.datastore.preferences.core.floatPreferencesKey(k)] = v; n++ }
                     's' -> if (v is String) { p[stringPreferencesKey(k)] = v; n++ }
-                    'S' -> if (v is Set<*>) { p[stringSetPreferencesKey(k)] = v.filterIsInstance<String>().toSet(); n++ }
+                    'S' -> if (v is Set<*>) {
+                        // The bookmarks of servers saved on this phone stay.
+                        val here: Set<String> = if (k == K.bookmarks.name) p[K.bookmarks].orEmpty().filter { com.filex.app.core.fs.RemotePaths.isInside(it) }.toSet() else emptySet()
+                        p[stringSetPreferencesKey(k)] = onPhone(v) + here
+                        n++
+                    }
                 }
             }
             // A restored search choice is a choice made: the first search doesn't ask again.
@@ -186,6 +195,10 @@ class SettingsRepository(private val context: Context) {
     }
     suspend fun setPanePath(pane: Int, path: String) = context.store.edit {
         it[if (pane == 0) K.left else K.right] = path
+    }
+    /** A server was removed: so are the bookmarks of its folders. */
+    suspend fun forgetServer(id: String) = context.store.edit { p ->
+        p[K.bookmarks]?.let { cur -> p[K.bookmarks] = cur.filterNot { com.filex.app.core.fs.RemotePaths.split(it)?.first == id }.toSet() }
     }
     suspend fun toggleBookmark(path: String) = context.store.edit {
         val cur = it[K.bookmarks] ?: DEFAULT_FOLDERS

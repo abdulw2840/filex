@@ -6,7 +6,7 @@ package com.filex.app.core.apps
  * (The ADB shell user that Shizuku runs as is allowed to set these app-ops and grant runtime permissions.)
  */
 object AutoGrant {
-    enum class Key { ALL_FILES, INSTALL_APPS, USAGE_ACCESS, BATTERY, NOTIFICATIONS, MICROPHONE }
+    enum class Key { ALL_FILES, INSTALL_APPS, USAGE_ACCESS, BATTERY, NOTIFICATIONS, MICROPHONE, CAMERA }
 
     private fun command(pkg: String, key: Key): String {
         val p = RootShell.q(pkg)
@@ -17,6 +17,7 @@ object AutoGrant {
             Key.BATTERY -> "dumpsys deviceidle whitelist ${RootShell.q("+$pkg")}"
             Key.NOTIFICATIONS -> "pm grant $p android.permission.POST_NOTIFICATIONS"
             Key.MICROPHONE -> "pm grant $p android.permission.RECORD_AUDIO"
+            Key.CAMERA -> "pm grant $p android.permission.CAMERA"
         }
     }
 
