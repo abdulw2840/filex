@@ -75,8 +75,8 @@ object LiveFonts {
         }
     }
 
-    /** Letters set side by side with their plain widths, as a PDF sets them: no kerning, no joined "fi". */
-    fun paint(face: Face, size: Float, bold: Boolean): Paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+    /** Letters set side by side with their plain widths, as a PDF sets them: no kerning, no joined "fi", and no widths rounded to whole pixels. */
+    fun paint(face: Face, size: Float, bold: Boolean): Paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
         typeface = typeface(face)
         textSize = size
         fontFeatureSettings = "'kern' 0, 'liga' 0, 'clig' 0"

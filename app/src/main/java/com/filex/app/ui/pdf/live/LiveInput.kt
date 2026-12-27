@@ -108,13 +108,15 @@ internal fun TypingBar(s: LiveSession, id: Long, modifier: Modifier = Modifier) 
     val t = s.doc.mark(s.current, id) as? LiveText ?: return
     val focus = remember { FocusRequester() }
     var value by remember(id) { mutableStateOf(TextFieldValue(t.text, TextRange(t.text.length))) }
+    val free = remember(id) { t.wrap == 0f }
+    val fresh = remember(id) { t.text.isEmpty() }
     LaunchedEffect(id) { runCatching { focus.requestFocus() } }
     Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), shadowElevation = 8.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Dots(listOf(0xFF000000, 0xFF1565C0, 0xFFD32F2F, 0xFF2E7D32, 0xFF6A1B9A, 0xFFFFFFFF).map { it.toInt() }, t.color) { s.textColor = it; s.liveReplace(t.copy(color = it)) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
-                    value, { value = it; s.liveReplace(t.copy(text = it.text)) }, Modifier.weight(1f).focusRequester(focus),
+                    value, { value = it; s.type(t, it.text, free, fresh) }, Modifier.weight(1f).focusRequester(focus),
                     placeholder = { Text("Type your text") }, maxLines = 4, shape = MaterialTheme.shapes.large,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 )

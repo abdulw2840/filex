@@ -17,6 +17,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.filex.app.ui.Screen
@@ -232,6 +234,15 @@ class MainActivity : ComponentActivity() {
                 var granted by remember { mutableStateOf(StoragePermission.granted(this@MainActivity)) }
                 // Screens stacked over the browser (settings, editor, viewers). Browser = empty stack.
                 val stack = remember { mutableStateListOf<Screen>() }
+                // Documents that were covered by another page when they were closed, or when all of this goes: their work is put away.
+                DisposableEffect(Unit) { onDispose { stack.forEach { (it as? Screen.PdfLive)?.onGone?.invoke() } } }
+                LaunchedEffect(Unit) {
+                    var before = emptyList<Screen>()
+                    snapshotFlow { stack.toList() }.collect { now ->
+                        before.forEach { x -> if (x is Screen.PdfLive && now.none { it === x }) x.onGone?.invoke() }
+                        before = now
+                    }
+                }
                 val pop: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
                 // Opening a screen that's already open brings that one forward instead of stacking a copy,
                 // so Back always returns to the page you came from, never to a duplicate.

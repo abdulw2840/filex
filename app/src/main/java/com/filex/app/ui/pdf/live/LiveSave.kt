@@ -78,10 +78,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 private enum class Size(val label: String) { SAME("As it is"), SMALLER("Smaller"), SMALLEST("Smallest") }
-private enum class Kind(val label: String) { PDF("PDF"), JPG("Pictures (JPG)"), PNG("Pictures (PNG)") }
+private enum class Kind(val label: String, /** Of the one file it becomes; empty: a folder of them. */ val ext: String) { PDF("PDF", ".pdf"), JPG("Pictures (JPG)", ""), PNG("Pictures (PNG)", ""), TEXT("Only the text", ".txt") }
 
 /**
- * Saving: name and folder, how big it may be, a password, or as pictures. Runs as a filex task that goes on when this is
+ * Saving: name and folder, how big it may be, a password, or as pictures or text. Runs as a filex task that goes on when this is
  * closed; what came of it is said right here, with what one wants to do next. [only]: just these pages.
  */
 @Composable
@@ -115,28 +115,33 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
     val lockError = if (!lock || kind != Kind.PDF) null else if (password.isEmpty()) "Enter a password" else if (password != again) "The passwords don't match" else null
 
     fun save() {
-        val out = PdfTools.unique(File(dir), name.trim().removeSuffix(".pdf") + ".pdf")
+        // As chosen now: this can be closed and opened again while it's still saving.
+        val what = kind; val into = File(dir)
         val base = name.trim().removeSuffix(".pdf")
+        val out = PdfTools.unique(into, base + what.ext)
         val saving = s.doc
         val files = s.sources.associate { it.id to it.plain }
         val output = LiveOutput(
             shrink = when (size) { Size.SAME -> null; Size.SMALLER -> CompressPreset.BALANCED; Size.SMALLEST -> CompressPreset.SMALL },
-            flatten = size == Size.SMALLEST, gray = gray, lock = if (lock && kind == Kind.PDF) LiveLock(password, print, copy, change) else null,
+            flatten = size == Size.SMALLEST, gray = gray, lock = if (lock && what == Kind.PDF) LiveLock(password, print, copy, change) else null,
         )
         val original = s.used.firstOrNull()?.file
         val title = s.name
         s.made = emptyList()
-        val id = graph.operations.custom(OpKind.PDF, "Save ${if (kind == Kind.PDF) out.name else base}", dir, origin = "pdf") {
+        val id = graph.operations.custom(OpKind.PDF, "Save ${if (what.ext.isEmpty()) base else out.name}", into.path, origin = "pdf") {
             val result = runInterruptible {
-                if (!File(dir).isDirectory) throw IllegalArgumentException("The folder doesn't exist any more")
-                if (kind == Kind.PDF) PdfTools.run(LiveJob(doc, files, output, title, original, out), this) else pictures(doc, files, output, title, File(dir), base, kind == Kind.JPG, this)
+                if (!into.isDirectory) throw IllegalArgumentException("The folder doesn't exist any more")
+                if (what == Kind.PDF) PdfTools.run(LiveJob(doc, files, output, title, original, out), this)
+                else throughPdf(doc, files, output, title, this) { pdf ->
+                    if (what == Kind.TEXT) PdfJob.ToText(pdf, out, null) else PdfJob.ToImages(pdf, 200, what == Kind.JPG, zip = false, pages = "", outDir = into, baseName = base, password = null)
+                }
             }
             withContext(Dispatchers.Main) {
                 s.made = result
-                if (only == null && kind == Kind.PDF) s.saved(saving)
+                if (only == null && what == Kind.PDF) s.saved(saving)
             }
             result.filter { it.isFile }.forEach { RecentEdits.add(context, it.path, "pdf") }
-            touched(dir)
+            touched(into.path)
         }
         s.saving(id, graph.operations::awaitEnd, locate)
     }
@@ -157,7 +162,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
                 return@Column
             }
             OutlinedTextField(
-                name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name") }, suffix = { if (kind == Kind.PDF) Text(".pdf") }, isError = nameError != null,
+                name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name") }, suffix = { if (kind.ext.isNotEmpty()) Text(kind.ext) }, isError = nameError != null,
                 supportingText = nameError?.let { { Text(it) } }, shape = MaterialTheme.shapes.large,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -172,7 +177,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
                 OptionGrid(Size.entries.map { it to it.label }, size, columns = 3) { size = it }
                 if (size != Size.SAME) Hint(if (size == Size.SMALLER) "The pictures inside get smaller. Text stays sharp and can be selected." else "Every page becomes a picture: smallest file, but the text can't be selected any more.")
             }
-            FxSwitchRow("Black and white", if (gray && kind == Kind.PDF) "The pages become pictures" else null, gray) { gray = it }
+            if (kind != Kind.TEXT) FxSwitchRow("Black and white", if (gray && kind == Kind.PDF) "The pages become pictures" else null, gray) { gray = it }
             if (kind == Kind.PDF) {
                 FxSwitchRow("Protect with a password", if (locked != null && lock) "The same as the original" else "Nobody opens it without", lock) { lock = it }
                 AnimatedVisibility(lock) {
@@ -187,7 +192,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
                 }
                 if (locked != null && !lock) Hint("The original has a password. This copy opens without one.")
             }
-            if (doc.hides) Hint("What you blacked out is removed for good. Those pages become pictures.")
+            if (doc.hides) Hint(if (kind == Kind.TEXT) "Pages with something blacked out are left out: they become pictures." else "What you blacked out is removed for good. Those pages become pictures.")
             Button(onClick = ::save, enabled = nameError == null && lockError == null, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Save") }
         }
     }
@@ -218,7 +223,7 @@ private fun Ended(t: TaskState, made: List<File>, s: LiveSession, all: Boolean, 
     if (ok && first != null) {
         BalancedGrid(columns = 3) {
             GridAction("Show", { onDismiss(); locate?.invoke(first.path) }, icon = Icons.Rounded.FolderOpen, enabled = locate != null)
-            if (first.isFile) GridAction("Open", { onOpen(first.path) }, icon = Icons.AutoMirrored.Rounded.OpenInNew)
+            if (first.extension == "pdf") GridAction("Open", { onOpen(first.path) }, icon = Icons.AutoMirrored.Rounded.OpenInNew)
             GridAction("Share", { Intents.share(context, made.flatMap { f -> if (f.isDirectory) f.listFiles()?.sorted().orEmpty().map { it.path } else listOf(f.path) }) }, icon = Icons.Rounded.Share)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -233,12 +238,13 @@ private fun Ended(t: TaskState, made: List<File>, s: LiveSession, all: Boolean, 
     }
 }
 
-/** The pages as pictures, in a folder of their own: the PDF is made first, so they show exactly what it would. */
-private fun pictures(doc: LiveDoc, files: Map<Int, File>, output: LiveOutput, title: String, dir: File, base: String, jpg: Boolean, task: TaskContext): List<File> {
+/** Pictures of the pages, or their text: the PDF is made first and [then] turned into it, so it's exactly what would be in there. */
+private fun throughPdf(doc: LiveDoc, files: Map<Int, File>, output: LiveOutput, title: String, task: TaskContext, then: (File) -> PdfJob): List<File> {
     val pdf = File(System.getProperty("java.io.tmpdir") ?: throw java.io.IOException("No temporary folder"), "filex_pages_${System.nanoTime()}.pdf")
     try {
-        PdfTools.run(LiveJob(doc, files, output.copy(shrink = null, flatten = false, lock = null), title, null, pdf), task)
-        return PdfTools.run(PdfJob.ToImages(pdf, 200, jpg, zip = false, pages = "", outDir = dir, baseName = base, password = null), task)
+        val job = then(pdf)
+        PdfTools.run(LiveJob(doc, files, LiveOutput(gray = output.gray && job !is PdfJob.ToText), title, null, pdf), task)
+        return PdfTools.run(job, task)
     } finally {
         pdf.delete()
     }

@@ -121,6 +121,8 @@ internal class LiveReading {
     var found by mutableStateOf<List<Found>>(emptyList())
     var at by mutableIntStateOf(0)
     var searching by mutableStateOf<String?>(null)
+    /** What [found] belongs to: the words, the pages and how these look. */
+    var looked: Triple<String, List<PageFrom>, Int>? = null
     var night by mutableStateOf(false)
     /** Only the pages: the bars are out of the way. */
     var alone by mutableStateOf(false)
@@ -145,8 +147,20 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
     BackHandler(enabled = r.finding && r.chosen == null) { r.finding = false; r.query = "" }
     BackHandler(enabled = r.alone && r.chosen == null) { r.alone = false }
 
-    // The page nearest to the middle of the screen; null until something is laid out.
-    val top by remember { derivedStateOf { list.layoutInfo.let { i -> val mid = (i.viewportStartOffset + i.viewportEndOffset) / 2; i.visibleItemsInfo.minByOrNull { x -> maxOf(x.offset - mid, mid - x.offset - x.size, 0) }?.key as? Long } } }
+    // The page nearest to the middle of the screen; null until something is laid out. At either end of the PDF it's the
+    // first or the last one: a wide page never gets to the middle there.
+    val top by remember {
+        derivedStateOf {
+            val i = list.layoutInfo
+            val mid = (i.viewportStartOffset + i.viewportEndOffset) / 2
+            val at = when {
+                list.canScrollBackward && !list.canScrollForward -> i.visibleItemsInfo.lastOrNull()
+                list.canScrollForward && !list.canScrollBackward -> i.visibleItemsInfo.firstOrNull()
+                else -> i.visibleItemsInfo.minByOrNull { x -> maxOf(x.offset - mid, mid - x.offset - x.size, 0) }
+            }
+            at?.key as? Long
+        }
+    }
     // Not on the way to a page that was asked for: what passes by then isn't meant.
     LaunchedEffect(Unit) { snapshotFlow { if (s.go == null) top else null }.collect { id -> if (id != null && id != s.current && s.doc.indexOf(id) >= 0) { s.selected = null; s.current = id } } }
     LaunchedEffect(s.go) {
@@ -169,9 +183,14 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
 
     // ---- search
     LaunchedEffect(r.query, s.doc.pages.map { it.from }, s.renderer.look) {
-        r.at = 0
         val q = r.query.trim()
-        if (q.length < 2) { r.found = emptyList(); r.searching = null; return@LaunchedEffect }
+        val all = Triple(q, s.doc.pages.map { it.from }, s.renderer.look)
+        // Back from another view: it's all still there.
+        if (r.looked == all) return@LaunchedEffect
+        // The same words on other pages than before: the match that's shown stays the one, as long as it's there.
+        val old = if (r.looked?.first == q) r.found.getOrNull(r.at) else null
+        r.looked = null
+        if (q.length < 2) { r.at = 0; r.found = emptyList(); r.searching = null; return@LaunchedEffect }
         delay(350)
         r.searching = "Searching…"
         val out = ArrayList<Pair<Int, Found>>()
@@ -182,9 +201,12 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
             val at = s.doc.pages.withIndex().filter { (it.value.from as? PageFrom.Pdf)?.source == src.id }.groupBy { (it.value.from as PageFrom.Pdf).index }
             for (h in hits) for ((i, p) in at[h.page].orEmpty()) out += i to Found(p.id, PdfBox(h.left, h.top, h.right, h.bottom).inWidths(s.renderer.measure(p.from).ratio))
         }
-        r.found = out.sortedBy { it.first }.map { it.second }
+        val found = out.sortedBy { it.first }.map { it.second }
+        r.at = found.indexOf(old).coerceAtLeast(0)
+        r.found = found
         r.searching = null
-        r.found.firstOrNull()?.let { s.showMatch(it) }
+        r.looked = all
+        if (old == null) found.firstOrNull()?.let { s.showMatch(it) }
     }
     fun next(by: Int) { if (r.found.isNotEmpty()) { r.at = (r.at + by + r.found.size) % r.found.size; s.showMatch(r.found[r.at]) } }
 
@@ -208,13 +230,14 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
 
     Column(modifier.fillMaxSize()) {
         AnimatedVisibility(r.finding && !r.alone, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
                 OutlinedTextField(
                     r.query, { r.query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Find in document") }, shape = MaterialTheme.shapes.extraLarge,
                     supportingText = { Text(r.searching ?: if (r.query.trim().length < 2) "Type at least 2 letters" else if (r.found.isEmpty()) "No matches" else "${r.at + 1} of ${r.found.size} · page ${s.doc.indexOf(r.found[r.at].page) + 1}") },
                 )
-                IconButton(onClick = { next(-1) }, enabled = r.found.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous match") }
-                IconButton(onClick = { next(1) }, enabled = r.found.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowDown, "Next match") }
+                // Beside the field, not beside the line under it.
+                IconButton(onClick = { next(-1) }, enabled = r.found.isNotEmpty(), modifier = Modifier.padding(top = 4.dp)) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous match") }
+                IconButton(onClick = { next(1) }, enabled = r.found.isNotEmpty(), modifier = Modifier.padding(top = 4.dp)) { Icon(Icons.Rounded.KeyboardArrowDown, "Next match") }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {

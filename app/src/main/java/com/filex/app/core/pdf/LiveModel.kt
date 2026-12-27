@@ -328,6 +328,19 @@ fun LiveThing.local(x: Float, y: Float): Pair<Float, Float> {
 /** From the thing's own middle to the page. */
 fun LiveThing.toPage(): Affine = Affine.turn(turn).then(Affine.move(cx, cy))
 
+/** How far it is from the middle of a thing, back and on along its lines, to where the page as it's shown ends; in page widths. */
+fun LiveThing.reach(map: SheetMap): Pair<Float, Float> {
+    val x = map.toShown.x(cx, cy); val y = map.toShown.y(cx, cy)
+    val t = toPage()
+    // One page width along its lines, as it's shown.
+    val dx = map.toShown.x(t.x(1f, 0f), t.y(1f, 0f)) - x; val dy = map.toShown.y(t.x(1f, 0f), t.y(1f, 0f)) - y
+    fun until(dx: Float, dy: Float): Float {
+        fun one(at: Float, d: Float, end: Float) = if (d > 1e-3f) (end - at) / d else if (d < -1e-3f) -at / d else Float.MAX_VALUE
+        return min(one(x, dx, map.width), one(y, dy, map.height)).coerceIn(0f, 10f)
+    }
+    return until(-dx, -dy) to until(dx, dy)
+}
+
 /** Is (x, y) on [mark]? [slop] makes thin and small things easier to hit. */
 fun hits(mark: LiveMark, x: Float, y: Float, slop: Float, text: (LiveText) -> Pair<Float, Float>): Boolean = when (mark) {
     is LiveThing -> {

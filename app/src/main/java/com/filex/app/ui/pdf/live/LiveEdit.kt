@@ -73,6 +73,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -129,8 +130,8 @@ internal fun LiveEdit(s: LiveSession, stage: LiveStage, modifier: Modifier = Mod
         if (s.tool == LiveTool.MARK && page != null) hands.layer = s.text(page.from)?.takeIf { it.hasText }
     }
 
-    // A tool, a closer look or typing give the page the whole width.
-    val wide = s.tool != null || s.typing != null || stage.zoom > 1.02f
+    // Work on the page and a closer look give it the whole width.
+    val wide = s.focused || stage.zoom > 1.02f
     LaunchedEffect(wide) { stage.wide.animateTo(if (wide) 1f else 0f, spatial) }
     // While places change their width, the page being looked at stays where it is.
     LaunchedEffect(stage) {
@@ -267,6 +268,9 @@ private suspend fun carry(s: LiveSession, stage: LiveStage, held: Lifted, dp: Fl
     }
 }
 
+/** Where the paper lies within the area of the pages: tests put their fingers on exact spots of it. */
+internal val SheetPlace = SemanticsPropertyKey<() -> Placed>("SheetPlace")
+
 @Composable
 private fun PageCell(s: LiveSession, stage: LiveStage, p: LivePage, modifier: Modifier) {
     val index = s.doc.indexOf(p.id)
@@ -276,8 +280,10 @@ private fun PageCell(s: LiveSession, stage: LiveStage, p: LivePage, modifier: Mo
     val whole = here && s.tool == LiveTool.CROP
     val sharp = if (here) sharpPart(s, p, stage.zoom, stage.pan, stage.area, stage.wide.value, whole) { seenPart(stage, p, whole) } else null
     val held = stage.lifted?.page == p.id
+    val place = remember(stage, p, whole) { { stage.placed(p, whole) } }
     Canvas(modifier.semantics {
         contentDescription = "Page ${index + 1}"
+        this[SheetPlace] = place
         // The same without holding and carrying, for those who can't.
         customActions = listOfNotNull(
             if (index > 0) CustomAccessibilityAction("Move one place back") { s.edit { it.move(p.id, index - 1) }; s.show(p.id); true } else null,

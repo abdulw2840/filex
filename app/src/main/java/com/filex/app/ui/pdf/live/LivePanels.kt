@@ -42,7 +42,6 @@ import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
-import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Crop
@@ -55,6 +54,7 @@ import androidx.compose.material.icons.rounded.FlipToBack
 import androidx.compose.material.icons.rounded.FlipToFront
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.FormatColorFill
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.HideSource
 import androidx.compose.material.icons.rounded.HorizontalRule
@@ -64,7 +64,6 @@ import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.TextFields
-import androidx.compose.material.icons.rounded.Title
 import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -137,7 +136,7 @@ private val markers = listOf(0xFFFFEB3B, 0xFFA5F26B, 0xFF7FD8FF, 0xFFFFA6C9, 0xF
 @Composable
 internal fun LiveBottom(s: LiveSession, stage: LiveStage, does: LiveActions) {
     // While a text is typed, everything about it is right above the keyboard.
-    val what: Any = s.tool ?: if (s.selection != null && s.typing == null) "thing" else "strip"
+    val what: Any = s.tool ?: if (s.selection != null && s.typing == null && s.focused) "thing" else "strip"
     // The keyboard only pushes this up for a field in here.
     var writing by remember { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -287,10 +286,7 @@ internal fun Hint(text: String) = Text(text, Modifier.padding(horizontal = 4.dp)
 
 @Composable
 private fun DrawPanel(s: LiveSession) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        IconOption(!s.eraser, Icons.Rounded.Brush, "Pen", { s.eraser = false })
-        IconOption(s.eraser, Icons.Rounded.CheckBoxOutlineBlank, "Eraser", { s.eraser = true })
-    }
+    OptionGrid(listOf(false to "Pen", true to "Eraser"), s.eraser) { s.eraser = it }
     if (s.eraser) Hint("Wipe over a line to remove it. Two fingers zoom.")
     else {
         Dots(inks, s.penColor) { s.penColor = it }
@@ -448,7 +444,7 @@ private fun ThingOptions(s: LiveSession, m: LiveMark) {
                 IconOption(m.bold, Icons.Rounded.FormatBold, "Bold", { s.replace(m.copy(bold = !m.bold)) })
                 val (icon, next) = when (m.align) { 0 -> Icons.AutoMirrored.Rounded.FormatAlignLeft to 1; 1 -> Icons.Rounded.FormatAlignCenter to 2; else -> Icons.AutoMirrored.Rounded.FormatAlignRight to 0 }
                 IconOption(false, icon, "Alignment", { s.replace(m.copy(align = next)) })
-                IconOption(m.back != null, Icons.Rounded.Title, "Background", { s.replace(m.copy(back = if (m.back == null) 0xFFFFFFFF.toInt() else null)) })
+                IconOption(m.back != null, Icons.Rounded.FormatColorFill, "Background", { s.replace(m.copy(back = if (m.back == null) 0xFFFFFFFF.toInt() else null)) })
             }
             Dots(inks, m.color) { s.textColor = it; s.replace(m.copy(color = it)) }
             if (m.back != null) { FxLabel("Behind the text"); Dots(markers + inks, m.back) { s.replace(m.copy(back = it)) } }

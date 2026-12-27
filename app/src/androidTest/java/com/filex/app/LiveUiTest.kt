@@ -23,20 +23,25 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.filex.app.core.pdf.LiveBand
+import com.filex.app.core.pdf.LiveFonts
 import com.filex.app.core.pdf.LiveHide
 import com.filex.app.core.pdf.LiveInk
+import com.filex.app.core.pdf.LivePicture
 import com.filex.app.core.pdf.LiveShape
 import com.filex.app.core.pdf.LiveSign
 import com.filex.app.core.pdf.LiveText
 import com.filex.app.core.pdf.PageFrom
+import com.filex.app.core.pdf.inWidths
 import com.filex.app.data.ThemeMode
 import com.filex.app.ui.Screen
 import com.filex.app.ui.pdf.live.LiveSession
 import com.filex.app.ui.pdf.live.PdfLiveScreen
+import com.filex.app.ui.pdf.live.SheetPlace
+import com.filex.app.ui.pdf.live.Touch
+import com.filex.app.ui.pdf.live.frame
 import com.filex.app.ui.theme.FilexTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -71,6 +76,18 @@ class LiveUiTest {
     }
 
     private fun tool(name: String) { rule.onNodeWithText(name).performScrollTo().performClick(); settle(600) }
+    private fun done() { rule.onNodeWithContentDescription("Done").performClick(); settle(600) }
+
+    /** How the page that's shown lies on the screen, and how far down its area starts. */
+    private fun sheet() = rule.onNodeWithContentDescription("Page ${s.index + 1}").fetchSemanticsNode().let { it.config[SheetPlace]() to it.positionInRoot.y }
+    /** Where a place on the page (in page widths) is on the screen. */
+    private fun at(x: Float, y: Float) = sheet().let { (p, top) -> p.toScreen(x, y) + Offset(0f, top) }
+    private fun drag(from: Offset, to: Offset, lift: Boolean = true) = rule.onRoot().performTouchInput { down(from); for (i in 1..12) moveTo(from + (to - from) * (i / 12f), 16); if (lift) up() }
+    /** The button that makes the selected thing bigger and turns it. */
+    private fun sizeGrip(): Offset = sheet().let { (p, top) ->
+        val d = Samples.ctx.resources.displayMetrics.density
+        frame(s.selection!!, p, Touch(d, 8 * d, 400))[2] + Offset(0f, top)
+    }
     private fun ids() = s.doc.pages.map { (it.from as PageFrom.Pdf).index }
 
     @Test fun pagesLikeAHomeScreen() {
@@ -106,6 +123,17 @@ class LiveUiTest {
         // One step back puts it where it was.
         rule.onNodeWithContentDescription("Undo").performClick(); settle()
         assertEquals(listOf(0, 1, 2, 3, 4), ids())
+        // A picture that covers most of the page doesn't get in the way: swiping over it still leads to the next page.
+        val from = s.index
+        rule.runOnIdle { s.put(LivePicture(s.id(), 0.5f, 0.7f, 0f, Samples.picture(File(dir, "big.png"), 300, 400).path, 0.8f, 1.33f), select = false) }
+        settle()
+        val big = s.page!!.marks.single()
+        drag(at(0.75f, 0.7f), at(0.1f, 0.7f)); settle()
+        assertEquals("swiped on", from + 1, s.index)
+        assertEquals("and the picture stayed", big, s.doc.pages[from].marks.single())
+        rule.onNodeWithContentDescription("Undo").performClick(); settle()
+        assertEquals("undone, and shown", from, s.index)
+        assertTrue(s.page!!.marks.isEmpty())
         // Turn and remove, right on the page.
         rule.onNodeWithContentDescription("Rotate page ${s.index + 1}").performClick(); settle()
         assertEquals(90, s.page!!.turn)
@@ -129,45 +157,112 @@ class LiveUiTest {
         rule.onNode(hasSetTextAction()).performTextInput("Hello, live!")
         settle(900)
         shot("10-typing")
-        rule.onNodeWithContentDescription("Done").performClick(); settle()
+        done()
         shot("11-text-selected")
-        val t = s.page!!.marks.single() as LiveText
+        fun text() = s.page!!.marks.first() as LiveText
+        val t = text()
         assertEquals("Hello, live!", t.text)
-        // Dragging it: the finger lands on it and it follows.
-        rule.onRoot().performTouchInput { down(center.copy(y = height * 0.44f)); for (i in 1..10) moveBy(Offset(0f, height * 0.012f), 16); up() }
-        settle()
+        // Dragging it: it follows the finger exactly.
+        drag(at(t.cx, t.cy), at(t.cx + 0.1f, t.cy + 0.2f)); settle()
         shot("12-dragged")
-        // Put away; a tap beside it.
-        rule.onNodeWithContentDescription("Done").performClick(); settle(500)
+        assertEquals(t.cx + 0.1f, text().cx, 0.01f); assertEquals(t.cy + 0.2f, text().cy, 0.01f)
+        // Bigger, by its corner.
+        val mid = at(text().cx, text().cy)
+        drag(sizeGrip(), mid + (sizeGrip() - mid) * 1.5f); settle()
+        assertEquals("one and a half times as large", t.size * 1.5f, text().size, t.size * 0.12f)
+        assertEquals("and still level", 0f, text().turn, 0.01f)
+        shot("12a-bigger")
+        // Put away.
+        done()
         assertEquals(null, s.selected)
+
+        // Taken along without selecting it first. Its options wait until it's let go: nothing shifts under the finger.
+        val free = text()
+        drag(at(free.cx, free.cy), at(free.cx - 0.15f, free.cy + 0.1f), lift = false)
+        shot("12b-carried")
+        assertEquals(free.id, s.selected)
+        rule.onNodeWithText("Sign").assertExists()
+        rule.onRoot().performTouchInput { up() }; settle()
+        assertEquals(free.cx - 0.15f, text().cx, 0.01f); assertEquals(free.cy + 0.1f, text().cy, 0.01f)
+        rule.onNodeWithContentDescription("Delete Text").assertExists()
+        done()
+
+        // Held still, the finger means the page, also where something lies on it.
+        val still = text()
+        rule.mainClock.autoAdvance = false
+        val on = at(still.cx, still.cy)
+        rule.onRoot().performTouchInput { down(on) }
+        settle(700)
+        shot("12c-page-held-by-a-text")
+        rule.onNodeWithText("Page 1").assertExists()
+        rule.onRoot().performTouchInput { up() }
+        settle(1200)
+        rule.mainClock.autoAdvance = true
+        settle(300)
+        assertEquals("the text is where it was", still, text())
+        assertEquals("and so is the page", listOf(0, 1, 2, 3), ids())
+
+        // A long line goes on in the next one before it runs off the page.
+        tool("Text")
+        rule.onNode(hasSetTextAction()).performTextInput("A line that is far too long for the page goes on in the next one by itself, and then in another")
+        settle()
+        shot("12d-long-text")
+        done()
+        val long = s.selection as LiveText
+        val (w, h) = LiveFonts.size(long)
+        assertTrue("within the page: $w", long.cx - w / 2 >= 0f && long.cx + w / 2 <= 1f)
+        assertTrue("several lines", h > 2 * long.size)
+        // Writing on keeps its first line and its left edge where they are.
+        rule.onNodeWithContentDescription("Change the text").performScrollTo().performClick(); settle()
+        rule.onNode(hasSetTextAction()).performTextInput(". And one more sentence, long enough for a line of its own.")
+        settle()
+        done()
+        val longer = s.selection as LiveText
+        val (w2, h2) = LiveFonts.size(longer)
+        assertTrue(h2 > h)
+        assertEquals("the left edge", long.cx - w / 2, longer.cx - w2 / 2, 0.002f); assertEquals("the first line", long.cy - h / 2, longer.cy - h2 / 2, 0.002f)
+        rule.onNodeWithContentDescription("Delete Text").performClick(); settle(600)
+        assertEquals(1, s.page!!.marks.size)
 
         tool("Draw")
         shot("13-draw")
-        rule.onRoot().performTouchInput { down(Offset(width * 0.25f, height * 0.5f)); for (i in 1..30) moveTo(Offset(width * (0.25f + i * 0.016f), height * (0.5f + 0.03f * kotlin.math.sin(i / 3f))), 12); up() }
+        val wave = List(31) { i -> at(0.2f + i * 0.02f, 0.85f + 0.05f * kotlin.math.sin(i / 3f)) }
+        rule.onRoot().performTouchInput { down(wave[0]); for (i in 1..30) moveTo(wave[i], 12); up() }
         settle(400)
-        assertTrue(s.page!!.marks.last() is LiveInk)
+        val ink = s.page!!.marks.last() as LiveInk
+        assertEquals("drawn where the finger was", 0.2f, ink.trail.x(0), 0.005f); assertEquals(0.85f, ink.trail.y(0), 0.005f)
+        assertEquals(0.8f, ink.trail.x(ink.trail.size - 1), 0.005f)
         shot("14-drawn")
-        rule.onNodeWithContentDescription("Done").performClick(); settle(500)
+        // Wiped away and brought back.
+        rule.onNodeWithText("Eraser").performClick(); settle(300)
+        shot("14a-eraser")
+        drag(wave[15] - Offset(0f, 60f), wave[15] + Offset(0f, 60f)); settle(400)
+        assertFalse(s.page!!.marks.any { it is LiveInk })
+        rule.onNodeWithContentDescription("Undo").performClick(); settle(400)
+        assertTrue(s.page!!.marks.last() is LiveInk)
+        done()
 
         tool("Highlight")
         settle(1500)
-        rule.onRoot().performTouchInput { down(Offset(width * 0.2f, height * 0.262f)); for (i in 1..12) moveTo(Offset(width * (0.2f + i * 0.04f), height * 0.262f), 16); up() }
-        settle(400)
+        // Along the first line of the text.
+        drag(at(0.13f, 0.244f), at(0.5f, 0.244f)); settle(400)
         shot("15-highlighted")
-        assertTrue("it follows the text: ${s.page!!.marks.last()}", s.page!!.marks.last() is LiveBand || s.page!!.marks.last() is LiveInk)
-        rule.onNodeWithContentDescription("Done").performClick(); settle(500)
+        val band = (s.page!!.marks.last() as LiveBand).boxes.single()
+        assertEquals("from the first word on", 72f / 595f, band.left, 0.01f)
+        assertTrue("as far as the finger went: ${band.right}", band.right in 0.48f..0.6f)
+        done()
 
         tool("Shapes")
-        rule.onRoot().performTouchInput { down(Offset(width * 0.3f, height * 0.5f)); for (i in 1..10) moveBy(Offset(width * 0.03f, height * 0.01f), 16); up() }
-        settle(400)
-        assertTrue(s.page!!.marks.last() is LiveShape)
+        drag(at(0.3f, 1.05f), at(0.6f, 1.2f)); settle(400)
+        val shape = s.page!!.marks.last() as LiveShape
+        assertEquals(0.3f, shape.width, 0.01f); assertEquals(0.15f, shape.height, 0.01f); assertEquals(0.45f, shape.cx, 0.01f)
         shot("16-shape")
-        rule.onNodeWithContentDescription("Done").performClick(); settle(500)
+        done()
 
         tool("Redact")
-        rule.onRoot().performTouchInput { down(Offset(width * 0.15f, height * 0.36f)); for (i in 1..10) moveBy(Offset(width * 0.04f, height * 0.006f), 16); up() }
-        settle(400)
-        assertTrue(s.page!!.marks.last() is LiveHide)
+        drag(at(0.2f, 0.6f), at(0.5f, 0.7f)); settle(400)
+        val hide = (s.page!!.marks.last() as LiveHide).box
+        assertEquals(0.2f, hide.left, 0.01f); assertEquals(0.6f, hide.top, 0.01f); assertEquals(0.5f, hide.right, 0.01f); assertEquals(0.7f, hide.bottom, 0.01f)
         shot("17-blacked-out")
         // Cancelling a tool takes back what it did, and nothing else.
         val before = s.page!!.marks.size
@@ -184,9 +279,17 @@ class LiveUiTest {
         shot("18-words")
         rule.onNodeWithContentDescription("Done").performClick(); settle(500)
 
+        // Cropped by a corner, and undone again.
         tool("Crop")
+        val high = sheet().first.map.ratio
+        drag(at(0f, 0f), at(0.1f, 0.1f)); settle(400)
         shot("19-crop")
-        rule.onNodeWithContentDescription("Cancel Crop").performClick(); settle(500)
+        done()
+        val crop = s.page!!.crop!!
+        assertEquals(0.1f, crop.left, 0.01f); assertEquals(0.1f / high, crop.top, 0.01f); assertEquals(0f, crop.right, 0.001f); assertEquals(0f, crop.bottom, 0.001f)
+        shot("19a-cropped")
+        rule.onNodeWithContentDescription("Undo").performClick(); settle(500)
+        assertEquals(null, s.page!!.crop)
         tool("Watermark"); shot("20-watermark")
         rule.onNodeWithContentDescription("Done").performClick(); settle(500)
         tool("Numbers"); shot("21-numbers")
@@ -237,7 +340,7 @@ class LiveUiTest {
         rule.onNodeWithContentDescription("Find in document").performClick(); settle(600)
         shot("31c-find")
         rule.onNode(hasSetTextAction()).performTextInput("delta")
-        rule.waitUntil(15_000) { rule.onAllNodesWithText("1 of ", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(30_000) { rule.onAllNodesWithText("1 of 1 · page 4").fetchSemanticsNodes().isNotEmpty() }
         settle()
         shot("32-found")
         assertEquals(3, s.index)
@@ -249,13 +352,35 @@ class LiveUiTest {
         assertTrue(s.hasForm)
         tool("Fill form")
         shot("34-form")
-        val spot = s.spots.values.flatten().first()
-        // Where the first field is: the page fills the width while a tool is open.
-        val p = rule.onNodeWithContentDescription("Page 4")
-        assertNotNull(p)
-        rule.onRoot().performTouchInput { val w = width.toFloat(); down(Offset(w * (spot.box.left + spot.box.right) / 2, height * 0.5f)); up() }
+        val field = s.spots.values.flatten().first { it.field.name == "name" }.box.inWidths(sheet().first.map.ratio)
+        val on = at((field.left + field.right) / 2, (field.top + field.bottom) / 2)
+        rule.onRoot().performTouchInput { down(on); up() }
         settle(600)
+        rule.onNode(hasSetTextAction()).performTextInput("Ada Lovelace")
+        settle()
         shot("35-form-tapped")
+        rule.onNodeWithText("Done").performClick()
+        // The answer is drawn into the page a moment later.
+        settle(2500)
+        shot("36-form-filled")
+        assertEquals("Ada Lovelace", s.doc.form.values.single())
+        if (s.tool != null) done()
+        // Back to reading: what was searched for is still there, and nothing jumps.
+        rule.onNodeWithContentDescription("Read").performClick(); settle(1500)
+        rule.waitUntil(30_000) { rule.onAllNodesWithText("1 of 1 · page 4").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(3, s.index)
+        shot("36a-back-to-reading")
+        // Only the text.
+        rule.onNodeWithText("Save").performClick(); settle()
+        rule.onNodeWithText("Only the text").performClick(); settle(300)
+        shot("37-save-text")
+        rule.onAllNodesWithText("Save").let { all -> all[all.fetchSemanticsNodes().size - 1].performScrollTo().performClick() }
+        rule.waitUntil(60_000) { rule.onAllNodesWithText("Keep editing").fetchSemanticsNodes().isNotEmpty() }
+        settle()
+        shot("38-text-saved")
+        val made = File(android.os.Environment.getExternalStorageDirectory(), "FileX/PDF").listFiles()!!.filter { it.name.startsWith("read_edited") && it.extension == "txt" }.maxBy { it.lastModified() }.readText()
+        for (word in listOf("ALPHA", "BRAVO", "CHARLIE", "DELTA", "Jane Example")) assertTrue(word, word in made)
+        assertTrue("text alone doesn't count as saved", s.changed)
     }
 
     @Test fun startingWithNothingAndInTheDark() {

@@ -126,7 +126,7 @@ internal fun LiveGrid(s: LiveSession, modifier: Modifier = Modifier, onSavePages
                     GridAction("Rotate", { s.turnPages(picked) }, icon = Icons.AutoMirrored.Rounded.RotateRight)
                     GridAction("Copy", { s.duplicatePages(picked) }, icon = Icons.Rounded.LibraryAdd)
                     GridAction("Save as a new PDF", { onSavePages(picked) }, icon = Icons.Rounded.Save)
-                    GridAction("Remove", { s.removePages(picked); ticked = emptySet() }, icon = Icons.Rounded.DeleteOutline)
+                    GridAction("Remove", { if (s.removePages(picked)) ticked = emptySet() }, icon = Icons.Rounded.DeleteOutline)
                 }
             }
         }

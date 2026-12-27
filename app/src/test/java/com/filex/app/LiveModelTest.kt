@@ -38,6 +38,7 @@ import com.filex.app.core.pdf.beforeTurn
 import com.filex.app.core.pdf.hits
 import com.filex.app.core.pdf.moved
 import com.filex.app.core.pdf.onPage
+import com.filex.app.core.pdf.reach
 import com.filex.app.core.pdf.scaled
 import com.filex.app.core.pdf.whereChanged
 import com.filex.app.ui.pdf.live.inkOf
@@ -139,6 +140,20 @@ class LiveModelTest {
     }
 
     // ---- pages
+
+    @Test fun aLineKnowsWhereThePageEnds() {
+        val text = LiveText(1, 0.3f, 0.5f, 0f, "x", 0.05f, 0, Face.SANS)
+        fun near(a: Pair<Float, Float>, b: Pair<Float, Float>) { assertEquals(a.first, b.first, 1e-3f); assertEquals(a.second, b.second, 1e-3f) }
+        val plain = SheetMap(600f, 900f)
+        near(0.3f to 0.7f, text.reach(plain))
+        // Upside down it's the other way round; upright, the height counts (1.5 widths).
+        near(0.7f to 0.3f, text.copy(turn = 180f).reach(plain))
+        near(0.5f to 1.0f, text.copy(turn = 90f).reach(plain))
+        // What's cropped off can't be written on.
+        near(0.2f to 0.5f, text.reach(SheetMap(600f, 900f, 0, Margins(0f, 0f, 0.1f, 0.2f))))
+        // On a page that lies on its side, a text that's upright to the eye runs along the page's height.
+        near(1.0f to 0.5f, text.copy(turn = -90f).reach(SheetMap(600f, 900f, 90)))
+    }
 
     @Test fun pagesMoveLikeOnAHomeScreen() {
         val d = pages(5)

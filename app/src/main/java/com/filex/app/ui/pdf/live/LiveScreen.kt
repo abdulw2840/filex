@@ -111,7 +111,13 @@ fun PdfLiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> 
     val graph = (context.applicationContext as FilexApp).graph
     val s = remember(screen) { (screen.session as? LiveSession) ?: LiveSession(context).also { screen.session = it } }
     val reading = remember(s) { (screen.reading as? LiveReading) ?: LiveReading().also { screen.reading = it } }
-    DisposableEffect(s) { onDispose { if (!isOpen()) { s.close(keepDraft = true); screen.session = null } } }
+    DisposableEffect(s) {
+        screen.onGone = null
+        onDispose {
+            val end = { s.close(keepDraft = true); screen.session = null }
+            if (isOpen()) screen.onGone = end else end()
+        }
+    }
     var pick by remember { mutableStateOf<Pick?>(null) }
     var adding by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
@@ -137,7 +143,7 @@ fun PdfLiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> 
             AnimatedVisibility(!quiet, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
                 Column(Modifier.background(MaterialTheme.colorScheme.surface)) {
                     Bar(s, reading, ::leave) { s.finishTyping(); s.leaveTool(keep = true); saving = true }
-                    AnimatedVisibility(s.tool == null, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) { Views(s) }
+                    AnimatedVisibility(!s.focused, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) { Views(s) }
                 }
             }
             AnimatedContent(s.view, Modifier.weight(1f).fillMaxWidth(), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "view") { view ->

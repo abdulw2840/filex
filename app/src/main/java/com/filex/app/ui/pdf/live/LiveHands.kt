@@ -96,6 +96,8 @@ internal abstract class Grab {
     open fun tap() = end()
     /** Counts from the very first dot, not only once the finger has clearly moved: small letters are small moves. */
     open val eager = false
+    /** Nothing has come of it yet: a finger that's just held still means the page under it. */
+    open val loose = false
     /** A second finger came: it was the start of a pinch. */
     open fun cancel() {}
 }
@@ -112,6 +114,9 @@ internal class LiveHands(
     private var lastAt = Offset.Zero
 
     private val whole get() = s.tool == LiveTool.CROP
+
+    /** Where the page is right now: it may still be settling into its place while a finger is already at work on it. */
+    private fun now(at: Placed) = s.page?.let { stage.placed(it, whole) } ?: at
 
     // ------------------------------------------------------------------------------------------ what a finger takes hold of
 
@@ -137,8 +142,17 @@ internal class LiveHands(
             LiveTool.HIDE -> if (on && !s.hideWords) Hide(at, p) else null
             LiveTool.CROP -> Crop(at, p)
             LiveTool.WATERMARK -> if (on && s.doc.watermark?.tiled == false) Water(at, p) else null
+            // What's on the page comes along right away, without being selected first.
+            null -> markAt(page, at, p, touch) { it is LiveThing || it is LiveHide || (it is LiveInk && !it.marker) }?.takeIf { !large(it, at) }?.let { Take(it, at, p) }
             else -> null
         }
+    }
+
+    /** It takes up so much of the page, or of the screen, that a finger on it rather wants to swipe to the next page. */
+    private fun large(m: LiveMark, at: Placed): Boolean {
+        val b = at.toScreen(boxAround(m, textSize))
+        val size = (b.right - b.left) * (b.bottom - b.top)
+        return size > 0.2f * at.width * at.height || size > 0.2f * stage.area.width * stage.area.height
     }
 
     private fun inside(c: List<Offset>, p: Offset): Boolean {
@@ -174,6 +188,7 @@ internal class LiveHands(
         private val box = boxAround(m, textSize)
         private var snapped = false to false
         override fun move(p: Offset, older: List<Offset>) {
+            val at = now(at)
             val q = at.toPage(p)
             var dx = q.x - from.x; var dy = q.y - from.y
             // Eases into the middle of the page, across and down.
@@ -196,6 +211,18 @@ internal class LiveHands(
             if (m is LiveText) s.typing = m.id
         }
         override fun cancel() = end()
+    }
+
+    /** Something that isn't selected yet: a tap selects it, pulling at it takes it along. */
+    private inner class Take(val m: LiveMark, val at: Placed, val start: Offset) : Grab() {
+        private var going: Move? = null
+        override val loose get() = going == null
+        private fun pick() { s.finishTyping(); s.selected = m.id }
+        // Its options open when it's let go: until then nothing may shift under the finger.
+        override fun move(p: Offset, older: List<Offset>) { (going ?: Move(m, at, start).also { s.hold(); pick(); going = it }).move(p, older) }
+        override fun end() { going?.end(); s.release() }
+        override fun tap() = pick()
+        override fun cancel() { going?.cancel(); s.release() }
     }
 
     /** Bigger, smaller and turned, all with one finger. */
@@ -272,7 +299,7 @@ internal class LiveHands(
         override val eager get() = !straight
         init { add(start); show() }
         private fun add(p: Offset) {
-            val q = at.toPage(p)
+            val q = now(at).toPage(p)
             if (n > 0 && hypot(q.x - xy[(n - 1) * 2], q.y - xy[(n - 1) * 2 + 1]) < 0.0012f) return
             if ((n + 1) * 2 > xy.size) xy = xy.copyOf(xy.size * 2)
             xy[n * 2] = q.x; xy[n * 2 + 1] = q.y; n++
@@ -301,6 +328,7 @@ internal class LiveHands(
     private inner class Erase(val at: Placed) : Grab() {
         override fun move(p: Offset, older: List<Offset>) {
             val page = s.page ?: return
+            val at = now(at)
             val gone = (older + p).mapNotNull { markAt(page, at, it, touch) { m -> m is LiveInk || m is LiveBand } }.map { it.id }.toSet()
             stage.eraser = p
             if (gone.isNotEmpty()) { s.live { it.take(s.current, gone) }; tick() }
@@ -317,7 +345,7 @@ internal class LiveHands(
         private fun band(id: Long) = LiveBand(id, boxes(), s.markColor, s.markStyle)
         private fun show() { stage.draft = if (boxes().isEmpty()) null else band(-1) }
         override fun move(p: Offset, older: List<Offset>) {
-            val q = at.toPage(p)
+            val q = now(at).toPage(p)
             val i = text.charAt(q.x, q.y / at.map.ratio) ?: return
             // Whole words, in whichever direction the finger goes.
             val w = text.wordAt(i)
@@ -336,9 +364,9 @@ internal class LiveHands(
     }
 
     private inner class Shape(val at: Placed, val start: Offset) : Grab() {
-        private var last = start
+        private val a = at.toPage(start)
+        private var b = a
         private fun shape(id: Long): LiveShape? {
-            val a = at.toPage(start); val b = at.toPage(last)
             val fill = if (s.shapeFilled) s.shapeColor else null
             if (s.shape == ShapeKind.LINE || s.shape == ShapeKind.ARROW) {
                 val len = hypot(b.x - a.x, b.y - a.y)
@@ -346,11 +374,13 @@ internal class LiveHands(
                 val (angle, _) = straighten(Math.toDegrees(atan2(b.y - a.y, b.x - a.x).toDouble()).toFloat())
                 return LiveShape(id, (a.x + b.x) / 2, (a.y + b.y) / 2, angle, s.shape, len, 0f, s.shapeColor, s.shapeLine)
             }
-            val w = abs(last.x - start.x) / at.unit; val h = abs(last.y - start.y) / at.unit
+            // As wide and as high as it's seen, on a turned page too.
+            val m = at.map
+            val w = abs(m.toShown.x(b.x, b.y) - m.toShown.x(a.x, a.y)) / m.baseW; val h = abs(m.toShown.y(b.x, b.y) - m.toShown.y(a.x, a.y)) / m.baseW
             if (max(w, h) * at.unit < 8 * touch.dp) return null
             return LiveShape(id, (a.x + b.x) / 2, (a.y + b.y) / 2, -at.map.turn.toFloat(), s.shape, max(w, 0.01f), max(h, 0.01f), s.shapeColor, s.shapeLine, fill)
         }
-        override fun move(p: Offset, older: List<Offset>) { last = p; stage.draft = shape(-1) }
+        override fun move(p: Offset, older: List<Offset>) { b = now(at).toPage(p); stage.draft = shape(-1) }
         override fun end() { stage.draft = null; shape(s.id())?.let { s.put(it) } }
         override fun tap() {
             stage.draft = null
@@ -365,14 +395,12 @@ internal class LiveHands(
     }
 
     private inner class Hide(val at: Placed, val start: Offset) : Grab() {
-        private var last = start
-        private fun box(): PdfBox? {
-            fun on(p: Offset) = Offset(p.x.coerceIn(at.left, at.left + at.width), p.y.coerceIn(at.top, at.top + at.height))
-            val a = at.toPage(on(start)); val b = at.toPage(on(last))
-            return PdfBox(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)).takeIf { (it.right - it.left) * at.unit > 6 * touch.dp && (it.bottom - it.top) * at.unit > 4 * touch.dp }
-        }
+        private val a = at.toPage(start)
+        private var b = a
+        private fun box() = PdfBox(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)).takeIf { (it.right - it.left) * at.unit > 6 * touch.dp && (it.bottom - it.top) * at.unit > 4 * touch.dp }
         override fun move(p: Offset, older: List<Offset>) {
-            last = p
+            // Up to the edge of the page, not further.
+            b = now(at).let { it.toPage(Offset(p.x.coerceIn(it.left, it.left + it.width), p.y.coerceIn(it.top, it.top + it.height))) }
             // See-through until the finger lifts, so it shows what it will cover.
             stage.draft = box()?.let { LiveHide(-1, it, (s.hideColor and 0xFFFFFF) or 0x8C000000.toInt()) }
         }
@@ -508,6 +536,7 @@ internal suspend fun PointerInputScope.liveTouches(
     s: LiveSession, stage: LiveStage, hands: LiveHands, touch: Touch, lift: (Offset) -> Unit, drop: () -> Unit, settle: () -> Unit,
 ) = awaitEachGesture {
     val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+    s.release()
     // A page that's just landing: wait for it.
     if (stage.lifted != null) { while (true) { val e = awaitPointerEvent(PointerEventPass.Initial); e.changes.forEach { it.consume() }; if (e.changes.none { it.pressed }) break }; return@awaitEachGesture }
     hands.landed(first.position)
@@ -515,7 +544,7 @@ internal suspend fun PointerInputScope.liveTouches(
     val rolling = stage.list.isScrollInProgress
     var grab: Grab? = if (rolling) null else hands.grab(first.position)
     if (grab != null) first.consume()
-    val mayLift = grab == null && !rolling && hands.canLift(first.position)
+    val mayLift = (grab == null || grab.loose) && !rolling && hands.canLift(first.position)
     var moved = false
     var held = false
     var two = false
@@ -526,7 +555,7 @@ internal suspend fun PointerInputScope.liveTouches(
     while (true) {
         val ev = if (mayLift && !moved && !held && !two) withTimeoutOrNull((touch.hold - (time - first.uptimeMillis)).coerceAtLeast(1)) { awaitPointerEvent(PointerEventPass.Initial) }
             else awaitPointerEvent(PointerEventPass.Initial)
-        if (ev == null) { held = true; lift(first.position); continue }
+        if (ev == null) { held = true; grab = null; lift(first.position); continue }
         time = ev.changes.first().uptimeMillis
         val down = ev.changes.filter { it.pressed }
         if (down.isEmpty()) { if (grab != null || held || two || panned) ev.changes.forEach { it.consume() }; break }

@@ -41,6 +41,9 @@ import com.filex.app.core.pdf.SheetMap
 import com.filex.app.core.pdf.inWidths
 import com.filex.app.core.pdf.moved
 import com.filex.app.core.pdf.onPage
+import com.filex.app.core.pdf.placed
+import com.filex.app.core.pdf.reach
+import com.filex.app.core.pdf.toPage
 import com.filex.app.core.pdf.whereChanged
 import com.filex.app.core.pdf.withId
 import com.filex.app.util.Intents
@@ -199,6 +202,13 @@ internal class LiveSession(context: Context) {
     /** Steps there were when the tool was opened: cancelling goes back to them. */
     private var toolDepth = 0
     val selection: LiveMark? get() = selected?.let { doc.mark(current, it) }
+
+    private var frozen by mutableStateOf<Boolean?>(null)
+    /** One page, or something on it, has all the attention: it gets the room, and what's selected shows its options. */
+    val focused get() = frozen ?: (tool != null || typing != null || selection != null)
+    /** A finger takes something along: until it lets go, nothing else on the screen moves. */
+    fun hold() { frozen = focused }
+    fun release() { frozen = null }
 
     var penColor by mutableIntStateOf(0xFF1565C0.toInt())
     var penWidth by mutableFloatStateOf(0.005f)
@@ -471,15 +481,17 @@ internal class LiveSession(context: Context) {
 
     // ------------------------------------------------------------------------------------------ pages
 
-    fun removePages(ids: Set<Long>) {
+    /** False when they can't be removed: all of them are chosen. */
+    fun removePages(ids: Set<Long>): Boolean {
         val left = doc.pages.count { it.id !in ids }
-        if (left == 0) { say("A PDF needs at least one page"); return }
+        if (left == 0) { say("A PDF needs at least one page"); return false }
         val before = doc
         val n = doc.indexOf(ids.first()) + 1
         selected = null
-        if (!edit { it.remove(ids) }) return
+        if (!edit { it.remove(ids) }) return false
         keepPlace(before)
         say(if (ids.size == 1) "Page $n removed" else "${ids.size} pages removed", UNDO) { undo() }
+        return true
     }
 
     fun turnPages(ids: Set<Long>, by: Int = 90) = edit { it.turn(ids, by) }
@@ -556,6 +568,27 @@ internal class LiveSession(context: Context) {
         live { it.put(current, t) }
         selected = t.id
         typing = t.id
+    }
+
+    /**
+     * What's typed into [t] so far. [free]: it wasn't given a width of its own, so it's broken where it would run off the
+     * page. [fresh]: a new text grows around its middle; one that has its place already keeps the edge it's aligned to.
+     * The first line always stays where it is.
+     */
+    fun type(t: LiveText, text: String, free: Boolean, fresh: Boolean) {
+        val (w0, h0) = textSize(t)
+        var now = t.copy(text = text, wrap = if (free) 0f else t.wrap)
+        if (free) {
+            val (back, on) = page?.let { t.reach(map(it)) } ?: (0.45f to 0.45f)
+            val room = when { fresh || t.align == 1 -> 2 * minOf(back, on); t.align == 0 -> w0 / 2 + on; else -> back + w0 / 2 } - 0.02f
+            val most = room.coerceAtLeast(maxOf(0.25f, t.size * 2))
+            if (textSize(now).first > most) now = now.copy(wrap = most)
+        }
+        val (w1, h1) = textSize(now)
+        val dx = when { fresh || t.align == 1 -> 0f; t.align == 0 -> (w1 - w0) / 2; else -> (w0 - w1) / 2 }
+        val dy = (h1 - h0) / 2
+        val m = t.toPage()
+        liveReplace(now.placed(m.x(dx, dy), m.y(dx, dy)))
     }
 
     /** Typing is over. A text without a letter in it goes again. */
@@ -670,8 +703,9 @@ internal class LiveSession(context: Context) {
         else KeptWork(d, f, d.files.all { x -> File(x.path).let { it.isFile && it.length() == x.size && it.lastModified() == x.time } })
     }.sortedByDescending { it.draft.saved }
 
-    /** The user doesn't want it any more. */
-    fun forget(k: KeptWork) { kept = kept - k; scope.launch(Dispatchers.IO) { k.folder.deleteRecursively() } }
+    /** The user doesn't want it any more. Also when this is closed a moment later: otherwise it would be offered again. */
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+    fun forget(k: KeptWork) { kept = kept - k; kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) { k.folder.deleteRecursively() } }
 
     /** Goes on with [k]. */
     suspend fun resume(k: KeptWork): Boolean {

@@ -16,6 +16,8 @@ sealed interface Screen {
         /** The unfinished work, for as long as this page is open: kept here while another page covers it. */
         var session: Any? = null
         var reading: Any? = null
+        /** Puts that work away. Only there while another page covers this one: closed from up there, nobody else would. */
+        var onGone: (() -> Unit)? = null
     }
     /** QR studio, optionally reading the code in [picture] first. */
     data class Qr(val picture: String? = null) : Screen {
