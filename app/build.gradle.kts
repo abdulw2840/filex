@@ -156,6 +156,11 @@ dependencies {
     implementation(libs.apksig)
     implementation(libs.pdfbox.android)
     implementation(libs.zxing.core)
+    // Camera for the QR scanner (Apache-2.0); the codes themselves are read by zxing, on the phone.
+    implementation("androidx.camera:camera-core:1.7.0")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
     implementation(libs.telephoto.zoomable)
     // FTP & SFTP (Tools → FTP & SFTP): connecting to servers, and sharing this phone. All Apache-2.0 / CC0.
     implementation("commons-net:commons-net:3.13.0")

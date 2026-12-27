@@ -181,7 +181,7 @@ private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String
 /** [ok] is worked out once the task has finished (so it can count what was really saved). */
 private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String?, ok: () -> String, onShowFolder: (String) -> Unit, ctxApp: FilexApp, file: String? = null, locate: ((String) -> Unit)? = null) {
     val ops = ctxApp.graph.operations
-    val t = ops.tasks.first { l -> l.none { it.id == id && it.isActive } }.firstOrNull { it.id == id }
+    val t = ops.awaitEnd(id)
     val msg = when {
         t == null || (t.errors.isEmpty() && t.status is com.filex.app.core.ops.TaskStatus.Done) -> ok()
         t.status is com.filex.app.core.ops.TaskStatus.Failed -> "Failed: ${(t.status as com.filex.app.core.ops.TaskStatus.Failed).message}"

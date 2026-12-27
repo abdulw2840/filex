@@ -117,6 +117,9 @@ fun NetScreen(startOnShare: Boolean, url: String?, onClose: () -> Unit, onOpenSe
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = { Text("FTP & SFTP", fontWeight = FontWeight.SemiBold) },
+                actions = {
+                    if (tab == 0 && servers.isNotEmpty()) IconButton(onClick = { editing = Edit(null, null, scan = true) }) { Icon(Icons.Rounded.QrCodeScanner, "Add a server from its QR code") }
+                },
             )
         },
         floatingActionButton = {
@@ -146,6 +149,9 @@ fun NetScreen(startOnShare: Boolean, url: String?, onClose: () -> Unit, onOpenSe
                         Text("SFTP (SSH), FTP and FTPS", style = MaterialTheme.typography.labelLarge)
                         Button(onClick = { editing = Edit(null, null) }, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("Add a server")
+                        }
+                        FilledTonalButton(onClick = { editing = Edit(null, null, scan = true) }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Rounded.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("Scan another phone's code")
                         }
                     }
                 }
@@ -179,7 +185,7 @@ fun NetScreen(startOnShare: Boolean, url: String?, onClose: () -> Unit, onOpenSe
 }
 
 /** [server] null = a new one ([url]: an address to start from). */
-private data class Edit(val server: RemoteServer?, val url: String?)
+private data class Edit(val server: RemoteServer?, val url: String?, val scan: Boolean = false)
 
 @Composable
 private fun ServerRow(
@@ -235,7 +241,11 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
     val initial = edit.server
     val scope = rememberCoroutineScope()
     val cs = MaterialTheme.colorScheme
-    val id = remember { initial?.id ?: store.newId() }
+    val ownId = remember { initial?.id ?: store.newId() }
+    var id by remember { mutableStateOf(ownId) }
+    var scanning by remember { mutableStateOf(edit.scan) }
+    /** What the scanned code did to the form. */
+    var note by remember { mutableStateOf<String?>(null) }
 
     var protocol by remember { mutableStateOf(initial?.protocol ?: RemoteProtocol.SFTP) }
     var host by remember { mutableStateOf(initial?.host ?: "") }
@@ -264,6 +274,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
     var test by remember { mutableStateOf<TestResult?>(null) }
     var tried by remember { mutableStateOf(false) }
     var discardAsk by remember { mutableStateOf(false) }
+    var autoTest by remember { mutableStateOf(false) }
 
     /** Fills the form from an address (pasted into the address field, or handed over). */
     fun fill(u: ServerUrl) {
@@ -325,6 +336,47 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                 },
             )
         }
+    }
+
+    /** The code of a shared phone (or any sftp:// / ftp:// address): fills everything in and tries it. Says what's wrong otherwise. */
+    fun scanned(text: String): String? {
+        if (!ServerUrl.looksLikeOne(text)) return "That code isn't a server's address. On the other phone, open FTP & SFTP → Share this phone"
+        val u = ServerUrl.parse(text) ?: return "The address in that code can't be read"
+        // The same phone at a new address (routers hand them out anew): its saved entry is updated, not doubled.
+        val known = if (initial == null && u.key.isNotEmpty()) store.servers.value.firstOrNull { it.trusted == u.key && it.protocol == u.protocol } else null
+        // Only what the code says counts: nothing left over from a server typed in before.
+        user = ""; password = ""; anonymous = false; startPath = known?.startPath ?: ""
+        fill(u)
+        // Back to its own id otherwise: a second scan of another phone must not overwrite the entry the first one matched.
+        id = known?.id ?: ownId
+        if (known != null) { name = known.name; savePassword = known.savePassword } else if (initial == null || name.isBlank()) name = u.name
+        // The key was read off that phone's own screen, so it needn't be compared by hand. One already trusted for this
+        // very address is never replaced quietly: if it differs, connecting says so.
+        val here = address(u.protocol, u.host, u.port)
+        if (u.key.isNotEmpty() && (trusted == null || trustedFor != here)) { trusted = u.key; trustedFor = here }
+        note = when {
+            known != null -> "This is \"${known.title}\", saved before: its address is updated when you save."
+            u.password.isEmpty() -> "Filled in from the code. It has no password in it, so type that yourself."
+            else -> "Filled in from the code."
+        }
+        scanning = false
+        test = null
+        autoTest = u.password.isNotEmpty()
+        return null
+    }
+    // Once the fields hold the new values.
+    LaunchedEffect(autoTest) { if (autoTest) { autoTest = false; runTest() } }
+
+    if (scanning) {
+        // The form's fields stay as they are behind it.
+        com.filex.app.ui.qr.QrScanner(
+            title = "Scan QR code",
+            hint = "Point the camera at the code on the other phone: FTP & SFTP → Share this phone",
+            // Opened straight from the list: back goes there again.
+            onClose = { if (edit.scan && host.isBlank()) onClose(null) else scanning = false },
+            accept = ::scanned,
+        )
+        return
     }
 
     // Back with unsaved changes asks first.
@@ -410,6 +462,10 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
             Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            FilledTonalButton(onClick = { scanning = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Icon(Icons.Rounded.QrCodeScanner, null); Spacer(Modifier.width(10.dp)); Text("Scan QR code")
+            }
+            note?.let { Text(it, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = cs.primary) }
             FxCard("Server") {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     val kinds = listOf("SFTP" to RemoteProtocol.SFTP, "FTP" to RemoteProtocol.FTP, "FTPS" to RemoteProtocol.FTPS)
@@ -685,16 +741,7 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
                         IconButton(onClick = { Intents.copyText(context, "address", u); say("Address copied") }) { Icon(Icons.Rounded.ContentCopy, "Copy $u") }
                     }
                 }
-                urls.firstOrNull()?.let { first ->
-                    val qr = remember(first) { runCatching { com.filex.app.core.qr.QrRenderer.bitmap(first, com.filex.app.core.qr.QrStyle(), 480) }.getOrNull() }
-                    qr?.let {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Image(it.asImageBitmap(), "QR code for $first", Modifier.size(180.dp).clip(RoundedCornerShape(16.dp)))
-                        }
-                        Text("Scan to get the address on another phone", Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    }
-                }
+                if (urls.isNotEmpty()) ShareCode(state, config, fingerprint)
                 HorizontalDivider()
                 LoginRows(config, showPassword, { showPassword = it }, say)
                 if (state.sftpPort != null) fingerprint?.let { fp ->
@@ -755,6 +802,43 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
             }
         }
     }
+}
+
+/** The code another phone scans: address, login and this phone's SFTP key, so nothing has to be typed or compared there. */
+@Composable
+private fun ShareCode(state: com.filex.app.core.net.share.Share.State, config: ShareConfig, fingerprint: String?) {
+    val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val ways = state.addresses.flatMap { a ->
+        listOfNotNull(state.sftpPort?.let { Triple(RemoteProtocol.SFTP, a, it) }, state.ftpPort?.let { Triple(RemoteProtocol.FTP, a, it) })
+    }
+    var picked by remember { mutableStateOf(ways.first()) }
+    // A network that went away takes its address with it.
+    val way = picked.takeIf { it in ways } ?: ways.first()
+    var withLogin by rememberSaveable { mutableStateOf(true) }
+    val device = remember {
+        (runCatching { android.provider.Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull()?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL ?: "Phone").trim().take(30)
+    }
+    if (ways.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ways.forEach { w -> FilterChip(w == way, { picked = w }, label = { Text(w.first.name + if (state.addresses.size > 1) " · ${w.second}" else "") }) }
+    }
+    val link = ServerUrl(
+        way.first, way.second, way.third, if (withLogin) config.user else "", if (withLogin) config.password else "", "",
+        key = if (way.first == RemoteProtocol.SFTP) fingerprint.orEmpty() else "", name = device,
+    ).toLink()
+    val qr by produceState<android.graphics.Bitmap?>(null, link) {
+        value = withContext(Dispatchers.Default) { runCatching { com.filex.app.core.qr.QrRenderer.bitmap(link, com.filex.app.core.qr.QrStyle(), 720) }.getOrNull() }
+    }
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        qr?.let { Image(it.asImageBitmap(), "QR code to connect to this phone", Modifier.size(240.dp).clip(RoundedCornerShape(16.dp))) }
+            ?: Spacer(Modifier.size(240.dp))
+    }
+    Text(
+        "On the other phone, in filex: FTP & SFTP → Add server → Scan QR code. " +
+            if (withLogin) "The code has the password in it: show it only to people you trust." else "The password isn't in the code and has to be typed there.",
+        Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
+    FxSwitchRow("Password in the code", "The other phone connects without typing anything", withLogin) { withLogin = it }
 }
 
 @Composable

@@ -1,0 +1,278 @@
+package com.filex.app.ui.qr
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import android.util.Size
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.view.CameraController
+import androidx.camera.view.LifecycleCameraController
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.FlashOff
+import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.filex.app.FilexApp
+import com.filex.app.core.fs.StorageRoots
+import com.filex.app.core.pdf.PdfTools
+import com.filex.app.core.qr.QrReader
+import com.filex.app.ui.common.FilePickerDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.Executors
+
+/**
+ * Reads a QR code with the camera, or from a picture. [accept] gets its text and says what's wrong with it (shown,
+ * and scanning goes on), or null when it's taken: the caller then leaves this page. Nothing is recorded or sent.
+ */
+@Composable
+fun QrScanner(title: String, hint: String, onClose: () -> Unit, accept: (String) -> String?) {
+    BackHandler(onBack = onClose)
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val graph = (context.applicationContext as FilexApp).graph
+    fun granted() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    var allowed by remember { mutableStateOf(granted()) }
+    var refused by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var cameraError by remember { mutableStateOf<String?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var torch by remember { mutableStateOf(false) }
+    var hasTorch by remember { mutableStateOf(false) }
+    var taken by remember { mutableStateOf(false) }
+    val check by rememberUpdatedState(accept)
+
+    fun found(text: String) {
+        if (taken) return
+        val why = check(text)
+        if (why == null) { taken = true; haptic.performHapticFeedback(HapticFeedbackType.LongPress) } else problem = why
+    }
+
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> allowed = ok; refused = !ok }
+    LaunchedEffect(Unit) { if (!allowed) ask.launch(Manifest.permission.CAMERA) }
+    // Allowed meanwhile in Android's settings.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (granted()) { allowed = true; refused = false } }
+    // What was wrong with a code stays readable for a moment, then the hint comes back.
+    LaunchedEffect(problem) { if (problem != null) { delay(4_000); problem = null } }
+
+    val controller = remember { LifecycleCameraController(context) }
+    if (picking) FilePickerDialog(
+        graph.fs, StorageRoots.internal, setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif"), multiple = false,
+        title = "Choose a picture of the code", onDismiss = { picking = false }, memoryKey = "qr.scan",
+    ) { picked ->
+        picking = false
+        val path = picked.firstOrNull() ?: return@FilePickerDialog
+        scope.launch {
+            val text = withContext(Dispatchers.IO) { runCatching { fromPicture(File(path)) }.getOrNull() }
+            if (text == null) problem = "No QR code found in that picture" else found(text)
+        }
+    }
+
+    Scaffold(
+        containerColor = Color.Black,
+        topBar = {
+            TopAppBar(
+                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                title = { Text(title, fontWeight = FontWeight.SemiBold) },
+                actions = {
+                    if (allowed && hasTorch) IconButton(onClick = { torch = !torch; runCatching { controller.enableTorch(torch) } }) {
+                        Icon(if (torch) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff, if (torch) "Turn the light off" else "Turn the light on")
+                    }
+                    IconButton(onClick = { picking = true }) { Icon(Icons.Rounded.Image, "Scan from a picture") }
+                },
+            )
+        },
+    ) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize()) {
+            if (allowed && cameraError == null) {
+                CameraFrames(controller, onReady = { hasTorch = it }, onError = { cameraError = it }, onText = ::found)
+                Finder()
+                Surface(
+                    color = if (problem != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp).fillMaxWidth(),
+                ) {
+                    Text(problem ?: hint, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                }
+            } else Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Rounded.PhotoCamera, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        cameraError ?: "filex needs the camera to scan the code. It's only used while this page is open, and nothing is saved or sent.",
+                        style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
+                    )
+                    if (cameraError == null) Button(onClick = {
+                        // Refused for good: Android doesn't show its question again, only its settings can change it.
+                        if (refused && activity != null && !activity.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
+                            com.filex.app.util.Intents.start(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                        } else ask.launch(Manifest.permission.CAMERA)
+                    }) { Text("Allow the camera") }
+                    OutlinedButton(onClick = { picking = true }) { Icon(Icons.Rounded.Image, null); Spacer(Modifier.width(8.dp)); Text("Use a picture instead") }
+                    problem?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
+                }
+            }
+        }
+    }
+}
+
+/** The live picture; every frame is looked at for a code, one at a time (frames that come meanwhile are skipped). */
+@Composable
+private fun CameraFrames(controller: LifecycleCameraController, onReady: (torch: Boolean) -> Unit, onError: (String) -> Unit, onText: (String) -> Unit) {
+    val owner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    val text by rememberUpdatedState(onText)
+    DisposableEffect(controller, owner) {
+        val worker = Executors.newSingleThreadExecutor()
+        val main = ContextCompat.getMainExecutor(context)
+        controller.setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
+        controller.imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
+        // Enough detail for a full address and login in the code, also from arm's length.
+        controller.imageAnalysisResolutionSelector = ResolutionSelector.Builder()
+            .setResolutionStrategy(ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build()
+        controller.setImageAnalysisAnalyzer(worker) { frame ->
+            val t = try { fromFrame(frame) } finally { frame.close() }
+            // One last frame can still be under way when the page closes.
+            if (t != null) main.execute { if (!worker.isShutdown) text(t) }
+        }
+        controller.initializationFuture.addListener({
+            val failed = runCatching {
+                controller.initializationFuture.get()
+                controller.cameraSelector = when {
+                    controller.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+                    controller.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
+                    else -> throw IllegalStateException("none")
+                }
+                controller.bindToLifecycle(owner)
+            }.isFailure
+            if (failed) onError("The camera can't be used right now (another app may have it). You can use a picture of the code instead.")
+            else onReady(context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH))
+        }, main)
+        onDispose {
+            runCatching { controller.clearImageAnalysisAnalyzer() }
+            runCatching { controller.unbind() }
+            worker.shutdown()
+        }
+    }
+    AndroidView(
+        factory = { c ->
+            PreviewView(c).apply {
+                // A normal view, not a separate window layer: the frame drawn over it stays in place.
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                scaleType = PreviewView.ScaleType.FILL_CENTER
+                this.controller = controller
+            }
+        },
+        onRelease = { it.controller = null },
+        modifier = Modifier.fillMaxSize().background(Color.Black),
+    )
+}
+
+/** Dims everything but a square in the middle. The whole picture is searched all the same. */
+@Composable
+private fun Finder() {
+    val accent = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.fillMaxSize()) {
+        val side = minOf(size.width, size.height) * 0.7f
+        val at = Offset((size.width - side) / 2, (size.height - side) * 0.42f)
+        val r = CornerRadius(28.dp.toPx())
+        val hole = Path().apply { addRoundRect(RoundRect(at.x, at.y, at.x + side, at.y + side, r)) }
+        clipPath(hole, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = 0.5f)) }
+        drawPath(hole, accent, style = Stroke(3.dp.toPx()))
+    }
+}
+
+private fun fromFrame(frame: ImageProxy): String? {
+    val plane = frame.planes.firstOrNull() ?: return null
+    val b = plane.buffer
+    b.rewind()
+    val luma = ByteArray(b.remaining())
+    b.get(luma)
+    return QrReader.fromFrame(luma, plane.rowStride, frame.width, frame.height)
+}
+
+/** A code in a big photo is often found more easily in a smaller copy, and the other way round for a small one. */
+private fun fromPicture(f: File): String? {
+    for (side in listOf(2048, 1024, 512)) {
+        val b = PdfTools.decodeSampled(f, side) ?: return null
+        val text = try {
+            val soft = if (b.config == android.graphics.Bitmap.Config.ARGB_8888) b else b.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+            val px = IntArray(soft.width * soft.height)
+            soft.getPixels(px, 0, soft.width, 0, 0, soft.width, soft.height)
+            QrReader.fromPixels(px, soft.width, soft.height).also { if (soft !== b) soft.recycle() }
+        } finally {
+            b.recycle()
+        }
+        if (text != null) return text
+    }
+    return null
+}

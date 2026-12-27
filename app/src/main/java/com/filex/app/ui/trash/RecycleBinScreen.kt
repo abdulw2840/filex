@@ -63,7 +63,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
         val id = ops.custom(kind, if (list.size == 1) list[0].name else "${list.size} items", null, body = body)
         scope.launch {
             val t = try {
-                ops.tasks.first { l -> l.none { it.id == id && it.isActive } }.firstOrNull { it.id == id }
+                ops.awaitEnd(id)
             } finally { running = false }
             reload++
             // Say what really happened, not what was asked for.

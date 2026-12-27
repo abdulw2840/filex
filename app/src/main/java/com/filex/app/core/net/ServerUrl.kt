@@ -13,7 +13,19 @@ data class ServerUrl(
     val password: String,
     /** The folder on the server, "" for none. */
     val path: String,
+    /** From a QR code of a shared phone: the fingerprint of its SFTP key, and what to call it. "" when not said. */
+    val key: String = "",
+    val name: String = "",
 ) {
+    /** Everything in one line, for a QR code. Holds the password: only for showing on purpose. */
+    fun toLink(): String {
+        fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+        val who = if (user.isEmpty()) "" else enc(user) + (if (password.isEmpty()) "" else ":" + enc(password)) + "@"
+        val h = if (':' in host && !host.startsWith("[")) "[$host]" else host
+        val more = listOfNotNull(key.takeIf { it.isNotEmpty() }?.let { "key=" + enc(it) }, name.takeIf { it.isNotEmpty() }?.let { "name=" + enc(it) })
+        return "${protocol.scheme}://$who$h:$port" + path.split('/').joinToString("/") { enc(it) } + if (more.isEmpty()) "" else "#" + more.joinToString("&")
+    }
+
     /** Never with the password: this ends up in logs and crash reports. */
     override fun toString() = "ServerUrl(${protocol.scheme}://$host:$port$path)"
 
@@ -28,7 +40,11 @@ data class ServerUrl(
         fun looksLikeOne(text: String) = scheme.containsMatchIn(text.trim())
 
         fun parse(text: String): ServerUrl? {
-            val t = text.trim()
+            // "#key=…&name=…" at the end is filex's own; any other "#" is part of a name.
+            val whole = text.trim()
+            val extra = Regex("#(?=(?:key|name)=)").find(whole)
+            val t = if (extra == null) whole else whole.substring(0, extra.range.first)
+            val said = extra?.let { x -> whole.substring(x.range.last + 1).split('&').associate { it.substringBefore('=') to decode(it.substringAfter('=', "")) } }.orEmpty()
             val m = scheme.find(t) ?: return null
             val protocol = when (m.groupValues[1].lowercase()) {
                 "sftp", "ssh" -> RemoteProtocol.SFTP
@@ -65,7 +81,11 @@ data class ServerUrl(
             val path = rawPath.split('/').joinToString("/") { decode(it) }.trimEnd('/')
             // %0d%0a would smuggle extra commands into the login.
             if ((user + password + path + host).any { it.isISOControl() }) return null
-            return ServerUrl(protocol, host, port, user, password, path)
+            return ServerUrl(
+                protocol, host, port, user, password, path,
+                key = said["key"].orEmpty().takeIf { protocol == RemoteProtocol.SFTP && it.matches(Regex("SHA256:[A-Za-z0-9+/]{43}=?")) }.orEmpty(),
+                name = said["name"].orEmpty().filterNot { it.isISOControl() }.trim().take(40),
+            )
         }
 
         /** %20 and friends; a "+" stays a "+" (it's a space only in web forms). */

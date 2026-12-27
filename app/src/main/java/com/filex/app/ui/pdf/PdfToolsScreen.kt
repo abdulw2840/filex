@@ -281,9 +281,8 @@ fun PdfToolsScreen(
             error = e.message; askSave = false
         }
     }
-    // Kept once finished, so the result stays even after the task leaves the task list.
-    val r = running
-    LaunchedEffect(r?.id, r?.isActive) { if (r != null && !r.isActive) finished = r }
+    // Asked for, not watched: a task that ends cleanly leaves the list at once, and the result was then never shown.
+    LaunchedEffect(runId) { finished = null; runId?.let { finished = graph.operations.awaitEnd(it) } }
     when (pick) {
         Pick.PRIMARY, Pick.MORE -> if (w != null) FilePickerDialog(
             fs = graph.fs, start = w.primary?.parent ?: startDir,

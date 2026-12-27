@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,6 +68,21 @@ class OperationManager(
      */
     private val _results = kotlinx.coroutines.channels.Channel<TaskState>(64, kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
     val results: kotlinx.coroutines.channels.ReceiveChannel<TaskState> get() = _results
+
+    /** How the last tasks ended. A clean one leaves [tasks] the moment it's done, so looking there afterwards finds nothing. */
+    private val endings = object : LinkedHashMap<Long, TaskState>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, TaskState>?) = size > 200
+    }
+    private fun remember(t: TaskState) = synchronized(endings) { endings[t.id] = t }
+
+    /**
+     * Waits for task [id] to end and returns how it did, however quickly it was over. Null only for a task that never
+     * existed (or ended ages ago). Screens that show a result use this instead of watching [tasks].
+     */
+    suspend fun awaitEnd(id: Long): TaskState? {
+        tasks.first { list -> list.none { it.id == id && it.isActive } }
+        return synchronized(endings) { endings[id] }
+    }
 
     private fun reportEnded(t: TaskState) {
         _finished.tryEmit(t)
@@ -189,6 +205,7 @@ class OperationManager(
             val stuck = _tasks.value.firstOrNull { it.id == id && it.isActive }
             if (stuck != null) {
                 val ended = stuck.copy(status = TaskStatus.Cancelled, currentName = "")
+                remember(ended)
                 _tasks.update { list -> list.map { if (it.id == id) ended else it } }
                 reportEnded(ended)
             }
@@ -230,6 +247,8 @@ class OperationManager(
 
         fun finish(status: TaskStatus) {
             state = state.copy(status = status, currentName = "")
+            // Kept before it's shown as over: whoever waits for the end finds it there.
+            remember(state.copy(errors = errorsNow(), touchedDirs = touchedNow()))
             publish(force = true)
             reportEnded(state.copy(errors = errorsNow(), touchedDirs = touchedNow()))
         }
