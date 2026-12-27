@@ -76,6 +76,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private val _roots = MutableStateFlow<List<StorageRoot>>(emptyList())
     val roots: StateFlow<List<StorageRoot>> = _roots.asStateFlow()
 
+    private val _savedFile = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
+    /** A file made in the background, to say so with a Show button. */
+    val savedFile: kotlinx.coroutines.flow.SharedFlow<String> = _savedFile
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
 
@@ -122,6 +125,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     is TaskStatus.Done -> if (task.errors.isNotEmpty()) {
                         _messages.tryEmit("${task.kind.verb} finished with ${task.errors.size} problem(s) — see Tasks")
                     } else {
+                        // "Save as APK" from the installer: its window is long gone, so this is the only word that it's done.
+                        if (task.kind == com.filex.app.core.ops.OpKind.CONVERT) task.destination?.let { _savedFile.tryEmit(it) }
                         operations.dismiss(task.id)
                     }
                     else -> Unit

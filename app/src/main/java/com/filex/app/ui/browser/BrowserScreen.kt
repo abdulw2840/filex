@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.ui.focus.focusRequester
+import com.filex.app.ui.common.showSaved
 import com.filex.app.ui.common.wallpaper
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.paint
@@ -172,6 +173,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(Unit) { vm.savedFile.collect { p -> snackbar.showSaved("Saved ${PathUtils.name(p)}", p) { vm.locate(it) } } }
     LaunchedEffect(Unit) {
         vm.renamed.collect { done ->
             val r = snackbar.showSnackbar("Renamed ${done.size} item${if (done.size == 1) "" else "s"}", actionLabel = "Undo", duration = SnackbarDuration.Long)

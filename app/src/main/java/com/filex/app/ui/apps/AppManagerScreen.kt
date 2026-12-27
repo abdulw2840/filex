@@ -124,6 +124,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.filex.app.ui.common.showSaved
 import com.filex.app.core.apps.AppEntry
 import com.filex.app.core.apps.AppState
 import com.filex.app.core.apps.Trackers
@@ -192,6 +193,8 @@ fun AppManagerScreen(onClose: () -> Unit) {
     val pageColor = com.filex.app.ui.common.wallpaperContainer(cs.surface)
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+    val locate = com.filex.app.ui.common.LocalLocate.current
+    LaunchedEffect(Unit) { vm.saved.collect { (m, file) -> snackbar.currentSnackbarData?.dismiss(); snackbar.showSaved(m, file, locate) } }
     // The list loads once when the screen opens (and on pull-to-refresh); coming back only re-checks
     // apps sent to Android's uninstall dialog.
     // Also re-checks root / Shizuku, so the badge is right after starting Shizuku or granting root elsewhere.

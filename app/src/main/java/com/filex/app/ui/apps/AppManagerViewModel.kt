@@ -59,6 +59,9 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     private val opts = MutableStateFlow(AppListUi())
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
+    private val _saved = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
+    /** Something was saved: what to say, and the file its Show button leads to. */
+    val saved = _saved.asSharedFlow()
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
@@ -296,9 +299,23 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
         if (apps.isEmpty()) return
         val dest = exportDir
         clearSelection()
-        graph.operations.custom(OpKind.EXPORT, if (apps.size == 1) apps[0].label else "${apps.size} apps", dest) {
-            ApkExport.export(graph.fs, apps, dest, this)
+        val made = java.util.Collections.synchronizedList(ArrayList<String>())
+        val id = graph.operations.custom(OpKind.EXPORT, if (apps.size == 1) apps[0].label else "${apps.size} apps", dest) {
+            made += ApkExport.export(graph.fs, apps, dest, this)
         }
         _messages.tryEmit("Exporting to $dest")
+        viewModelScope.launch {
+            val t = graph.operations.awaitEnd(id)
+            val files = synchronized(made) { made.toList() }
+            when {
+                t?.status is com.filex.app.core.ops.TaskStatus.Cancelled -> _messages.tryEmit("Export cancelled")
+                t?.status is com.filex.app.core.ops.TaskStatus.Failed -> _messages.tryEmit("Export failed: ${(t.status as com.filex.app.core.ops.TaskStatus.Failed).message}")
+                files.isEmpty() -> _messages.tryEmit("Nothing was exported: ${t?.errors?.firstOrNull() ?: "unknown problem"}")
+                else -> _saved.tryEmit(
+                    (if (files.size == 1) "Saved ${java.io.File(files[0]).name}" else "Saved ${files.size} apps") +
+                        (if (files.size < apps.size) ", ${apps.size - files.size} failed (${t?.errors?.firstOrNull()})" else "") to files[0],
+                )
+            }
+        }
     }
 }

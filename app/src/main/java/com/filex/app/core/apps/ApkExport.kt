@@ -17,9 +17,11 @@ object ApkExport {
     private fun safe(s: String) = s.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "app" }
 
     fun fileName(app: AppEntry) =
-        safe("${app.label}_${app.versionName}") + if (app.isSplit) ".apks" else ".apk"
+        com.filex.app.util.FileNames.fit(safe("${app.label}_${app.versionName}")) + if (app.isSplit) ".apks" else ".apk"
 
-    suspend fun export(fs: FileSystem, apps: List<AppEntry>, destDir: String, task: TaskContext) {
+    /** Returns the files that were really made. */
+    suspend fun export(fs: FileSystem, apps: List<AppEntry>, destDir: String, task: TaskContext): List<String> {
+        val made = ArrayList<String>()
         fs.mkdirs(destDir)
         task.setTotals(apps.sumOf { it.apks.size }, apps.sumOf { it.apkSize })
         task.touched(destDir)
@@ -52,12 +54,14 @@ object ApkExport {
                         }
                     }
                 }
+                made += target
             } catch (e: Exception) {
                 runCatching { fs.deleteSingle(target) }
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 task.warn("${app.label}: ${e.message}")
             }
         }
+        return made
     }
 
     private suspend fun copy(input: InputStream, out: OutputStream, task: TaskContext, closeOut: Boolean = false) {
