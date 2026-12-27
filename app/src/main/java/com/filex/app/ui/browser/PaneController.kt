@@ -5,12 +5,14 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
 import com.filex.app.core.archive.ArchivePasswordException
+import com.filex.app.core.archive.ArchivePaths
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.FileSystem
 import com.filex.app.core.fs.FileTypes
 import com.filex.app.core.fs.FsException
 import com.filex.app.core.fs.NaturalOrder
 import com.filex.app.core.fs.PathUtils
+import com.filex.app.core.fs.RemotePaths
 import com.filex.app.data.SortBy
 import com.filex.app.data.SortOptions
 import kotlinx.coroutines.CancellationException
@@ -85,8 +87,25 @@ class PaneController(
         if (_state.value.deep) runDeepSearch(clear = false) else _state.update { rebuild(it) }
     }
 
+    /** The folder on this phone the pane showed before it went to a server. */
+    private var beforeServer: String? = null
+
+    private fun leaving(next: String) {
+        val now = path
+        if (RemotePaths.isInside(next) && !RemotePaths.isInside(now) && !ArchivePaths.isInside(now)) beforeServer = now
+    }
+
+    /** Server [id] was disconnected: a pane showing it goes back to the folder it had before (or [fallback]). */
+    fun leaveServer(id: String, fallback: String) {
+        val back = beforeServer ?: fallback
+        // An archive opened from that server: going up from it would log in again.
+        exits.entries.forEach { e -> if (RemotePaths.split(e.value)?.first == id) e.setValue(back) }
+        if (RemotePaths.split(path)?.first == id) navigate(back)
+    }
+
     fun navigate(path: String) {
         if (path != this.path) {
+            leaving(path)
             deepJob?.cancel(); countJob?.cancel()
             // Items a "Locate" wanted selected belong to the folder it opened, not this one.
             pendingSelect = emptySet()
@@ -108,6 +127,7 @@ class PaneController(
         // A subfolder search still running would otherwise overwrite this folder's list with stale results.
         deepJob?.cancel(); countJob?.cancel()
         if (folder != path) {
+            leaving(folder)
             _state.update { it.copy(path = folder, selection = emptySet(), filter = "", items = emptyList(), error = null, highlight = item, deep = false, deepRunning = false) }
             raw = emptyList(); sortedCache = null
             onPathChanged(folder)

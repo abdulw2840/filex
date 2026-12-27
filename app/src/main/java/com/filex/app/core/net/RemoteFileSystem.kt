@@ -68,6 +68,12 @@ class RemoteFileSystem(
     private val epochs = ConcurrentHashMap<String, Int>()
     private fun epoch(id: String) = epochs[id] ?: 0
 
+    /**
+     * Servers the user disconnected: nothing logs in to them again by itself (a list being refreshed, the next file of
+     * a running copy), only [open] does.
+     */
+    private val left: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     @Volatile private var reaper: ScheduledExecutorService? = null
 
     // ---------------------------------------------------------------- connections
@@ -80,11 +86,31 @@ class RemoteFileSystem(
      * the server's start folder, or the folder it puts you in.
      */
     fun open(id: String): String {
+        left.remove(id)
         failures.remove(id)
         val server = directory.get(id) ?: throw FsException("This server isn't saved any more")
         val s = session(id)
         val start = server.startPath.trim().let { p -> if (p.isEmpty()) s.home() else if (p.startsWith("/")) p.trimEnd('/').ifEmpty { "/" } else "/" + p.trimEnd('/') }
         return RemotePaths.of(id, start)
+    }
+
+    /** The user's "Disconnect": closed, and it stays closed until the server is opened again. */
+    fun leave(id: String) {
+        left += id
+        disconnect(id)
+    }
+
+    /**
+     * Has the connection to [id] dropped (the server stopped, the Wi-Fi changed)? May wait for the server's answer.
+     * [closedToo]: also true when there simply is no connection now (closed after a while without use).
+     */
+    fun lost(id: String, closedToo: Boolean): Boolean {
+        val l = live[id] ?: return closedToo
+        if (l.session.isOpen && l.session.alive()) return false
+        // In use or replaced meanwhile: whoever uses it finds out.
+        if (!live.remove(id, l)) return false
+        runCatching { l.session.close() }
+        return true
     }
 
     /** Closes the connection to [id] (its settings changed, it was removed, or the user asked). */
@@ -124,6 +150,7 @@ class RemoteFileSystem(
         val lock = locks.getOrPut(id) { Any() }
         synchronized(lock) {
             current(id)?.let { return it }
+            if (id in left) throw FsException("Disconnected from ${RemotePaths.label(id)}")
             failures[id]?.let { f -> if (System.currentTimeMillis() < f.until) throw f.error else failures.remove(id) }
             val started = epoch(id)
             val server = directory.get(id) ?: throw FsException("This server isn't saved any more")

@@ -47,6 +47,7 @@ class FtpConnection(
 
     override val isOpen: Boolean get() = !pool.isClosed
     override val busy: Boolean get() = pool.busy
+    override fun alive(): Boolean = pool.probe { c -> c.isConnected && c.noop() > 0 } // any answer will do: it's there
 
     override fun home(): String = home
 

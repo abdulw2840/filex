@@ -103,7 +103,7 @@ fun NetScreen(startOnShare: Boolean, url: String?, onClose: () -> Unit, onOpenSe
             confirmButton = {
                 TextButton(onClick = {
                     removing = null
-                    scope.launch { withContext(Dispatchers.IO) { store.remove(s.id) }; say("Removed ${s.title}") }
+                    scope.launch { withContext(Dispatchers.IO) { store.remove(s.id); graph.leaveServer(s.id) }; say("Removed ${s.title}") }
                 }) { Text("Remove") }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
@@ -166,7 +166,7 @@ fun NetScreen(startOnShare: Boolean, url: String?, onClose: () -> Unit, onOpenSe
                             }
                         },
                         onDisconnect = {
-                            scope.launch { withContext(Dispatchers.IO) { graph.remoteFs.disconnect(s.id) }; say("Disconnected from ${s.title}") }
+                            scope.launch { withContext(Dispatchers.IO) { graph.leaveServer(s.id) }; say("Disconnected from ${s.title}") }
                         },
                         onCopy = { Intents.copyText(context, "address", s.baseUrl()); say("Address copied") },
                         onRemove = { removing = s },

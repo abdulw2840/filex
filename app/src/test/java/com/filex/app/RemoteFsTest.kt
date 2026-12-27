@@ -178,6 +178,46 @@ class RemoteFsTest {
         }
     }
 
+    @Test fun disconnectedStaysDisconnectedUntilOpenedAgain() {
+        File(shared, "a.txt").writeText("a")
+        for (id in listOf("f", "s")) {
+            val top = remote.open(id)
+            assertEquals(listOf("a.txt"), fs.list(top).map { it.name })
+            remote.leave(id)
+            // A list being refreshed, or the next file of a copy, must not log in again behind the user's back.
+            assertTrue(id, runCatching { fs.list(top) }.exceptionOrNull() is FsException)
+            assertTrue(id, runCatching { fs.openRead("$top/a.txt").close() }.isFailure)
+            assertFalse(id, id in remote.connected())
+            assertEquals(listOf("a.txt"), fs.list(remote.open(id)).map { it.name })
+        }
+    }
+
+    @Test fun aStoppedServerIsNoticed() {
+        val tops = listOf("f", "s").associateWith { remote.open(it) }
+        for ((id, top) in tops) { fs.list(top); assertFalse(id, remote.lost(id, closedToo = false)); assertTrue(id, id in remote.connected()) }
+        ftp.close(); sftp.close()
+        for ((id, top) in tops) {
+            val end = System.currentTimeMillis() + 15_000
+            var gone = false
+            while (!gone && System.currentTimeMillis() < end) { gone = remote.lost(id, closedToo = false); if (!gone) Thread.sleep(100) }
+            assertTrue(id, gone)
+            assertTrue(id, runCatching { fs.list(top) }.exceptionOrNull() is FsException)
+            // Said once: the pane shows the error then, it isn't read again and again.
+            assertFalse(id, remote.lost(id, closedToo = false))
+        }
+    }
+
+    @Test fun aPaneGoesBackToThisPhoneWhenItsServerIsLeft() {
+        val here = File(root, "here").apply { mkdirs() }.path
+        val pane = com.filex.app.ui.browser.PaneController(fs, scope, "/") {}
+        pane.navigate(here)
+        pane.navigate(RemotePaths.ROOT); pane.navigate(remote.open("s"))
+        pane.leaveServer("f", "/")
+        assertEquals(RemotePaths.of("s", "/"), pane.path)
+        pane.leaveServer("s", "/")
+        assertEquals(here, pane.path)
+    }
+
     @Test fun theListOfServersIsNotAPlaceForFiles() {
         assertEquals(listOf("FTP box", "SFTP box"), fs.list(RemotePaths.ROOT).map { it.name })
         // Seeing a server in the list doesn't connect to it.

@@ -45,6 +45,11 @@ class AppGraph(context: Context) {
         com.filex.app.core.net.SshSetup.android(app)
         com.filex.app.core.net.RemoteFileSystem(remoteStore, remotePrompt).also { remoteFsOrNull = it }
     }
+    /** Servers just disconnected or removed: a pane still showing one goes back to this phone. */
+    val serversLeft = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 16)
+    /** "Disconnect", or the server was removed. Not on the main thread. */
+    fun leaveServer(id: String) { remoteFs.leave(id); serversLeft.tryEmit(id) }
+
     /** "Share this phone": FTP / SFTP servers on this phone, run by a foreground service while on. */
     // Sharing runs the SSH library too: it needs the same Android setup first, whichever is used first.
     val share by lazy { com.filex.app.core.net.SshSetup.android(app); com.filex.app.core.net.share.Share(app) }

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
@@ -48,6 +49,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -72,6 +74,8 @@ fun PaneView(
     onLongPress: () -> Unit = {},
     /** A server folder that failed to open: log in again (a failed login is otherwise remembered for a few seconds). */
     onReconnect: (String) -> Unit = {},
+    /** ...or give up on it: back to this phone. */
+    onLeaveServer: (String) -> Unit = {},
     /** The list of servers is empty: add one. */
     onAddServer: () -> Unit = {},
 ) {
@@ -97,6 +101,8 @@ fun PaneView(
 
         val waiting = state.loading && state.items.isEmpty() && state.error == null
         // Opening a folder glides its list in from the right, going back up from the left (once it has loaded).
+        // With two panes there is no room at the side: a list would come out of the divider, over the other pane. There it
+        // grows into place instead (opening) or settles back (going up). Either way it's never drawn outside its pane.
         val motion = com.filex.app.ui.theme.LocalMotion.current
         var shownPath by remember { mutableStateOf(state.path) }
         var direction by remember { mutableStateOf(1f) }
@@ -118,9 +124,11 @@ fun PaneView(
                 }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer {
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().graphicsLayer {
             alpha = 0.25f + 0.75f * (if (pending) 0f else shown.value)
-            translationX = (if (pending) 1f else shift.value) * direction * 56.dp.toPx()
+            val away = if (pending) 1f else shift.value
+            if (dual) { val s = 1f - 0.05f * away * direction; scaleX = s; scaleY = s }
+            else translationX = away * direction * 56.dp.toPx()
         }) {
             // Most folders list in a few ms: only show a spinner if loading is actually slow.
             var showSpinner by remember { mutableStateOf(false) }
@@ -135,7 +143,7 @@ fun PaneView(
                     isRefreshing = state.refreshing,
                     onRefresh = { controller.userRefresh() },
                     modifier = Modifier.fillMaxSize(),
-                ) { FileList(controller, state, dual, thumbnails, onOpen, onLongPress, onReconnect, onAddServer) }
+                ) { FileList(controller, state, dual, thumbnails, onOpen, onLongPress, onReconnect, onLeaveServer, onAddServer) }
             }
         }
     }
@@ -150,6 +158,7 @@ private fun FileList(
     onOpen: (FileItem) -> Unit,
     onLongPress: () -> Unit,
     onReconnect: (String) -> Unit,
+    onLeaveServer: (String) -> Unit,
     onAddServer: () -> Unit,
 ) {
     val path = state.path
@@ -194,6 +203,7 @@ private fun FileList(
                     filtered = state.filter.isNotBlank(),
                     servers = RemotePaths.isServerList(path),
                     onReconnect = if (state.error != null && RemotePaths.split(path) != null) ({ onReconnect(path) }) else null,
+                    onLeave = { onLeaveServer(path) },
                     onAddServer = onAddServer,
                 )
             }
@@ -239,14 +249,14 @@ private fun UpRow(dual: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun EmptyState(error: String?, filtered: Boolean, servers: Boolean = false, onReconnect: (() -> Unit)? = null, onAddServer: () -> Unit = {}) {
+private fun EmptyState(error: String?, filtered: Boolean, servers: Boolean = false, onReconnect: (() -> Unit)? = null, onLeave: () -> Unit = {}, onAddServer: () -> Unit = {}) {
     Column(
         Modifier.fillMaxWidth().padding(top = 48.dp, start = 16.dp, end = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
-            if (error != null) Icons.Rounded.Lock else Icons.Rounded.FolderOff, null,
+            if (onReconnect != null) Icons.Rounded.LinkOff else if (error != null) Icons.Rounded.Lock else Icons.Rounded.FolderOff, null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp),
         )
         Text(
@@ -256,6 +266,7 @@ private fun EmptyState(error: String?, filtered: Boolean, servers: Boolean = fal
             textAlign = TextAlign.Center,
         )
         if (onReconnect != null) androidx.compose.material3.FilledTonalButton(onClick = onReconnect) { Text("Connect again") }
+        if (onReconnect != null) androidx.compose.material3.TextButton(onClick = onLeave) { Text("Back to this phone") }
         if (servers && error == null && !filtered) androidx.compose.material3.FilledTonalButton(onClick = onAddServer) { Text("Add a server") }
     }
 }

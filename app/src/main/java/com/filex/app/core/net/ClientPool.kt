@@ -62,6 +62,26 @@ internal class ClientPool<T : Any>(
         return client
     }
 
+    /**
+     * Do the idle connections still answer [check]? One that doesn't is closed. False only when none did and none is in
+     * use; with nothing to ask it says true (there's no sign of trouble).
+     */
+    fun probe(check: (T) -> Boolean): Boolean {
+        var failed = false
+        while (true) {
+            if (closed) return false
+            if (!permits.tryAcquire()) return true
+            val i = idle.pollLast()
+            if (i == null) { permits.release(); return !failed || busy }
+            inUse.incrementAndGet()
+            lent += i.client
+            val ok = runCatching { check(i.client) }.getOrDefault(false)
+            giveBack(i.client, ok)
+            if (ok) return true
+            failed = true
+        }
+    }
+
     /** A connection opened outside [borrow] (the first login) joins the idle ones; nothing was lent out. */
     fun adopt(client: T) {
         idle.addLast(Idle(client, System.currentTimeMillis()))

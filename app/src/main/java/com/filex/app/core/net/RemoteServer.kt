@@ -91,6 +91,8 @@ interface RemoteSession : Closeable {
     fun space(path: String): Pair<Long, Long>? = null
     /** False once the connection has dropped. */
     val isOpen: Boolean
+    /** Asks the server for a sign of life (may wait for it): false = it's gone, though nothing had noticed yet. */
+    fun alive(): Boolean = isOpen
     /** True while something is using it (a listing, a transfer): it isn't closed for being idle. */
     val busy: Boolean get() = false
 }

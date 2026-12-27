@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.ui.focus.focusRequester
+import androidx.lifecycle.repeatOnLifecycle
 import com.filex.app.ui.common.showSaved
 import com.filex.app.ui.common.wallpaper
 import androidx.compose.foundation.background
@@ -173,6 +174,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { vm.watchServers() } }
     LaunchedEffect(Unit) { vm.savedFile.collect { p -> snackbar.showSaved("Saved ${PathUtils.name(p)}", p) { vm.locate(it) } } }
     LaunchedEffect(Unit) {
         vm.renamed.collect { done ->
@@ -452,6 +455,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                 onOpen = { openItem(i, it) },
                                 onLongPress = { quick = true },
                                 onReconnect = { vm.reconnect(i, it) },
+                                onLeaveServer = { vm.leaveServer(it) },
                                 onAddServer = { vm.openScreen(com.filex.app.ui.Screen.Net()) },
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                             )
@@ -468,6 +472,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         onOpen = { openItem(activeIndex, it) },
                         onLongPress = { quick = true },
                         onReconnect = { vm.reconnect(activeIndex, it) },
+                        onLeaveServer = { vm.leaveServer(it) },
                         onAddServer = { vm.openScreen(com.filex.app.ui.Screen.Net()) },
                         modifier = Modifier.fillMaxSize(),
                     )

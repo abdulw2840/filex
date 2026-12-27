@@ -110,6 +110,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             }
             refreshRoots()
         }
+        viewModelScope.launch(failed) { graph.serversLeft.collect { id -> panes.forEach { it.leaveServer(id, StorageRoots.internal) } } }
         viewModelScope.launch(failed) { Installer.results.collect { _messages.tryEmit(it) } }
         viewModelScope.launch(failed) {
             settings.collect { s -> panes.forEach { it.setOptions(ViewOptions(s.sort, s.showHidden, s.fuzzySearch)) } }
@@ -230,6 +231,30 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun reconnect(paneIndex: Int, path: String) {
         val id = RemotePaths.split(path)?.first ?: return
         connect(paneIndex, id, target = path)
+    }
+
+    /** The pane leaves a server that can't be reached: disconnected, back to the folder it showed before. */
+    fun leaveServer(path: String) {
+        val id = RemotePaths.split(path)?.first ?: return
+        viewModelScope.launch(failed) { withContext(Dispatchers.IO) { graph.leaveServer(id) } }
+    }
+
+    /**
+     * Runs while the panes are on screen: when the server a pane shows has gone (its sharing was stopped, the hotspot is
+     * off), the folder is read again, so the pane says so instead of showing files that can't be reached any more.
+     */
+    suspend fun watchServers() {
+        var back = true
+        while (true) {
+            val shown = panes.filter { p -> RemotePaths.split(p.path) != null && p.state.value.let { !it.loading && it.error == null } }
+                .groupBy { RemotePaths.split(it.path)!!.first }
+            for ((id, on) in shown) {
+                val gone = withContext(Dispatchers.IO) { graph.remoteFs.lost(id, closedToo = back) }
+                if (gone) on.forEach { p -> if (RemotePaths.split(p.path)?.first == id) p.refresh() }
+            }
+            back = false
+            kotlinx.coroutines.delay(5_000)
+        }
     }
 
     /** Gives up on connecting: its question goes away, and a login that still succeeds is dropped. */
@@ -1165,7 +1190,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun navigateActive(path: String) = activePane.navigate(path)
+    fun navigateActive(path: String) {
+        // A folder on a server (a bookmark, a typed address): opened by the user, so it logs in when it has to.
+        val server = RemotePaths.split(path)?.first
+        if (server != null) connect(_active.value, server, target = path) else activePane.navigate(path)
+    }
 
     /** "Jump to path": folders open, files are shown highlighted in their folder. */
     fun jumpTo(raw: String) {
