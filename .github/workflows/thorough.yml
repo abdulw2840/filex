@@ -1,0 +1,77 @@
+name: Thorough tests
+
+# What takes too long for every change: live editing with several hundred odd PDFs, and the release build used through its
+# screen. Started by hand, or by pushing to a branch named "thorough".
+on:
+  workflow_dispatch:
+  push:
+    branches: [thorough]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: thorough-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      # Signed with the debug key: only ever installed on the emulators.
+      - name: Build the app, its tests, and the shrunken app
+        run: |
+          chmod +x gradlew
+          env -u CI ./gradlew assembleDebug assembleDebugAndroidTest assembleRelease -PtestAbi=x86_64 --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: all-apks
+          retention-days: 3
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            app/build/outputs/apk/release/app-release.apk
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [release, wild-0, wild-1, wild-2, wild-3, wild-4, wild-5]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: all-apks
+          path: app/build/outputs/apk
+      - name: Let the emulator use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          RUN: ${{ matrix.run }}
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          disable-animations: false
+          script: if [ "$RUN" = release ]; then bash .github/scripts/release-smoke.sh; else SHARDS=6 SHARD=${RUN#wild-} bash .github/scripts/wild-tests.sh; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: thorough-${{ matrix.run }}
+          path: out/

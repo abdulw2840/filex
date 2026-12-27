@@ -1,0 +1,200 @@
+"""Uses the release build through its screen, the way a person would, and looks at what came of it with another PDF library."""
+import os
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+import fitz
+
+n = 0
+
+
+def adb(*a, timeout=60):
+    return subprocess.run(['adb', *a], capture_output=True, timeout=timeout).stdout
+
+
+def sh(cmd):
+    return adb('shell', cmd).decode('utf-8', 'replace')
+
+
+def shot(name):
+    global n
+    n += 1
+    with open(f'out/{n:02d}-{name}.png', 'wb') as f:
+        f.write(adb('exec-out', 'screencap', '-p'))
+    print(f'  {n:02d} {name}', flush=True)
+
+
+def fail(why):
+    shot('failed')
+    print('::error::' + why)
+    print('on the screen:', [l[0] for l in screen(2)])
+    sys.exit(1)
+
+
+def screen(tries=8):
+    """Everything on the screen that has a text or a description, with its middle and its box."""
+    for _ in range(tries):
+        if 'dumped' in sh('uiautomator dump /sdcard/ui.xml 2>&1').lower():
+            try:
+                root = ET.fromstring(adb('exec-out', 'cat', '/sdcard/ui.xml'))
+            except ET.ParseError:
+                continue
+            out = []
+            for x in root.iter('node'):
+                b = [int(v) for v in re.findall(r'-?\d+', x.get('bounds', ''))]
+                if len(b) == 4:
+                    for t in {x.get('text', ''), x.get('content-desc', '')} - {''}:
+                        out.append((t, ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2), b))
+            return out
+        time.sleep(1)
+    return []
+
+
+def find(label, last=False, timeout=25, part=False):
+    end = time.time() + timeout
+    while True:
+        l = [x for x in screen() if (label in x[0] if part else x[0] == label)]
+        if l:
+            return max(l, key=lambda x: x[1][1]) if last else l[0]
+        if time.time() > end:
+            fail(f'"{label}" is nowhere on the screen')
+
+
+def tap(label, last=False, wait=1.2, part=False):
+    x, y = find(label, last, part=part)[1]
+    sh(f'input tap {x} {y}')
+    time.sleep(wait)
+
+
+def write(text):
+    sh("input text '" + text.replace(' ', '%s') + "'")
+    time.sleep(1)
+
+
+def start(*a):
+    sh('am start -W -n com.filex.app/.MainActivity ' + ' '.join(a))
+    time.sleep(2)
+
+
+def newest(pattern):
+    name = sh(f'ls -t /sdcard/FileX/PDF/ | grep -E "{pattern}" | head -1').strip()
+    if not name:
+        fail('nothing was saved')
+    adb('pull', f'/sdcard/FileX/PDF/{name}', 'out/' + name)
+    return 'out/' + name
+
+
+def pixels(doc, i):
+    return doc[i].get_pixmap(dpi=50, colorspace=fitz.csGRAY)
+
+
+def unlike(a, i, b, k):
+    """How much of a page is different, in another renderer than Android's."""
+    p, q = pixels(a, i), pixels(b, k)
+    if (p.width, p.height) != (q.width, q.height):
+        return 1.0
+    return sum(abs(x - y) > 60 for x, y in zip(p.samples, q.samples)) / len(p.samples)
+
+
+original = fitz.open('paper.pdf')
+count = len(original)
+
+print('A PDF opened from another app, then changed', flush=True)
+start('-a android.intent.action.VIEW -t application/pdf -d file:///sdcard/Download/paper.pdf')
+find(f'Page 1 of {count}')
+shot('viewer')
+tap('More')
+shot('menu')
+tap('Live editing', wait=3)
+find('Rotate page 1')
+shot('live')
+tap('Text')
+write('Checked by hand')
+shot('typing')
+tap('Done')
+shot('typed')
+tap('Done')
+tap('Sign', wait=2)
+x, y = find('Sign here')[1]
+for a, b in ((-200, -120), (-60, 90), (80, -90)):
+    sh(f'input swipe {x + a} {y + b} {x + a + 130} {y - b} 300')
+shot('signing')
+tap('Put it on the page', wait=2)
+shot('signed')
+tap('Done')
+tap('Save', wait=2)
+shot('save')
+tap('Save', last=True)
+find('Keep editing', timeout=90)
+shot('saved')
+made = fitz.open(newest('^paper_edited.*pdf$'))
+assert len(made) == count, len(made)
+assert 'Checked by hand' in made[0].get_text(), 'the text that was written'
+assert original[0].get_text().split()[:8] == made[0].get_text().split()[:8], 'the text that was there'
+off = max(unlike(original, i, made, i) for i in range(1, count))
+print(f'  the other pages differ by {off:.4f} at most')
+assert off < 0.002, 'the other pages look different'
+made[0].get_pixmap(dpi=90).save('out/saved-page-1.png')
+
+print('Saved again, smaller', flush=True)
+tap('Keep editing')
+tap('Save', wait=2)
+tap('Smaller')
+tap('Save', last=True)
+find('Keep editing', timeout=120)
+shot('saved-smaller')
+tap('Open', wait=3)
+shot('opened')
+sh('input keyevent BACK')
+time.sleep(2)
+find('Rotate page 1')
+
+print('Pages carried around', flush=True)
+size = [int(v) for v in re.findall(r'\d+', sh('wm size'))[-2:]]
+w, h = size
+sh(f'input draganddrop {w // 2} {h // 2} {w - 40} {h // 2} 3500')
+time.sleep(2)
+shot('carried')
+tap('Pages', wait=2)
+shot('all-pages')
+a, b = find('Page 2')[1], find('Page 7')[1]
+sh(f'input draganddrop {a[0]} {a[1]} {b[0]} {b[1]} 2000')
+time.sleep(1.5)
+shot('moved')
+tap('Read', wait=2)
+sh(f'input swipe {w // 2} {h * 3 // 4} {w // 2} {h // 4} 400')
+time.sleep(2)
+shot('read')
+tap('Edit', wait=2)
+
+print('The phone on its side, and back', flush=True)
+sh('settings put system user_rotation 1')
+time.sleep(4)
+shot('sideways')
+sh('settings put system user_rotation 0')
+time.sleep(4)
+shot('upright')
+
+print('Unsaved work when the app is ended', flush=True)
+time.sleep(3)
+sh('am force-stop com.filex.app')
+start('-a android.intent.action.MAIN -c android.intent.category.LAUNCHER')
+time.sleep(3)
+shot('home')
+tap('Menu')
+if not any(x[0] == 'PDF tools' for x in screen()):
+    sh(f'input swipe {w // 3} {h * 3 // 4} {w // 3} {h // 3} 400')
+    time.sleep(1)
+shot('drawer')
+tap('PDF tools', wait=2)
+shot('tools')
+tap('Live editing', wait=2)
+find('Not saved yet')
+shot('not-saved-yet')
+tap('Go on', wait=4)
+find('Not saved yet')
+shot('went-on')
+print('Everything did what it should')

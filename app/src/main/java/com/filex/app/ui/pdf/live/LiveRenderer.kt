@@ -64,7 +64,8 @@ class LiveRenderer {
             if (closed) throw IllegalStateException("closed")
             val d = Doc(file)
             docs.put(id, d)?.close()
-            if (d.pdf.pageCount > 0) d.pdf.openPage(0).use { firstSize[id] = PageSize(it.width.toFloat().coerceAtLeast(1f), it.height.toFloat().coerceAtLeast(1f)) }
+            // A first page that can't be drawn doesn't keep the others from being shown.
+            if (d.pdf.pageCount > 0) runCatching { d.pdf.openPage(0).use { firstSize[id] = PageSize(it.width.toFloat().coerceAtLeast(1f), it.height.toFloat().coerceAtLeast(1f)) } }
             d.pdf.pageCount
         }
     }
