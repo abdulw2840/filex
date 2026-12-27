@@ -12,10 +12,13 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
@@ -78,6 +81,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,6 +92,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush as Shade
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -132,22 +137,27 @@ internal class LiveActions(
 private val inks = listOf(0xFF000000, 0xFF1565C0, 0xFFD32F2F, 0xFF2E7D32, 0xFF6A1B9A, 0xFFEF6C00, 0xFFFFFFFF).map { it.toInt() }
 private val markers = listOf(0xFFFFEB3B, 0xFFA5F26B, 0xFF7FD8FF, 0xFFFFA6C9, 0xFFFFC46B, 0xFFD0B3FF).map { it.toInt() }
 
-/** Everything below the page: the strip of tools, the open tool's options, or those of the thing that's selected. */
+/**
+ * Everything below the page, or beside it ([side]) where the screen is wider than high: the tools, the open tool's
+ * options, or those of the thing that's selected.
+ */
 @Composable
-internal fun LiveBottom(s: LiveSession, stage: LiveStage, does: LiveActions) {
+internal fun LiveBottom(s: LiveSession, stage: LiveStage, does: LiveActions, side: Boolean = false) {
     // While a text is typed, everything about it is right above the keyboard.
     val what: Any = s.tool ?: if (s.selection != null && s.typing == null && s.focused) "thing" else "strip"
     // The keyboard only pushes this up for a field in here.
     var writing by remember { mutableStateOf(false) }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(if (side) Modifier.width(340.dp).fillMaxHeight() else Modifier, color = MaterialTheme.colorScheme.surfaceContainer) {
         AnimatedContent(
-            what, Modifier.fillMaxWidth().onFocusChanged { writing = it.hasFocus }.navigationBarsPadding().then(if (writing) Modifier.imePadding() else Modifier).animateContentSize(motionSpatial()),
+            what,
+            (if (side) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).onFocusChanged { writing = it.hasFocus }.navigationBarsPadding()
+                .then(if (writing) Modifier.imePadding() else Modifier).then(if (side) Modifier else Modifier.animateContentSize(motionSpatial())),
             transitionSpec = { fadeIn(EnterFade) togetherWith fadeOut(ExitFade) }, contentKey = { it }, label = "panel",
         ) { now ->
             when (now) {
-                is LiveTool -> ToolPanel(s, stage, now, does)
-                "thing" -> s.selection?.let { ThingPanel(s, it) } ?: Spacer(Modifier.fillMaxWidth().heightIn(min = 92.dp))
-                else -> Strip(s, does)
+                is LiveTool -> ToolPanel(s, stage, now, does, side)
+                "thing" -> s.selection?.let { ThingPanel(s, it, side) } ?: Spacer(Modifier.fillMaxWidth().heightIn(min = 92.dp))
+                else -> Strip(tools(s, does), side)
             }
         }
     }
@@ -158,42 +168,51 @@ private val ExitFade = androidx.compose.animation.core.tween<Float>(90)
 
 // ------------------------------------------------------------------------------------------------ the strip
 
+/** A tool to choose; [strong]: the one that's most likely wanted. */
+private class Tool(val icon: ImageVector, val label: String, val strong: Boolean = false, val run: () -> Unit)
+
+private fun tools(s: LiveSession, does: LiveActions): List<Tool> = listOfNotNull(
+    if (s.hasForm) Tool(Icons.Rounded.Checklist, "Fill form", strong = true) { s.start(LiveTool.FORM) } else null,
+    Tool(Icons.Rounded.Add, "Add", strong = !s.hasForm) { does.add() },
+    Tool(Icons.Rounded.TextFields, "Text") { s.addText() },
+    Tool(Icons.Rounded.Draw, "Sign") { does.sign() },
+    Tool(Icons.Rounded.Brush, "Draw") { s.start(LiveTool.DRAW) },
+    Tool(Icons.Rounded.BorderColor, "Highlight") { s.start(LiveTool.MARK) },
+    Tool(Icons.Rounded.AddPhotoAlternate, "Picture") { does.picture() },
+    Tool(Icons.Rounded.Interests, "Shapes") { s.start(LiveTool.SHAPE) },
+    Tool(Icons.Rounded.HideSource, "Redact") { s.start(LiveTool.HIDE) },
+    Tool(Icons.Rounded.Crop, "Crop") { does.startCrop() },
+    Tool(Icons.AutoMirrored.Rounded.RotateRight, "Rotate") { s.page?.let { s.turnPages(setOf(it.id)) } },
+    Tool(Icons.Rounded.LibraryAdd, "Copy page") { s.page?.let { s.duplicatePage(it.id) } },
+    Tool(Icons.Rounded.BrandingWatermark, "Watermark") { s.start(LiveTool.WATERMARK); if (s.doc.watermark == null) s.edit { it.copy(watermark = WatermarkSpec()) } },
+    Tool(Icons.Rounded.FormatListNumbered, "Numbers") { s.start(LiveTool.NUMBERS); if (s.doc.numbers == null) s.edit { it.copy(numbers = LiveNumbers()) } },
+    Tool(Icons.Rounded.VerticalAlignTop, "Header") { s.start(LiveTool.LINES) },
+    Tool(Icons.Rounded.EditNote, "Details") { does.info() },
+)
+
+/** All tools: in a row below the page, or in rows of a few beside it. */
 @Composable
-private fun Strip(s: LiveSession, does: LiveActions) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        if (s.hasForm) StripItem(Icons.Rounded.Checklist, "Fill form", strong = true) { s.start(LiveTool.FORM) }
-        StripItem(Icons.Rounded.Add, "Add", strong = !s.hasForm) { does.add() }
-        StripItem(Icons.Rounded.TextFields, "Text") { s.addText() }
-        StripItem(Icons.Rounded.Draw, "Sign") { does.sign() }
-        StripItem(Icons.Rounded.Brush, "Draw") { s.start(LiveTool.DRAW) }
-        StripItem(Icons.Rounded.BorderColor, "Highlight") { s.start(LiveTool.MARK) }
-        StripItem(Icons.Rounded.AddPhotoAlternate, "Picture") { does.picture() }
-        StripItem(Icons.Rounded.Interests, "Shapes") { s.start(LiveTool.SHAPE) }
-        StripItem(Icons.Rounded.HideSource, "Redact") { s.start(LiveTool.HIDE) }
-        StripItem(Icons.Rounded.Crop, "Crop") { does.startCrop() }
-        StripItem(Icons.AutoMirrored.Rounded.RotateRight, "Rotate") { s.page?.let { s.turnPages(setOf(it.id)) } }
-        StripItem(Icons.Rounded.LibraryAdd, "Copy page") { s.page?.let { s.duplicatePage(it.id) } }
-        StripItem(Icons.Rounded.BrandingWatermark, "Watermark") { s.start(LiveTool.WATERMARK); if (s.doc.watermark == null) s.edit { it.copy(watermark = WatermarkSpec()) } }
-        StripItem(Icons.Rounded.FormatListNumbered, "Numbers") { s.start(LiveTool.NUMBERS); if (s.doc.numbers == null) s.edit { it.copy(numbers = LiveNumbers()) } }
-        StripItem(Icons.Rounded.VerticalAlignTop, "Header") { s.start(LiveTool.LINES) }
-        StripItem(Icons.Rounded.EditNote, "Details") { does.info() }
+private fun Strip(tools: List<Tool>, side: Boolean) {
+    if (!side) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        tools.forEach { StripItem(it, Modifier.widthIn(min = 66.dp)) }
+    } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Large letters need wider places.
+        val n = if (LocalDensity.current.fontScale > 1.35f) 2 else 3
+        tools.chunked(n).forEach { row -> Row { row.forEach { StripItem(it, Modifier.weight(1f)) }; repeat(n - row.size) { Spacer(Modifier.weight(1f)) } } }
     }
 }
 
 @Composable
-private fun StripItem(icon: ImageVector, label: String, strong: Boolean = false, onClick: () -> Unit) {
+private fun StripItem(tool: Tool, modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
     Column(
-        Modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).widthIn(min = 66.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+        Modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = tool.run).then(modifier).padding(horizontal = 6.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(if (strong) cs.primary else cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(24.dp), tint = if (strong) cs.onPrimary else cs.onSurface)
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(if (tool.strong) cs.primary else cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+            Icon(tool.icon, null, Modifier.size(24.dp), tint = if (tool.strong) cs.onPrimary else cs.onSurface)
         }
-        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+        Text(tool.label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
     }
 }
 
@@ -211,12 +230,13 @@ private fun PanelHead(title: String, onCancel: () -> Unit = {}, onDelete: (() ->
 }
 
 @Composable
-private fun PanelBody(content: @Composable () -> Unit) {
+private fun ColumnScope.PanelBody(side: Boolean, content: @Composable () -> Unit) {
     val ime = WindowInsets.ime
     val density = LocalDensity.current
     val keyboard by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
-    // The page has to stay in view, above the keyboard too.
-    Column(Modifier.fillMaxWidth().heightIn(max = if (keyboard) 160.dp else 300.dp).verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+    // Beside the page there's room for all of it. Below, the page has to stay in view, above the keyboard too.
+    val high = if (side) Modifier.weight(1f) else Modifier.heightIn(max = if (keyboard) 160.dp else 300.dp)
+    Column(high.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
 }
 
 /** Colours to tap, and the wheel for any other. */
@@ -256,14 +276,14 @@ private fun fromSlider(v: Float) = (v * v * 0.06f).coerceAtLeast(0.0008f)
 // ------------------------------------------------------------------------------------------------ the open tool
 
 @Composable
-private fun ToolPanel(s: LiveSession, stage: LiveStage, tool: LiveTool, does: LiveActions) {
+private fun ToolPanel(s: LiveSession, stage: LiveStage, tool: LiveTool, does: LiveActions, side: Boolean) {
     Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
         PanelHead(
             tool.title,
             onCancel = { if (tool == LiveTool.CROP) does.finishCrop(false) else s.leaveTool(keep = false) },
             onDone = { if (tool == LiveTool.CROP) does.finishCrop(true) else s.leaveTool(keep = true) },
         )
-        PanelBody {
+        PanelBody(side) {
             // Something drawn a moment ago can be changed right here.
             val m = s.selection
             when (tool) {
@@ -287,8 +307,10 @@ internal fun Hint(text: String) = Text(text, Modifier.padding(horizontal = 4.dp)
 @Composable
 private fun DrawPanel(s: LiveSession) {
     OptionGrid(listOf(false to "Pen", true to "Eraser"), s.eraser) { s.eraser = it }
-    if (s.eraser) Hint("Wipe over a line to remove it. Two fingers zoom.")
-    else {
+    // As high with the eraser as with the pen, so the page stays where it is when going from one to the other.
+    var tall by remember { mutableIntStateOf(0) }
+    if (s.eraser) Box(Modifier.fillMaxWidth().heightIn(min = with(LocalDensity.current) { tall.toDp() })) { Hint("Wipe over a line to remove it. Two fingers zoom.") }
+    else Column(Modifier.onSizeChanged { tall = it.height }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Dots(inks, s.penColor) { s.penColor = it }
         Slide("Thickness", toSlider(s.penWidth), 0.06f..1f, {}) { s.penWidth = fromSlider(it) }
     }
@@ -428,10 +450,10 @@ private fun name(m: LiveMark) = when (m) {
 }
 
 @Composable
-private fun ThingPanel(s: LiveSession, m: LiveMark) {
+private fun ThingPanel(s: LiveSession, m: LiveMark, side: Boolean) {
     Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
         PanelHead(name(m), onDelete = { s.removeMark(m.id) }, onDone = { s.finishTyping(); s.settle(); s.selected = null })
-        PanelBody { ThingOptions(s, m) }
+        PanelBody(side) { ThingOptions(s, m) }
     }
 }
 

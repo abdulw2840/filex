@@ -87,6 +87,11 @@ object Samples {
         }
     }
 
+    /** [n] pages with only their number on them. */
+    fun many(f: File, n: Int): File = f.also {
+        PDDocument().use { d -> repeat(n) { i -> val p = PDPage(PDRectangle.A4); d.addPage(p); d.write(p, "PAGE ${i + 1}", size = 60f) }; d.save(f) }
+    }
+
     private fun addForm(d: PDDocument, p: PDPage) {
         val form = PDAcroForm(d); d.documentCatalog.acroForm = form
         form.defaultResources = PDResources().apply { put(COSName.getPDFName("Helv"), PDType1Font.HELVETICA) }
@@ -146,9 +151,9 @@ object Samples {
 
     /** Dots darker than [below] in a part of the picture (fractions). */
     fun dark(b: Bitmap, l: Float, t: Float, r: Float, m: Float, below: Int = 128): Int {
-        var n = 0
-        for (y in (t * b.height).toInt() until (m * b.height).toInt()) for (x in (l * b.width).toInt() until (r * b.width).toInt()) { val c = b.getPixel(x, y); if ((Color.red(c) + Color.green(c) + Color.blue(c)) / 3 < below) n++ }
-        return n
+        val x0 = (l * b.width).toInt(); val y0 = (t * b.height).toInt(); val w = (r * b.width).toInt() - x0; val h = (m * b.height).toInt() - y0
+        val px = IntArray(w * h); b.getPixels(px, 0, w, x0, y0, w, h)
+        return px.count { c -> (Color.red(c) + Color.green(c) + Color.blue(c)) / 3 < below }
     }
 
     fun keep(b: Bitmap, name: String) { File(shots, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
@@ -166,17 +171,21 @@ object Samples {
      */
     fun unlike(a: Bitmap, b: Bitmap): Float {
         val w = minOf(a.width, b.width); val h = minOf(a.height, b.height)
-        fun soft(x: Bitmap): Array<FloatArray> {
-            val v = Array(h) { y -> FloatArray(w) { i -> val c = x.getPixel(i, y); (Color.red(c) * 0.3f + Color.green(c) * 0.59f + Color.blue(c) * 0.11f) } }
-            return Array(h) { y -> FloatArray(w) { i ->
-                var s = 0f; var n = 0
-                for (dy in -2..2) for (dx in -2..2) { val yy = y + dy; val xx = i + dx; if (yy in 0 until h && xx in 0 until w) { s += v[yy][xx]; n++ } }
-                s / n
-            } }
+        /** Sums of the brightness above and left of each dot: any square is four look-ups. */
+        fun sums(x: Bitmap): LongArray {
+            val px = IntArray(w * h); x.getPixels(px, 0, w, 0, 0, w, h)
+            val s = LongArray((w + 1) * (h + 1))
+            for (y in 0 until h) { var row = 0L; for (i in 0 until w) { val c = px[y * w + i]; row += Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11; s[(y + 1) * (w + 1) + i + 1] = s[y * (w + 1) + i + 1] + row } }
+            return s
         }
-        val p = soft(a); val q = soft(b)
+        val p = sums(a); val q = sums(b)
         var bad = 0
-        for (y in 0 until h) for (x in 0 until w) if (kotlin.math.abs(p[y][x] - q[y][x]) > 38f) bad++
+        for (y in 0 until h) for (x in 0 until w) {
+            val l = maxOf(0, x - 2); val r = minOf(w, x + 3); val t = maxOf(0, y - 2) * (w + 1); val m = minOf(h, y + 3) * (w + 1)
+            val n = (r - l) * ((m - t) / (w + 1))
+            val d = (p[m + r] - p[t + r] - p[m + l] + p[t + l]) - (q[m + r] - q[t + r] - q[m + l] + q[t + l])
+            if (kotlin.math.abs(d) > 3800L * n) bad++
+        }
         return bad.toFloat() / (w * h)
     }
 }

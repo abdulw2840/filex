@@ -88,11 +88,21 @@ internal class LiveStage(val session: LiveSession, val list: LazyListState) {
     /** Room for the buttons above the page while it isn't in full view. */
     var head = 0f
 
+    /** Wider than high: the phone lies on its side, or it's a tablet. */
+    val flat get() = area.width > area.height
+    /** A page's place while its neighbours peek in. Where there's room for several next to each other, it's as wide as it's high. */
+    private val narrow get() = min(area.width * PEEK, (area.height - head).coerceAtLeast(area.width * 0.2f))
     /** Width of one page's place in the row. */
     val cell: Float get() {
-        val w = area.width.toFloat()
-        val normal = w * (PEEK + (1f - PEEK) * wide.value)
-        return normal + (w * SMALL - normal) * small.value
+        val normal = narrow + (area.width - narrow) * wide.value
+        return normal + (narrow * SMALL - normal) * small.value
+    }
+
+    /** About how many pixels wide [page] is at most, not zoomed in: its picture is drawn for that. [held]: while pages are small. */
+    fun widest(page: LivePage, held: Boolean): Int {
+        val w = area.width * if (held) PEEK * SMALL else 1f
+        val h = area.height * if (held) SMALL else 1f
+        return (if (flat) session.map(page).let { min(w, h * it.width / it.height) } else w).toInt()
     }
 
     /** How [page] lies in a place [cell] wide and as high as the area, before any zooming. */
@@ -189,7 +199,8 @@ internal class LiveStage(val session: LiveSession, val list: LazyListState) {
 
     companion object {
         const val PEEK = 0.8f
-        const val SMALL = 0.44f
+        /** Of the place it has otherwise, while pages are carried around. */
+        const val SMALL = 0.55f
         const val MAX = 8f
     }
 }

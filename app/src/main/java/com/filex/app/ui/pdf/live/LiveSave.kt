@@ -117,7 +117,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
     fun save() {
         // As chosen now: this can be closed and opened again while it's still saving.
         val what = kind; val into = File(dir)
-        val base = name.trim().removeSuffix(".pdf")
+        val base = name.trim().removeSuffix(".pdf").removeSuffix(what.ext).ifEmpty { "document" }
         val out = PdfTools.unique(into, base + what.ext)
         val saving = s.doc
         val files = s.sources.associate { it.id to it.plain }
@@ -125,12 +125,14 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
             shrink = when (size) { Size.SAME -> null; Size.SMALLER -> CompressPreset.BALANCED; Size.SMALLEST -> CompressPreset.SMALL },
             flatten = size == Size.SMALLEST, gray = gray, lock = if (lock && what == Kind.PDF) LiveLock(password, print, copy, change) else null,
         )
-        val original = s.used.firstOrNull()?.file
+        val used = s.used
+        val original = used.firstOrNull()?.file
         val title = s.name
         s.made = emptyList()
         val id = graph.operations.custom(OpKind.PDF, "Save ${if (what.ext.isEmpty()) base else out.name}", into.path, origin = "pdf") {
             val result = runInterruptible {
                 if (!into.isDirectory) throw IllegalArgumentException("The folder doesn't exist any more")
+                used.firstOrNull { it.stale }?.let { throw IllegalStateException("${it.file.name} was changed by another app since you opened it. Open it again to work on the new version.") }
                 if (what == Kind.PDF) PdfTools.run(LiveJob(doc, files, output, title, original, out), this)
                 else throughPdf(doc, files, output, title, this) { pdf ->
                     if (what == Kind.TEXT) PdfJob.ToText(pdf, out, null) else PdfJob.ToImages(pdf, 200, what == Kind.JPG, zip = false, pages = "", outDir = into, baseName = base, password = null)

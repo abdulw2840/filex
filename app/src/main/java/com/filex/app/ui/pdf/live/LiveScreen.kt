@@ -4,9 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -17,14 +19,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,6 +79,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,27 +142,34 @@ fun PdfLiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> 
     fun leave() { if (s.saveRun != null) s.say("Still saving, one moment…") else if (s.changed) leaving = true else onClose() }
     BackHandler(onBack = ::leave)
 
+    // Wider than high: the tools go beside the pages instead of below them, and the three views into the bar.
+    val window = LocalWindowInfo.current.containerSize
+    val side = with(LocalDensity.current) { window.width > window.height && window.width >= 600.dp.toPx() }
+    // A keyboard on such a screen leaves room for little more than the line that's typed.
+    val low = side && window.height < with(LocalDensity.current) { 600.dp.toPx() }
     // The table the pages lie on: paper has to stand out from it, in daylight too.
     val table = if (!s.loaded) MaterialTheme.colorScheme.surface else if (s.view == LiveView.PAGES) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerHighest
     Surface(Modifier.fillMaxSize(), color = table) {
         // What takes a while belongs to the session: it goes on when another screen covers this one.
         if (!s.loaded) StartPage(s, onClose, onPdf = { pick = Pick.OPEN_PDF }, onPictures = { pick = Pick.OPEN_PICTURES })
         else Column(Modifier.fillMaxSize()) {
-            val quiet = s.view == LiveView.READ && reading.alone
+            val quiet = s.view == LiveView.READ && reading.alone || low && s.view == LiveView.EDIT && (s.typing != null || spot != null)
             AnimatedVisibility(!quiet, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
                 Column(Modifier.background(MaterialTheme.colorScheme.surface)) {
-                    Bar(s, reading, ::leave) { s.finishTyping(); s.leaveTool(keep = true); saving = true }
-                    AnimatedVisibility(!s.focused, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) { Views(s) }
+                    Bar(s, reading, side, ::leave) { s.finishTyping(); s.leaveTool(keep = true); saving = true }
+                    AnimatedVisibility(!side && !s.focused, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) { Views(s, Modifier.fillMaxWidth().padding(bottom = 10.dp)) }
                 }
             }
-            AnimatedContent(s.view, Modifier.weight(1f).fillMaxWidth(), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "view") { view ->
+            // Not under a camera or a bar at the side.
+            val sides = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            AnimatedContent(s.view, Modifier.weight(1f).fillMaxWidth().then(sides), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "view") { view ->
                 when (view) {
                     LiveView.READ -> LiveRead(s, reading, remember { LazyListState(s.index) })
-                    LiveView.PAGES -> LiveGrid(s) { savingPages = it }
+                    LiveView.PAGES -> LiveGrid(s, side) { savingPages = it }
                     LiveView.EDIT -> {
                         val stage = remember { LiveStage(s, LazyListState(s.index)) }
                         EditArea(
-                            s, stage, spot, onSpot = { f, x -> spot = takeAnswer(s, f, x) }, onAnswered = { spot = null },
+                            s, stage, side, low, spot, onSpot = { f, x -> spot = takeAnswer(s, f, x) }, onAnswered = { spot = null },
                             does = LiveActions(
                                 add = { adding = true }, picture = { pick = Pick.PICTURE }, sign = { signPhoto = null; signing = true }, info = { info = true },
                                 watermarkPicture = { pick = Pick.WATERMARK },
@@ -238,7 +254,7 @@ private fun crop(s: LiveSession, m: Margins) {
 }
 
 @Composable
-private fun Bar(s: LiveSession, r: LiveReading, onBack: () -> Unit, onSave: () -> Unit) {
+private fun Bar(s: LiveSession, r: LiveReading, side: Boolean, onBack: () -> Unit, onSave: () -> Unit) {
     TopAppBar(
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
         title = {
@@ -248,6 +264,7 @@ private fun Bar(s: LiveSession, r: LiveReading, onBack: () -> Unit, onSave: () -
             }
         },
         actions = {
+            if (side) AnimatedVisibility(!s.focused, enter = expandHorizontally(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkHorizontally(motionSpatial()) + fadeOut(motionEffects())) { Views(s, Modifier.padding(horizontal = 12.dp)) }
             if (s.view == LiveView.READ) IconButton(onClick = { r.finding = !r.finding; if (!r.finding) r.query = "" }) { Icon(Icons.Rounded.Search, "Find in document") }
             IconButton(onClick = { s.undo() }, enabled = s.canUndo) { Icon(Icons.AutoMirrored.Rounded.Undo, "Undo") }
             IconButton(onClick = { s.redo() }, enabled = s.canRedo) { Icon(Icons.AutoMirrored.Rounded.Redo, "Redo") }
@@ -258,17 +275,20 @@ private fun Bar(s: LiveSession, r: LiveReading, onBack: () -> Unit, onSave: () -
 
 /** Read, edit, all pages. */
 @Composable
-private fun Views(s: LiveSession) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+private fun Views(s: LiveSession, modifier: Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
         LiveView.entries.forEach { v ->
             IconOption(s.view == v, when (v) { LiveView.READ -> Icons.AutoMirrored.Rounded.MenuBook; LiveView.EDIT -> Icons.Rounded.Edit; LiveView.PAGES -> Icons.Rounded.GridView }, v.label, { s.finishTyping(); s.selected = null; s.view = v }, Modifier.widthIn(min = 64.dp))
         }
     }
 }
 
-/** The pages, the tools under them, and what's typed over the keyboard. */
+/** The pages, the tools under or beside them, and what's typed over the keyboard. */
 @Composable
-private fun EditArea(s: LiveSession, stage: LiveStage, spot: Pair<PageFrom.Pdf, PdfEdits.Spot>?, onSpot: (PageFrom.Pdf, PdfEdits.Spot) -> Unit, onAnswered: () -> Unit, does: LiveActions) {
+private fun EditArea(
+    s: LiveSession, stage: LiveStage, side: Boolean, low: Boolean, spot: Pair<PageFrom.Pdf, PdfEdits.Spot>?,
+    onSpot: (PageFrom.Pdf, PdfEdits.Spot) -> Unit, onAnswered: () -> Unit, does: LiveActions,
+) {
     val typing = s.typing
     val density = LocalDensity.current
     var bar by remember { mutableIntStateOf(0) }
@@ -295,16 +315,23 @@ private fun EditArea(s: LiveSession, stage: LiveStage, spot: Pair<PageFrom.Pdf, 
     }
     val push by animateFloatAsState(-covered, motionSpatial(), label = "push")
 
+    val pages = @Composable { m: Modifier ->
+        Box(m) {
+            LiveEdit(s, stage, Modifier.fillMaxSize().onGloballyPositioned { if (push == 0f) start = it.positionInRoot().y }.graphicsLayer { translationY = push }, onAdd = does.add, onSpot = onSpot)
+            LiveNotices(s, Modifier.align(Alignment.BottomCenter))
+        }
+    }
     Box(Modifier.fillMaxSize().onSizeChanged { tall = it.height }.onGloballyPositioned { root = it.positionInRoot().y }) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                LiveEdit(s, stage, Modifier.fillMaxSize().onGloballyPositioned { if (push == 0f) start = it.positionInRoot().y }.graphicsLayer { translationY = push }, onAdd = does.add, onSpot = onSpot)
-                LiveNotices(s, Modifier.align(Alignment.BottomCenter))
-            }
+        if (side) Row(Modifier.fillMaxSize()) {
+            pages(Modifier.weight(1f).fillMaxHeight().navigationBarsPadding())
+            // While something is typed, the page needs the room more than the tools do.
+            AnimatedVisibility(!low || typing == null && spot == null, enter = expandHorizontally(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkHorizontally(motionSpatial()) + fadeOut(motionEffects())) { LiveBottom(s, stage, does, side = true) }
+        } else Column(Modifier.fillMaxSize()) {
+            pages(Modifier.weight(1f).fillMaxWidth())
             LiveBottom(s, stage, does)
         }
-        if (typing != null) TypingBar(s, typing, Modifier.align(Alignment.BottomCenter).onSizeChanged { bar = it.height })
-        else if (spot != null) AnswerBar(s, spot.first, spot.second, onSpot, onAnswered, Modifier.align(Alignment.BottomCenter).onSizeChanged { bar = it.height })
+        if (typing != null) TypingBar(s, typing, low, Modifier.align(Alignment.BottomCenter).onSizeChanged { bar = it.height })
+        else if (spot != null) AnswerBar(s, spot.first, spot.second, low, onSpot, onAnswered, Modifier.align(Alignment.BottomCenter).onSizeChanged { bar = it.height })
         else LaunchedEffect(Unit) { bar = 0 }
     }
 }

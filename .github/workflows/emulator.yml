@@ -71,9 +71,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # The one most phones have, the oldest filex runs on, and the newest.
+        api: ["34", "26", "37.0"]
         tests:
-          - com.filex.app.PdfFactsTest,com.filex.app.PdfPicturesTest,com.filex.app.LiveExportTest,com.filex.app.LiveDraftTest
+          - com.filex.app.PdfFactsTest,com.filex.app.PdfPicturesTest
+          - com.filex.app.LiveExportTest,com.filex.app.LiveDraftTest
           - com.filex.app.LiveUiTest
+          - com.filex.app.LiveMoreTest
     steps:
       - uses: actions/checkout@v4
 
@@ -93,7 +97,7 @@ jobs:
         env:
           TESTS: ${{ inputs.tests || matrix.tests }}
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_6

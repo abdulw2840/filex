@@ -79,7 +79,8 @@ internal object LiveExport {
             // Marks under a blacked-out area have to be on the page before it's covered; the ones over it come afterwards.
             val writer = LiveWriter(doc)
             val boxes = HashMap<Int, List<PdfBox>>()
-            val colors = HashMap<PdfBox, Int>()
+            // By area, not by where it is: the same place on two pages can have two colours.
+            val colors = IdentityHashMap<PdfBox, Int>()
             val later = HashMap<Int, Pair<List<LiveMark>, SheetMap>>()
             pages.forEachIndexed { i, lp ->
                 val p = made[i]

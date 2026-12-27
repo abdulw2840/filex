@@ -16,9 +16,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -64,7 +67,7 @@ import sh.calvin.reorderable.rememberReorderableLazyGridState
 
 /** All pages at once: hold one to move it far, tick several to turn, copy, remove or save them as a PDF of their own. */
 @Composable
-internal fun LiveGrid(s: LiveSession, modifier: Modifier = Modifier, onSavePages: (Set<Long>) -> Unit) {
+internal fun LiveGrid(s: LiveSession, side: Boolean, modifier: Modifier = Modifier, onSavePages: (Set<Long>) -> Unit) {
     val haptic = LocalHapticFeedback.current
     val cs = MaterialTheme.colorScheme
     var ticked by remember { mutableStateOf(emptySet<Long>()) }
@@ -76,6 +79,8 @@ internal fun LiveGrid(s: LiveSession, modifier: Modifier = Modifier, onSavePages
     }
     LaunchedEffect(Unit) { state.scrollToItem((s.index - 3).coerceAtLeast(0)) }
     BackHandler(enabled = picked.isNotEmpty()) { ticked = emptySet() }
+    // Behind the last row, unless the buttons are there: the phone's own bar.
+    val under = if (picked.isEmpty()) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
     Column(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (picked.isEmpty()) "Hold a page to move it" else "${picked.size} of ${s.doc.pages.size} chosen", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
@@ -83,7 +88,7 @@ internal fun LiveGrid(s: LiveSession, modifier: Modifier = Modifier, onSavePages
         }
         Box(Modifier.weight(1f)) {
             LazyVerticalGrid(
-                GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 12.dp + under),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 itemsIndexed(s.doc.pages, key = { _, p -> p.id }) { i, p ->
@@ -118,11 +123,11 @@ internal fun LiveGrid(s: LiveSession, modifier: Modifier = Modifier, onSavePages
                     }
                 }
             }
-            LiveNotices(s, Modifier.align(Alignment.BottomCenter))
+            LiveNotices(s, Modifier.align(Alignment.BottomCenter).padding(bottom = under))
         }
         AnimatedVisibility(picked.isNotEmpty(), enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
             Surface(color = cs.surfaceContainer) {
-                BalancedGrid(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).navigationBarsPadding()) {
+                BalancedGrid(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).navigationBarsPadding(), columns = if (side) 4 else 2) {
                     GridAction("Rotate", { s.turnPages(picked) }, icon = Icons.AutoMirrored.Rounded.RotateRight)
                     GridAction("Copy", { s.duplicatePages(picked) }, icon = Icons.Rounded.LibraryAdd)
                     GridAction("Save as a new PDF", { onSavePages(picked) }, icon = Icons.Rounded.Save)

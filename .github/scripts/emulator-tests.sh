@@ -2,6 +2,7 @@
 # Installs the debug app and its tests on the running emulator, runs them, and collects the results in out/.
 set -u
 mkdir -p out
+adb shell getprop ro.build.version.release > out/android.txt
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk
 adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell appops set com.filex.app MANAGE_EXTERNAL_STORAGE allow
@@ -10,6 +11,8 @@ adb shell appops set com.filex.app MANAGE_EXTERNAL_STORAGE allow
 adb shell settings put global hide_error_dialogs 1
 adb shell cmd uimode night yes; adb shell cmd uimode night no
 adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher
+# Until all that has gone round: a screen that's opened too early is built again in the middle of a test.
+sleep 8
 adb logcat -c
 ONLY=()
 if [ -n "${TESTS:-}" ]; then ONLY=(-e class "$TESTS"); fi

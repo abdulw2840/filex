@@ -77,6 +77,7 @@ internal fun paintSheet(c: Canvas, s: LiveSession, page: LivePage, index: Int, a
     c.save()
     c.translate(at.left, at.top)
     c.clipRect(0f, 0f, at.width, at.height)
+    if (night && android.os.Build.VERSION.SDK_INT < 29) c.saveLayer(0f, 0f, at.width, at.height, inverted)
     c.drawColor(android.graphics.Color.WHITE)
 
     // The page as its file shows it, in points → turned and cropped, in pixels.
@@ -101,14 +102,16 @@ internal fun paintSheet(c: Canvas, s: LiveSession, page: LivePage, index: Int, a
     // What goes on every page belongs to the page as it's seen: turned and cropped.
     if (!bare) s.painter.draw(c, LiveLayers.of(s.doc, index, map.width, map.height, s.name, s::ratio), at.width)
     // Turned inside out, a little softer than pure black and white.
-    if (night) { over.color = 0xFFE4E4E4.toInt(); c.drawRect(0f, 0f, at.width, at.height, over) }
+    if (night) { if (android.os.Build.VERSION.SDK_INT >= 29) c.drawRect(0f, 0f, at.width, at.height, over) else c.restore() }
     c.restore()
 }
 
-private val over = Paint().apply {
-    if (android.os.Build.VERSION.SDK_INT >= 29) blendMode = android.graphics.BlendMode.DIFFERENCE
-    // Older phones can't do that: the page is dimmed instead.
-    else xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.MULTIPLY)
+private val over by lazy { Paint().apply { color = 0xFFE4E4E4.toInt(); if (android.os.Build.VERSION.SDK_INT >= 29) blendMode = android.graphics.BlendMode.DIFFERENCE } }
+
+/** The same for phones that can't draw a difference: the finished page goes through a filter. Black → E4, white → 1B. */
+private val inverted by lazy {
+    val r = floatArrayOf(-0.788f, 0f, 0f, 0f, 228f); val g = floatArrayOf(0f, -0.788f, 0f, 0f, 228f); val b = floatArrayOf(0f, 0f, -0.788f, 0f, 228f)
+    Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(r + g + b + floatArrayOf(0f, 0f, 0f, 1f, 0f)) }
 }
 
 private val ink = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.filex.app.core.pdf.Face
@@ -102,9 +104,9 @@ import org.json.JSONObject
 import java.io.File
 import kotlin.math.roundToInt
 
-/** Typing a text that's on the page: the letters appear there as they're typed. Sits right above the keyboard. */
+/** Typing a text that's on the page: the letters appear there as they're typed. Sits right above the keyboard. [low]: there's hardly any room above that. */
 @Composable
-internal fun TypingBar(s: LiveSession, id: Long, modifier: Modifier = Modifier) {
+internal fun TypingBar(s: LiveSession, id: Long, low: Boolean, modifier: Modifier = Modifier) {
     val t = s.doc.mark(s.current, id) as? LiveText ?: return
     val focus = remember { FocusRequester() }
     var value by remember(id) { mutableStateOf(TextFieldValue(t.text, TextRange(t.text.length))) }
@@ -113,11 +115,11 @@ internal fun TypingBar(s: LiveSession, id: Long, modifier: Modifier = Modifier) 
     LaunchedEffect(id) { runCatching { focus.requestFocus() } }
     Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), shadowElevation = 8.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Dots(listOf(0xFF000000, 0xFF1565C0, 0xFFD32F2F, 0xFF2E7D32, 0xFF6A1B9A, 0xFFFFFFFF).map { it.toInt() }, t.color) { s.textColor = it; s.liveReplace(t.copy(color = it)) }
+            if (!low) Dots(listOf(0xFF000000, 0xFF1565C0, 0xFFD32F2F, 0xFF2E7D32, 0xFF6A1B9A, 0xFFFFFFFF).map { it.toInt() }, t.color) { s.textColor = it; s.liveReplace(t.copy(color = it)) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value, { value = it; s.type(t, it.text, free, fresh) }, Modifier.weight(1f).focusRequester(focus),
-                    placeholder = { Text("Type your text") }, maxLines = 4, shape = MaterialTheme.shapes.large,
+                    placeholder = { Text("Type your text") }, maxLines = if (low) 1 else 4, shape = MaterialTheme.shapes.large,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 )
                 Spacer(Modifier.width(8.dp))
@@ -129,7 +131,7 @@ internal fun TypingBar(s: LiveSession, id: Long, modifier: Modifier = Modifier) 
 
 /** Answering a field of a form, with the way to the one before and after it. */
 @Composable
-internal fun AnswerBar(s: LiveSession, from: PageFrom.Pdf, spot: PdfEdits.Spot, onSpot: (PageFrom.Pdf, PdfEdits.Spot) -> Unit, onDone: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AnswerBar(s: LiveSession, from: PageFrom.Pdf, spot: PdfEdits.Spot, low: Boolean, onSpot: (PageFrom.Pdf, PdfEdits.Spot) -> Unit, onDone: () -> Unit, modifier: Modifier = Modifier) {
     val key = FieldKey(from.source, spot.field.name)
     val focus = remember { FocusRequester() }
     val now = s.answerOf(from.source, spot)
@@ -146,23 +148,26 @@ internal fun AnswerBar(s: LiveSession, from: PageFrom.Pdf, spot: PdfEdits.Spot, 
         s.doc.pages.firstOrNull { it.from == f }?.let { if (it.id != s.current) s.show(it.id) }
         onSpot(f, x)
     }
+    val line = @Composable { m: Modifier ->
+        OutlinedTextField(
+            value, { value = it; s.answer(key, it.text) }, m.focusRequester(focus), label = { Text(spot.field.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            singleLine = !spot.field.multiline, maxLines = if (spot.field.multiline && !low) 4 else 1, shape = MaterialTheme.shapes.large,
+            keyboardOptions = KeyboardOptions(imeAction = if (spot.field.multiline) ImeAction.Default else ImeAction.Next), keyboardActions = KeyboardActions(onNext = { go(at + 1) }),
+        )
+    }
     Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), shadowElevation = 8.dp) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = if (low) 6.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (spot.field.kind == FieldKind.CHOICE) {
                 Text(spot.field.label, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.titleSmall)
-                Column(Modifier.height(if (spot.field.options.size > 4) 220.dp else (spot.field.options.size * 56 + 56).coerceAtMost(220).dp).verticalScroll(rememberScrollState())) {
-                    OptionGrid(listOf("" to "None") + spot.field.options.map { it to it }, now) { s.answer(key, it); s.settle() }
+                Column(Modifier.heightIn(max = if (low) 130.dp else 220.dp).verticalScroll(rememberScrollState())) {
+                    OptionGrid(listOf("" to "None") + spot.field.options.map { it to it }, now, columns = if (low) 4 else 2) { s.answer(key, it); s.settle() }
                 }
-            } else OutlinedTextField(
-                value, { value = it; s.answer(key, it.text) }, Modifier.fillMaxWidth().focusRequester(focus), label = { Text(spot.field.label) },
-                singleLine = !spot.field.multiline, maxLines = if (spot.field.multiline) 4 else 1, shape = MaterialTheme.shapes.large,
-                keyboardOptions = KeyboardOptions(imeAction = if (spot.field.multiline) ImeAction.Default else ImeAction.Next), keyboardActions = KeyboardActions(onNext = { go(at + 1) }),
-            )
+            } else if (!low) line(Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { go(at - 1) }, enabled = at > 0) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous field") }
                 Text(if (at >= 0) "${at + 1} of ${all.size}" else "", style = MaterialTheme.typography.labelMedium)
                 IconButton(onClick = { go(at + 1) }, enabled = at in 0 until all.size - 1) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next field") }
-                Spacer(Modifier.weight(1f))
+                if (low && spot.field.kind != FieldKind.CHOICE) line(Modifier.weight(1f).padding(horizontal = 8.dp)) else Spacer(Modifier.weight(1f))
                 Button(onClick = { s.settle(); onDone() }) { Text("Done") }
             }
         }

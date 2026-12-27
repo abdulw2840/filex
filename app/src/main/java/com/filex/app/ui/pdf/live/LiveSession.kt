@@ -79,6 +79,8 @@ class LiveSource(val id: Int, val file: File, val plain: File, val pages: Int, v
     /** The answers that are drawn into [view]. */
     var drawn: Map<String, String> = emptyMap()
     val locked get() = plain != file
+    /** Another app wrote into the file since it was opened: its pages aren't the ones on the screen any more. */
+    val stale get() = plain == file && file.isFile && (file.length() != size || file.lastModified() != time)
 }
 
 /** A file that needs its password: the screen asks, null = not opened. */
@@ -395,6 +397,8 @@ internal class LiveSession(context: Context) {
         s.drawn = answers
         texts.remove(s.id)?.close()
         if (old != s.plain) old.delete()
+        // A word to black out may be in an answer now.
+        if (doc.words.isNotEmpty()) findWords()
     }
 
     private fun answers(source: Int) = doc.form.filterKeys { it.source == source }.mapKeys { it.key.name }

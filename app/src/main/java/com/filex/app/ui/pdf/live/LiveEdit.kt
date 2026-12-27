@@ -217,7 +217,7 @@ internal fun LiveEdit(s: LiveSession, stage: LiveStage, modifier: Modifier = Mod
                             .width(cell).fillMaxHeight().zIndex(if (p.id == s.current) 1f else 0f),
                     )
                 }
-                item(key = "add") { AddCell(Modifier.width(cell).fillMaxHeight().graphicsLayer { alpha = 1f - maxOf(stage.wide.value, stage.small.value) }, onAdd) }
+                item(key = "add") { AddCell(stage.flat, Modifier.width(cell).fillMaxHeight().graphicsLayer { alpha = 1f - maxOf(stage.wide.value, stage.small.value) }, onAdd) }
             }
         }
         if (page != null && stage.lifted == null) {
@@ -276,7 +276,7 @@ private fun PageCell(s: LiveSession, stage: LiveStage, p: LivePage, modifier: Mo
     val index = s.doc.indexOf(p.id)
     val cs = MaterialTheme.colorScheme
     val here = p.id == s.current
-    val picture by pagePicture(s, p, (stage.area.width * if (stage.small.value > 0.5f) LiveStage.SMALL else 1f).toInt())
+    val picture by pagePicture(s, p, stage.widest(p, held = stage.small.value > 0.5f))
     val whole = here && s.tool == LiveTool.CROP
     val sharp = if (here) sharpPart(s, p, stage.zoom, stage.pan, stage.area, stage.wide.value, whole) { seenPart(stage, p, whole) } else null
     val held = stage.lifted?.page == p.id
@@ -347,7 +347,7 @@ private fun DrawScope.fields(s: LiveSession, p: LivePage, at: Placed, color: Col
 private fun LiftedPage(s: LiveSession, stage: LiveStage, held: Lifted) {
     val p = s.doc.page(held.page) ?: return
     val cs = MaterialTheme.colorScheme
-    val picture by pagePicture(s, p, (stage.area.width * LiveStage.SMALL).toInt())
+    val picture by pagePicture(s, p, stage.widest(p, held = true))
     val to = s.doc.indexOf(p.id)
     Canvas(Modifier.fillMaxSize()) {
         val f = stage.fit(p)
@@ -415,10 +415,10 @@ private fun PageArrows(s: LiveSession, stage: LiveStage) {
 
 /** After the last page: more of them. */
 @Composable
-private fun AddCell(modifier: Modifier, onAdd: () -> Unit) {
-    Box(modifier.padding(horizontal = 12.dp, vertical = 56.dp), contentAlignment = Alignment.Center) {
+private fun AddCell(low: Boolean, modifier: Modifier, onAdd: () -> Unit) {
+    Box(modifier.padding(horizontal = 12.dp, vertical = if (low) 8.dp else 56.dp), contentAlignment = Alignment.Center) {
         Surface(onClick = onAdd, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-            Column(Modifier.padding(horizontal = 28.dp, vertical = 26.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(horizontal = if (low) 16.dp else 28.dp, vertical = if (low) 14.dp else 26.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Rounded.Add, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
                 Text("Add pages", style = MaterialTheme.typography.titleMedium)
                 Text("Another PDF, pictures or empty pages", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)

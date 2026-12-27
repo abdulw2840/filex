@@ -1,16 +1,9 @@
 package com.filex.app
 
-import android.graphics.Bitmap
-import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -21,7 +14,6 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.filex.app.core.pdf.LiveBand
 import com.filex.app.core.pdf.LiveFonts
 import com.filex.app.core.pdf.LiveHide
@@ -30,20 +22,10 @@ import com.filex.app.core.pdf.LivePicture
 import com.filex.app.core.pdf.LiveShape
 import com.filex.app.core.pdf.LiveSign
 import com.filex.app.core.pdf.LiveText
-import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.inWidths
-import com.filex.app.data.ThemeMode
-import com.filex.app.ui.Screen
-import com.filex.app.ui.pdf.live.LiveSession
-import com.filex.app.ui.pdf.live.PdfLiveScreen
-import com.filex.app.ui.pdf.live.SheetPlace
-import com.filex.app.ui.pdf.live.Touch
-import com.filex.app.ui.pdf.live.frame
-import com.filex.app.ui.theme.FilexTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -51,45 +33,7 @@ import java.io.File
 /** Live editing with real fingers, on a real screen. Every step leaves a picture to look at. */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
-class LiveUiTest {
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
-    private val dir = File(android.os.Environment.getExternalStorageDirectory(), "Download/filex-test").apply { mkdirs() }
-    private lateinit var screen: Screen.PdfLive
-    private val s get() = screen.session as LiveSession
-
-    private fun show(files: List<File>, dark: Boolean = false) {
-        // Nothing left over from the test before.
-        File(Samples.ctx.filesDir, "live").deleteRecursively(); File(Samples.ctx.filesDir, "signatures.json").delete()
-        screen = Screen.PdfLive(files.map { it.path }, dir.path)
-        rule.setContent { FilexTheme(if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) { PdfLiveScreen(screen, { true }, {}, {}) } }
-        if (files.isNotEmpty()) rule.waitUntil(20_000) { screen.session != null && s.loaded && s.busy == null }
-        settle()
-    }
-
-    /** Lets [ms] pass, for what's on the screen (it has a clock of its own in tests) and for what works in the background. */
-    private fun settle(ms: Long = 900) { rule.waitForIdle(); Thread.sleep(ms); rule.mainClock.advanceTimeBy(ms); rule.waitForIdle() }
-
-    private fun shot(name: String) {
-        rule.waitForIdle()
-        val b: Bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
-        Samples.keep(b, "ui-$name")
-    }
-
-    private fun tool(name: String) { rule.onNodeWithText(name).performScrollTo().performClick(); settle(600) }
-    private fun done() { rule.onNodeWithContentDescription("Done").performClick(); settle(600) }
-
-    /** How the page that's shown lies on the screen, and how far down its area starts. */
-    private fun sheet() = rule.onNodeWithContentDescription("Page ${s.index + 1}").fetchSemanticsNode().let { it.config[SheetPlace]() to it.positionInRoot.y }
-    /** Where a place on the page (in page widths) is on the screen. */
-    private fun at(x: Float, y: Float) = sheet().let { (p, top) -> p.toScreen(x, y) + Offset(0f, top) }
-    private fun drag(from: Offset, to: Offset, lift: Boolean = true) = rule.onRoot().performTouchInput { down(from); for (i in 1..12) moveTo(from + (to - from) * (i / 12f), 16); if (lift) up() }
-    /** The button that makes the selected thing bigger and turns it. */
-    private fun sizeGrip(): Offset = sheet().let { (p, top) ->
-        val d = Samples.ctx.resources.displayMetrics.density
-        frame(s.selection!!, p, Touch(d, 8 * d, 400))[2] + Offset(0f, top)
-    }
-    private fun ids() = s.doc.pages.map { (it.from as PageFrom.Pdf).index }
-
+class LiveUiTest : LiveUi() {
     @Test fun pagesLikeAHomeScreen() {
         show(listOf(Samples.report(File(dir, "report.pdf"), listOf("ALPHA", "BRAVO", "CHARLIE", "DELTA", "ECHO"))))
         shot("01-pages")
@@ -233,8 +177,10 @@ class LiveUiTest {
         assertEquals("drawn where the finger was", 0.2f, ink.trail.x(0), 0.005f); assertEquals(0.85f, ink.trail.y(0), 0.005f)
         assertEquals(0.8f, ink.trail.x(ink.trail.size - 1), 0.005f)
         shot("14-drawn")
-        // Wiped away and brought back.
-        rule.onNodeWithText("Eraser").performClick(); settle(300)
+        // Wiped away and brought back. The page stays where it is when going from the pen to the eraser.
+        val before0 = sheet().first
+        rule.onNodeWithText("Eraser").performClick(); settle(600)
+        assertEquals(before0.width, sheet().first.width, 1f); assertEquals(before0.top, sheet().first.top, 1f)
         shot("14a-eraser")
         drag(wave[15] - Offset(0f, 60f), wave[15] + Offset(0f, 60f)); settle(400)
         assertFalse(s.page!!.marks.any { it is LiveInk })
@@ -313,11 +259,8 @@ class LiveUiTest {
         rule.onNode(hasSetTextAction() and hasText("Repeat password")).performScrollTo().performTextInput("secret1")
         settle(400)
         shot("25-save-locked")
-        rule.onAllNodesWithText("Save").let { all -> all[all.fetchSemanticsNodes().size - 1].performScrollTo().assertIsEnabled().performClick() }
-        rule.waitUntil(90_000) { rule.onAllNodesWithText("Keep editing").fetchSemanticsNodes().isNotEmpty() }
-        settle()
+        val made = save("tools_edited")
         shot("26-saved")
-        val made = File(android.os.Environment.getExternalStorageDirectory(), "FileX/PDF").listFiles()!!.filter { it.name.startsWith("tools_edited") }.maxBy { it.lastModified() }
         val texts = Samples.texts(made, "secret1")
         assertEquals(4, texts.size)
         assertFalse(texts.any { "Jane Example" in it })
@@ -374,11 +317,8 @@ class LiveUiTest {
         rule.onNodeWithText("Save").performClick(); settle()
         rule.onNodeWithText("Only the text").performClick(); settle(300)
         shot("37-save-text")
-        rule.onAllNodesWithText("Save").let { all -> all[all.fetchSemanticsNodes().size - 1].performScrollTo().performClick() }
-        rule.waitUntil(60_000) { rule.onAllNodesWithText("Keep editing").fetchSemanticsNodes().isNotEmpty() }
-        settle()
+        val made = save("read_edited", "txt").readText()
         shot("38-text-saved")
-        val made = File(android.os.Environment.getExternalStorageDirectory(), "FileX/PDF").listFiles()!!.filter { it.name.startsWith("read_edited") && it.extension == "txt" }.maxBy { it.lastModified() }.readText()
         for (word in listOf("ALPHA", "BRAVO", "CHARLIE", "DELTA", "Jane Example")) assertTrue(word, word in made)
         assertTrue("text alone doesn't count as saved", s.changed)
     }

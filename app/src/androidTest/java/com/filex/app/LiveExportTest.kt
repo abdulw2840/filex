@@ -205,6 +205,14 @@ class LiveExportTest {
         assertFalse("ALPHA" in everything(out).replace("Chapter ALPHA", ""))
     }
 
+    @Test fun theSamePlaceInTwoColors() {
+        val a = Samples.report(File(dir, "c.pdf"), listOf("ALPHA"), form = false)
+        val b = PdfBox(0.1f, 0.1f, 0.9f, 0.3f)
+        val out = save(LiveDoc(listOf(page(0, 0, 0, null, LiveHide(id(), b, 0xFF000000.toInt())), page(0, 0, 0, null, LiveHide(id(), b, 0xFFFFFFFF.toInt())))), mapOf(0 to a), "colors")
+        val middle = listOf(0, 1).map { android.graphics.Color.green(render(out, it, 600).getPixel(300, 120)) }
+        assertTrue("black, then white: $middle", middle[0] < 12 && middle[1] > 243)
+    }
+
     @Test fun answersAndCommentsAreShown() {
         val a = Samples.report(File(dir, "f.pdf"), listOf("ALPHA", "FORM"))
         assertNotNull("a form is something Android doesn't draw", PdfShow.copy(a))
