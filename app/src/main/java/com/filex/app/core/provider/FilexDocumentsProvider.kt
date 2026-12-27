@@ -201,6 +201,8 @@ class FilexDocumentsProvider : DocumentsProvider() {
         val parent = PathUtils.parent(path) ?: throw FileNotFoundException(path)
         val target = guard(PathUtils.join(parent, displayName.replace('/', '_').trim()))
         if (target == path) return path
+        // A folder with one of filex's places in it would take that place along under another name.
+        if (com.filex.app.core.fs.PrivatePlaces.holdsPrivate(File(path))) throw SecurityException("This folder can't be renamed from here")
         // Never onto an existing file: a plain rename would silently replace it.
         if (runCatching { fs.exists(target) }.getOrDefault(true)) throw IllegalStateException("\"${PathUtils.name(target)}\" already exists")
         if (!fs.rename(path, target)) throw FileNotFoundException("Couldn't rename")
@@ -271,7 +273,8 @@ class FilexDocumentsProvider : DocumentsProvider() {
         val ctx = context!!
         if (com.filex.app.util.Intents.isPrivate(ctx, path)) return true
         // The vault and the recycle bin, like in filex's own browser.
-        if (path.split('/').any { it in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS }) return true
+        // In any spelling: phone storage doesn't care about capitals (".FILEX_VAULT" is the vault too).
+        if (com.filex.app.core.fs.PrivatePlaces.isPrivate(path)) return true
         // filex's own folders in Android/data (TeleDrive files, caches): not another app's business. Case doesn't
         // matter on phone storage; the package folder must match exactly (not "<package>.backup").
         return com.filex.app.util.Intents.isOwnAppFolder(ctx, path)

@@ -113,7 +113,28 @@ class Vault(private val context: Context) {
         runCatching { viewDir().deleteRecursively() }
     }
 
-    fun exists(): Boolean = keyFile.isFile
+    fun exists(): Boolean = keyFile.isFile || restoreKeyFile()
+
+    /** A crash in the middle of swapping vault.key leaves it under its other name: put back, instead of offering a new vault. */
+    @Synchronized
+    private fun restoreKeyFile(): Boolean {
+        for (name in listOf("vault.key.old", "vault.key.tmp")) {
+            val f = File(dir, name)
+            val whole = f.isFile && runCatching { JSONObject(f.readText()).let { it.has("salt") && it.has("files") && it.has("index") } }.getOrDefault(false)
+            if (whole && !keyFile.isFile && f.renameTo(keyFile)) return true
+        }
+        return keyFile.isFile
+    }
+
+    /** An earlier vault without its key file: kept whole in a folder of its own. Its key may turn up again (a backup, another card). */
+    private fun setOldAside() {
+        val left = listOf(indexFile, File(dir, "index.bak"), dataDir, thumbDir).filter { f -> f.isFile || !f.list().isNullOrEmpty() }
+        if (left.isEmpty()) return
+        val to = File(dir, "without-key-${System.currentTimeMillis()}")
+        if (!to.mkdirs() || left.any { !it.renameTo(File(to, it.name)) }) {
+            throw java.io.IOException("There are files of an earlier vault here that couldn't be set aside, so no new one was made")
+        }
+    }
 
     /** Default for new vaults (chosen during first-run setup). */
     var hardenedDefault: Boolean
@@ -149,6 +170,7 @@ class Vault(private val context: Context) {
         check(!exists()) { "A vault already exists" }
         require(pin.length >= MIN_NEW_PIN) { "Use at least $MIN_NEW_PIN digits" }
         recordAttempt(true)
+        setOldAside()
         dir.mkdirs(); dataDir.mkdirs(); thumbDir.mkdirs()
         File(dir, ".nomedia").createNewFile()
         val fileKeys = KeysetHandle.generateNew(KeyTemplates.get("AES256_GCM_HKDF_1MB"))
@@ -310,17 +332,13 @@ class Vault(private val context: Context) {
         require(newPin.length >= MIN_NEW_PIN) { "Use at least $MIN_NEW_PIN digits" }
         val (fk, ik) = tryKeys(r, normalize(answer))
         writeKeys(newPin, fk, ik)
-        open(fk, ik)
-        loadIndex()
-        publish()
+        enter(fk, ik)
     }
 
     /** Opens the vault. Throws [WrongPinException] for a wrong PIN. Blocking. */
     fun unlock(pin: String) {
         val (fileKeys, indexKeys) = tryKeys(readKeyFile(), pin)
-        open(fileKeys, indexKeys)
-        loadIndex()
-        publish()
+        enter(fileKeys, indexKeys)
     }
 
     fun changePin(old: String, new: String) {
@@ -332,6 +350,18 @@ class Vault(private val context: Context) {
     /** Kept while unlocked, so the recovery question can wrap the same keys. */
     private var fileHandle: KeysetHandle? = null
     private var indexHandle: KeysetHandle? = null
+
+    /**
+     * Unlocked. When a task still had the vault open behind the lock, its list is the newest one (files just added may
+     * not be on the disk yet) and stays: reading the disk's would forget them, and the task then deletes their originals.
+     */
+    @Synchronized
+    private fun enter(fileKeys: KeysetHandle, indexKeys: KeysetHandle) {
+        if (files != null && aead != null && jobs.get() > 0) { _unlocked.value = true; publish(); return }
+        open(fileKeys, indexKeys)
+        loadIndex()
+        publish()
+    }
 
     private fun open(fileKeys: KeysetHandle, indexKeys: KeysetHandle) {
         fileHandle = fileKeys; indexHandle = indexKeys
@@ -387,7 +417,7 @@ class Vault(private val context: Context) {
      * again and this throws, so nothing opens over a locked vault.
      */
     fun extractForView(item: VaultItem, dest: File, onBytes: (Long) -> Unit) {
-        extract(item, dest, onBytes)
+        extract(item, dest, onBytes = onBytes)
         synchronized(this) {
             if (_unlocked.value) return
             dest.parentFile?.deleteRecursively()
@@ -453,9 +483,39 @@ class Vault(private val context: Context) {
         val list = main ?: read(backup) ?: recoverFromData(listOf(indexFile, backup))
         synchronized(this) {
             val (here, gone) = list.partition { File(dataDir, it.id).isFile }
-            all = here
+            val lost = unlisted(list.mapTo(HashSet()) { it.id })
+            all = here + lost
             missing = gone
+            if (lost.isNotEmpty()) runCatching { saveIndex() }
         }
+    }
+
+    /**
+     * Encrypted files the list doesn't know (filex was killed between storing a file and noting it). They'd take up
+     * space unseen for good; the ones this vault's keys open come back as "Recovered file N".
+     */
+    private fun unlisted(known: Set<String>): List<VaultItem> {
+        val sa = files ?: return emptyList()
+        val out = ArrayList<VaultItem>()
+        for (f in dataDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") && it.name !in known }.orEmpty().sortedBy { it.lastModified() }) runCatching {
+            val head = ByteArray(64)
+            var n = 0
+            f.inputStream().use { i -> sa.newDecryptingStream(i, f.name.toByteArray()).use { d -> while (n < head.size) { val r = d.read(head, n, head.size - n); if (r < 0) break; n += r } } }
+            // What the encryption adds: 40 bytes in front, 16 for every started megabyte.
+            val len = f.length()
+            val size = (len - 40 - 16 * ((len + (1 shl 20) - 1) / (1 shl 20))).coerceAtLeast(0)
+            out += VaultItem(f.name, "Recovered file ${out.size + 1}", "", size, categoryOf(head, n), f.lastModified(), f.lastModified(), File(thumbDir, f.name).isFile)
+        }
+        return out
+    }
+
+    private fun categoryOf(head: ByteArray, len: Int): VaultCategory = when (com.filex.app.core.fs.FileSniffer.kindOf(head, len)) {
+        FileKind.IMAGE -> VaultCategory.PHOTOS
+        FileKind.VIDEO -> VaultCategory.VIDEOS
+        FileKind.AUDIO -> VaultCategory.AUDIO
+        FileKind.ARCHIVE, FileKind.APK -> VaultCategory.ARCHIVES
+        FileKind.PDF, FileKind.DOCUMENT, FileKind.TEXT, FileKind.CODE -> VaultCategory.DOCUMENTS
+        else -> VaultCategory.OTHER
     }
 
     private fun parseIndex(json: String): List<VaultItem> {
@@ -497,14 +557,7 @@ class Vault(private val context: Context) {
                         }
                     }
                 }
-                val cat = when (com.filex.app.core.fs.FileSniffer.kindOf(head, headLen)) {
-                    FileKind.IMAGE -> VaultCategory.PHOTOS
-                    FileKind.VIDEO -> VaultCategory.VIDEOS
-                    FileKind.AUDIO -> VaultCategory.AUDIO
-                    FileKind.ARCHIVE, FileKind.APK -> VaultCategory.ARCHIVES
-                    FileKind.PDF, FileKind.DOCUMENT, FileKind.TEXT, FileKind.CODE -> VaultCategory.DOCUMENTS
-                    else -> VaultCategory.OTHER
-                }
+                val cat = categoryOf(head, headLen)
                 out += VaultItem(f.name, "Recovered file ${out.size + 1}", "", size, cat, f.lastModified(), f.lastModified(), File(thumbDir, f.name).isFile)
             }
         }
@@ -551,6 +604,9 @@ class Vault(private val context: Context) {
         val id = UUID.randomUUID().toString()
         val out = File(dataDir, id)
         val tmp = File(dataDir, "$id.part")
+        // As it was before reading began: a file still being written shows by these no longer being true afterwards.
+        val size = src.length()
+        val modified = src.lastModified()
         try {
             val fos = FileOutputStream(tmp)
             try {
@@ -575,7 +631,7 @@ class Vault(private val context: Context) {
         val cat = VaultCategory.of(src.name)
         val thumb = runCatching { makeThumb(src, cat) }.getOrNull()
         if (thumb != null) runCatching { atomicWrite(File(thumbDir, id), aead!!.encrypt(thumb, id.toByteArray())) }
-        val item = VaultItem(id, src.name, src.path, src.length(), cat, System.currentTimeMillis(), src.lastModified(), thumb != null)
+        val item = VaultItem(id, src.name, src.path, size, cat, System.currentTimeMillis(), modified, thumb != null)
         synchronized(this) {
             all = all + item
             if (save) { saveIndex(); publish() }
@@ -587,19 +643,37 @@ class Vault(private val context: Context) {
     @Synchronized
     fun saveNow() { saveIndex(); publish() }
 
-    /** Decrypts an item to [dest] (written to a temp name first). Blocking. */
-    fun extract(item: VaultItem, dest: File, onBytes: (Long) -> Unit) {
+    /** Writes the index with [items] in it for certain. Only after this may their originals go. */
+    @Synchronized
+    fun saveWith(items: List<VaultItem>) {
+        val have = all.mapTo(HashSet()) { it.id }
+        items.firstOrNull { !File(dataDir, it.id).isFile }?.let { throw java.io.IOException("${it.name} isn't in the vault") }
+        all = all + items.filter { it.id !in have }
+        saveIndex()
+        publish()
+    }
+
+    /**
+     * Decrypts an item to [dest] (written to a temp name first). Blocking. [forGood]: the vault's own copy goes next,
+     * so it must be on the disk for certain, not just handed to Android.
+     */
+    fun extract(item: VaultItem, dest: File, forGood: Boolean = false, onBytes: (Long) -> Unit) {
+        var written = 0L
         val sa = requireFiles()
         dest.parentFile?.mkdirs()
         // A unique temp name, so two decryptions of the same item never write the same temp file.
-        val tmp = File(dest.parentFile, ".${dest.name}.${System.nanoTime()}.filex-part")
+        val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part"))
         try {
             File(dataDir, item.id).inputStream().use { input ->
                 sa.newDecryptingStream(input, item.id.toByteArray()).use { dec ->
-                    FileOutputStream(tmp).use { o -> copy(dec, o, onBytes); runCatching { o.fd.sync() } }
+                    FileOutputStream(tmp).use { o ->
+                        copy(dec, o) { written += it; onBytes(it) }
+                        if (forGood) o.fd.sync() else runCatching { o.fd.sync() }
+                    }
                 }
             }
             if (!tmp.renameTo(dest)) { tmp.copyTo(dest); tmp.delete() }
+            if (dest.length() != written) throw java.io.IOException("only part of it could be written")
             if (item.modified > 0) dest.setLastModified(item.modified)
         } catch (e: Throwable) {
             tmp.delete(); throw e

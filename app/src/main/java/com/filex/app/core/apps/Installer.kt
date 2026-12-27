@@ -78,7 +78,7 @@ object Installer {
         for (o in obbs) {
             task.status("OBB: ${o.name}")
             val dest = "$dir/${o.name}"
-            val part = "$dir/.${o.name}.filex-part"
+            val part = "$dir/" + com.filex.app.util.FileNames.temp(o.name, "filex-part")
             try {
                 copy(bundle, o, fs.openWrite(part), task)
                 if (!fs.replace(part, dest)) throw java.io.IOException("Couldn't put ${o.name} in place")

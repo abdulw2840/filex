@@ -170,7 +170,7 @@ object PdfTools {
         // Single-file outputs are written beside the target and swapped in only on success, so an existing
         // file survives a failed or cancelled run.
         val finalOut = outputOf(job)
-        val tmp = finalOut?.let { File(it.absoluteFile.parentFile, ".${it.name}.filex_tmp${System.nanoTime()}") }
+        val tmp = finalOut?.let { File(it.absoluteFile.parentFile, com.filex.app.util.FileNames.temp(it.name, "filex_tmp")) }
         val effective = if (finalOut != null && tmp != null) withOut(job, tmp) else job
         return try {
             val res = runJob(effective, task)

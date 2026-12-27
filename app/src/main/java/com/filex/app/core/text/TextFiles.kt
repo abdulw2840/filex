@@ -44,8 +44,13 @@ object TextFiles {
                 .decode(ByteBuffer.wrap(bytes)).toString()
             Loaded(text, Charsets.UTF_8, null)
         } catch (e: CharacterCodingException) {
+            // windows-1252 has five bytes without a letter. A file that uses one is really in another encoding (Chinese,
+            // Japanese, Cyrillic…): read byte for byte, so saving gives back exactly what wasn't touched. Those bytes used
+            // to be replaced for good.
             val cs = Charset.forName("windows-1252")
-            Loaded(String(bytes, cs), cs, null)
+            val text = String(bytes, cs)
+            if ('\uFFFD' !in text && text.toByteArray(cs).contentEquals(bytes)) Loaded(text, cs, null)
+            else Loaded(String(bytes, Charsets.ISO_8859_1), Charsets.ISO_8859_1, null)
         }
     }
 
@@ -81,8 +86,13 @@ object TextFiles {
             if (real == path) throw FsException("This file is a link filex can't follow here, so it wasn't saved. Open the file it points to instead.")
             real
         } else path
+        // Settings of the running system, not files: they take what's written to them, and nothing can be made beside them.
+        if (listOf("/sys/", "/proc/", "/dev/", "/config/").any { target.startsWith(it) }) {
+            fs.openWrite(target).use { it.write(text.toByteArray(charset)) }
+            return
+        }
         val dir = PathUtils.parent(target) ?: throw FsException("Invalid path")
-        val tmp = PathUtils.join(dir, ".${PathUtils.name(target)}.filex-save")
+        val tmp = PathUtils.join(dir, com.filex.app.util.FileNames.temp(PathUtils.name(target), "filex-save"))
         var written = false
         try {
             fs.openWrite(tmp).use { out ->

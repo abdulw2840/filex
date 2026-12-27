@@ -60,7 +60,12 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         val entries: Map<String, Entry>,
         val children: Map<String, List<Entry>>,
         val payload: PayloadFile? = null,
+        /** Links and device files in a tar that can't be shown as files. */
+        val leftOut: Int = 0,
     )
+
+    /** How many entries of [archive] filex doesn't show or extract (links in a tar): an archive with any isn't fully extracted. */
+    fun leftOut(archive: String): Int = runCatching { index(archive).leftOut }.getOrDefault(0)
 
     private val indexes = object : LinkedHashMap<String, Index>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Index>?) = size > 6
@@ -201,6 +206,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         val raw = ArrayList<Entry>()
         var payload: PayloadFile? = null
         var encrypted = false
+        var leftOut = 0
         val pw = passwordFor(archive, stamp)
         try {
             when (format) {
@@ -228,13 +234,22 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
                 }
                 Format.TAR, Format.TAR_GZ, Format.TAR_BZ2, Format.TAR_XZ, Format.TAR_LZMA, Format.TAR_LZ4 -> tar(file, format).use { t ->
                     var order = -1
+                    val files = HashMap<String, Entry>()
                     while (true) {
                         // Counts every entry (links too): a stream of millions of tiny headers is stopped as well.
                         indexGuard(order + 1)
                         val e = t.nextEntry ?: break
                         order++
-                        if (e.isSymbolicLink || e.isLink) continue
-                        raw += Entry(e.name, e.isDirectory, e.size, e.modTime?.time ?: 0, order)
+                        if (e.isSymbolicLink || e.isBlockDevice || e.isCharacterDevice || e.isFIFO) { leftOut++; continue }
+                        if (e.isLink) {
+                            // A second name for a file that came earlier: same contents, read from there.
+                            val same = files[clean(e.linkName.orEmpty())]
+                            if (same == null) leftOut++ else raw += Entry(e.name, false, same.size, e.modTime?.time ?: 0, same.order)
+                            continue
+                        }
+                        val f = Entry(e.name, e.isDirectory, e.size, e.modTime?.time ?: 0, order)
+                        raw += f
+                        if (!e.isDirectory) files[clean(e.name)] = f
                     }
                 }
                 Format.GZ, Format.BZ2, Format.XZ ->
@@ -264,7 +279,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
             children.getOrPut(parent) { ArrayList() } += e
         }
         for (e in raw) add(Entry(clean(e.inner), e.isDir, e.size, e.time, e.order))
-        val idx = Index(stamp, format, encrypted, entries, children, payload)
+        val idx = Index(stamp, format, encrypted, entries, children, payload, leftOut)
         synchronized(indexes) { indexes[archive] = idx }
         return idx
     }

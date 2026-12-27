@@ -499,7 +499,7 @@ class OperationManager(
                     val tmp = PathUtils.join(swapDir, tempName(swapDir, PathUtils.name(swapInto), "filex-part"))
                     // Same drive: moving is just a rename, no need to copy the bytes.
                     val renamed = move && !ArchivePaths.isInside(item.path) && fs.rename(item.path, tmp)
-                    if (!renamed) copyFile(item, tmp)
+                    val whole = renamed || copyFile(item, tmp)
                     // Whatever goes wrong in the swap (false or an error), the moved file goes back where it was;
                     // if even that fails, say exactly where it is.
                     val stranded = "${item.name}: couldn't put it back; it is now \"${PathUtils.name(tmp)}\" in $swapDir"
@@ -524,12 +524,11 @@ class OperationManager(
                         throw FsException("${item.name}: couldn't replace the existing file (it was left as it was)")
                     }
                     if (renamed) { addBytes(item.size); itemDone(item.name); touch(item.path) }
-                    else if (move) fs.deleteSingle(item.path)
+                    else if (move) return dropSource(item, whole)
                     true
                 } else {
-                    copyFile(item, dest)
-                    if (move) fs.deleteSingle(item.path)
-                    true
+                    val whole = copyFile(item, dest)
+                    if (move) dropSource(item, whole) else true
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -540,6 +539,13 @@ class OperationManager(
                 error("${item.name}: ${e.message}")
                 false
             }
+        }
+
+        /** A move's last step. Something that was still being written to while it was copied keeps its original: the copy is an older state. */
+        private fun dropSource(item: FileItem, unchanged: Boolean): Boolean {
+            if (!unchanged) { error("${item.name}: it changed while it was being moved, so the original was kept too"); return false }
+            fs.deleteSingle(item.path)
+            return true
         }
 
         /**
@@ -634,8 +640,10 @@ class OperationManager(
          *    so "done" really means on the drive and progress isn't just filling RAM
          *  - transient I/O errors are retried (up to 3 attempts) from a clean start
          *  - the written size is verified; a partial file is never left behind
+         *  - a source that ends too early (a root shell killed, a server hanging up quietly) is a failure, not a short file
+         * True when the source is still what was copied (see [dropSource]).
          */
-        private suspend fun copyFile(item: FileItem, dest: String) {
+        private suspend fun copyFile(item: FileItem, dest: String): Boolean {
             state = state.copy(currentName = item.name)
             publish()
             if (destVolume?.isFat32 == true && item.size > VolumeInfo.FAT32_MAX) {
@@ -648,6 +656,10 @@ class OperationManager(
                 java.io.File(item.path).canRead() && java.io.File(dest).parentFile?.canWrite() == true
             // Forcing data to the device is what makes USB/SD copies safe, but on internal storage it only
             // slows down folders full of small files; there it's done for big files only.
+            val plain = !ArchivePaths.isInside(item.path) && !com.filex.app.core.fs.RemotePaths.isInside(item.path)
+            val local = java.io.File(item.path).takeIf { plain && it.canRead() }
+            var stamp = 0L
+            var total = 0L
             val removable = destVolume?.root?.startsWith("/storage/emulated") == false
             val fullSync = removable || item.size >= 16L * 1024 * 1024
             var attempt = 0
@@ -657,6 +669,7 @@ class OperationManager(
                 // Only a file this attempt opened for writing may be deleted on failure: if opening the
                 // source failed, whatever is at [dest] isn't ours.
                 var created = false
+                stamp = local?.lastModified() ?: 0L
                 try {
                     if (direct && attempt == 1) {
                         java.io.FileInputStream(item.path).channel.use { inCh ->
@@ -697,6 +710,12 @@ class OperationManager(
                             if (fullSync) forceToDisk(out, full = true)
                         }
                     }
+                    // Less came than there is. (An archive entry can lie about its size; those are checked by their checksum.)
+                    if (written < item.size && !ArchivePaths.isInside(item.path) && !madeUp(item.path)) {
+                        val now = fs.stat(item.path)?.size
+                        if (now == null || now > written) throw IOException("${item.name}: only ${humanSize(written)} of ${humanSize(item.size)} could be read")
+                    }
+                    total = written
                     val actual = fs.stat(dest)?.size
                     if (actual != null && actual != written) throw IOException("${item.name}: wrote $written bytes but the file has $actual")
                     // The size we counted may differ from what was actually read (file changed meanwhile).
@@ -718,6 +737,13 @@ class OperationManager(
             }
             fs.setLastModified(dest, item.lastModified)
             itemDone(item.name)
+            return local == null || (local.length() == total && local.lastModified() == stamp)
+        }
+
+        /** /proc, /sys and /dev: the system makes these up as they're read, and the sizes it gives (often 4096) mean nothing. */
+        private fun madeUp(path: String): Boolean {
+            val p = com.filex.app.core.fs.RemotePaths.split(path)?.second ?: path
+            return listOf("/proc/", "/sys/", "/dev/", "/config/", "/acct/", "/d/").any { p.startsWith(it) }
         }
 
         /** Out of space / read-only / permission problems won't fix themselves: don't retry those. */

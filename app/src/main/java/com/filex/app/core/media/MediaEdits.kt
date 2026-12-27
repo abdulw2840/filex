@@ -127,7 +127,7 @@ object MediaEdits {
         context: Context, sources: List<File>, dest: File, audioOnly: Boolean, width: Int, height: Int, onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.Main) {
         if (sources.size < 2) throw IllegalArgumentException("Choose at least two files to join")
-        val tmp = File(dest.parentFile, ".${dest.name}.filex-part.${dest.extension}")
+        val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part.${dest.extension}"))
         val items = sources.map { f ->
             val b = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(f))).setRemoveVideo(audioOnly)
             if (!audioOnly && width > 0 && height > 0) {
@@ -276,7 +276,7 @@ object MediaEdits {
     }
 
     private fun save(bmp: Bitmap, dest: File, format: Bitmap.CompressFormat, quality: Int) {
-        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part"))
         try {
             tmp.outputStream().use { if (!bmp.compress(format, quality, it)) throw java.io.IOException("Couldn't save ${dest.name}") }
             swapFile(tmp, dest)
@@ -306,7 +306,7 @@ object MediaEdits {
                     if (bytes.size <= maxBytes) { best = bytes; lo = q + 1 } else hi = q - 1
                 }
                 if (best != null) {
-                    val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+                    val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part"))
                     try { tmp.writeBytes(best); swapFile(tmp, dest) } catch (e: Throwable) { tmp.delete(); throw e }
                     return
                 }
@@ -442,7 +442,7 @@ object MediaEdits {
         if (!date.isNullOrEmpty() && !Regex("\\d{4}:\\d{2}:\\d{2} \\d{2}:\\d{2}:\\d{2}").matches(date)) {
             throw IllegalArgumentException("Write the date as YYYY:MM:DD HH:MM:SS, e.g. 2026:12:24 18:30:00")
         }
-        val tmp = File(dest.parentFile, ".${dest.name}.filex-part.$ext")
+        val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part.$ext"))
         try {
             src.inputStream().use { i -> tmp.outputStream().use { i.copyTo(it) } }
             val e = ExifInterface(tmp.path)

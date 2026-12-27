@@ -63,6 +63,8 @@ class RecycleBin(context: Context) {
 
     companion object {
         const val DIR = ".filex_trash"
+        /** 1 January 2025: filex is younger than that, so any earlier date is a clock that wasn't set. */
+        private const val SANE = 1_735_689_600_000L
         fun binDir(volume: String) = File(volume, DIR)
 
         /** filex's own hidden folders, never listed in the browser. */
@@ -173,6 +175,9 @@ class RecycleBin(context: Context) {
 
     // ------------------------------------------------------------------ operations
 
+    /** Some storage says a rename failed although it went through: what counts is where the file is now. */
+    private fun move(src: File, to: File): Boolean = src.renameTo(to) || (!src.present() && to.present())
+
     /** Moves one file/folder into the bin; false if it couldn't be. */
     fun moveOne(p: String): Boolean {
         val src = File(p)
@@ -182,7 +187,7 @@ class RecycleBin(context: Context) {
         binDir(vol).mkdirs()
         // Listed first, then moved (see moveIn): a crash in between can't leave an unlisted file in the bin.
         synchronized(this) { write(vol, read(vol).apply { add(e) }) }
-        if (src.renameTo(e.file)) return true
+        if (move(src, e.file)) return true
         synchronized(this) { write(vol, read(vol).filterNot { it.id == e.id }) }
         return false
     }
@@ -214,11 +219,10 @@ class RecycleBin(context: Context) {
             for ((src, e) in planned) {
                 // The bin is on the same volume, so this is a rename. No copy fallback: copying would follow
                 // links inside folders (filling the bin with whatever they point to) before deleting the source.
-                val moved = src.renameTo(e.file)
+                val moved = move(src, e.file)
                 if (moved) task.touched(src.parent ?: "/")
                 else {
                     failed += e.id
-                    runCatching { com.filex.app.util.FileTrees.delete(e.file) }
                     task.warn("${src.name}: couldn't move it to the recycle bin")
                 }
                 task.step(src.name)
@@ -234,6 +238,12 @@ class RecycleBin(context: Context) {
         val out = ArrayList<TrashEntry>()
         for (v in volumes()) {
             if (!binDir(v).isDirectory) continue
+            // Deleted while the phone's clock was wrong (1970 after an empty battery): its time starts now, instead of
+            // being over the moment the clock is right again.
+            if (now > SANE) synchronized(this) {
+                val l = read(v)
+                if (l.any { it.deletedAt < SANE }) runCatching { write(v, l.map { if (it.deletedAt < SANE) it.copy(deletedAt = now) else it }) }
+            }
             val (expired, alive) = synchronized(this) {
                 // A missing file is only dropped after a while: entries are written just before their file moves in.
                 read(v).partition { (keepMs > 0 && now - it.deletedAt > keepMs) || (now - it.deletedAt > 10 * 60_000L && !it.file.present()) }

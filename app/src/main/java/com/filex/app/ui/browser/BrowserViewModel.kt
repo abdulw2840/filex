@@ -201,7 +201,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Connects to saved server [id] (asking for its password or to trust it when needed), then opens its start folder. */
     fun connect(paneIndex: Int, id: String, target: String? = null) {
-        connectJob?.cancel()
+        // One at a time: the question of an earlier, slower one must not come up over this one.
+        cancelConnect()
         _connecting.value = RemotePaths.label(id)
         connectingId = id
         connectJob = viewModelScope.launch(failed) {
@@ -232,9 +233,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         _connecting.value = null
         val id = connectingId ?: return
         connectingId = null
+        // First, so the login sees it's over when the question comes back unanswered. Done right here and not in the
+        // background: later it would hit the next login to the same server instead.
+        graph.remoteFs.cancelLogin(id)
         graph.remotePrompt.dismiss()
-        // Off the main thread: hanging up may talk to the server.
-        viewModelScope.launch(Dispatchers.IO) { runCatching { graph.remoteFs.disconnect(id) } }
     }
     @Volatile private var connectingId: String? = null
 
@@ -920,6 +922,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             // On a server: the archive reader needs the file on this phone, so it's downloaded first (with progress).
             val onServer = RemotePaths.isInside(item.path)
             val archive = if (onServer) fromServer(listOf(item.path))?.first() ?: return@launch else item.path
+            var leftOut = 0
             val start = {
                 // Listening starts before the task does, so its end can't be missed (a dismissed task used to count as "done").
                 val watch = if (deleteAfter || onServer) TaskWatch() else null
@@ -927,18 +930,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 show(id)
                 if (watch != null) viewModelScope.launch(failed) {
                     val (t, conflicted) = watch.await(id)
-                    // The downloaded copy has done its job.
-                    if (onServer) withContext(Dispatchers.IO) { dropServerCopy(archive) }
+                    leftOut = withContext(Dispatchers.IO) { graph.archives.leftOut(archive) }
                     // "Delete the archive afterwards": only when everything came out without problems and nothing was skipped.
                     if (deleteAfter) when {
                         t.status !is TaskStatus.Done || t.errors.isNotEmpty() -> _messages.tryEmit("Kept ${item.name}: extraction didn't finish cleanly")
                         conflicted -> _messages.tryEmit("Kept ${item.name}: some files already existed there, so not everything may have come out")
+                        leftOut > 0 -> _messages.tryEmit("Kept ${item.name}: $leftOut link${if (leftOut == 1) "" else "s"} in it can't be extracted here")
                         else -> {
                             val problem = withContext(Dispatchers.IO) { removeOriginal(item.path) }
                             panes.forEach { it.refresh() }
                             if (problem != null) _messages.tryEmit("Extracted, but couldn't delete ${item.name}: $problem")
                         }
                     }
+                    // The downloaded copy has done its job.
+                    if (onServer) withContext(Dispatchers.IO) { dropServerCopy(archive) }
                 }
                 Unit
             }

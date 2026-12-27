@@ -364,7 +364,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
 
         /** Writes to a temporary name first, so a cancelled copy never leaves half a file behind. */
         fun copyAtomically(src: File, dest: File) {
-            val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+            val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part"))
             try {
                 src.inputStream().use { i -> java.io.FileOutputStream(tmp).use { o -> i.copyTo(o, 512 * 1024); o.fd.sync() } }
                 if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = false); tmp.delete() }

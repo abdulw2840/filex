@@ -96,6 +96,9 @@ class RemoteFileSystem(
         typed.remove(id)
     }
 
+    /** The user gave up on a login that's still under way: it's dropped when it comes through. Instant; an open connection stays. */
+    fun cancelLogin(id: String) { epochs.merge(id, 1) { a, b -> a + b } }
+
     fun disconnectAll() { for (id in live.keys.toList()) disconnect(id) }
 
     /**

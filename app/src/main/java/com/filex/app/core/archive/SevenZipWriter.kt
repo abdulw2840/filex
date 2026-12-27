@@ -27,7 +27,7 @@ internal object SevenZipJavaWriter {
         ctx.setTotals(jobs.count { it.first.isFile }, jobs.filter { it.first.isFile }.sumOf { it.first.length() })
         val lzma = listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(preset(level))))
         val copy = listOf(SevenZMethodConfiguration(SevenZMethod.COPY))
-        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        val tmp = File(dest.parentFile, ".${com.filex.app.util.FileNames.fit(dest.name, 120)}.filex-part")
         try {
             SevenZOutputFile(tmp).use { out ->
                 out.setContentMethods(if (level == ZipLevel.STORE) copy else lzma)
@@ -94,7 +94,7 @@ object SevenZipWriter {
         }
         val job = currentCoroutineContext()[kotlinx.coroutines.Job]
         val dir = dest.parentFile ?: File(".")
-        val tmpName = ".${dest.name}.filex-part"
+        val tmpName = ".${com.filex.app.util.FileNames.fit(dest.name, 120)}.filex-part"
         val tmp = File(dir, tmpName)
         // Leftovers of an earlier crash: "rw" doesn't truncate, so old bytes could end up after the new archive.
         tmp.delete()

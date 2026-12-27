@@ -30,6 +30,13 @@ object FileNames {
         return if (cut.isEmpty() || cut == "." || cut == "..") "_" else cut
     }
 
+    /**
+     * A hidden temporary name for writing [name] beside it: never too long (the name itself may already use all of
+     * Android's 255 bytes, and then "name + .part" can't be created) and never one another job is using.
+     */
+    fun temp(name: String, tail: String): String =
+        "." + fit(name.trimStart('.').ifEmpty { "file" }, 120) + "." + java.util.UUID.randomUUID().toString().take(8) + "." + tail
+
     private fun utf8Bytes(s: String): Int {
         var n = 0
         var i = 0

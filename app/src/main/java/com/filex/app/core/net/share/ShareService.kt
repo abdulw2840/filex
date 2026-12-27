@@ -28,8 +28,6 @@ class ShareService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val main = Handler(Looper.getMainLooper())
-    /** Servers start and stop here, one after the other: never on the main thread, never at the same time. */
-    private val work = Executors.newSingleThreadExecutor { Thread(it, "filex-share").apply { isDaemon = true } }
     /** Which start is the current one; 0 = stopped. Set on the main thread, so a stop always beats a start still under way. */
     @Volatile private var current = 0
     private var starts = 0
@@ -98,7 +96,8 @@ class ShareService : Service() {
         runCatching {
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             @Suppress("DEPRECATION")
-            val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            // Low latency only works with the screen on; full speed with it off is the older kind, until Android 14 dropped it.
+            val mode = if (Build.VERSION.SDK_INT >= 34) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
             wifiLock = wm.createWifiLock(mode, "filex:share").apply { setReferenceCounted(false); acquire() }
         }
         runCatching {
@@ -122,12 +121,16 @@ class ShareService : Service() {
         share.stopping()
         // After a start still under way, so its servers are closed too.
         work.execute { share.stopServers() }
-        work.shutdown()
         super.onDestroy()
     }
 
     companion object {
         private const val CHANNEL = "share"
+        /**
+         * Servers start and stop here, one after the other: never on the main thread, never at the same time. One for all
+         * instances of the service: stopped and started again quickly, the old one's stop must not hit the new servers.
+         */
+        private val work = Executors.newSingleThreadExecutor { Thread(it, "filex-share").apply { isDaemon = true } }
         private const val ACTION_STOP = "com.filex.app.share.STOP"
         const val EXTRA_OPEN = "filex.openShare"
         fun start(c: Context): Boolean = runCatching { ContextCompat.startForegroundService(c, Intent(c, ShareService::class.java)) }.isSuccess

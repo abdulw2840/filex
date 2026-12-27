@@ -26,12 +26,17 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
             vault.working {
                 // Encrypted files are recorded in the index in batches; originals are deleted only after
                 // the index that lists them is safely written.
-                val done = ArrayList<File>()
+                val done = ArrayList<Pair<File, VaultItem>>()
                 var savedAt = System.currentTimeMillis()
                 fun commit() {
                     if (done.isEmpty()) return
-                    vault.saveNow()
-                    for (f in done) {
+                    vault.saveWith(done.map { it.second })
+                    for ((f, item) in done) {
+                        // Changed while it was being encrypted (still being written by another app): the newer one stays.
+                        if (f.length() != item.size || f.lastModified() != item.modified) {
+                            warn("${f.name}: it changed meanwhile, so the original was kept too")
+                            continue
+                        }
                         if (!f.delete()) warn("${f.name}: locked in the vault, but the original couldn't be removed")
                         touched(f.parent ?: "/")
                     }
@@ -43,8 +48,7 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
                         currentCoroutineContext().ensureActive()
                         status(f.name)
                         try {
-                            runInterruptible { vault.add(f, save = false) { progressBytes(it) } }
-                            done += f
+                            done += f to runInterruptible { vault.add(f, save = false) { progressBytes(it) } }
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
                             warn("${f.name}: ${e.message}")
@@ -83,7 +87,7 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
                         val dest = DriveTasks.freeName(dir, item.name)
                         val free = dir.usableSpace
                         if (free in 1 until item.size + com.filex.app.core.fs.SpaceGuard.RESERVE) throw java.io.IOException("not enough free space there (${com.filex.app.util.Format.size(item.size)} needed)")
-                        runInterruptible { vault.extract(item, dest) { progressBytes(it) } }
+                        runInterruptible { vault.extract(item, dest, forGood = !keep) { progressBytes(it) } }
                         written += dest.path
                         touched(dir.path)
                         if (!keep) vault.remove(listOf(item.id))

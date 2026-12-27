@@ -98,7 +98,7 @@ object ImageTools {
             ImageFormat.WEBP -> if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
             else -> Bitmap.CompressFormat.JPEG
         }
-        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part"))
         try {
             FileOutputStream(tmp).use { if (!bmp.compress(fmt, job.quality.coerceIn(10, 100), it)) throw java.io.IOException("Couldn't encode ${src.name}") }
             bmp.recycle()
@@ -120,7 +120,7 @@ object ImageTools {
 
     /** Copies [src] to [dest] with the location data removed, without re-encoding (no quality loss). */
     fun removeLocation(src: File, dest: File) {
-        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part"))
         try {
             src.copyTo(tmp, overwrite = true)
             val exif = ExifInterface(tmp.path)
@@ -188,7 +188,7 @@ object ImageTools {
     }
 
     private fun stripNow(src: File, dest: File, mode: Strip): String? {
-        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part"))
         var note: String? = null
         try {
             val ext = src.extension.lowercase()
@@ -480,7 +480,7 @@ object VideoTools {
         audioProcessors: List<androidx.media3.common.audio.AudioProcessor> = emptyList(),
         onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.Main) {
-        val tmp = File(dest.parentFile, ".${dest.name}.filex-part.${dest.extension}")
+        val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part.${dest.extension}"))
         val item = MediaItem.Builder().setUri(Uri.fromFile(src)).apply {
             if (startMs > 0 || endMs > 0) setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs)
@@ -565,7 +565,7 @@ object VideoTools {
             r.setDataSource(src.path)
             val bmp = r.getFrameAtTime(atMs.coerceAtLeast(0) * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
                 ?: throw java.io.IOException("Couldn't read a picture at that moment of ${src.name}")
-            val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+            val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part"))
             try {
                 tmp.outputStream().use { if (!bmp.compress(Bitmap.CompressFormat.JPEG, 95, it)) throw java.io.IOException("Couldn't save the picture") }
                 swapFile(tmp, dest)
@@ -609,7 +609,7 @@ object VideoTools {
     }
 
     private suspend fun runComposition(context: Context, comp: Composition, dest: File, onProgress: (Float) -> Unit) = withContext(Dispatchers.Main) {
-        val tmp = File(dest.parentFile, ".${dest.name}.filex-part.${dest.extension}")
+        val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part.${dest.extension}"))
         try {
             suspendCancellableCoroutine<Unit> { cont ->
                 val decoders = androidx.media3.transformer.DefaultDecoderFactory.Builder(context).setEnableDecoderFallback(true).build()
@@ -660,7 +660,7 @@ object VideoTools {
         val ex = MediaExtractor()
         var codecRef: MediaCodec? = null
         var enc: Mp3Encoder? = null
-        val tmp = File(dest.parentFile, ".${dest.name}.filex-part")
+        val tmp = File(dest.parentFile, com.filex.app.util.FileNames.temp(dest.name, "filex-part"))
         val info = MediaCodec.BufferInfo()
         try {
             ex.setDataSource(src.path)
