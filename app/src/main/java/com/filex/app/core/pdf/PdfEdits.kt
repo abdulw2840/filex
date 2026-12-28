@@ -254,10 +254,12 @@ internal object PdfEdits {
     fun fillIn(t: String, page: Int, pages: Int, file: String): String = t.replace("{n}", "${page + 1}").replace("{total}", "$pages")
         .replace("{date}", SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())).replace("{file}", file)
 
-    private fun line(cs: PDPageContentStream, font: PdfFont, g: PageGeometry, text: String, align: Int, top: Boolean, size: Float) {
+    private fun line(cs: PDPageContentStream, font: PdfFont, g: PageGeometry, text: String, align: Int, top: Boolean, wanted: Float) {
         val t = font.safe(text)
-        val tw = font.width(t, size)
         val margin = 36f
+        // A line that's too long gets smaller letters instead of running off the page.
+        val size = LiveLayers.fit(wanted, font.width(t, 100f) / 100f, g.shownW - 2 * margin)
+        val tw = font.width(t, size)
         val dx = when (align) { 0 -> margin; 1 -> (g.shownW - tw) / 2; else -> g.shownW - margin - tw }.coerceAtLeast(4f)
         val dy = if (top) 24f + size else g.shownH - 24f
         cs.beginText()

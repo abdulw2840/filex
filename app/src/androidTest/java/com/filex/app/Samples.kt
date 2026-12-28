@@ -129,6 +129,43 @@ object Samples {
         f.outputStream().use { o -> b.compress(if (f.extension == "png") Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 92, o) }
     }
 
+    /** A sheet of paper photographed in bad light: yellowish, dark towards one corner, on a dark table. */
+    fun dimSheet(f: File, w: Int = 900, h: Int = 1200): File = f.also {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val px = IntArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            val light = 150f - 55f * x / w - 35f * y / h
+            val table = x < w / 20 || x > w * 19 / 20 || y < h / 25 || y > h * 24 / 25
+            val ink = !table && x in w / 8..w * 7 / 8 && y in h / 8..h * 7 / 8 && y % 48 < 14 && (x / 9) % 5 != 0
+            val v = light * if (table) 0.2f else if (ink) 0.3f else 1f
+            Color.rgb(v.toInt(), (v * 0.94f).toInt(), (v * 0.78f).toInt())
+        }
+        b.setPixels(px, 0, w, 0, 0, w, h)
+        f.outputStream().use { o -> b.compress(Bitmap.CompressFormat.JPEG, 92, o) }
+        b.recycle()
+    }
+
+    /** Pages with that photo ([photos] of them share the very same one) and a line of real text each; then one with text only. */
+    fun scans(f: File, photo: File, photos: Int = 2): File = f.also {
+        PDDocument().use { d ->
+            val img = com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory.createFromStream(d, photo.inputStream())
+            repeat(photos) { i ->
+                val p = PDPage(PDRectangle.A4); d.addPage(p)
+                PDPageContentStream(d, p).use { it.drawImage(img, 40f, 100f, 515f, 687f) }
+                d.write(p, "CAPTION ${i + 1}", y = 40f, size = 20f)
+            }
+            val p = PDPage(PDRectangle.A4); d.addPage(p); d.write(p, "ONLY WORDS")
+            d.save(f)
+        }
+    }
+
+    /** How bright a part of the picture is on average (fractions), 0 to 255. */
+    fun light(b: Bitmap, l: Float, t: Float, r: Float, m: Float): Int {
+        val x0 = (l * b.width).toInt(); val y0 = (t * b.height).toInt(); val w = (r * b.width).toInt() - x0; val h = (m * b.height).toInt() - y0
+        val px = IntArray(w * h); b.getPixels(px, 0, w, x0, y0, w, h)
+        return px.sumOf { c -> (Color.red(c) + Color.green(c) + Color.blue(c)) / 3 } / px.size
+    }
+
     fun texts(f: File, password: String? = null): List<String> = (if (password == null) PDDocument.load(f) else PDDocument.load(f, password)).use { d ->
         (1..d.numberOfPages).map { n -> PDFTextStripper().apply { startPage = n; endPage = n }.getText(d).trim() }
     }

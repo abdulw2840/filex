@@ -41,6 +41,7 @@ import com.filex.app.core.pdf.PdfShow
 import com.filex.app.core.pdf.PdfTextLayers
 import com.filex.app.core.pdf.PdfTools
 import com.filex.app.core.pdf.ShapeKind
+import com.filex.app.core.pdf.Tone
 import com.filex.app.core.pdf.SheetMap
 import com.filex.app.core.pdf.inWidths
 import com.filex.app.core.pdf.moved
@@ -74,7 +75,7 @@ enum class LiveView(val label: String) { READ("Read"), EDIT("Edit"), PAGES("Page
 
 /** Tools that take over the page while they're open; the others act at once. */
 enum class LiveTool(val title: String) {
-    DRAW("Draw"), MARK("Highlight"), SHAPE("Shapes"), HIDE("Redact"), CROP("Crop"),
+    ENHANCE("Enhance"), DRAW("Draw"), MARK("Highlight"), SHAPE("Shapes"), HIDE("Redact"), CROP("Crop"),
     WATERMARK("Watermark"), NUMBERS("Page numbers"), LINES("Header & footer"), FORM("Fill form"),
 }
 
@@ -125,7 +126,7 @@ internal class LiveSession(context: Context) : PageWork {
         android.util.Log.w("filex", "Live editing", e)
         say("Something went wrong: ${e.message ?: e.javaClass.simpleName}")
     })
-    val renderer = LiveRenderer()
+    val renderer = LiveRenderer().also { r -> r.where = { id -> source(id)?.let { it.still(it.view) to it.plain } } }
 
     /** Something of it comes from the vault. */
     val fromVault get() = sources.any { com.filex.app.core.vault.Vault.isCopy(app, it.file.path) }
@@ -666,6 +667,41 @@ internal class LiveSession(context: Context) : PageWork {
         val ratio = h / w
         val width = minOf(0.45f, 0.5f / ratio)
         put(LivePicture(id(), at.x, at.y, -(page?.turn ?: 0).toFloat(), copy.path, width, ratio))
+    }
+
+    /** Pictures that were enhanced: which one, and how → the copy. */
+    private val enhanced = HashMap<Pair<String, Tone>, String>()
+    /** One is being made right now. */
+    var enhancing by mutableStateOf(false)
+        private set
+
+    /** The picture [m] enhanced, or (null) as it was. */
+    fun enhance(m: LivePicture, tone: Tone?) {
+        val on = current
+        val plain = m.plain ?: m.path
+        if (tone == m.tone || enhancing) return
+        fun use(path: String) = edit { d -> (d.mark(on, m.id) as? LivePicture)?.let { d.replace(on, it.copy(path = path, tone = tone, plain = if (tone == null) null else plain)) } ?: d }
+        if (tone == null) { use(plain); return }
+        enhanced[plain to tone]?.let { use(it); return }
+        enhancing = true
+        scope.launch {
+            try {
+                val f = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val b = PdfTools.decodeSampled(File(plain), 2400) ?: throw java.io.IOException("unreadable")
+                        val new = try { com.filex.app.core.pdf.PhotoTones.apply(b, com.filex.app.core.pdf.LiveTone(tone)) } finally { b.recycle() }
+                        // See-through parts stay see-through.
+                        val clear = new.hasAlpha()
+                        val f = File(assets, "p${System.nanoTime()}.${if (clear) "png" else "jpg"}")
+                        try {
+                            f.outputStream().use { check(new.compress(if (clear) android.graphics.Bitmap.CompressFormat.PNG else android.graphics.Bitmap.CompressFormat.JPEG, 95, it)) }
+                        } catch (e: Throwable) { f.delete(); throw e } finally { new.recycle() }
+                        f.path
+                    }.getOrNull()
+                }
+                if (f == null) say("This picture can't be enhanced") else { enhanced[plain to tone] = f; use(f) }
+            } finally { enhancing = false }
+        }
     }
 
     suspend fun watermarkPicture(f: File) {

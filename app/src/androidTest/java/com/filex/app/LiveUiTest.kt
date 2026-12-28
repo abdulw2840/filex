@@ -22,6 +22,7 @@ import com.filex.app.core.pdf.LivePicture
 import com.filex.app.core.pdf.LiveShape
 import com.filex.app.core.pdf.LiveSign
 import com.filex.app.core.pdf.LiveText
+import com.filex.app.core.pdf.Tone
 import com.filex.app.core.pdf.inWidths
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -148,6 +149,32 @@ class LiveUiTest : LiveUi() {
         rule.mainClock.autoAdvance = true
         settle(300)
         assertEquals("only held, not carried", listOf(1, 0), ids())
+    }
+
+    @Test fun dimPhotosAndWatermarks() {
+        show(listOf(Samples.scans(File(dir, "scans.pdf"), Samples.dimSheet(File(dir, "dim.jpg")))))
+        shot("11-dim")
+        fun made() { rule.waitUntil(60_000) { s.renderer.sharpEnough(s.page!!.from, 1080, s.page!!.tone) || s.renderer.ready(s.page!!.from, 720, s.page!!.tone) != null }; settle(1500) }
+        tool("Enhance"); made(); shot("12-brighten")
+        assertEquals(Tone.BRIGHT, s.page!!.tone?.kind)
+        rule.onNodeWithText("Clean paper").performClick(); made(); shot("13-paper")
+        rule.onNodeWithText("Black & white").performClick(); made(); shot("14-ink")
+        rule.onNodeWithText("Use on all pages").performScrollTo().performClick(); settle()
+        assertTrue(s.doc.pages.all { it.tone?.kind == Tone.INK })
+        done()
+        undo()
+        assertEquals("only this page", listOf(Tone.INK, null, null), s.doc.pages.map { it.tone?.kind })
+        // On one page only, then on the ones that are typed in.
+        tool("Watermark")
+        rule.onNodeWithText("This one").performScrollTo().performClick(); settle(); shot("15-watermark-one")
+        assertEquals("1", s.doc.watermark?.pages)
+        rule.onNodeWithText("Choose").performScrollTo().performClick(); settle(); shot("16-watermark-choose")
+        rule.onNodeWithText("All").performScrollTo().performClick(); settle()
+        assertEquals("", s.doc.watermark?.pages)
+        done()
+        // As large as it gets.
+        rule.runOnIdle { s.edit { it.copy(lines = com.filex.app.core.pdf.LiveLines("Invoice 2026", 1, "A footer that's far too long for one line in letters of this size", 1, 72f)) } }
+        tool("Header"); shot("17-large-header"); done()
     }
 
     @Test fun everyToolLeavesItsMark() {

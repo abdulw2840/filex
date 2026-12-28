@@ -42,9 +42,14 @@ class Placed(val map: SheetMap, val scale: Float, val left: Float, val top: Floa
 
 /** A page that's held and being carried somewhere else. */
 @Stable
-internal class Lifted(val page: Long, val from: Int, at: Offset, /** Where on the page it's held: from its middle, in widths of the page. */ val hold: Offset) {
+internal class Lifted(val page: Long, val from: Int, /** Where the finger took hold of it. */ private val start: Offset, /** From here on it's being carried. */ private val far: Float, /** Where on the page it's held: from its middle, in widths of the page. */ val hold: Offset) {
     /** The finger. */
-    var at by mutableStateOf(at)
+    var at by mutableStateOf(start)
+        private set
+    /** The finger went somewhere: a page that's only held stays where it is, wherever it's held. */
+    var carried = false
+        private set
+    fun follow(p: Offset) { at = p; if (kotlin.math.abs(p.x - start.x) > far) carried = true }
     /** 1 while it's held, back to 0 when it lands. */
     val height = Animatable(0f)
     /** Where its middle was when it was let go; null while it's held. */
@@ -92,10 +97,12 @@ internal class LiveStage(val session: LiveSession, val list: LazyListState) {
     val flat get() = area.width > area.height
     /** A page's place while its neighbours peek in. Where there's room for several next to each other, it's as wide as it's high. */
     private val narrow get() = min(area.width * PEEK, (area.height - head).coerceAtLeast(area.width * 0.2f))
+    /** Width of a page's place while pages are carried around. */
+    val smallCell get() = narrow * SMALL
     /** Width of one page's place in the row. */
     val cell: Float get() {
         val normal = narrow + (area.width - narrow) * wide.value
-        return normal + (narrow * SMALL - normal) * small.value
+        return normal + (smallCell - normal) * small.value
     }
 
     /** About how many pixels wide [page] is at most, not zoomed in: its picture is drawn for that. [held]: while pages are small. */
@@ -172,6 +179,22 @@ internal class LiveStage(val session: LiveSession, val list: LazyListState) {
         val info = list.layoutInfo
         val at = x + info.viewportStartOffset
         return info.visibleItemsInfo.firstOrNull { at >= it.offset && at < it.offset + it.size }?.index
+    }
+
+    /**
+     * How much of [by] the row moves on while a page is carried: only until the first or last place is in full view. Any
+     * further, and the place that's kept free for the page would move away from the finger, out of sight.
+     */
+    fun room(by: Float): Float {
+        val info = list.layoutInfo
+        val n = session.doc.pages.size
+        return if (by > 0) {
+            val last = info.visibleItemsInfo.firstOrNull { it.index == n - 1 } ?: return by
+            min(by, last.offset + last.size - info.viewportStartOffset - area.width.toFloat()).coerceAtLeast(0f)
+        } else {
+            val first = info.visibleItemsInfo.firstOrNull { it.index == 0 } ?: return by
+            max(by, (first.offset - info.viewportStartOffset).toFloat()).coerceAtMost(0f)
+        }
     }
 
     /** The current page is the one in the middle, not one that's scrolled away from it. */

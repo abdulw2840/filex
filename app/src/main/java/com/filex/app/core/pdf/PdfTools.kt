@@ -469,14 +469,16 @@ object PdfTools {
             val safe = label.filter { canEncode(it.toString()) }
             val g = PageGeometry(page)
             val box = PDRectangle(g.shownW, g.shownH)
-            val tw = font.getStringWidth(safe) / 1000f * j.fontSize
+            val wide = font.getStringWidth(safe) / 1000f
+            val size = LiveLayers.fit(j.fontSize, wide, box.width - 36f)
+            val tw = wide * size
             val cx = box.lowerLeftX + box.width * j.anchor.nx
             val baseY = box.lowerLeftY + box.height * (1f - j.anchor.ny)
             val x = clampIn(cx - tw / 2, box.lowerLeftX + 18f, box.upperRightX - tw - 18f)
-            val y = clampIn(baseY, box.lowerLeftY + 18f, box.upperRightY - j.fontSize - 12f)
+            val y = clampIn(baseY, box.lowerLeftY + 18f, box.upperRightY - size - 12f)
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                 cs.transform(g.upright())
-                cs.beginText(); cs.setFont(font, j.fontSize); cs.setNonStrokingColor(70, 70, 70)
+                cs.beginText(); cs.setFont(font, size); cs.setNonStrokingColor(70, 70, 70)
                 cs.newLineAtOffset(x, y); cs.showText(safe); cs.endText()
             }
             task.tick("Page ${idx + 1}")

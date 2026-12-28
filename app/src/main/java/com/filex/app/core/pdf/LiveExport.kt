@@ -79,12 +79,15 @@ internal object LiveExport {
 
             // Marks under a blacked-out area have to be on the page before it's covered; the ones over it come afterwards.
             val writer = LiveWriter(doc)
+            val tones = PdfTone(doc)
             val boxes = HashMap<Int, List<PdfBox>>()
             // By area, not by where it is: the same place on two pages can have two colours.
             val colors = IdentityHashMap<PdfBox, Int>()
             val later = HashMap<Int, Pair<List<LiveMark>, SheetMap>>()
             pages.forEachIndexed { i, lp ->
                 val p = made[i]
+                // Before anything is put on it: only the page's own photos.
+                if (lp.tone != null && lp.from is PageFrom.Pdf && tones.apply(p, lp.tone).failed > 0) outer.warn("Page ${i + 1}: a photo couldn't be enhanced and stays as it was")
                 val g = PageGeometry(p)
                 val map = SheetMap(g.shownW, g.shownH, lp.turn, lp.crop)
                 // Areas on a part that's cropped off hide nothing.
@@ -129,10 +132,12 @@ internal object LiveExport {
                 outer.status("Adding what goes on every page…")
                 val stamps = LiveWriter(doc)
                 val ratios = HashMap<String, Float?>()
+                val told = HashSet<String>()
                 doc.pages.forEachIndexed { i, p ->
                     val g = PageGeometry(p)
                     val marks = LiveLayers.of(j.doc, i, g.shownW, g.shownH, j.name) { path -> ratios.getOrPut(path) { ratioOf(path) } }
-                    if (i == 0) j.doc.words.filter { w -> marks.any { it is LiveText && PdfSearch.hasLoose(it.text, w) } }.takeIf { it.isNotEmpty() }?.let {
+                    j.doc.words.filter { w -> w !in told && marks.any { it is LiveText && PdfSearch.hasLoose(it.text, w) } }.takeIf { it.isNotEmpty() }?.let {
+                        told += it
                         outer.warn("The watermark, header or footer says ${it.joinToString(", ") { w -> "\"$w\"" }}, which you had blacked out")
                     }
                     stamps.draw(p, marks, g.upright(), g.shownW, g.shownH)
@@ -199,7 +204,7 @@ internal object LiveExport {
                     made[i] = if (used.add(p.cosObject)) p else PdfPages.twin(doc, p)
                 }
                 is PageFrom.Blank -> made[i] = PDPage(PDRectangle(f.width, f.height))
-                is PageFrom.Picture -> made[i] = picturePage(doc, f)
+                is PageFrom.Picture -> made[i] = picturePage(doc, f, lp.tone)
             }
         }
         return made.map { it ?: throw IllegalStateException("A page is missing") }
@@ -208,14 +213,15 @@ internal object LiveExport {
     /** How high a picture is for its width, the right way up. */
     private fun ratioOf(path: String): Float? = PdfTools.decodeSampled(File(path), 200)?.let { b -> (b.height.toFloat() / b.width).also { b.recycle() } }
 
-    private fun picturePage(doc: PDDocument, f: PageFrom.Picture): PDPage {
+    private fun picturePage(doc: PDDocument, f: PageFrom.Picture, tone: LiveTone?): PDPage {
         val read = PdfTools.decodeSampled(File(f.path), 3000) ?: throw IllegalArgumentException("One of the pictures can't be read any more")
         // Whatever is see-through shows the paper.
-        val bmp = if (solid(read)) read else Bitmap.createBitmap(read.width, read.height, Bitmap.Config.ARGB_8888).also { o ->
+        val flat = if (solid(read)) read else Bitmap.createBitmap(read.width, read.height, Bitmap.Config.ARGB_8888).also { o ->
             Canvas(o).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(read, 0f, 0f, null) }
             o.setHasAlpha(false)
             read.recycle()
         }
+        val bmp = if (tone == null) flat else try { PhotoTones.apply(flat, tone) } finally { flat.recycle() }
         try {
             val page = PDPage(PDRectangle(f.width, f.height))
             val img = JPEGFactory.createFromImage(doc, bmp, 0.92f)

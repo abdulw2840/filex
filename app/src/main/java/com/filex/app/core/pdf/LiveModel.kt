@@ -256,6 +256,8 @@ data class LiveText(
 data class LivePicture(
     override val id: Long, override val cx: Float, override val cy: Float, override val turn: Float,
     val path: String, val width: Float, val ratio: Float, val alpha: Float = 1f,
+    /** Enhanced: how, and the copy it was made from. [path] is the enhanced one then. */
+    val tone: Tone? = null, val plain: String? = null,
 ) : LiveThing
 
 /** A signature, kept as lines so it's sharp at any size. [lines] and [pen] are measured in widths of the signature. */
@@ -434,8 +436,11 @@ sealed interface PageFrom {
     data class Picture(val path: String, val width: Float, val height: Float) : PageFrom
 }
 
-/** One page. [turn]: turned clockwise by the user. [crop]: cut off its edges, as fractions of the page as its file shows it. */
-data class LivePage(val id: Long, val from: PageFrom, val turn: Int = 0, val crop: Margins? = null, val marks: List<LiveMark> = emptyList())
+/**
+ * One page. [turn]: turned clockwise by the user. [crop]: cut off its edges, as fractions of the page as its file shows it.
+ * [tone]: its photos are enhanced.
+ */
+data class LivePage(val id: Long, val from: PageFrom, val turn: Int = 0, val crop: Margins? = null, val marks: List<LiveMark> = emptyList(), val tone: LiveTone? = null)
 
 /** An answer in a form: which file it's in, and the field's full name there. */
 data class FieldKey(val source: Int, val name: String)

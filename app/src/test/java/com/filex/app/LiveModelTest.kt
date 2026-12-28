@@ -28,6 +28,10 @@ import com.filex.app.core.pdf.LiveShapes
 import com.filex.app.core.pdf.LiveSign
 import com.filex.app.core.pdf.LiveText
 import com.filex.app.core.pdf.LiveTexts
+import com.filex.app.core.pdf.LiveTone
+import com.filex.app.core.pdf.LiveLayers
+import com.filex.app.core.pdf.PhotoLight
+import com.filex.app.core.pdf.Tone
 import com.filex.app.core.pdf.Margins
 import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
@@ -312,15 +316,15 @@ class LiveModelTest {
         val marks = listOf(
             LiveText(11, 0.5f, 0.25f, 12.5f, "Hello \"world\"\nسلام 😀", 0.045f, -0xff0100, Face.SERIF, true, 2, -1, 0.4f),
             LiveText(12, 0.5f, 0.25f, 0f, "plain", 0.045f, 0),
-            LivePicture(13, 0.1f, 0.2f, 90f, "/x/y z.png", 0.4f, 1.5f, 0.7f),
+            LivePicture(13, 0.1f, 0.2f, 90f, "/x/y z.png", 0.4f, 1.5f, 0.7f), LivePicture(20, 0.1f, 0.2f, 0f, "/x/e.jpg", 0.4f, 1.5f, 1f, Tone.PAPER, "/x/y z.png"),
             LiveSign(14, 0.3f, 1.1f, -90f, listOf(Trail(floatArrayOf(0f, 0.1f, 1f, 0.33333334f)), Trail(floatArrayOf(0.5f, 0.5f))), 0.4f, 0.3f, 7, 0.011f),
             LiveShape(15, 0.3f, 1.1f, 45f, ShapeKind.ARROW, 0.3f, 0f, 9, 0.004f), LiveShape(16, 0.3f, 1.1f, 0f, ShapeKind.BOX, 0.3f, 0.2f, 9, 0.004f, fill = -1),
             LiveInk(17, Trail(floatArrayOf(0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f)), 5, 0.02f, true),
             LiveBand(18, listOf(PdfBox(0f, 0.1f, 0.9f, 0.12f), PdfBox(0f, 0.13f, 0.2f, 0.15f)), 3, BandStyle.STRIKE), LiveHide(19, PdfBox(0.1f, 0.1f, 0.2f, 0.2f), -1),
         )
         val doc = LiveDoc(
-            listOf(LivePage(1, PageFrom.Pdf(0, 4), 270, Margins(0.1f, 0f, 0.05f, 0.2f), marks), LivePage(2, PageFrom.Blank(595f, 842.5f)), LivePage(3, PageFrom.Picture("/a/b.jpg", 300f, 200f))),
-            words = listOf("secret", "naïve \"one\""), watermark = WatermarkSpec("DRAFT", File("/w.png"), 0.4f, 0.6f, 1.5f, -30f, 0.2f, 0x112233, true, ""),
+            listOf(LivePage(1, PageFrom.Pdf(0, 4), 270, Margins(0.1f, 0f, 0.05f, 0.2f), marks), LivePage(2, PageFrom.Blank(595f, 842.5f)), LivePage(3, PageFrom.Picture("/a/b.jpg", 300f, 200f), tone = LiveTone(Tone.INK, 0.35f))),
+            words = listOf("secret", "naïve \"one\""), watermark = WatermarkSpec("DRAFT", File("/w.png"), 0.4f, 0.6f, 1.5f, -30f, 0.2f, 0x112233, true, "1, 3-"),
             numbers = LiveNumbers("- {n} -", Anchor.TOP_RIGHT, 14f, true), lines = LiveLines("a", 0, "b {date}", 2, 9f, true),
             form = mapOf(FieldKey(0, "a.b") to "x\ny", FieldKey(1, "c") to "true"), bookmarks = listOf(LiveBookmark("One", 1), LiveBookmark("Two", 3, 1)), info = LiveInfo("t", "a", "", "k"),
         )
@@ -338,6 +342,40 @@ class LiveModelTest {
     }
 
     @Test fun passwordsDontEndUpInReports() { assertFalse("hunter2" in LiveLock("hunter2").toString()) }
+
+    // ---- what goes on every page
+
+    @Test fun aWatermarkStaysOnItsPages() {
+        fun on(spec: String) = (0..5).filter { LiveLayers.meant(spec, it) }
+        assertEquals((0..5).toList(), on("")); assertEquals(listOf(0, 2, 3), on("1, 3-4")); assertEquals(listOf(4, 5), on("5-")); assertEquals(listOf(0, 1), on("-2"))
+        // Its page was removed, or something is still being typed: on no page rather than on all.
+        assertEquals(emptyList<Int>(), on("9")); assertEquals(emptyList<Int>(), on("-")); assertEquals(emptyList<Int>(), on("x"))
+    }
+
+    @Test fun longLinesGetSmallerLetters() { near(LiveLayers.fit(72f, 5f, 500f), 72f); near(LiveLayers.fit(72f, 10f, 500f), 50f) }
+
+    // ---- dim photos
+
+    @Test fun dimPhotosAreLifted() {
+        val w = 240; val h = 320
+        fun gray(v: Int) = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        fun ink(x: Int, y: Int) = y % 16 < 4 && x in 30..210 && x % 6 < 4
+        fun run(px: IntArray, t: LiveTone): IntArray { val work = PhotoLight.of(px, w, h).Work(t); return IntArray(w * h).also { o -> for (y in 0 until h) { val r = px.copyOfRange(y * w, (y + 1) * w); work.row(r, w, 0.5f / w, 1f / w, (y + 0.5f) / h); r.copyInto(o, y * w) } } }
+        // Paper that falls off from 150 to 70.
+        val dim = IntArray(w * h) { i -> val x = i % w; val y = i / w; val v = 150 - 80 * x / w; gray(if (ink(x, y)) v * 3 / 10 else v) }
+        for (kind in listOf(Tone.PAPER, Tone.INK)) {
+            val out = run(dim, LiveTone(kind, 1f))
+            for (x in listOf(20, 120, 225)) assertTrue("$kind: paper at $x is ${out[168 * w + x] and 0xFF}", (out[168 * w + x] and 0xFF) > 235)
+            for (x in listOf(36, 120, 204)) assertTrue("$kind: ink at $x is ${out[162 * w + x] and 0xFF}", (out[162 * w + x] and 0xFF) < 70)
+        }
+        val bright = run(dim, LiveTone(Tone.BRIGHT, 1f))
+        assertTrue("brighter", (bright[168 * w + 20] and 0xFF) > 200)
+        assertEquals("at no strength nothing changes", dim.toList(), run(dim, LiveTone(Tone.BRIGHT, 0f)).toList())
+        // A good photo stays about the way it is.
+        val good = IntArray(w * h) { i -> gray((i % w) * 255 / (w - 1)) }
+        val same = run(good, LiveTone(Tone.BRIGHT, 1f))
+        for (x in listOf(20, 120, 220)) assertEquals((good[x] and 0xFF).toFloat(), (same[x] and 0xFF).toFloat(), 14f)
+    }
 
     // ---- signatures from photos
 

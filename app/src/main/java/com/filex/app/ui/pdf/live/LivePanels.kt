@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.Brush
@@ -108,6 +109,7 @@ import com.filex.app.core.pdf.LiveBand
 import com.filex.app.core.pdf.LiveFonts
 import com.filex.app.core.pdf.LiveHide
 import com.filex.app.core.pdf.LiveInk
+import com.filex.app.core.pdf.LiveLayers
 import com.filex.app.core.pdf.LiveLines
 import com.filex.app.core.pdf.LiveMark
 import com.filex.app.core.pdf.LiveNumbers
@@ -116,8 +118,11 @@ import com.filex.app.core.pdf.LiveShape
 import com.filex.app.core.pdf.LiveSign
 import com.filex.app.core.pdf.LiveText
 import com.filex.app.core.pdf.LiveThing
+import com.filex.app.core.pdf.LiveTone
+import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfSearch
 import com.filex.app.core.pdf.ShapeKind
+import com.filex.app.core.pdf.Tone
 import com.filex.app.core.pdf.WatermarkSpec
 import com.filex.app.ui.common.BalancedGrid
 import com.filex.app.ui.common.ColorPickerDialog
@@ -179,6 +184,11 @@ private fun tools(s: LiveSession, does: LiveActions): List<Tool> = listOfNotNull
     Tool(Icons.Rounded.Add, "Add", strong = !s.hasForm) { does.add() },
     Tool(Icons.Rounded.TextFields, "Text") { s.addText() },
     Tool(Icons.Rounded.Draw, "Sign") { does.sign() },
+    Tool(Icons.Rounded.BrandingWatermark, "Watermark") { s.start(LiveTool.WATERMARK); if (s.doc.watermark == null) s.edit { it.copy(watermark = WatermarkSpec()) } },
+    Tool(Icons.Rounded.AutoFixHigh, "Enhance") {
+        s.start(LiveTool.ENHANCE)
+        s.page?.let { p -> if (p.tone == null && p.from !is PageFrom.Blank) s.edit { it.change(p.id) { x -> x.copy(tone = LiveTone(Tone.BRIGHT)) } } }
+    },
     Tool(Icons.Rounded.Brush, "Draw") { s.start(LiveTool.DRAW) },
     Tool(Icons.Rounded.BorderColor, "Highlight") { s.start(LiveTool.MARK) },
     Tool(Icons.Rounded.AddPhotoAlternate, "Picture") { does.picture() },
@@ -187,7 +197,6 @@ private fun tools(s: LiveSession, does: LiveActions): List<Tool> = listOfNotNull
     Tool(Icons.Rounded.Crop, "Crop") { does.startCrop() },
     Tool(Icons.AutoMirrored.Rounded.RotateRight, "Rotate") { s.page?.let { s.turnPages(setOf(it.id)) } },
     Tool(Icons.Rounded.LibraryAdd, "Copy page") { s.page?.let { s.duplicatePage(it.id) } },
-    Tool(Icons.Rounded.BrandingWatermark, "Watermark") { s.start(LiveTool.WATERMARK); if (s.doc.watermark == null) s.edit { it.copy(watermark = WatermarkSpec()) } },
     Tool(Icons.Rounded.FormatListNumbered, "Numbers") { s.start(LiveTool.NUMBERS); if (s.doc.numbers == null) s.edit { it.copy(numbers = LiveNumbers()) } },
     Tool(Icons.Rounded.VerticalAlignTop, "Header") { s.start(LiveTool.LINES) },
     Tool(Icons.Rounded.EditNote, "Details") { does.info() },
@@ -290,6 +299,7 @@ private fun ToolPanel(s: LiveSession, stage: LiveStage, tool: LiveTool, does: Li
             // Something drawn a moment ago can be changed right here.
             val m = s.selection
             when (tool) {
+                LiveTool.ENHANCE -> EnhancePanel(s)
                 LiveTool.DRAW -> DrawPanel(s)
                 LiveTool.MARK -> if (m is LiveBand || m is LiveInk) ThingOptions(s, m) else MarkPanel(s)
                 LiveTool.SHAPE -> if (m != null) ThingOptions(s, m) else ShapePanel(s)
@@ -395,6 +405,56 @@ private fun CropPanel(s: LiveSession, stage: LiveStage) {
 }
 
 @Composable
+private fun EnhancePanel(s: LiveSession) {
+    val p = s.page ?: return
+    if (p.from is PageFrom.Blank) { Hint("This page is empty. Go to one with a photo or a scan."); return }
+    val t = p.tone
+    OptionGrid(listOf<Pair<Tone?, String>>(null to "Original") + Tone.entries.map { it to it.label }, t?.kind) { k ->
+        s.edit { it.change(p.id) { x -> x.copy(tone = k?.let { LiveTone(k, t?.strength ?: 0.8f) }) } }
+    }
+    if (t != null) Slide("Strength ${(t.strength * 100).roundToInt()}%", t.strength, 0.2f..1f, s::settle) { v ->
+        val step = (v * 20).roundToInt() / 20f
+        s.live { it.change(p.id) { x -> x.copy(tone = x.tone?.copy(strength = step)) } }
+    }
+    if (s.doc.pages.size > 1) BalancedGrid {
+        GridAction(if (t == null) "Original on all pages" else "Use on all pages", {
+            val done = s.edit { d -> d.change(d.pages.filter { it.from !is PageFrom.Blank }.map { it.id }.toSet()) { it.copy(tone = t) } }
+            s.say(if (!done) "It's like that on all pages already" else if (t == null) "All photos are as they were" else "${t.kind.label}: on the photos of all pages", null)
+        }, icon = Icons.Rounded.LibraryAdd)
+    }
+    if (s.renderer.busy > 0) Row(verticalAlignment = Alignment.CenterVertically) { LoadingIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(8.dp)); Text("Enhancing…", style = MaterialTheme.typography.bodySmall) }
+    val why = s.renderer.whyPlain(p.from)
+    Hint(if (t != null && why != null) why else when (t?.kind) {
+        null -> "Makes dim photos and scans easier to see. Text in the PDF stays as it is."
+        Tone.BRIGHT -> "Lifts dark photos and keeps their colours."
+        Tone.PAPER -> "For photographed pages: evens out shadows and makes the paper white."
+        Tone.INK -> "For photographed pages: dark letters on white paper."
+    })
+}
+
+/** Which pages the watermark is on. */
+@Composable
+private fun WatermarkPages(s: LiveSession, w: WatermarkSpec) {
+    val n = s.doc.pages.size
+    if (n < 2) return
+    val here = "${s.index + 1}"
+    var choosing by remember { mutableStateOf(false) }
+    val how = if (choosing) 2 else if (w.pages.isBlank()) 0 else if (w.pages.trim() == here) 1 else 2
+    FxLabel("Pages")
+    OptionGrid(listOf(0 to "All", 1 to "This one", 2 to "Choose"), how, columns = 3) { k ->
+        choosing = k == 2
+        s.edit { d -> d.copy(watermark = d.watermark?.copy(pages = when (k) { 0 -> ""; 1 -> here; else -> w.pages.ifBlank { here } })) }
+    }
+    if (how == 2) {
+        val wrong = runCatching { com.filex.app.core.pdf.PdfTools.parsePages(w.pages, n) }.exceptionOrNull()?.message
+        OutlinedTextField(
+            w.pages, { t -> s.live { d -> d.copy(watermark = d.watermark?.copy(pages = t)) } }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Pages, like 1, 3-5") }, isError = wrong != null,
+            supportingText = { Text(wrong ?: if (w.pages.isBlank()) "Empty: all pages" else "Of $n pages") }, shape = MaterialTheme.shapes.large,
+        )
+    }
+}
+
+@Composable
 private fun WatermarkPanel(s: LiveSession, does: LiveActions) {
     val w = s.doc.watermark
     if (w == null) { BalancedGrid { GridAction("Add a watermark", { s.edit { it.copy(watermark = WatermarkSpec()) } }, icon = Icons.Rounded.Add) }; return }
@@ -405,12 +465,13 @@ private fun WatermarkPanel(s: LiveSession, does: LiveActions) {
         OutlinedTextField(w.text, { t -> set { it.copy(text = t) } }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Text") }, shape = MaterialTheme.shapes.large)
         Dots(inks, w.color) { c -> now { it.copy(color = c) } }
     }
+    WatermarkPages(s, w)
     Slide("Visible ${(w.opacity * 100).roundToInt()}%", w.opacity, 0.05f..1f, s::settle) { v -> set { it.copy(opacity = v) } }
     Slide("Size", w.scale, 0.3f..3f, s::settle) { v -> set { it.copy(scale = v) } }
     Slide("Angle ${-w.rotation.roundToInt()}°", w.rotation, -90f..90f, s::settle) { v -> set { it.copy(rotation = if (kotlin.math.abs(v) < 2.5f) 0f else v) } }
     FxSwitchRow("Repeat over the page", null, w.tiled) { on -> now { it.copy(tiled = on) } }
     BalancedGrid { GridAction("Remove watermark", { s.edit { it.copy(watermark = null) } }, icon = Icons.Rounded.DeleteOutline) }
-    Hint("Goes on every page. Drag it to where you want it.")
+    if (!w.tiled) Hint("Drag it to where you want it.")
 }
 
 @Composable
@@ -424,7 +485,7 @@ private fun NumbersPanel(s: LiveSession) {
         listOf(Anchor.TOP_LEFT, Anchor.TOP_CENTER, Anchor.TOP_RIGHT, Anchor.BOTTOM_LEFT, Anchor.BOTTOM_CENTER, Anchor.BOTTOM_RIGHT).map { it to it.label },
         n.anchor, columns = 3,
     ) { a -> now { it.copy(anchor = a) } }
-    Slide("Size ${n.size.roundToInt()}", n.size, 7f..24f, s::settle) { v -> s.live { d -> d.copy(numbers = d.numbers?.copy(size = v)) } }
+    Slide("Size ${n.size.roundToInt()}", n.size, 7f..LiveLayers.LARGEST, s::settle) { v -> s.live { d -> d.copy(numbers = d.numbers?.copy(size = v)) } }
     FxSwitchRow("Not on the first page", null, n.skipFirst) { on -> now { it.copy(skipFirst = on) } }
     BalancedGrid { GridAction("Remove numbers", { s.edit { it.copy(numbers = null) } }, icon = Icons.Rounded.DeleteOutline) }
 }
@@ -439,10 +500,10 @@ private fun LinesPanel(s: LiveSession) {
     OutlinedTextField(l.footer, { set(l.copy(footer = it)) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("At the bottom") }, shape = MaterialTheme.shapes.large)
     if (l.footer.isNotBlank()) OptionGrid(sides, l.footerAlign, columns = 3) { set(l.copy(footerAlign = it)); s.settle() }
     if (!l.empty) {
-        Slide("Size ${l.size.roundToInt()}", l.size, 7f..18f, s::settle) { set(l.copy(size = it)) }
+        Slide("Size ${l.size.roundToInt()}", l.size, 7f..LiveLayers.LARGEST, s::settle) { set(l.copy(size = it)) }
         FxSwitchRow("Not on the first page", null, l.skipFirst) { set(l.copy(skipFirst = it)); s.settle() }
     }
-    Hint("{n} is the page number, {total} the number of pages, {date} today, {file} the file's name.")
+    Hint("{n} is the page number, {total} the number of pages, {date} today, {file} the file's name. A line that's too long gets smaller letters.")
 }
 
 // ------------------------------------------------------------------------------------------------ what's selected
@@ -476,7 +537,11 @@ private fun ThingOptions(s: LiveSession, m: LiveMark) {
             Slide("Size", (m.size / 0.2f).coerceIn(0f, 1f).let { kotlin.math.sqrt(it) }, 0.2f..1f, s::settle) { v -> val z = v * v * 0.2f; s.liveReplace(m.copy(size = z, wrap = m.wrap * (z / m.size))) }
             if (LiveFonts.available.size > 1) OptionGrid(LiveFonts.available.map { it to it.label }, m.face) { s.textFace = it; s.replace(m.copy(face = it)) }
         }
-        is LivePicture -> Slide("Visible ${(m.alpha * 100).roundToInt()}%", m.alpha, 0.05f..1f, s::settle) { s.liveReplace(m.copy(alpha = it)) }
+        is LivePicture -> {
+            Slide("Visible ${(m.alpha * 100).roundToInt()}%", m.alpha, 0.05f..1f, s::settle) { s.liveReplace(m.copy(alpha = it)) }
+            FxLabel(if (s.enhancing) "Enhancing…" else "Enhance")
+            OptionGrid(listOf<Pair<Tone?, String>>(null to "Original") + Tone.entries.map { it to it.label }, m.tone) { s.settle(); s.enhance(m, it) }
+        }
         is LiveSign -> {
             Dots(inks, m.color) { s.replace(m.copy(color = it)) }
             Slide("Thickness", m.pen, 0.004f..0.05f, s::settle) { s.liveReplace(m.copy(pen = it)) }

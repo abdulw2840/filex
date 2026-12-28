@@ -153,6 +153,28 @@ class LivePainter(private val pictures: (String) -> Bitmap?) {
 object LiveLayers {
     /** Dark grey, like a printed page number. */
     private const val QUIET = 0xFF464646.toInt()
+    /** The largest a page number, header or footer gets, in points. */
+    const val LARGEST = 72f
+
+    /** [size], or as much smaller as a line of [width] (for each point of size) needs to fit into [room]. */
+    fun fit(size: Float, width: Float, room: Float): Float = if (width * size > room) (room / width).coerceAtLeast(1f) else size
+
+    /**
+     * Is page [page] (counted from 0) one of [spec] ("1, 3-5", "4-"; empty: every page)? Pages that aren't there any more
+     * are left out quietly: a stamp meant for some pages never lands on all of them.
+     */
+    fun meant(spec: String, page: Int): Boolean {
+        if (spec.isBlank()) return true
+        return spec.split(',').any { part ->
+            val t = part.trim()
+            if (t.isEmpty() || t == "-") return@any false
+            if ('-' !in t) return@any t.toIntOrNull() == page + 1
+            val a = t.substringBefore('-').trim(); val b = t.substringAfter('-').trim()
+            val from = if (a.isEmpty()) 1 else a.toIntOrNull() ?: return@any false
+            val to = if (b.isEmpty()) Int.MAX_VALUE else b.toIntOrNull() ?: return@any false
+            page + 1 in from..to
+        }
+    }
 
     /**
      * For page [page] of [doc], [w] × [h] points as it's shown (turned and cropped); places are in widths of that.
@@ -160,19 +182,23 @@ object LiveLayers {
      */
     fun of(doc: LiveDoc, page: Int, w: Float, h: Float, file: String, ratio: (String) -> Float?): List<LiveMark> {
         val out = ArrayList<LiveMark>()
-        doc.watermark?.let { watermark(it, page, doc.pages.size, w, h, ratio, out) }
+        doc.watermark?.let { watermark(it, page, w, h, ratio, out) }
         doc.numbers?.takeIf { !(it.skipFirst && page == 0) }?.let { n ->
             val t = n.format.replace("{n}", "${page + 1}").replace("{total}", "${doc.pages.size}")
-            val tw = LiveFonts.width(t, Face.SANS) * n.size
+            val wide = LiveFonts.width(t, Face.SANS)
+            val size = fit(n.size, wide, w - 36f)
+            val tw = wide * size
             fun clamp(v: Float, lo: Float, hi: Float) = if (hi < lo) lo else v.coerceIn(lo, hi)
-            out += line(t, clamp(w * n.anchor.nx - tw / 2, 18f, w - tw - 18f), clamp(h * n.anchor.ny, n.size + 12f, h - 18f), tw, n.size, w)
+            out += line(t, clamp(w * n.anchor.nx - tw / 2, 18f, w - tw - 18f), clamp(h * n.anchor.ny, size + 12f, h - 18f), tw, size, w)
         }
         doc.lines?.takeIf { !it.empty && !(it.skipFirst && page == 0) }?.let { l ->
-            for ((text, align, y) in listOf(Triple(l.header, l.headerAlign, 24f + l.size), Triple(l.footer, l.footerAlign, h - 24f))) {
+            for ((text, align, top) in listOf(Triple(l.header, l.headerAlign, true), Triple(l.footer, l.footerAlign, false))) {
                 if (text.isBlank()) continue
                 val t = PdfEdits.fillIn(text, page, doc.pages.size, file)
-                val tw = LiveFonts.width(t, Face.SANS) * l.size
-                out += line(t, when (align) { 0 -> 36f; 1 -> (w - tw) / 2; else -> w - 36f - tw }.coerceAtLeast(4f), y, tw, l.size, w)
+                val wide = LiveFonts.width(t, Face.SANS)
+                val size = fit(l.size, wide, w - 72f)
+                val tw = wide * size
+                out += line(t, when (align) { 0 -> 36f; 1 -> (w - tw) / 2; else -> w - 36f - tw }.coerceAtLeast(4f), if (top) 24f + size else h - 24f, tw, size, w)
             }
         }
         return out
@@ -182,8 +208,8 @@ object LiveLayers {
     private fun line(t: String, x: Float, y: Float, tw: Float, size: Float, w: Float) =
         LiveText(0, (x + tw / 2) / w, (y - (LiveTexts.BASE - LiveTexts.LINE / 2) * size) / w, 0f, t, size / w, QUIET)
 
-    private fun watermark(s: WatermarkSpec, page: Int, pages: Int, w: Float, h: Float, ratio: (String) -> Float?, out: MutableList<LiveMark>) {
-        if (s.pages.isNotBlank() && runCatching { page !in PdfTools.parsePages(s.pages, pages) }.getOrDefault(false)) return
+    private fun watermark(s: WatermarkSpec, page: Int, w: Float, h: Float, ratio: (String) -> Float?, out: MutableList<LiveMark>) {
+        if (!meant(s.pages, page)) return
         val short = min(w, h)
         val alpha = s.opacity.coerceIn(0.05f, 1f)
         val at = if (s.tiled) listOf(0.2f, 0.5f, 0.8f).flatMap { x -> listOf(0.2f, 0.5f, 0.8f).map { y -> x to y } } else listOf(s.nx to s.ny)

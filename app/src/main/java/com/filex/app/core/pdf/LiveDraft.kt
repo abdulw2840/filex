@@ -101,6 +101,7 @@ object LiveJson {
             is PageFrom.Blank -> { put("kind", "blank"); put("w", f.width); put("h", f.height) }
             is PageFrom.Picture -> { put("kind", "picture"); put("path", f.path); put("w", f.width); put("h", f.height) }
         }
+        p.tone?.let { t -> put("tone", t.kind.name); put("strength", t.strength) }
         p.crop?.let { c -> put("crop", numbers(floatArrayOf(c.top, c.bottom, c.left, c.right))) }
         put("marks", JSONArray().apply { p.marks.forEach { put(mark(it)) } })
     }
@@ -116,6 +117,7 @@ object LiveJson {
         o.getInt("turn"),
         o.optJSONArray("crop")?.let { c -> Margins(c.getDouble(0).toFloat(), c.getDouble(1).toFloat(), c.getDouble(2).toFloat(), c.getDouble(3).toFloat()) },
         o.getJSONArray("marks").objects().map(::readMark),
+        if (o.has("tone")) LiveTone(Tone.valueOf(o.getString("tone")), o.f("strength")) else null,
     )
 
     private fun numbers(a: FloatArray) = JSONArray().apply { for (x in a) put(x) }
@@ -131,7 +133,10 @@ object LiveJson {
                 put("kind", "text"); put("text", m.text); put("size", m.size); put("color", m.color); put("face", m.face.name); put("bold", m.bold)
                 put("align", m.align); m.back?.let { put("back", it) }; put("wrap", m.wrap); put("alpha", m.alpha)
             }
-            is LivePicture -> { put("kind", "picture"); put("path", m.path); put("w", m.width); put("ratio", m.ratio); put("alpha", m.alpha) }
+            is LivePicture -> {
+                put("kind", "picture"); put("path", m.path); put("w", m.width); put("ratio", m.ratio); put("alpha", m.alpha)
+                m.tone?.let { put("tone", it.name) }; m.plain?.let { put("plain", it) }
+            }
             is LiveSign -> {
                 put("kind", "sign"); put("lines", JSONArray().apply { m.lines.forEach { put(numbers(it.xy)) } }); put("ratio", m.ratio); put("w", m.width)
                 put("color", m.color); put("pen", m.pen)
@@ -152,7 +157,8 @@ object LiveJson {
         return when (o.getString("kind")) {
             "text" -> LiveText(id, x, y, turn, o.getString("text"), o.f("size"), o.getInt("color"), Face.valueOf(o.getString("face")), o.getBoolean("bold"),
                 o.getInt("align"), if (o.has("back")) o.getInt("back") else null, o.f("wrap"), o.f("alpha"))
-            "picture" -> LivePicture(id, x, y, turn, o.getString("path"), o.f("w"), o.f("ratio"), o.f("alpha"))
+            "picture" -> LivePicture(id, x, y, turn, o.getString("path"), o.f("w"), o.f("ratio"), o.f("alpha"),
+                if (o.has("tone")) Tone.valueOf(o.getString("tone")) else null, if (o.has("plain")) o.getString("plain") else null)
             "sign" -> LiveSign(id, x, y, turn, o.getJSONArray("lines").let { a -> List(a.length()) { trail(a.getJSONArray(it)) } }, o.f("ratio"), o.f("w"), o.getInt("color"), o.f("pen"))
             "shape" -> LiveShape(id, x, y, turn, ShapeKind.valueOf(o.getString("shape")), o.f("w"), o.f("h"), o.getInt("color"), o.f("line"), if (o.has("fill")) o.getInt("fill") else null)
             "ink" -> LiveInk(id, trail(o.getJSONArray("line")), o.getInt("color"), o.f("w"), o.getBoolean("marker"))

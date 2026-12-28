@@ -315,7 +315,7 @@ private fun PageNumbersPanel(ws: PdfWorkspace) {
         Text("Position", style = MaterialTheme.typography.labelMedium)
         AnchorPicker(anchor) { anchor = it }
         Text("Size: ${size.toInt()} pt", style = MaterialTheme.typography.labelMedium)
-        Slider(size, { size = it }, valueRange = 7f..24f)
+        Slider(size, { size = it }, valueRange = 7f..com.filex.app.core.pdf.LiveLayers.LARGEST)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Skip the first page (cover)", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             Switch(skipFirst, { skipFirst = it })

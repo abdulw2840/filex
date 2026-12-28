@@ -19,6 +19,7 @@ import com.filex.app.core.pdf.Affine
 import com.filex.app.core.pdf.FieldKind
 import com.filex.app.core.pdf.LiveLayers
 import com.filex.app.core.pdf.LivePage
+import com.filex.app.core.pdf.LiveTone
 import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
 import com.filex.app.core.pdf.inWidths
@@ -30,20 +31,22 @@ internal fun Affine.android() = Matrix().apply { setValues(floatArrayOf(a, c, e,
 @Composable
 internal fun pagePicture(s: LiveSession, page: LivePage, width: Int): State<Bitmap?> {
     val look = s.renderer.look
-    return produceState(s.renderer.ready(page.from, width), page.from, width, look) {
-        value = s.renderer.ready(page.from, width) ?: value
+    val tone = page.tone
+    return produceState(s.renderer.ready(page.from, width, tone) ?: s.renderer.ready(page.from, width), page.from, width, look, tone) {
+        // While its photos are being enhanced the page stays as it was a moment ago.
+        value = s.renderer.ready(page.from, width, tone) ?: value ?: s.renderer.ready(page.from, width)
         s.renderer.measure(page.from)
-        if (width > 0 && !s.renderer.sharpEnough(page.from, width)) {
+        if (width > 0 && !s.renderer.sharpEnough(page.from, width, tone)) {
             // First something quickly, then sharp: a long scroll doesn't draw every page it passes in full.
             if (value == null && width > 400) value = s.renderer.picture(page.from, 200)
-            delay(30)
-            s.renderer.picture(page.from, width)?.let { value = it }
+            delay(if (tone != null && page.from is PageFrom.Pdf) 160 else 30)
+            s.renderer.picture(page.from, width, tone)?.let { value = it }
         }
     }
 }
 
 /** A piece of a page drawn for exactly the size it's shown at. [box] is in fractions of the page. */
-internal class Sharp(val from: PageFrom, val box: PdfBox, val bitmap: Bitmap)
+internal class Sharp(val from: PageFrom, val tone: LiveTone?, val box: PdfBox, val bitmap: Bitmap)
 
 /**
  * Once things are still ([still] says what mustn't change), the visible piece of a page that's zoomed in is drawn anew
@@ -52,13 +55,13 @@ internal class Sharp(val from: PageFrom, val box: PdfBox, val bitmap: Bitmap)
 @Composable
 internal fun sharpPart(s: LiveSession, page: LivePage?, vararg still: Any?, seen: () -> Triple<PdfBox, Int, Int>?): Sharp? {
     var part by remember { mutableStateOf<Sharp?>(null) }
-    LaunchedEffect(page?.from, s.renderer.look, *still) {
+    LaunchedEffect(page?.from, page?.tone, s.renderer.look, *still) {
         val p = page ?: run { part = null; return@LaunchedEffect }
         delay(140)
         val (box, w, h) = seen() ?: run { part = null; return@LaunchedEffect }
-        s.renderer.part(p.from, box, w, h)?.let { part = Sharp(p.from, box, it) }
+        s.renderer.part(p.from, box, w, h, p.tone)?.let { part = Sharp(p.from, p.tone, box, it) }
     }
-    return part?.takeIf { it.from == page?.from }
+    return part?.takeIf { it.from == page?.from && it.tone == page?.tone }
 }
 
 private val smooth = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)

@@ -582,7 +582,7 @@ internal suspend fun PointerInputScope.liveTouches(
         }
         if (two) { ev.changes.forEach { it.consume() }; continue }
         val c: PointerInputChange = ev.changes.firstOrNull { it.id == first.id } ?: continue
-        if (held) { c.consume(); stage.lifted?.at = c.position; continue }
+        if (held) { c.consume(); stage.lifted?.follow(c.position); continue }
         if (!moved && (c.position - first.position).getDistance() > touch.slop) moved = true
         val g = grab
         if (g != null) {

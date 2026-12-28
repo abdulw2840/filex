@@ -244,7 +244,7 @@ fun HeaderFooterPanel(ws: PdfWorkspace) {
     }
     SectionCard("Style") {
         Text("Size ${size.roundToInt()} pt", style = MaterialTheme.typography.labelMedium)
-        Slider(size, { size = it }, valueRange = 7f..18f)
+        Slider(size, { size = it }, valueRange = 7f..com.filex.app.core.pdf.LiveLayers.LARGEST)
         SwitchRow("Skip the first page", skipFirst) { skipFirst = it }
         Hint("{n} page number · {total} number of pages · {date} today · {file} file name")
     }

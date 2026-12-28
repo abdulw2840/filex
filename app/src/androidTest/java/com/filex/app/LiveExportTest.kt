@@ -37,6 +37,8 @@ import com.filex.app.core.pdf.LivePicture
 import com.filex.app.core.pdf.LiveShape
 import com.filex.app.core.pdf.LiveSign
 import com.filex.app.core.pdf.LiveText
+import com.filex.app.core.pdf.LiveTone
+import com.filex.app.core.pdf.Tone
 import com.filex.app.core.pdf.Margins
 import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
@@ -189,6 +191,46 @@ class LiveExportTest {
         File(Samples.shots, "wysiwyg.txt").writeText(worst.toString())
         // Android 8 draws letters a little harder: a page that ends up a dot higher differs more there.
         assertTrue("the saved pages look different from the screen:\n$worst", bad < if (android.os.Build.VERSION.SDK_INT < 28) 0.016f else 0.01f)
+    }
+
+    /** Dim photos: brighter on the pages that were chosen and nowhere else, the way the screen showed it, and the text stays text. */
+    @Test fun dimPhotosGetBrighter() = runBlocking {
+        val photo = Samples.dimSheet(File(dir, "dim.jpg"))
+        val a = Samples.scans(File(dir, "scans.pdf"), photo)
+        val pages = listOf(
+            LivePage(id(), PageFrom.Pdf(0, 0), tone = LiveTone(Tone.PAPER, 1f)), LivePage(id(), PageFrom.Pdf(0, 1)), LivePage(id(), PageFrom.Pdf(0, 0), 90, tone = LiveTone(Tone.BRIGHT, 1f)),
+            LivePage(id(), PageFrom.Pdf(0, 2), tone = LiveTone(Tone.INK)), LivePage(id(), PageFrom.Picture(photo.path, 595f, 793f), tone = LiveTone(Tone.INK, 1f)),
+        )
+        val log = Samples.Log()
+        val out = save(LiveDoc(pages), mapOf(0 to a), "tones", log = log)
+        assertEquals(emptyList<String>(), log.warnings)
+        val t = texts(out)
+        assertTrue("$t", "CAPTION 1" in t[0] && "CAPTION 2" in t[1] && "ONLY WORDS" in t[3])
+        val r = pages.indices.map { render(out, it, 620) }
+        // Between two lines of writing, in the darkest corner of the paper.
+        fun corner(b: Bitmap) = Samples.light(b, 0.80f, 0.81f, 0.84f, 0.83f)
+        assertTrue("the other page keeps its photo: ${corner(r[1])}", corner(r[1]) < 110)
+        assertTrue("paper is white, in the dark corner too: ${corner(r[0])}", corner(r[0]) > 215)
+        assertTrue("and there's still writing on it", dark(r[0], 0.2f, 0.25f, 0.8f, 0.75f, 100) > 5000)
+
+        val s = withContext(Dispatchers.Main) { LiveSession(Samples.ctx) }
+        assertTrue(withContext(Dispatchers.Main) { s.open(listOf(a.path)) })
+        withContext(Dispatchers.Main) { s.edit { LiveDoc(pages) } }
+        val off = pages.mapIndexed { i, p ->
+            val shown = withContext(Dispatchers.Main) {
+                val picture = s.renderer.picture(p.from, 1080, p.tone)
+                val map = s.map(p)
+                Bitmap.createBitmap(620, (620 * map.height / map.width).toInt(), Bitmap.Config.ARGB_8888).also { paintSheet(Canvas(it), s, p, i, Placed(map, 620f / map.width, 0f, 0f), picture) }
+            }
+            keepBoth(shown, r[i], "tones-${i + 1}")
+            unlike(shown, r[i])
+        }
+        withContext(Dispatchers.Main) {
+            assertNotNull("said that there's nothing to enhance", s.renderer.whyPlain(pages[3].from))
+            assertNull(s.renderer.whyPlain(pages[0].from))
+            s.close(keepDraft = false)
+        }
+        assertTrue("the saved pages look different from the screen: $off", off.all { it < 0.02f })
     }
 
     @Test fun whatIsBlackedOutIsReallyGone() {

@@ -167,7 +167,7 @@ internal fun LiveEdit(s: LiveSession, stage: LiveStage, modifier: Modifier = Mod
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         s.finishTyping()
         s.selected = null
-        val held = Lifted(p.id, s.index, at, (at - Offset(f.left + f.width / 2, f.top + f.height / 2)) / f.width)
+        val held = Lifted(p.id, s.index, at, 24 * density.density, (at - Offset(f.left + f.width / 2, f.top + f.height / 2)) / f.width)
         stage.zoom = 1f; stage.pan = Offset.Zero
         stage.lifted = held
         carrying?.cancel()
@@ -182,6 +182,8 @@ internal fun LiveEdit(s: LiveSession, stage: LiveStage, modifier: Modifier = Mod
         carrying?.cancel()
         carrying = scope.launch {
             held.released = heldAt(s, stage, held)
+            // Where the finger is now counts, also when it was quicker than the pages.
+            if (held.carried) target(s, stage, held)?.let { put(s, stage, held, it) }
             haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
             val to = s.doc.indexOf(held.page)
             s.current = held.page
@@ -240,6 +242,25 @@ private fun heldAt(s: LiveSession, stage: LiveStage, held: Lifted): Offset {
     return from + (to - from) * held.landing.value
 }
 
+/** The place the held page is over; null: none. */
+private fun target(s: LiveSession, stage: LiveStage, held: Lifted): Int? {
+    if (stage.small.value >= 0.95f) return stage.placeAt(held.at.x)
+    // The pages are still getting small, with the held one's place in the middle: where the finger will be once they are.
+    val at = s.doc.indexOf(held.page)
+    if (at < 0) return null
+    return (at + ((held.at.x - stage.area.width / 2f) / stage.smallCell).roundToInt()).coerceIn(0, s.doc.pages.size - 1)
+}
+
+/** Puts the held page at place [to]. False: it's there already. */
+private fun put(s: LiveSession, stage: LiveStage, held: Lifted, to: Int): Boolean {
+    val at = s.doc.indexOf(held.page)
+    if (at < 0 || to == at) return false
+    // Without this the row would follow the page that's taken out of its first place.
+    stage.list.requestScrollToItem(stage.list.firstVisibleItemIndex, stage.list.firstVisibleItemScrollOffset)
+    s.live { it.move(held.page, to) }
+    return true
+}
+
 /** While a page is held: the place under the finger opens for it, and near the edges the row moves on, faster the longer it stays there. */
 private suspend fun carry(s: LiveSession, stage: LiveStage, held: Lifted, dp: Float, tick: () -> Unit) {
     val edge = 72 * dp
@@ -249,23 +270,19 @@ private suspend fun carry(s: LiveSession, stage: LiveStage, held: Lifted, dp: Fl
         val now = withFrameNanos { it }
         val dt = ((now - before) / 1e9f).coerceAtMost(0.05f)
         before = now
+        if (!held.carried) continue
         val x = held.at.x
         val w = stage.area.width.toFloat()
         val deep = when { x < edge -> -(1f - (x / edge).coerceAtLeast(0f)); x > w - edge -> 1f - ((w - x) / edge).coerceAtLeast(0f); else -> 0f }
         if (deep != 0f && !stage.small.isRunning) {
             pushing += dt
             val speed = (260 + 1500 * (pushing / 2.2f).coerceAtMost(1f)) * dp * deep
-            stage.list.scrollBy(speed * dt)
+            val by = stage.room(speed * dt)
+            if (by != 0f) stage.list.scrollBy(by)
         } else if (deep == 0f) pushing = 0f
         // Not while the pages are still getting small: everything moves under the finger then.
         if (stage.small.value < 0.95f) continue
-        val i = stage.placeAt(x) ?: continue
-        val at = s.doc.indexOf(held.page)
-        if (at < 0 || i == at) continue
-        // Without this the row would follow the page that's taken out of its first place.
-        stage.list.requestScrollToItem(stage.list.firstVisibleItemIndex, stage.list.firstVisibleItemScrollOffset)
-        s.live { it.move(held.page, i) }
-        tick()
+        if (target(s, stage, held)?.let { put(s, stage, held, it) } == true) tick()
     }
 }
 
