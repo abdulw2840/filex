@@ -94,6 +94,62 @@ class LiveUiTest : LiveUi() {
         shot("07-overview")
     }
 
+    /** Holds the page in the middle and takes it along to [stops] (parts of the width), waiting [wait] at each of them. */
+    private fun carry(vararg stops: Float, wait: Long = 4000, look: () -> Unit = {}) {
+        rule.mainClock.autoAdvance = false
+        rule.onRoot().performTouchInput { down(Offset(width * 0.5f, height * 0.45f)) }
+        settle(900)
+        var x = 0.5f
+        for (to in stops) {
+            val from = x
+            rule.onRoot().performTouchInput { for (i in 1..10) moveTo(Offset(width * (from + (to - from) * i / 10f), height * 0.45f), 16) }
+            x = to
+            settle(wait)
+        }
+        look()
+        rule.onRoot().performTouchInput { up() }
+        settle(1500)
+        rule.mainClock.autoAdvance = true
+        settle(300)
+    }
+
+    /** The place that's kept free is really there to be seen, right under the finger. */
+    private fun placeUnder(x: Float, page: Int) {
+        val all = rule.onRoot().fetchSemanticsNode().size.width
+        val b = rule.onNodeWithContentDescription("Page $page").fetchSemanticsNode().let { it.positionInRoot.x to it.positionInRoot.x + it.size.width }
+        assertTrue("the free place (${b.first}..${b.second}) is under the finger at ${all * x} of $all", b.first <= all * x && b.second >= all * x && b.first >= -2 && b.second <= all + 2)
+    }
+
+    @Test fun carriedToTheVeryEnd() {
+        show(listOf(Samples.many(File(dir, "six.pdf"), 6)))
+        carry(0.95f) { shot("08-at-the-end"); placeUnder(0.95f, 6) }
+        shot("09-dropped-at-the-end")
+        assertEquals("the first page is the last one now", listOf(1, 2, 3, 4, 5, 0), ids())
+        assertEquals("and it's shown", 5, s.index)
+        // And all the way back.
+        carry(0.05f) { shot("10-at-the-start"); placeUnder(0.05f, 1) }
+        assertEquals(listOf(0, 1, 2, 3, 4, 5), ids())
+        // At the end the finger may wander off the edge again.
+        carry(0.95f, 0.7f, wait = 3000) { placeUnder(0.7f, 6) }
+        assertEquals(listOf(1, 2, 3, 4, 5, 0), ids())
+    }
+
+    @Test fun carriedInAHurry() {
+        show(listOf(Samples.many(File(dir, "two.pdf"), 2)))
+        // Let go while the pages are still moving.
+        carry(0.95f, wait = 0)
+        assertEquals(listOf(1, 0), ids())
+        // Held at its side and let go again: it stays where it is.
+        rule.mainClock.autoAdvance = false
+        rule.onRoot().performTouchInput { down(Offset(width * 0.18f, height * 0.45f)) }
+        settle(1800)
+        rule.onRoot().performTouchInput { up() }
+        settle(1500)
+        rule.mainClock.autoAdvance = true
+        settle(300)
+        assertEquals("only held, not carried", listOf(1, 0), ids())
+    }
+
     @Test fun everyToolLeavesItsMark() {
         show(listOf(Samples.report(File(dir, "tools.pdf"))))
         // Text, typed right onto the page.
