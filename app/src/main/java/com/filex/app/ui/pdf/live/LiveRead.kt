@@ -94,6 +94,7 @@ import com.filex.app.core.pdf.SheetMap
 import com.filex.app.core.pdf.boxAround
 import com.filex.app.core.pdf.inWidths
 import com.filex.app.core.pdf.webLink
+import com.filex.app.ui.theme.LocalMotion
 import com.filex.app.ui.theme.motionEffects
 import com.filex.app.ui.theme.motionSpatial
 import com.filex.app.util.Intents
@@ -165,6 +166,7 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
     }
     // Not on the way to a page that was asked for: what passes by then isn't meant.
     LaunchedEffect(Unit) { snapshotFlow { if (s.go == null) top else null }.collect { id -> if (id != null && id != s.current && s.doc.indexOf(id) >= 0) { s.selected = null; s.current = id } } }
+    val motion = LocalMotion.current
     LaunchedEffect(s.go) {
         val g = s.go ?: return@LaunchedEffect
         val i = s.doc.indexOf(g.page)
@@ -175,7 +177,7 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
                 val down = g.at?.let { downTo(it, s.map(s.doc.pages[i]), list) } ?: 0
                 // Zoomed in, it could be beside what's in view.
                 if (g.at != null && zoom.contentTransformation.scale.scaleX > 1.01f) zoom.resetZoom()
-                if (g.soft && !far) list.animateScrollToItem(i, down) else list.scrollToItem(i, down)
+                if (g.soft && motion && !far) list.animateScrollToItem(i, down) else list.scrollToItem(i, down)
             }
         } finally { if (s.go === g) s.go = null }
     }

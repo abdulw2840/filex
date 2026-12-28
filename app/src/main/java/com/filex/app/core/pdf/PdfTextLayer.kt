@@ -126,7 +126,7 @@ class PdfTextLayers(private val file: File) : AutoCloseable {
     private fun build(index: Int): PdfPageLayer {
         val d = doc ?: PdfTools.load(file, null).also { doc = it }
         val page = d.getPage(index)
-        val crop = page.cropBox
+        val crop = page.seen
         val rot = ((page.rotation % 360) + 360) % 360
         val pw = if (rot % 180 != 0) crop.height else crop.width
         val ph = if (rot % 180 != 0) crop.width else crop.height

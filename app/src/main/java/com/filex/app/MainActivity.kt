@@ -24,7 +24,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
@@ -232,10 +231,9 @@ class MainActivity : ComponentActivity() {
                   switch = { vm.setTheme(if (nowDark) com.filex.app.data.ThemeMode.LIGHT else com.filex.app.data.ThemeMode.DARK) },
               ) {
                 var granted by remember { mutableStateOf(StoragePermission.granted(this@MainActivity)) }
-                // Screens stacked over the browser (settings, editor, viewers). Browser = empty stack.
-                val stack = remember { mutableStateListOf<Screen>() }
+                val stack = vm.stack
                 // Documents that were covered by another page when they were closed, or when all of this goes: their work is put away.
-                DisposableEffect(Unit) { onDispose { stack.forEach { (it as? Screen.PdfLive)?.onGone?.invoke() } } }
+                DisposableEffect(Unit) { onDispose { if (!isChangingConfigurations) stack.forEach { (it as? Screen.PdfLive)?.onGone?.invoke() } } }
                 LaunchedEffect(Unit) {
                     var before = emptyList<Screen>()
                     snapshotFlow { stack.toList() }.collect { now ->
@@ -246,7 +244,12 @@ class MainActivity : ComponentActivity() {
                 val pop: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
                 // Opening a screen that's already open brings that one forward instead of stacking a copy,
                 // so Back always returns to the page you came from, never to a duplicate.
-                val push: (Screen) -> Unit = { s -> stack.removeAll { it::class == s::class }; stack.add(s) }
+                // Text that isn't saved yet is never replaced: its page waits below, or comes back when it's the same file.
+                val push: (Screen) -> Unit = { s ->
+                    val open = stack.lastOrNull { it is Screen.Editor && it.unsaved && s is Screen.Editor && s.path != null && s.path == it.file } ?: s
+                    stack.removeAll { it === open || it::class == s::class && (it as? Screen.Editor)?.unsaved != true }
+                    stack.add(open)
+                }
                 LaunchedEffect(Unit) { vm.nav.collect { push(it) } }
                 LaunchedEffect(Unit) { vm.home.collect { stack.clear() } }
                 // Leaving the vault locks it. A viewer opened from it sits on top of it, so the vault stays open for that.
@@ -388,10 +391,10 @@ class MainActivity : ComponentActivity() {
                     when (val top = shown.screen) {
                     null -> BrowserScreen(vm) { push(Screen.Settings) }
                     Screen.Settings -> SettingsScreen(vm, pop)
-                    is Screen.Editor -> key(top) { EditorScreen(fs, top.path, top.dir) { pop(); vm.refreshAll() } }
+                    is Screen.Editor -> key(top) { EditorScreen(fs, top) { pop(); vm.refreshAll() } }
                     is Screen.Images -> key(top) { ImageViewerScreen(top.paths, top.index, pop) }
                     is Screen.Document -> key(top) { com.filex.app.ui.viewer.DocumentScreen(top.path, pop) }
-                    is Screen.Music -> key(top) { com.filex.app.ui.viewer.MusicPlayerScreen(top.paths, top.index, pop) }
+                    is Screen.Music -> key(top) { com.filex.app.ui.viewer.MusicPlayerScreen(top, pop) }
                     is Screen.Media -> key(top) { MediaPlayerScreen(top.paths, top.index, top.video, pop) }
                     Screen.AppManager -> AppManagerScreen(pop)
                     is Screen.Pdf -> key(top) { PdfViewerScreen(top.path, pop, onLive = { page -> push(Screen.PdfLive(listOf(top.path), top.dir, page)) }) { push(Screen.PdfTools(listOf(top.path), top.dir)) } }
@@ -412,7 +415,7 @@ class MainActivity : ComponentActivity() {
                             onBrowser = { push(Screen.Browser) },
                         )
                     }
-                    is Screen.Terminal -> key(top) { com.filex.app.ui.terminal.TerminalScreen(top.cwd, top.script, top.root, onClose = { pop(); vm.refreshAll() }) }
+                    is Screen.Terminal -> key(top) { com.filex.app.ui.terminal.TerminalScreen(top, onClose = { pop(); vm.refreshAll() }) }
                     is Screen.LocalSend -> key(top) {
                         com.filex.app.ui.localsend.LocalSendScreen(top.paths, onClose = { pop(); vm.refreshAll() }, onOpen = { vm.openPath(it) }, onLocate = locate)
                     }
@@ -432,7 +435,7 @@ class MainActivity : ComponentActivity() {
                         onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) },
                     )
                     is Screen.Vault -> key(top) {
-                        com.filex.app.ui.vault.VaultScreen(top.importPaths, onClose = { pop(); vm.refreshAll() }, onOpenLocal = { vm.openPath(it) })
+                        com.filex.app.ui.vault.VaultScreen(top, onClose = { pop(); vm.refreshAll() }, onOpenLocal = { vm.openPath(it) })
                     }
                     is Screen.TeleDrive -> key(top) {
                         com.filex.app.ui.teledrive.TeleDriveScreen(
@@ -442,7 +445,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     is Screen.Net -> key(top) {
-                        com.filex.app.ui.net.NetScreen(top.share, top.url, top.scanned, onClose = { pop(); vm.refreshAll() }, onOpenServer = { id -> stack.clear(); vm.openServer(id) })
+                        com.filex.app.ui.net.NetScreen(top, onClose = { pop(); vm.refreshAll() }, onOpenServer = { id -> stack.clear(); vm.openServer(id) })
                     }
                     // Never the page itself: it floats over the page below (see after this block).
                     is Screen.Installer -> Unit

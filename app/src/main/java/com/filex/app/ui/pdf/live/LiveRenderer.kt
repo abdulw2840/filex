@@ -152,6 +152,8 @@ class LiveRenderer {
     suspend fun part(from: PageFrom, box: PdfBox, width: Int, height: Int): Bitmap? {
         if (from !is PageFrom.Pdf || width < 1 || height < 1) return null
         return page(from) { p ->
+            // A page whose file cuts everything off it has no size at all.
+            if (p.width < 1 || p.height < 1) return@page null
             val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             b.eraseColor(Color.WHITE)
             val m = Matrix().apply {

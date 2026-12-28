@@ -67,6 +67,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Screens stacked over the browser (settings, editor, viewers); empty = the browser. Kept here, so they outlast a window that Android starts anew. */
+    val stack = androidx.compose.runtime.mutableStateListOf<Screen>()
+
     private val _active = MutableStateFlow(0)
     val active: StateFlow<Int> = _active.asStateFlow()
 

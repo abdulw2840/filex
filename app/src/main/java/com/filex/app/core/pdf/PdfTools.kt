@@ -125,6 +125,9 @@ object PdfTools {
         PdfParser.load(file, password.orEmpty())
     } catch (e: InvalidPasswordException) {
         throw WrongPassword()
+    } catch (e: java.io.IOException) {
+        // The library hands on the inner workings of the encryption, word for word.
+        throw if (e.cause is java.security.GeneralSecurityException) java.io.IOException("The protection of this PDF is damaged, or of a kind filex can't read", e) else e
     }
 
     fun inspect(file: File, password: String? = null): PdfInfo = load(file, password).use { d ->
@@ -564,7 +567,7 @@ object PdfTools {
                 }
             }
         }
-        doc.pages.forEachIndexed { i, page -> walk(page.resources, page.mediaBox, 0); each(i) }
+        doc.pages.forEachIndexed { i, page -> walk(page.resources, page.sheet, 0); each(i) }
         return shrunk
     }
 
@@ -654,8 +657,8 @@ object PdfTools {
             val layers = com.tom_roush.pdfbox.multipdf.LayerUtility(dst)
             val firstPage = src.getPage(0)
             val turned = firstPage.rotation % 180 != 0
-            val pw = if (turned) firstPage.cropBox.height else firstPage.cropBox.width
-            val ph = if (turned) firstPage.cropBox.width else firstPage.cropBox.height
+            val pw = if (turned) firstPage.seen.height else firstPage.seen.width
+            val ph = if (turned) firstPage.seen.width else firstPage.seen.height
             // Two pages: the sheet turns (portrait pages sit side by side, landscape ones one above the other).
             val sheetW = if (j.perSheet == 2) ph else pw
             val sheetH = if (j.perSheet == 2) pw else ph

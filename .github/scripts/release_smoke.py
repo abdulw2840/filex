@@ -102,6 +102,42 @@ def turned(how):
     fail('the screen did not turn')
 
 
+def restarts():
+    """How often Android has made filex's window anew."""
+    return len(re.findall(r'relaunch.*com\.filex\.app', adb('logcat', '-b', 'events', '-d').decode('utf-8', 'replace')))
+
+
+languages = [' --locales de-DE', '']
+
+
+def anew():
+    """Another language: for that, Android makes the window anew."""
+    was = restarts()
+    languages.append(languages.pop(0))
+    sh('cmd locale set-app-locales com.filex.app --user 0' + languages[-1])
+    for _ in range(20):
+        time.sleep(0.5)
+        if restarts() > was:
+            time.sleep(2.5)
+            return
+    fail('Android did not make the window anew')
+
+
+def edit(name):
+    sh(f'am start -W -n com.filex.app/.EditInFilex -a android.intent.action.VIEW -t text/plain -d file:///sdcard/Download/{name}')
+    time.sleep(2.5)
+
+
+def back_to(label):
+    """Back, once more if the first one only closed the keyboard."""
+    for _ in range(3):
+        sh('input keyevent BACK')
+        time.sleep(1.5)
+        if any(x[0] == label for x in screen()):
+            return
+    find(label, timeout=1)
+
+
 def newest(pattern):
     name = sh(f'ls -t /sdcard/FileX/PDF/ | grep -E "{pattern}" | head -1').strip()
     if not name:
@@ -217,6 +253,43 @@ turned(1)
 shot('sideways')
 turned(0)
 shot('upright')
+
+print('A new window, with unsaved work in it', flush=True)
+find('Not saved')
+anew()
+find('Not saved')
+shot('new-window')
+anew()
+find('Not saved')
+was = restarts()
+sh('settings put system font_scale 1.3')
+time.sleep(3)
+find('Not saved')
+shot('larger-letters')
+sh('settings put system font_scale 1.0')
+time.sleep(3)
+assert restarts() == was, 'larger letters took a new window'
+
+print('Text that is not saved yet', flush=True)
+sh("echo 'first line' > /sdcard/Download/notes.txt; echo 'another file' > /sdcard/Download/other.txt")
+edit('notes.txt')
+find('notes.txt')
+sh(f'input tap {w // 2} {h // 3}')
+time.sleep(1)
+write('typed by hand')
+find('notes.txt •')
+shot('text')
+anew()
+find('notes.txt •')
+shot('text-in-a-new-window')
+edit('other.txt')
+find('other.txt')
+shot('another-text')
+back_to('notes.txt •')
+tap('Save', wait=2)
+text = sh('cat /sdcard/Download/notes.txt')
+assert 'typed by hand' in text and 'first line' in text, text
+back_to('Not saved')
 
 print('Unsaved work when the app is ended', flush=True)
 time.sleep(3)

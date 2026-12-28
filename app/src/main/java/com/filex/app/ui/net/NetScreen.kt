@@ -61,14 +61,14 @@ import kotlinx.coroutines.withContext
  * SFTP servers on this phone, so a computer or another phone on the same Wi-Fi can open its files.
  */
 @Composable
-fun NetScreen(startOnShare: Boolean, url: String?, urlScanned: Boolean, onClose: () -> Unit, onOpenServer: (String) -> Unit) {
+fun NetScreen(page: com.filex.app.ui.Screen.Net, onClose: () -> Unit, onOpenServer: (String) -> Unit) {
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     val store = graph.remoteStore
     val servers by store.servers.collectAsState()
-    var tab by rememberSaveable { mutableIntStateOf(if (startOnShare) 1 else 0) }
+    var tab by rememberSaveable { mutableIntStateOf(if (page.share) 1 else 0) }
     // The server being added or edited (with its saved password, read off the main thread); null = the lists.
-    var editing by remember { mutableStateOf<Edit?>(if (url != null) Edit(null, url, scanned = urlScanned) else null) }
+    var editing by remember { mutableStateOf(if (page.url != null && !page.done) Edit(null, page.url, scanned = page.scanned) else null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val connected by produceState(emptySet<String>()) {
@@ -82,6 +82,7 @@ fun NetScreen(startOnShare: Boolean, url: String?, urlScanned: Boolean, onClose:
     val edit = editing
     if (edit != null) {
         ServerEditor(edit, onClose = { saved ->
+            page.done = true
             editing = null
             if (saved != null) scope.launch {
                 snackbar.currentSnackbarData?.dismiss()

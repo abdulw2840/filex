@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
+import com.filex.app.core.ops.TaskStatus
 import com.filex.app.core.pdf.PageFrom
 import com.filex.app.data.ThemeMode
 import com.filex.app.ui.Screen
@@ -32,12 +33,19 @@ import com.filex.app.ui.pdf.live.Touch
 import com.filex.app.ui.pdf.live.frame
 import com.filex.app.ui.theme.FilexTheme
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import java.io.File
 
 /** What the tests of live editing share: the screen, fingers on exact places of a page, and a picture of every step. */
 abstract class LiveUi {
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule(order = 0) val rule = createAndroidComposeRule<ComponentActivity>()
+    /** What was on the screen when something went wrong. */
+    @get:Rule(order = 1) val lastLook = object : TestWatcher() {
+        override fun failed(e: Throwable, d: Description) { ui.takeScreenshot()?.let { Samples.keep(it, "failed-${d.methodName}") } }
+    }
     protected val dir = File(Environment.getExternalStorageDirectory(), "Download/filex-test").apply { mkdirs() }
     private val ui get() = InstrumentationRegistry.getInstrumentation().uiAutomation
     private var open by mutableStateOf<Screen.PdfLive?>(null)
@@ -106,6 +114,8 @@ abstract class LiveUi {
         rule.onAllNodesWithText("Save").let { all -> all[all.fetchSemanticsNodes().size - 1].performScrollTo().performClick() }
         rule.waitUntil(120_000) { rule.onAllNodesWithText("Keep editing").fetchSemanticsNodes().isNotEmpty() }
         settle()
+        val end = s.saveEnd?.status
+        assertTrue("It wasn't saved: ${(end as? TaskStatus.Failed)?.message ?: end}", end == TaskStatus.Done)
         return File(Environment.getExternalStorageDirectory(), "FileX/PDF").listFiles()!!.filter { it.name.startsWith(name) && it.extension == ext }.maxBy { it.lastModified() }
     }
 

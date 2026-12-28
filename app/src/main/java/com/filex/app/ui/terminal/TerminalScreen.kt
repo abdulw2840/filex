@@ -43,7 +43,8 @@ import com.termux.view.TerminalViewClient
  * keys the phone keyboard lacks (Esc, Tab, Ctrl, Alt, arrows…).
  */
 @Composable
-fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> Unit) {
+fun TerminalScreen(page: com.filex.app.ui.Screen.Terminal, onClose: () -> Unit) {
+    val (cwd, script, root) = page
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     val terms = graph.terminals
@@ -64,18 +65,17 @@ fun TerminalScreen(cwd: String?, script: String?, root: Boolean, onClose: () -> 
     val termux = rememberTermuxLauncher()
 
     // Open what was asked for (a script run, or a shell) once; otherwise reuse the existing tabs.
-    // The flag and active tab id survive recreation, so a script isn't run again and the same tab stays active.
-    var opened by rememberSaveable { mutableStateOf(false) }
+    // The page remembers that it did, so a script isn't run again when it comes back from under another page.
     LaunchedEffect(Unit) {
         val t = when {
-            opened -> terms.sessions.firstOrNull { it.id == currentId } ?: terms.sessions.lastOrNull() ?: terms.open(cwd, root)
+            page.done -> terms.sessions.firstOrNull { it.id == currentId } ?: terms.sessions.lastOrNull() ?: terms.open(cwd, root)
             script != null -> terms.open(cwd, root, script)
             terms.sessions.isEmpty() || cwd != null -> terms.open(cwd, root)
             else -> terms.sessions.last()
         }
+        page.done = true
         current = t
         currentId = t.id
-        opened = true
     }
     LaunchedEffect(current?.id) {
         current?.let { currentId = it.id }

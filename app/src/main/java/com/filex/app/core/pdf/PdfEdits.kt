@@ -137,7 +137,7 @@ internal object PdfEdits {
             val ref = if (n > 0) doc.getPage((at - 1).coerceAtLeast(0)) else null
             val pages = ArrayList<PDPage>()
             repeat(j.blank.coerceAtMost(500)) {
-                pages += PDPage(ref?.mediaBox?.let { PDRectangle(it.lowerLeftX, it.lowerLeftY, it.width, it.height) } ?: PDRectangle.A4)
+                pages += PDPage(ref?.seen?.let { PDRectangle(it.lowerLeftX, it.lowerLeftY, it.width, it.height) } ?: PDRectangle.A4)
                     .also { p -> ref?.let { p.rotation = it.rotation } }
             }
             // Imported pages arrive at the end; they're taken out and put in place with the blank ones.
@@ -189,7 +189,9 @@ internal object PdfEdits {
 
     /** Hides margins [m] (of the page as shown) of [page]. */
     fun crop(page: PDPage, m: Margins) {
-        val box = page.cropBox
+        val box = page.seen
+        // A sheet that says it has no size would leave nothing of any crop.
+        page.sheet.let { if (it !== page.mediaBox) page.mediaBox = it }
         // Of the page as stored: its /Rotate turns it clockwise.
         val r = m.beforeTurn(page.rotation)
         page.cropBox = PDRectangle(
@@ -581,7 +583,7 @@ internal object PdfEdits {
                 val field = owner[w.cosObject] ?: continue
                 if (w.isHidden || w.isNoView) continue
                 val r = w.rectangle ?: continue
-                val c = page.cropBox
+                val c = page.seen
                 val box = PdfSearch.shown(page, (r.lowerLeftX - c.lowerLeftX) / c.width, (r.lowerLeftY - c.lowerLeftY) / c.height,
                     (r.upperRightX - c.lowerLeftX) / c.width, (r.upperRightY - c.lowerLeftY) / c.height)
                 val on = if (field.kind == FieldKind.CHECK || field.kind == FieldKind.RADIO) runCatching {
@@ -760,7 +762,7 @@ internal object PdfEdits {
 
 /** Maps fractions of the page as shown (top-left origin, rotation applied) to the PDF's own coordinates. */
 internal class PageGeometry(page: PDPage) {
-    private val box = page.cropBox
+    private val box = page.seen
     private val rot = ((page.rotation % 360) + 360) % 360
     val shownW = if (rot % 180 != 0) box.height else box.width
     val shownH = if (rot % 180 != 0) box.width else box.height

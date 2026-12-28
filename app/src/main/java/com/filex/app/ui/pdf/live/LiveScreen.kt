@@ -165,7 +165,8 @@ fun PdfLiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> 
             }
             // Not under a camera or a bar at the side.
             val sides = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            AnimatedContent(s.view, Modifier.weight(1f).fillMaxWidth().then(sides), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "view") { view ->
+            val fade = motionEffects<Float>()
+            AnimatedContent(s.view, Modifier.weight(1f).fillMaxWidth().then(sides), transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) }, label = "view") { view ->
                 when (view) {
                     LiveView.READ -> LiveRead(s, reading, remember { LazyListState(s.index) })
                     LiveView.PAGES -> LiveGrid(s, side) { savingPages = it }

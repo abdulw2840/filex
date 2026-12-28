@@ -5,6 +5,7 @@ import com.filex.app.core.pdf.Anchor
 import com.filex.app.core.pdf.BandStyle
 import com.filex.app.core.pdf.Face
 import com.filex.app.core.pdf.FieldKey
+import com.filex.app.core.pdf.FileLook
 import com.filex.app.core.pdf.LiveBand
 import com.filex.app.core.pdf.LiveBookmark
 import com.filex.app.core.pdf.LiveDoc
@@ -293,7 +294,7 @@ class LiveModelTest {
             numbers = LiveNumbers("- {n} -", Anchor.TOP_RIGHT, 14f, true), lines = LiveLines("a", 0, "b {date}", 2, 9f, true),
             form = mapOf(FieldKey(0, "a.b") to "x\ny", FieldKey(1, "c") to "true"), bookmarks = listOf(LiveBookmark("One", 1), LiveBookmark("Two", 3, 1)), info = LiveInfo("t", "a", "", "k"),
         )
-        val d = LiveDraft(doc, listOf(LiveFile(0, "/p/q.pdf", 1234567890123, 99)), "report", 1_700_000_000_000)
+        val d = LiveDraft(doc, listOf(LiveFile(0, "/p/q.pdf", FileLook(1234567890123, 99, 4_000_000_000))), "report", 1_700_000_000_000)
         val back = LiveJson.read(LiveJson.write(d))
         assertNotNull(back)
         assertEquals(doc, back!!.doc); assertEquals(d.files, back.files); assertEquals("report", back.name); assertEquals(d.saved, back.saved)

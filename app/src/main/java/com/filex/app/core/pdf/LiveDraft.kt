@@ -3,9 +3,37 @@ package com.filex.app.core.pdf
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.RandomAccessFile
+import java.util.zip.CRC32
 
-/** A file the pages come from. [size] and [time] tell whether it's still the same file. */
-data class LiveFile(val id: Int, val path: String, val size: Long, val time: Long)
+/**
+ * What a file looked like, to tell later whether it's still the same one: its size, its date and a few pieces of it.
+ * Another date alone doesn't make it another file: Android's shared storage corrects the date shortly after something was
+ * written, and programs that copy or sync change it as well.
+ */
+data class FileLook(val size: Long, val time: Long, val pieces: Long) {
+    fun fits(file: File) = file.isFile && file.length() == size && (file.lastModified() == time || runCatching { pieces(file) }.getOrNull() == pieces)
+
+    companion object {
+        fun of(file: File) = FileLook(file.length(), file.lastModified(), pieces(file))
+
+        /** Its start, its end and two places in between, as one number. */
+        private fun pieces(file: File): Long = RandomAccessFile(file, "r").use { f ->
+            val sum = CRC32()
+            val b = ByteArray(16 shl 10)
+            for (i in 0..3) {
+                f.seek((f.length() - b.size).coerceAtLeast(0) * i / 3)
+                var n = 0
+                while (n < b.size) { val r = f.read(b, n, b.size - n); if (r < 0) break; n += r }
+                sum.update(b, 0, n)
+            }
+            sum.value
+        }
+    }
+}
+
+/** A file the pages come from, and how it looked then. */
+data class LiveFile(val id: Int, val path: String, val look: FileLook)
 
 /** Unsaved work, written down so it survives the app being closed. */
 class LiveDraft(val doc: LiveDoc, val files: List<LiveFile>, val name: String, val saved: Long)
@@ -19,7 +47,7 @@ object LiveJson {
 
     fun write(d: LiveDraft): String = JSONObject().apply {
         put("v", VERSION); put("name", d.name); put("saved", d.saved)
-        put("files", JSONArray().apply { d.files.forEach { f -> put(JSONObject().put("id", f.id).put("path", f.path).put("size", f.size).put("time", f.time)) } })
+        put("files", JSONArray().apply { d.files.forEach { f -> put(JSONObject().put("id", f.id).put("path", f.path).put("size", f.look.size).put("time", f.look.time).put("pieces", f.look.pieces)) } })
         val doc = d.doc
         put("pages", JSONArray().apply { doc.pages.forEach { put(page(it)) } })
         put("words", JSONArray(doc.words))
@@ -57,7 +85,7 @@ object LiveJson {
             info = o.optJSONObject("info")?.let { LiveInfo(it.getString("title"), it.getString("author"), it.getString("subject"), it.getString("keywords")) },
         )
         if (doc.pages.isEmpty()) return null
-        val files = o.getJSONArray("files").objects().map { LiveFile(it.getInt("id"), it.getString("path"), it.getLong("size"), it.getLong("time")) }
+        val files = o.getJSONArray("files").objects().map { LiveFile(it.getInt("id"), it.getString("path"), FileLook(it.getLong("size"), it.getLong("time"), it.getLong("pieces"))) }
         LiveDraft(doc, files, o.getString("name"), o.getLong("saved"))
     }.getOrNull()
 

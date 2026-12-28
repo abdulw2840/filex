@@ -46,6 +46,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,41 +62,63 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.filex.app.core.fs.FileSystem
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.text.TextFiles
+import com.filex.app.ui.Screen
 import com.filex.app.ui.common.FolderPickerDialog
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
 import io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry
+import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.EditorSearcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.charset.Charset
+
+/** The file being edited and its text. Belongs to the page: what isn't saved yet outlasts another page on top of it, and a window that Android starts anew. */
+private class EditorWork(path: String?) {
+    var path by mutableStateOf(path)
+    var loading by mutableStateOf(path != null)
+    var loadError by mutableStateOf<String?>(null)
+    var modified by mutableStateOf(false)
+    /** Counts edits, so typing during a save isn't marked as saved. */
+    var edits = 0L
+    /** The file's date when opened or last saved: a newer one means another app changed it. */
+    var stamp = 0L
+    var charset: Charset = Charsets.UTF_8
+    var bom: ByteArray? = null
+    var wrap by mutableStateOf(false)
+    /** The text with its cursor and undo steps, from the last time an editor showed it. */
+    var text: Content? = null
+}
 
 /**
  * Code/text editor on sora-editor (fast for big files, syntax highlighting via TextMate).
  * "Save as" accepts any name + extension, so pasted code can be saved as .py, .kt, .sh, …
  */
 @Composable
-fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClose: () -> Unit) {
+fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
+    val initialPath = page.path
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
-    var path by remember { mutableStateOf(initialPath) }
-    var loading by remember { mutableStateOf(initialPath != null) }
-    var loadError by remember { mutableStateOf<String?>(null) }
-    var modified by remember { mutableStateOf(false) }
-    /** Counts edits, so typing during a save isn't marked as saved. */
-    var edits by remember { mutableStateOf(0L) }
-    /** The file's date when opened or last saved: a newer one means another app changed it. */
-    var stamp by remember { mutableStateOf(0L) }
+    val work = remember(page) { (page.work as? EditorWork) ?: EditorWork(initialPath).also { page.work = it } }
+    var path by work::path
+    var loading by work::loading
+    var loadError by work::loadError
+    var modified by work::modified
+    var edits by work::edits
+    var stamp by work::stamp
+    var charset by work::charset
+    var bom by work::bom
+    var wrap by work::wrap
     var saving by remember { mutableStateOf(false) }
     var ignoreChanges by remember { mutableStateOf(false) }
-    var charset by remember { mutableStateOf<Charset>(Charsets.UTF_8) }
-    var bom by remember { mutableStateOf<ByteArray?>(null) }
-    var wrap by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var replacement by remember { mutableStateOf("") }
@@ -109,11 +132,22 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
         CodeEditor(context).apply {
             typefaceText = Typeface.MONOSPACE
             setTextSize(14f)
-            isWordwrap = false
+            isWordwrap = work.wrap
+            // Back from under another page: the same text, there before anything can be tapped.
+            work.text?.let { setText(it, true, null); post { runCatching { ensureSelectionVisible() } } }
             subscribeEvent(ContentChangeEvent::class.java) { _, _ -> if (!ignoreChanges) { modified = true; edits++ } }
         }
     }
-    DisposableEffect(Unit) { onDispose { runCatching { editor.searcher.stopSearch() }; editor.release() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { editor.searcher.stopSearch() }
+            editor.release()
+            if (!work.loading && work.loadError == null) work.text = editor.text
+        }
+    }
+    // What decides whether this page may be replaced when another file is opened.
+    val (file, unsaved) = path to modified
+    SideEffect { page.work = work; page.file = file; page.unsaved = unsaved }
     LaunchedEffect(dark) {
         withContext(Dispatchers.IO) { runCatching { SoraSetup.init(context) } }
         SoraSetup.setTheme(dark)
@@ -124,7 +158,9 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
         if (editor.text.length <= 1_500_000) editor.setEditorLanguage(SoraSetup.languageFor(path?.let { PathUtils.name(it) } ?: ""))
     }
     LaunchedEffect(initialPath) {
-        if (initialPath == null) return@LaunchedEffect
+        if (initialPath == null || work.text != null) return@LaunchedEffect
+        loading = true
+        loadError = null
         try {
             val loaded = withContext(Dispatchers.IO) { TextFiles.read(fs, initialPath) }
             stamp = withContext(Dispatchers.IO) { runCatching { fs.stat(initialPath)?.lastModified }.getOrNull() ?: 0L }
@@ -179,15 +215,24 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
                 var useCharset = charset
                 var useBom = bom
                 if (!useCharset.newEncoder().canEncode(text)) { useCharset = Charsets.UTF_8; useBom = null; note = " (now UTF-8, so every character fits)" }
-                withContext(Dispatchers.IO) { TextFiles.write(fs, target, text, useCharset, useBom) }
-                // Only after the write really succeeded.
-                charset = useCharset; bom = useBom
-                stamp = withContext(Dispatchers.IO) { runCatching { fs.stat(target)?.lastModified }.getOrNull() ?: 0L }
-                path = target
-                modified = edits != at
+                // To the end, also when another page covers this one meanwhile.
+                withContext(NonCancellable) {
+                    withContext(Dispatchers.IO) { TextFiles.write(fs, target, text, useCharset, useBom) }
+                    // Only after the write really succeeded.
+                    charset = useCharset; bom = useBom
+                    stamp = withContext(Dispatchers.IO) { runCatching { fs.stat(target)?.lastModified }.getOrNull() ?: 0L }
+                    path = target
+                    modified = edits != at
+                    page.file = target
+                    page.unsaved = modified
+                }
                 saving = false
+                // Covered meanwhile: what comes next, like closing, would hit the page that's on top now.
+                ensureActive()
                 scope.launch { snackbar.showSnackbar("Saved ${PathUtils.name(target)}$note") }
                 after()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: OutOfMemoryError) {
                 saving = false
                 snackbar.showSnackbar("Save failed: this file is too big to save here (not enough memory)")
@@ -284,7 +329,7 @@ fun EditorScreen(fs: FileSystem, initialPath: String?, defaultDir: String, onClo
         SaveAsDialog(
             fs = fs,
             initialName = path?.let { PathUtils.name(it) } ?: "untitled.txt",
-            initialDir = path?.let { PathUtils.parent(it) } ?: defaultDir,
+            initialDir = path?.let { PathUtils.parent(it) } ?: page.dir,
             onDismiss = { showSaveAs = false; afterSaveAs = null },
         ) { target -> showSaveAs = false; val next = afterSaveAs; afterSaveAs = null; save(target, after = next ?: {}) }
     }

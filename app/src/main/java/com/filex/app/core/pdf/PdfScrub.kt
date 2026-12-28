@@ -69,7 +69,7 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
             if (!says) { keep.add(annots.get(i)); continue }
             val r = a.array("Rect")?.takeIf { it.size() >= 4 }?.let { PDRectangle(it) }
             if (a.getNameAsString(COSName.SUBTYPE) == "Link" || r == null || r.width < 0.5f || r.height < 0.5f) continue
-            val c = page.cropBox
+            val c = page.seen
             found += PdfSearch.shown(page, (r.lowerLeftX - c.lowerLeftX) / c.width, (r.lowerLeftY - c.lowerLeftY) / c.height,
                 (r.upperRightX - c.lowerLeftX) / c.width, (r.upperRightY - c.lowerLeftY) / c.height)
             keep.add(annots.get(i))

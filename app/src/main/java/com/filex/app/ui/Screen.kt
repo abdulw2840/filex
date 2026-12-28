@@ -2,9 +2,22 @@ package com.filex.app.ui
 
 /** Full-screen destinations stacked on top of the browser. */
 sealed interface Screen {
+    /**
+     * A page that does something as soon as it opens: runs a script, plays a song, moves files into the vault. Kept with
+     * the page, so it's done once, and not again when it comes back from under another page or in a new window.
+     */
+    abstract class Acts { var done = false }
+
     data object Settings : Screen
     /** [path] null = new, unsaved file that will be saved into [dir]. */
-    data class Editor(val path: String?, val dir: String) : Screen
+    data class Editor(val path: String?, val dir: String) : Screen {
+        /** The text and how it was left, for as long as this page is open: kept here while another page covers it. */
+        var work: Any? = null
+        /** The file it's on now; another one than [path] after "Save as". */
+        var file = path
+        /** There are changes that aren't saved: this page isn't replaced by another file, it waits below it. */
+        var unsaved = false
+    }
     data class Images(val paths: List<String>, val index: Int) : Screen
     data object AppManager : Screen
     data class Installer(val path: String) : Screen
@@ -42,17 +55,17 @@ sealed interface Screen {
     data object Browser : Screen
     data class LocalSend(val paths: List<String> = emptyList()) : Screen
     /** Terminal; [script] runs that file (as root when [root]). */
-    data class Terminal(val cwd: String? = null, val script: String? = null, val root: Boolean = false) : Screen
+    data class Terminal(val cwd: String? = null, val script: String? = null, val root: Boolean = false) : Acts(), Screen
     /** Image & video tools, optionally started with files selected in the browser. */
     data class MediaTools(val paths: List<String> = emptyList()) : Screen
     /** [importPaths]: files to move in once unlocked ("Move to vault" from the browser). */
-    data class Vault(val importPaths: List<String> = emptyList()) : Screen
+    data class Vault(val importPaths: List<String> = emptyList()) : Acts(), Screen
     data class TeleDrive(val request: com.filex.app.ui.teledrive.DriveRequest) : Screen
     /** Music: plays in the background service. Empty [paths] = show what is already playing. */
-    data class Music(val paths: List<String>, val index: Int) : Screen
+    data class Music(val paths: List<String>, val index: Int) : Acts(), Screen
     data class Media(val paths: List<String>, val index: Int, val video: Boolean) : Screen
     /** FTP & SFTP: saved servers, and sharing this phone. [share] opens the Share tab; [url] starts a new server from that address ([scanned]: it was read from a QR code). */
-    data class Net(val share: Boolean = false, val url: String? = null, val scanned: Boolean = false) : Screen {
+    data class Net(val share: Boolean = false, val url: String? = null, val scanned: Boolean = false) : Acts(), Screen {
         /** Never with the address: it can hold a password, and this can end up in a crash report. */
         override fun toString() = "Net(share=$share)"
     }

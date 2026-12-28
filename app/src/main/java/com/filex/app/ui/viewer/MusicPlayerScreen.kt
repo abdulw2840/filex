@@ -99,10 +99,12 @@ import java.io.File
 /**
  * Music player UI. Playback runs in [PlaybackService] (keeps playing in the background, with a
  * notification and lock-screen controls); this screen is only a remote control for it.
- * [paths] empty = attach to whatever is already playing (opened from the notification).
+ * No paths = attach to whatever is already playing (opened from the notification). So does a page that comes back from
+ * under another one: the music went on without it. If the player was shut down meanwhile, its list is ready but silent.
  */
 @Composable
-fun MusicPlayerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit) {
+fun MusicPlayerScreen(page: com.filex.app.ui.Screen.Music, onClose: () -> Unit) {
+    val paths = page.paths
     val context = LocalContext.current
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var failed by remember { mutableStateOf<String?>(null) }
@@ -114,10 +116,10 @@ fun MusicPlayerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
             runCatching { future.get() }
                 .onSuccess { c ->
                     controller = c
-                    if (paths.isNotEmpty()) {
+                    if (paths.isNotEmpty() && (!page.done || c.mediaItemCount == 0)) {
                         val same = c.mediaItemCount == paths.size &&
                             (0 until c.mediaItemCount).all { c.getMediaItemAt(it).mediaId == paths[it] }
-                        val idx = startIndex.coerceIn(0, paths.size - 1)
+                        val idx = page.index.coerceIn(0, paths.size - 1)
                         if (!same) {
                             c.setMediaItems(paths.map(::mediaItem), idx, 0L)
                             c.prepare()
@@ -125,7 +127,8 @@ fun MusicPlayerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
                             c.seekTo(idx, 0L)
                         }
                         if (c.playbackState == Player.STATE_IDLE) c.prepare()
-                        c.play()
+                        if (!page.done) c.play()
+                        page.done = true
                     }
                 }
                 .onFailure { failed = it.message ?: "Couldn't start the player" }

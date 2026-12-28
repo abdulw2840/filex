@@ -2,6 +2,7 @@ package com.filex.app.ui.pdf.live
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -125,6 +126,7 @@ import com.filex.app.ui.common.FxSwitchRow
 import com.filex.app.ui.common.GridAction
 import com.filex.app.ui.common.IconOption
 import com.filex.app.ui.common.OptionGrid
+import com.filex.app.ui.theme.LocalMotion
 import com.filex.app.ui.theme.motionSpatial
 import kotlin.math.roundToInt
 
@@ -147,12 +149,13 @@ internal fun LiveBottom(s: LiveSession, stage: LiveStage, does: LiveActions, sid
     val what: Any = s.tool ?: if (s.selection != null && s.typing == null && s.focused) "thing" else "strip"
     // The keyboard only pushes this up for a field in here.
     var writing by remember { mutableStateOf(false) }
+    val motion = LocalMotion.current
     Surface(if (side) Modifier.width(340.dp).fillMaxHeight() else Modifier, color = MaterialTheme.colorScheme.surfaceContainer) {
         AnimatedContent(
             what,
             (if (side) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).onFocusChanged { writing = it.hasFocus }.navigationBarsPadding()
                 .then(if (writing) Modifier.imePadding() else Modifier).then(if (side) Modifier else Modifier.animateContentSize(motionSpatial())),
-            transitionSpec = { fadeIn(EnterFade) togetherWith fadeOut(ExitFade) }, contentKey = { it }, label = "panel",
+            transitionSpec = { fadeIn(if (motion) EnterFade else snap()) togetherWith fadeOut(if (motion) ExitFade else snap()) }, contentKey = { it }, label = "panel",
         ) { now ->
             when (now) {
                 is LiveTool -> ToolPanel(s, stage, now, does, side)

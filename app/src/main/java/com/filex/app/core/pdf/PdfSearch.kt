@@ -167,7 +167,7 @@ object PdfSearch {
         if (adv < 1e-3f || kotlin.math.abs((x1 - x0) * ux + (y1 - y0) * uy) > 0.7f * adv) for ((x, y) in listOf(x0 to y0, x1 to y1)) {
             corner(x + uy * size * 0.6f, y - ux * size * 0.6f); corner(x - uy * size * 0.6f, y + ux * size * 0.6f)
         }
-        val crop = page.cropBox
+        val crop = page.seen
         return shown(page, xs.min() / crop.width, ys.min() / crop.height, xs.max() / crop.width, ys.max() / crop.height)
     }
 

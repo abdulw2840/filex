@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.filex.app.core.ops.OpKind
 import com.filex.app.core.pdf.LiveJob
 import com.filex.app.core.pdf.LiveOutput
+import com.filex.app.core.pdf.FileLook
 import com.filex.app.core.pdf.LivePicture
 import com.filex.app.core.pdf.PdfTools
 import com.filex.app.ui.pdf.live.LiveSession
@@ -84,6 +85,29 @@ class LiveDraftTest {
         delay(800)
         assertEquals("nothing is left behind", emptyList<String>(), root.list().orEmpty().toList())
         assertTrue("the originals are never touched", a.isFile && b.isFile && picture.isFile)
+    }
+
+    /** Whether a file is still the same: a new date alone says nothing, something else in it does. */
+    @Test fun whatCountsAsAChange() {
+        val files = List(25) { Samples.report(File(dir, "n$it.pdf"), listOf("ALPHA"), form = false) }
+        val looks = files.map { FileLook.of(it) }
+        val moved = sortedSetOf<Int>()
+        repeat(8) {
+            Thread.sleep(500)
+            files.forEachIndexed { i, f -> if (f.lastModified() != looks[i].time) moved += i; assertTrue(f.name, looks[i].fits(f)) }
+        }
+        File(Samples.shots, "dates.txt").writeText("Android ${android.os.Build.VERSION.SDK_INT}: the storage changed the date of ${moved.size} of ${files.size} files by itself\n" +
+            moved.joinToString("\n") { "${files[it].name}: ${looks[it].time} -> ${files[it].lastModified()}" })
+        files[0].setLastModified(looks[0].time - 60_000)
+        assertTrue("only its date is different", looks[0].fits(files[0]))
+        java.io.RandomAccessFile(files[1], "rw").use { it.seek(it.length() - 40); it.write("CHANGED".toByteArray()) }
+        files[1].setLastModified(looks[1].time + 60_000)
+        assertFalse("just as long, but something else in it", looks[1].fits(files[1]))
+        files[2].appendText("\n")
+        assertFalse("longer", looks[2].fits(files[2]))
+        files[3].delete()
+        assertFalse("gone", looks[3].fits(files[3]))
+        File(dir, "empty").apply { createNewFile() }.let { assertTrue(FileLook.of(it).fits(it)) }
     }
 
     @Test fun theSameFileAgainIsAskedAbout() = main {

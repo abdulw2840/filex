@@ -54,16 +54,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun VaultScreen(importPaths: List<String>, onClose: () -> Unit, onOpenLocal: (String) -> Unit) {
+fun VaultScreen(page: com.filex.app.ui.Screen.Vault, onClose: () -> Unit, onOpenLocal: (String) -> Unit) {
     val graph = (LocalContext.current.applicationContext as FilexApp).graph
     val vault = graph.vault
     val unlocked by vault.unlocked.collectAsState()
     BackHandler(onBack = onClose)
     val vaultExists = remember(unlocked) { vault.exists() }
-    // Kept at this level so locking and unlocking again doesn't move the same files in twice.
-    val importDone = rememberSaveable(importPaths) { mutableStateOf(false) }
-    if (!unlocked) PinScreen(create = !vaultExists, importing = importPaths.size, onClose = onClose)
-    else VaultBrowser(importPaths, importDone, onClose, onOpenLocal)
+    if (!unlocked) PinScreen(create = !vaultExists, importing = if (page.done) 0 else page.importPaths.size, onClose = onClose)
+    else VaultBrowser(page, onClose, onOpenLocal)
 }
 
 // ---------------------------------------------------------------------------------------- PIN
@@ -361,7 +359,8 @@ private sealed interface VaultDialog {
 }
 
 @Composable
-private fun VaultBrowser(importPaths: List<String>, importDone: MutableState<Boolean>, onClose: () -> Unit, onOpenLocal: (String) -> Unit) {
+private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Unit, onOpenLocal: (String) -> Unit) {
+    val importPaths = page.importPaths
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     val vault = graph.vault
@@ -398,8 +397,9 @@ private fun VaultBrowser(importPaths: List<String>, importDone: MutableState<Boo
     LaunchedEffect(Unit) {
         // Offer the recovery question once, right after the vault is created.
         if (vault.securityChosen && vault.recoveryQuestion() == null && !vault.recoveryOffered) { vault.recoveryOffered = true; dialog = VaultDialog.Recovery }
-        if (importPaths.isNotEmpty() && !importDone.value) {
-            importDone.value = true
+        // Once: not again after locking and unlocking, or on the way back from a picture that was opened here.
+        if (importPaths.isNotEmpty() && !page.done) {
+            page.done = true
             tasks.moveIn(importPaths)
             snackbar.showSnackbar("Moving ${importPaths.size} item(s) into the vault…")
         }

@@ -15,7 +15,7 @@ import com.filex.app.core.pdf.LiveText
 import com.filex.app.core.pdf.Margins
 import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
-import com.filex.app.core.pdf.PdfPageReader
+import com.filex.app.core.pdf.PdfPageLetters
 import com.filex.app.core.pdf.PdfShow
 import com.filex.app.core.pdf.PdfTools
 import com.filex.app.core.pdf.beforeTurn
@@ -98,7 +98,8 @@ class LiveWildTest {
                 if (skip == 0) main { s.edit { d } }
                 val off = compare(s, d, out, "${f.nameWithoutExtension}-$what", skip)
                 if (what == "plain") PdfTools.load(out).use { x ->
-                    runCatching { PdfPageReader().read(x.getPage(0)) }.onSuccess { if ("Checked" !in it) said.append("\t!! the text isn't there") }.onFailure { said.append("\t(text can't be read: ${it.message})") }
+                    // In the order it was written: on a line of the page's own, the letters of both would be mixed.
+                    runCatching { PdfPageLetters(x.getPage(0)).orders }.onSuccess { l -> if (l.none { o -> "Checked" in o.joinToString("") { it.unicode.orEmpty() } }) said.append("\t!! the text isn't there") }.onFailure { said.append("\t(text can't be read: ${it.message})") }
                 }
                 said.append("\t$what ${"%.4f".format(off)} in $took ms, ${f.length() / 1024} → ${out.length() / 1024} KB")
                 log.warnings.forEach { said.append(" ($it)") }
@@ -123,7 +124,8 @@ class LiveWildTest {
             var worst = 0f
             for (i in skip until minOf(skip + 4, d.pages.size)) {
                 val p = d.pages[i]
-                val saved = Samples.render(look ?: out, i, 500)
+                // Drawn as large as the screen has it and made smaller the same way: thin lines come out alike then.
+                val saved = Samples.render(look ?: out, i, 1000).let { Bitmap.createScaledBitmap(it, 500, (it.height / 2).coerceAtLeast(1), true) }
                 val shown = main {
                     val picture = s.renderer.picture(p.from, 1000)
                     val map = s.map(p)

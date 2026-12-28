@@ -17,6 +17,7 @@ import com.filex.app.core.pdf.CompressPreset
 import com.filex.app.core.pdf.Face
 import com.filex.app.core.pdf.FieldKey
 import com.filex.app.core.pdf.FillFormJob
+import com.filex.app.core.pdf.InsertPagesJob
 import com.filex.app.core.pdf.LiveBand
 import com.filex.app.core.pdf.LiveBookmark
 import com.filex.app.core.pdf.LiveDoc
@@ -48,10 +49,15 @@ import com.filex.app.core.pdf.beforeTurn
 import com.filex.app.ui.pdf.live.LiveSession
 import com.filex.app.ui.pdf.live.Placed
 import com.filex.app.ui.pdf.live.paintSheet
+import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSInteger
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup
+import com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentProperties
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -190,12 +196,81 @@ class LiveExportTest {
         assertTrue("what's written afterwards stays text", "Checked" in t[0])
         // The bookmark's own title wasn't asked to go.
         val all = everything(out).replace("Chapter ALPHA", "")
-        for (w in listOf("Jane", "ALPHA", "4711")) assertFalse("$w is still in the file", w in all)
+        // The bare number can also be the size of something in there: what's around it tells.
+        fun around(at: Int) = all.substring((at - 80).coerceAtLeast(0), (at + 80).coerceIn(0, all.length))
+        File(Samples.shots, "hidden.txt").writeText(generateSequence(all.indexOf("4711")) { all.indexOf("4711", it + 1) }.takeWhile { it >= 0 }.joinToString("\n") { around(it) })
+        for (w in listOf("Jane", "ALPHA", "4711-0815")) { val at = all.indexOf(w); assertTrue("$w is still in the file: ${around(at)}", at < 0) }
         val p = render(out, 0, 600)
         keep(p, "hidden-1"); keep(render(out, 2, 600), "hidden-3")
         assertTrue("the area is black", dark(p, 0.12f, 0.1f, 0.48f, 0.13f, 40) > 2000)
         // The answer that was typed is on the page, except for the hidden word in it.
         assertTrue(dark(render(out, 2, 600), 0.2f, 0.66f, 0.66f, 0.73f) > 100)
+    }
+
+    /** A PDF with a visible layer (a bar in the upper half) and a hidden one (a bar in the lower half). [turned]: said the other way round, "all are off but this one". */
+    private fun layers(name: String, title: String, turned: Boolean = false): File = File(dir, "$name.pdf").also { f ->
+        PDDocument().use { d ->
+            val p = PDPage(PDRectangle.A4)
+            d.addPage(p)
+            d.write(p, title, size = 60f)
+            val all = PDOptionalContentProperties()
+            val shown = PDOptionalContentGroup("$name shown"); val hidden = PDOptionalContentGroup("$name hidden")
+            all.addGroup(shown); all.addGroup(hidden)
+            if (turned) { all.baseState = PDOptionalContentProperties.BaseState.OFF; all.setGroupEnabled(shown, true) } else all.setGroupEnabled(hidden, false)
+            d.documentCatalog.ocProperties = all
+            for ((l, y) in listOf(shown to 500f, hidden to 300f)) PDPageContentStream(d, p, PDPageContentStream.AppendMode.APPEND, true, true).use {
+                it.beginMarkedContent(COSName.OC, l); it.addRect(100f, y, 400f, 100f); it.fill(); it.endMarkedContent()
+            }
+            d.version = 1.5f
+            d.save(f)
+        }
+    }
+
+    private fun bars(f: File, page: Int) = render(f, page, 600).let { b -> listOf(0.35f, 0.58f).map { y -> dark(b, 0.2f, y - 0.02f, 0.8f, y + 0.02f) > 5000 } }
+
+    /** What a file keeps on a hidden layer stays hidden in every new file its pages go to. */
+    @Test fun hiddenLayersStayHidden() {
+        val a = layers("a", "ALPHA"); val b = layers("b", "BRAVO", turned = true)
+        val plain = Samples.report(File(dir, "l.pdf"), listOf("CHARLIE"), form = false)
+        val right = listOf(true, false)
+        assertEquals("the first one itself", right, bars(a, 0)); assertEquals("the second one itself", right, bars(b, 0))
+        val made = ArrayList<Pair<File, List<Int>>>()
+        made += save(LiveDoc(listOf(page(0, 0), page(1, 0))), mapOf(0 to a, 1 to b), "layers-ab") to listOf(0, 1)
+        made += save(LiveDoc(listOf(page(1, 0), page(0, 0), page(1, 0))), mapOf(0 to a, 1 to b), "layers-ba") to listOf(0, 1, 2)
+        made += save(LiveDoc(listOf(page(2, 0), page(1, 0), page(0, 0))), mapOf(0 to a, 1 to b, 2 to plain), "layers-plain") to listOf(1, 2)
+        fun tool(name: String, job: (File) -> PdfJob) = File(dir, "$name.pdf").also { PdfTools.run(job(it), Samples.Log()) }
+        for ((n, f) in listOf("a" to a, "b" to b)) {
+            made += tool("extract-$n") { PdfJob.Extract(f, "1", it, null) } to listOf(0)
+            made += tool("insert-$n") { InsertPagesJob(plain, 0, 0, f, null, it, null) } to listOf(0)
+            made += tool("merge-$n") { PdfJob.Merge(listOf(plain, f), it) } to listOf(1)
+            made += PdfTools.run(PdfJob.SplitEvery(f, 1, dir, "split-$n", null), Samples.Log()).single() to listOf(0)
+        }
+        for ((f, pages) in made) for (i in pages) {
+            val look = bars(f, i)
+            if (look != right) keep(render(f, i, 600), "layers-${f.nameWithoutExtension}-$i")
+            assertEquals("${f.name}, page ${i + 1}: the visible one, the hidden one", right, look)
+        }
+        // Other readers list them by name, each once.
+        PDDocument.load(made[0].first).use { d -> assertEquals(listOf("a hidden", "a shown", "b hidden", "b shown"), d.documentCatalog.ocProperties.groupNames.sorted()) }
+    }
+
+    /** Some files say their page is 0 × 0. Android shows a Letter page then, and that's where everything belongs. */
+    @Test fun aPageThatSaysItHasNoSize() {
+        val a = File(dir, "nosize.pdf")
+        PDDocument().use { d ->
+            val p = PDPage(PDRectangle.LETTER)
+            d.addPage(p)
+            d.write(p, "SECRET", y = 500f, size = 40f); d.write(p, "PUBLIC", y = 200f, size = 40f)
+            p.cosObject.setItem(COSName.MEDIA_BOX, COSArray().apply { repeat(4) { add(COSInteger.ZERO) } })
+            d.save(a)
+        }
+        val out = save(LiveDoc(listOf(page(0, 0, 0, null, LiveHide(id(), PdfBox(0.05f, 0.3f, 0.95f, 0.55f), 0xFF000000.toInt()), text("Checked", 0.5f, 0.15f)))), mapOf(0 to a), "nosize")
+        val t = texts(out).single()
+        val b = render(out, 0, 612)
+        keep(b, "nosize")
+        assertTrue(t, "Checked" in t && "PUBLIC" in t); assertFalse(t, "SECRET" in t)
+        assertTrue("the area is black", dark(b, 0.1f, 0.25f, 0.9f, 0.4f, 40) > 0.95f * 0.8f * 612 * 0.15f * 792)
+        assertTrue("and it ends where it should", dark(b, 0.1f, 0.45f, 0.9f, 0.6f, 40) == 0)
     }
 
     @Test fun whiteCoversTooAndRemoves() {

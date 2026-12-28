@@ -16,6 +16,7 @@ import com.filex.app.core.pdf.BandStyle
 import com.filex.app.core.pdf.BookmarkEntry
 import com.filex.app.core.pdf.Face
 import com.filex.app.core.pdf.FieldKey
+import com.filex.app.core.pdf.FileLook
 import com.filex.app.core.pdf.LiveBookmark
 import com.filex.app.core.pdf.LiveDoc
 import com.filex.app.core.pdf.LiveDraft
@@ -72,16 +73,16 @@ enum class LiveTool(val title: String) {
 }
 
 /**
- * An opened file, [size] and [time] as it was then. [plain]: what filex reads (without its password); [view]: what's shown,
+ * An opened file, and its [look] at that time. [plain]: what filex reads (without its password); [view]: what's shown,
  * with comments and answers on the pages. [passing]: it's in filex's own folders and gone soon.
  */
-class LiveSource(val id: Int, val file: File, val plain: File, val pages: Int, val password: String?, val passing: Boolean, val size: Long, val time: Long) {
+class LiveSource(val id: Int, val file: File, val plain: File, val pages: Int, val password: String?, val passing: Boolean, val look: FileLook) {
     var view: File = plain
     /** The answers that are drawn into [view]. */
     var drawn: Map<String, String> = emptyMap()
     val locked get() = plain != file
     /** Another app wrote into the file since it was opened: its pages aren't the ones on the screen any more. */
-    val stale get() = plain == file && file.isFile && (file.length() != size || file.lastModified() != time)
+    val stale get() = plain == file && file.isFile && !look.fits(file)
 }
 
 /** A file that needs its password: the screen asks, null = not opened. */
@@ -312,7 +313,7 @@ internal class LiveSession(context: Context) {
     private suspend fun pdfPages(f: File): List<LivePage>? {
         // The same file again: its pages once more, without opening it twice.
         sources.firstOrNull { it.file == f }?.let { s -> return List(s.pages) { LivePage(id(), PageFrom.Pdf(s.id, it)) } }
-        val (size, time) = withContext(Dispatchers.IO) { if (f.isFile) f.length() to f.lastModified() else null } ?: throw java.io.FileNotFoundException("it isn't there any more, or filex can't read it in that folder")
+        val look = withContext(Dispatchers.IO) { runCatching { FileLook.of(f) }.getOrNull() } ?: throw java.io.FileNotFoundException("it isn't there any more, or filex can't read it in that folder")
         var password: String? = null
         var wrong = false
         while (true) {
@@ -331,7 +332,7 @@ internal class LiveSession(context: Context) {
             val id = ++lastSource
             val n = try { renderer.open(id, plain) } catch (e: Throwable) { if (plain != f) plain.delete(); throw java.io.IOException(PdfOpen.reason(e, "this PDF can't be shown on Android"), e) }
             if (n == 0) { renderer.drop(id); if (plain != f) plain.delete(); throw java.io.IOException("it has no pages") }
-            val s = LiveSource(id, f, plain, n, password, withContext(Dispatchers.IO) { Intents.isPrivate(app, f.path) }, size, time)
+            val s = LiveSource(id, f, plain, n, password, withContext(Dispatchers.IO) { Intents.isPrivate(app, f.path) }, look)
             sources += s
             prepare(s)
             return List(n) { LivePage(id(), PageFrom.Pdf(id, it)) }
@@ -701,7 +702,7 @@ internal class LiveSession(context: Context) {
         }
     }
 
-    private fun asDraft() = LiveDraft(doc, sources.map { LiveFile(it.id, it.file.path, it.size, it.time) }, name, System.currentTimeMillis())
+    private fun asDraft() = LiveDraft(doc, sources.map { LiveFile(it.id, it.file.path, it.look) }, name, System.currentTimeMillis())
 
     private fun keep(d: LiveDraft) {
         runCatching {
@@ -716,7 +717,7 @@ internal class LiveSession(context: Context) {
     private fun findKept(): List<KeptWork> = root(app).listFiles().orEmpty().filter { it.name !in inUse }.mapNotNull { f ->
         val d = runCatching { LiveJson.read(File(f, "draft.json").readText()) }.getOrNull()
         if (d == null) { f.deleteRecursively(); null }
-        else KeptWork(d, f, d.files.all { x -> File(x.path).let { it.isFile && it.length() == x.size && it.lastModified() == x.time } })
+        else KeptWork(d, f, d.files.all { it.look.fits(File(it.path)) })
     }.sortedByDescending { it.draft.saved }
 
     /** The user doesn't want it any more. Also when this is closed a moment later: otherwise it would be offered again. */

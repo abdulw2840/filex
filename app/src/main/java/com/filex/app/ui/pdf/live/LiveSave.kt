@@ -3,6 +3,10 @@ package com.filex.app.ui.pdf.live
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -71,6 +75,7 @@ import com.filex.app.ui.common.GridAction
 import com.filex.app.ui.common.LocalLocate
 import com.filex.app.ui.common.OptionGrid
 import com.filex.app.ui.pdf.PasswordField
+import com.filex.app.ui.theme.motionEffects
 import com.filex.app.ui.theme.motionSpatial
 import com.filex.app.util.Format
 import com.filex.app.util.Intents
@@ -186,7 +191,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
             if (kind != Kind.TEXT) FxSwitchRow("Black and white", if (gray && kind == Kind.PDF) "The pages become pictures" else null, gray) { gray = it }
             if (kind == Kind.PDF) {
                 FxSwitchRow("Protect with a password", if (locked != null && lock) "The same as the original" else "Nobody opens it without", lock) { lock = it }
-                AnimatedVisibility(lock) {
+                AnimatedVisibility(lock, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PasswordField(password, "Password") { password = it }
                         PasswordField(again, "Repeat password") { again = it }
@@ -223,7 +228,7 @@ private fun Ended(t: TaskState, made: List<File>, s: LiveSession, all: Boolean, 
     val failed = t.status as? TaskStatus.Failed
     val ok = t.status == TaskStatus.Done && made.isNotEmpty()
     val first = made.firstOrNull()
-    val facts by produceState<Pair<Long, Long>?>(null, made) { value = withContext(Dispatchers.IO) { (made.sumOf { f -> if (f.isDirectory) f.listFiles()?.sumOf { it.length() } ?: 0L else f.length() }) to (if (all) s.used.sumOf { it.size } else 0L) } }
+    val facts by produceState<Pair<Long, Long>?>(null, made) { value = withContext(Dispatchers.IO) { (made.sumOf { f -> if (f.isDirectory) f.listFiles()?.sumOf { it.length() } ?: 0L else f.length() }) to (if (all) s.used.sumOf { it.look.size } else 0L) } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.Error, null, Modifier.size(32.dp), tint = if (ok) cs.primary else cs.error)
         Spacer(Modifier.width(12.dp))

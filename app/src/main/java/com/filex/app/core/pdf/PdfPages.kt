@@ -6,10 +6,12 @@ import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.cos.COSNull
 import com.tom_roush.pdfbox.cos.COSObject
+import com.tom_roush.pdfbox.cos.COSString
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageTree
 import com.tom_roush.pdfbox.pdmodel.PDResources
+import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDDestination
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDNamedDestination
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination
@@ -154,7 +156,72 @@ internal object PdfPages {
         }
         val seen = identitySet<COSBase>()
         for (p in made) bringNotes(p, src, map, seen)
+        bringLayers(dst, src, made)
         return made
+    }
+
+    /**
+     * The layers [pages] use. A page only names them: the list of layers, and which ones are hidden, belongs to the file.
+     * Without it everything on them shows, also what nobody was meant to see.
+     */
+    private fun bringLayers(dst: PDDocument, src: PDDocument, pages: List<PDPage>) {
+        val all = src.documentCatalog.cosObject.dict("OCProperties") ?: return
+        val layers = dicts(all.array("OCGs"))
+        if (layers.isEmpty()) return
+        val used = reached(pages).let { r -> layers.filter { it in r } }
+        if (used.isEmpty()) return
+        // The settings Android goes by: the first set meant for viewing, else the usual one.
+        val was = dicts(all.array("Configs")).firstOrNull { c ->
+            val i = c.getDictionaryObject(n("Intent"))
+            (if (i is COSArray) List(i.size()) { k -> i.getObject(k) } else listOf(i)).any { it is COSName && it.name in setOf("View", "All") }
+        } ?: all.dict("D") ?: COSDictionary()
+        fun on(c: COSDictionary) = c.getNameAsString(n("BaseState")) != "OFF"
+        val shown = identitySet<COSDictionary>().apply { if (on(was)) addAll(used); addAll(dicts(was.array("ON"))); removeAll(dicts(was.array("OFF")).toSet()) }
+
+        fun COSDictionary.list(k: String) = array(k) ?: COSArray().also { setItem(n(k), it) }
+        fun COSDictionary.sub(k: String) = dict(k) ?: COSDictionary().also { setItem(n(k), it) }
+        val to = dst.documentCatalog.cosObject.sub("OCProperties")
+        val main = to.sub("D")
+        val new = identitySet<COSDictionary>().apply { addAll(used); removeAll(dicts(to.array("OCGs")).toSet()) }
+        if (new.isEmpty()) return
+        for (l in used) if (l in new) {
+            to.list("OCGs").add(l)
+            for (c in listOf(main) + dicts(to.array("Configs"))) if ((l in shown) != on(c)) c.list(if (l in shown) "ON" else "OFF").add(l)
+        }
+        // How viewers list them, which exclude each other, and what's only for paper or only for the screen.
+        for (k in listOf("Order", "RBGroups", "Locked")) only(was.array(k), new).takeIf { it.size() > 0 }?.let { main.list(k).addAll(it) }
+        for (r in dicts(was.array("AS"))) only(r.array("OCGs"), new).takeIf { it.size() > 0 }?.let { l -> main.list("AS").add(COSDictionary(r).apply { setItem(n("OCGs"), l) }) }
+        if (dst.version < 1.5f) dst.version = 1.5f
+    }
+
+    private fun dicts(l: COSArray?): List<COSDictionary> = if (l == null) emptyList() else (0 until l.size()).mapNotNull { l.getObject(it) as? COSDictionary }
+
+    /** The list [l] with the [wanted] layers only. Groups that end up empty go, along with their names. */
+    private fun only(l: COSArray?, wanted: Set<COSDictionary>, depth: Int = 0): COSArray {
+        val out = COSArray()
+        if (l != null && depth < 40) for (i in 0 until l.size()) when (val x = l.getObject(i)) {
+            is COSDictionary -> if (x in wanted) out.add(x)
+            is COSArray -> only(x, wanted, depth + 1).let { if (it.size() > 0) out.add(it) }
+            is COSString -> out.add(x)
+        }
+        return if ((0 until out.size()).all { out.getObject(it) is COSString }) COSArray() else out
+    }
+
+    /** Everything [pages] are made of, without the pages around them. */
+    private fun reached(pages: List<PDPage>): Set<COSBase> {
+        val mine = identitySet<COSBase>().apply { pages.forEach { add(it.cosObject) } }
+        val seen = identitySet<COSBase>()
+        val next = ArrayDeque<COSBase>(mine)
+        while (next.isNotEmpty()) {
+            val x = next.removeLast()
+            if (isPage(x) && x !in mine || !seen.add(x)) continue
+            fun follow(b: COSBase?) { deref(b)?.let { if (it is COSArray || it is COSDictionary) next.add(it) } }
+            when (x) {
+                is COSArray -> for (i in 0 until x.size()) follow(x.get(i))
+                is COSDictionary -> for ((k, v) in x.entrySet()) if (k != COSName.PARENT) follow(v)
+            }
+        }
+        return seen
     }
 
     /** Page [p]'s comments and links, as its own copies that lead nowhere but to pages that came along. */
@@ -301,3 +368,11 @@ internal object PdfPages {
         top.setInt(COSName.COUNT, join(top, left))
     }
 }
+
+private val PDRectangle.hasSize: Boolean get() = width > 0f && height > 0f
+
+/** The page's whole sheet. One that says it has no size counts as Letter, as in Android's own renderer. */
+internal val PDPage.sheet: PDRectangle get() = mediaBox?.takeIf { it.hasSize } ?: PDRectangle.LETTER
+
+/** The part of the sheet that's shown. A crop that leaves nothing doesn't count. */
+internal val PDPage.seen: PDRectangle get() = cropBox?.takeIf { it.hasSize } ?: sheet
