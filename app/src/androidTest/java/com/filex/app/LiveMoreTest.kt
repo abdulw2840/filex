@@ -70,7 +70,7 @@ class LiveMoreTest : LiveUi() {
 
     /** A PDF from the vault: its readable copy is wiped as soon as filex is left, also in the middle of the work. */
     @Test fun aFileThatIsWipedMeanwhile() {
-        val there = File(Samples.ctx.cacheDir, "vault-view/test")
+        val there = File((Samples.ctx.applicationContext as FilexApp).graph.vault.viewDir(), "test")
         /** Readable copies outside that folder, which the vault doesn't wipe. */
         fun left() = Samples.ctx.cacheDir.list().orEmpty().filter { it.startsWith("filex_") } + File(Samples.ctx.filesDir, "live").walk().filter { it.name == "draft.json" || it.extension == "pdf" }.map { it.path }
         Samples.ctx.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("filex_") }.forEach { it.delete() }

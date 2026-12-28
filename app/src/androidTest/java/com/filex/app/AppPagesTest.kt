@@ -25,6 +25,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -60,6 +61,12 @@ class AppPagesTest {
     }
 
     private val vm get() = ViewModelProvider(rule.activity)[BrowserViewModel::class.java]
+
+    /**
+     * What's on the screen has a clock of its own in tests. It would run ahead for as long as something moves (a file that's
+     * shown in its folder pulses for five seconds), and messages would be gone before they're looked at. Here it keeps to the real time.
+     */
+    @Before fun steadyClock() { rule.mainClock.autoAdvance = false }
 
     private fun settle(ms: Long = 900) { for (i in 0 until ms / 50) { Thread.sleep(50); rule.mainClock.advanceTimeBy(50) } }
 
