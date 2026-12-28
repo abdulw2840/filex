@@ -55,8 +55,10 @@ class PagesTest {
         val picture = Screen.Images(listOf("/d/a.jpg"), 0)
         pages.open(picture); pages.back()
         assertEquals(listOf(notes, Screen.Files), shown())
+        pages.behind = null
         pages.showFiles()
         assertEquals("not twice", listOf(notes, Screen.Files), shown())
+        assertNull("nor said twice", pages.behind)
         // The same file once more: that's the page, with what was typed.
         pages.open(text("notes.txt"))
         assertSame(notes, pages.single())

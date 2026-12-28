@@ -435,7 +435,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     is Screen.Net -> key(top) {
-                        com.filex.app.ui.net.NetScreen(top, onClose = { pop(); vm.refreshAll() }, onOpenServer = { id -> stack.showFiles(); vm.openServer(id) })
+                        com.filex.app.ui.net.NetScreen(top, onClose = { pop(); vm.refreshAll() }, onOpenServer = vm::openServer)
                     }
                     // Never the page itself: it floats over the page below (see after this block).
                     is Screen.Installer -> Unit

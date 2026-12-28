@@ -55,8 +55,10 @@ class Pages private constructor(private val list: SnapshotStateList<Screen>) : L
 
     /** The files to the front, for a folder or a file that's shown there. */
     fun showFiles() {
+        val there = list.lastOrNull() === Screen.Files
         makeRoom()
-        behind = list.lastOrNull()
-        if (list.isNotEmpty()) list.add(Screen.Files)
+        if (list.isEmpty()) return
+        if (!there) behind = list.last()
+        list.add(Screen.Files)
     }
 }
