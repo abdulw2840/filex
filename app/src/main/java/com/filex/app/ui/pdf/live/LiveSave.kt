@@ -128,7 +128,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
         val base = name.trim().removeSuffix(".pdf").removeSuffix(what.ext).ifEmpty { "document" }
         val out = PdfTools.unique(into, base + what.ext)
         val saving = s.doc
-        val files = s.sources.associate { it.id to it.plain }
+        val files = s.sources.associate { it.id to it.still(it.plain) }
         val output = LiveOutput(
             shrink = when (size) { Size.SAME -> null; Size.SMALLER -> CompressPreset.BALANCED; Size.SMALLEST -> CompressPreset.SMALL },
             flatten = size == Size.SMALLEST, gray = gray, lock = if (lock && what == Kind.PDF) LiveLock(password, print, copy, change) else null,

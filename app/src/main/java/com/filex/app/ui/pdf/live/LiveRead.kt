@@ -202,7 +202,7 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
         val out = ArrayList<Pair<Int, Found>>()
         for (src in s.sources.toList()) {
             val hits = runInterruptible(Dispatchers.IO) {
-                runCatching { PdfSearch.search(src.view, q, { p, n -> r.searching = "Searching page ${p + 1} of $n…" }, { Thread.currentThread().isInterrupted }) }.getOrDefault(emptyList())
+                runCatching { PdfSearch.search(src.still(src.view), q, { p, n -> r.searching = "Searching page ${p + 1} of $n…" }, { Thread.currentThread().isInterrupted }) }.getOrDefault(emptyList())
             }
             val at = s.doc.pages.withIndex().filter { (it.value.from as? PageFrom.Pdf)?.source == src.id }.groupBy { (it.value.from as PageFrom.Pdf).index }
             for (h in hits) for ((i, p) in at[h.page].orEmpty()) out += i to Found(p.id, PdfBox(h.left, h.top, h.right, h.bottom).inWidths(s.renderer.measure(p.from).ratio))

@@ -1,6 +1,7 @@
 package com.filex.app.ui.pdf.live
 
 import android.content.Context
+import android.os.ParcelFileDescriptor
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -74,15 +75,24 @@ enum class LiveTool(val title: String) {
 
 /**
  * An opened file, and its [look] at that time. [plain]: what filex reads (without its password); [view]: what's shown,
- * with comments and answers on the pages. [passing]: it's in filex's own folders and gone soon.
+ * with comments and answers on the pages. [passing]: it's in filex's own folders and gone soon; [held]: so it's kept open.
  */
-class LiveSource(val id: Int, val file: File, val plain: File, val pages: Int, val password: String?, val passing: Boolean, val look: FileLook) {
+class LiveSource(
+    val id: Int, val file: File, val plain: File, val pages: Int, val password: String?, val passing: Boolean, val look: FileLook,
+    private val held: ParcelFileDescriptor?,
+) {
     var view: File = plain
     /** The answers that are drawn into [view]. */
     var drawn: Map<String, String> = emptyMap()
     val locked get() = plain != file
     /** Another app wrote into the file since it was opened: its pages aren't the ones on the screen any more. */
     val stale get() = plain == file && file.isFile && !look.fits(file)
+    /**
+     * Where to read [f] from: [plain] or [view]. The vault wipes what it opened as soon as filex is left. Whoever still has
+     * a file open can go on reading it all the same, so the work isn't lost over a look at another app.
+     */
+    fun still(f: File): File = if (held == null || f != plain || f.isFile) f else File("/proc/self/fd/${held.fd}")
+    fun letGo() { runCatching { held?.close() } }
 }
 
 /** A file that needs its password: the screen asks, null = not opened. */
@@ -332,7 +342,10 @@ internal class LiveSession(context: Context) {
             val id = ++lastSource
             val n = try { renderer.open(id, plain) } catch (e: Throwable) { if (plain != f) plain.delete(); throw java.io.IOException(PdfOpen.reason(e, "this PDF can't be shown on Android"), e) }
             if (n == 0) { renderer.drop(id); if (plain != f) plain.delete(); throw java.io.IOException("it has no pages") }
-            val s = LiveSource(id, f, plain, n, password, withContext(Dispatchers.IO) { Intents.isPrivate(app, f.path) }, look)
+            val s = withContext(Dispatchers.IO) {
+                val passing = Intents.isPrivate(app, f.path)
+                LiveSource(id, f, plain, n, password, passing, look, if (passing) runCatching { ParcelFileDescriptor.open(plain, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull() else null)
+            }
             sources += s
             prepare(s)
             return List(n) { LivePage(id(), PageFrom.Pdf(id, it)) }
@@ -349,7 +362,7 @@ internal class LiveSession(context: Context) {
         redraw.remove(s.id)?.cancel()
         texts.remove(s.id)?.close()
         renderer.drop(s.id)
-        withContext(Dispatchers.IO) { if (s.view != s.plain) s.view.delete(); if (s.plain != s.file) s.plain.delete() }
+        withContext(Dispatchers.IO) { if (s.view != s.plain) s.view.delete(); if (s.plain != s.file) s.plain.delete(); s.letGo() }
     }
 
     private suspend fun picturePage(f: File): LivePage {
@@ -376,7 +389,7 @@ internal class LiveSession(context: Context) {
             // All of it in one go: a big file takes a while to read.
             val read = withContext(Dispatchers.IO) {
                 runCatching {
-                    PdfTools.load(s.plain).use { d ->
+                    PdfTools.load(s.still(s.plain)).use { d ->
                         val there = d.pages.asSequence().count()
                         if (there < s.pages) throw java.io.IOException("Only $there of ${s.pages} pages can be read")
                         Triple(runCatching { PdfEdits.spotsOf(d) }.getOrDefault(emptyList()), runCatching { PdfEdits.bookmarksOf(d) }.getOrDefault(emptyList()), runCatching { PdfShow.needed(d) }.getOrDefault(false))
@@ -402,7 +415,7 @@ internal class LiveSession(context: Context) {
     /** Shows file [s] with [answers] and its comments drawn into the pages. */
     private suspend fun drawAnswers(s: LiveSource, answers: Map<String, String>) {
         // Finished even when it isn't wanted any more: nobody else would delete the copy then.
-        val copy = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { PdfShow.copy(s.plain, null, answers) }
+        val copy = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { PdfShow.copy(s.still(s.plain), null, answers) }
         if (copy == null) { s.drawn = answers; return }
         if (!kotlinx.coroutines.currentCoroutineContext().isActive || !renderer.swap(s.id, copy)) { copy.delete(); return }
         val old = s.view
@@ -444,7 +457,7 @@ internal class LiveSession(context: Context) {
     // ---- text of the pages, for selecting, searching and marking
 
     private val texts = HashMap<Int, PdfTextLayers>()
-    suspend fun text(from: PageFrom) = (from as? PageFrom.Pdf)?.let { f -> source(f.source)?.let { s -> texts.getOrPut(s.id) { PdfTextLayers(s.view) }.get(f.index) } }
+    suspend fun text(from: PageFrom) = (from as? PageFrom.Pdf)?.let { f -> source(f.source)?.let { s -> texts.getOrPut(s.id) { PdfTextLayers(s.still(s.view)) }.get(f.index) } }
 
     /** Bookmarks as they'd be saved: the user's own list, else the first file's. */
     val bookmarks: List<LiveBookmark> get() = doc.bookmarks ?: run {
@@ -476,7 +489,7 @@ internal class LiveSession(context: Context) {
                 searching = "Looking for ${if (words.size == 1) "\"${words[0]}\"" else "the words"}…"
                 val found = runInterruptible(Dispatchers.IO) {
                     runCatching {
-                        PdfSearch.findWords(s.view, words, { p, n -> if (n > 20) searching = "Looking on page ${p + 1} of $n…" }, { Thread.currentThread().isInterrupted })
+                        PdfSearch.findWords(s.still(s.view), words, { p, n -> if (n > 20) searching = "Looking on page ${p + 1} of $n…" }, { Thread.currentThread().isInterrupted })
                     }.getOrDefault(emptyMap())
                 }
                 for ((w, pages) in found) for ((p, boxes) in pages) {
@@ -772,7 +785,8 @@ internal class LiveSession(context: Context) {
         val saving = if (saveRun != null) untilSaved else null
         scope.cancel()
         texts.values.forEach { it.close() }
-        val mine = sources.flatMap { listOfNotNull(it.plain.takeIf { p -> p != it.file }, it.view.takeIf { v -> v != it.plain }) }
+        val opened = sources.toList()
+        val mine = opened.flatMap { listOfNotNull(it.plain.takeIf { p -> p != it.file }, it.view.takeIf { v -> v != it.plain }) }
         @Suppress("OPT_IN_USAGE")
         kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
             renderer.close()
@@ -780,6 +794,7 @@ internal class LiveSession(context: Context) {
             if (last != null) keep(last)
             saving?.invoke()
             mine.forEach { it.delete() }
+            opened.forEach { it.letGo() }
             if (last == null || last.doc == clean) home.deleteRecursively()
             inUse -= home.name
         }

@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.filex.app.core.pdf.FieldKey
 import com.filex.app.core.pdf.LiveLock
 import com.filex.app.core.pdf.LivePicture
 import com.filex.app.core.pdf.LiveText
@@ -65,6 +66,36 @@ class LiveMoreTest : LiveUi() {
         assertTrue("open copies are only there while it's needed: ${copies()}", copies().isNotEmpty())
         shut()
         assertEquals("none is left behind", emptyList<String>(), copies())
+    }
+
+    /** A PDF from the vault: its readable copy is wiped as soon as filex is left, also in the middle of the work. */
+    @Test fun aFileThatIsWipedMeanwhile() {
+        val there = File(Samples.ctx.cacheDir, "vault-view/test")
+        // Once with a form, whose pages are shown from a copy of their own, and once as it is.
+        for (form in listOf(true, false)) {
+            there.mkdirs()
+            val f = Samples.report(File(there, "wiped.pdf"), form = form)
+            show(listOf(f), folder = there)
+            button("Rotate page 1")
+            there.deleteRecursively()
+            assertFalse(f.exists())
+            rule.runOnUiThread {
+                if (form) s.answer(FieldKey(s.sources[0].id, "name"), "Ada Lovelace") else s.edit { it.copy(words = listOf("Jane Example")) }
+            }
+            settle(2500)
+            if (!form) rule.waitUntil(30_000) { s.hidden["Jane Example"].orEmpty().size == 4 }
+            press("Save")
+            val made = save("wiped_edited")
+            PDDocument.load(made).use { d ->
+                assertEquals(4, d.numberOfPages); assertEquals(if (form) 90 else 0, d.getPage(0).rotation)
+                if (form) assertEquals("Ada Lovelace", d.documentCatalog.acroForm.getField("name").valueAsString)
+            }
+            if (!form) assertFalse("Jane" in Samples.texts(made).joinToString())
+            press("Keep editing")
+            shut()
+            // Nothing of it is kept.
+            rule.waitUntil(10_000) { File(Samples.ctx.filesDir, "live").listFiles().orEmpty().isEmpty() }
+        }
     }
 
     @Test fun goingOnWhereItWasLeft() {

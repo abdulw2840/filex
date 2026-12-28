@@ -195,7 +195,7 @@ internal fun AddSheet(where: String, onDismiss: () -> Unit, onPdf: () -> Unit, o
 internal fun InfoDialog(s: LiveSession, onDismiss: () -> Unit) {
     val first = s.sources.firstOrNull()
     val file by produceState<LiveInfo?>(null, first) {
-        value = first?.let { f -> withContext(Dispatchers.IO) { runCatching { PdfTools.inspect(f.plain).let { LiveInfo(it.title, it.author, it.subject, it.keywords) } }.getOrNull() } } ?: LiveInfo("", "", "", "")
+        value = first?.let { f -> withContext(Dispatchers.IO) { runCatching { PdfTools.inspect(f.still(f.plain)).let { LiveInfo(it.title, it.author, it.subject, it.keywords) } }.getOrNull() } } ?: LiveInfo("", "", "", "")
     }
     val start = s.doc.info ?: file
     var now by remember(start) { mutableStateOf(start) }
