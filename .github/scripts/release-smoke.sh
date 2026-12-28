@@ -13,7 +13,7 @@ printf '%s\n' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" '<map><
 adb shell mkdir -p /data/data/com.filex.app/shared_prefs
 adb push onboarding.xml /data/data/com.filex.app/shared_prefs/onboarding.xml
 adb shell "chown -R $U:$U /data/data/com.filex.app/shared_prefs; chmod 771 /data/data/com.filex.app/shared_prefs; chmod 660 /data/data/com.filex.app/shared_prefs/onboarding.xml; restorecon -R /data/data/com.filex.app"
-curl -sfL -o paper.pdf https://raw.githubusercontent.com/mozilla/pdf.js/master/web/compressed.tracemonkey-pldi-09.pdf || exit 1
+curl -sSfL --retry 6 --retry-all-errors -o paper.pdf https://raw.githubusercontent.com/mozilla/pdf.js/master/web/compressed.tracemonkey-pldi-09.pdf || exit 1
 ls -la paper.pdf
 adb push paper.pdf /sdcard/Download/paper.pdf
 bash .github/scripts/emulator-calm.sh

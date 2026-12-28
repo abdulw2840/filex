@@ -124,7 +124,9 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - One PDF, everything on one screen: read it, work on its pages, or see all pages at once
 - Pages move like on a home screen: hold one, carry it to the edge, the row moves on, let go where it belongs
 - Rotate or remove a page right on the page; add another PDF, pictures or empty pages anywhere
-- Write, sign (drawn, typed or cut out of a photo), draw, highlight along the text, pictures, shapes, crop, watermark, page numbers, header and footer
+- Write, sign (drawn, typed or cut out of a photo), draw, highlight along the text, pictures, shapes, crop, page numbers, header and footer
+- Watermark every page, or only the ones you choose
+- Enhance dim photos and scans: brighten them, clean up the paper, or make them black and white
 - Redact areas or words: they're removed from the file for good, not just covered
 - Fill in a form by tapping its fields
 - What you see is what gets saved, and every step can be undone
