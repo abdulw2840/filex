@@ -1,6 +1,7 @@
 package com.filex.app
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.filex.app.core.pdf.PdfBox
 import com.filex.app.core.pdf.PdfSearch
 import com.filex.app.core.pdf.PdfTools
 import com.filex.app.core.pdf.RedactJob
@@ -109,5 +110,43 @@ class PdfWordsTest {
             val picture = r.xObjectNames.map { r.getXObject(it) }.filterIsInstance<com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject>().single()
             assertTrue("${picture.width} dots wide", picture.width >= 1190)
         }
+    }
+
+    /** A page whose corner isn't at zero, cropped or not: the black is where the word is. */
+    @Test fun aPageThatStartsElsewhere() {
+        for (cropped in listOf(false, true)) {
+            val f = File(dir, "shifted-$cropped.pdf")
+            PDDocument().use { d ->
+                val p = PDPage(PDRectangle(-200f, 300f, 595f, 842f)); d.addPage(p)
+                if (cropped) p.cropBox = PDRectangle(-150f, 350f, 400f, 500f)
+                PDPageContentStream(d, p).use { it.words("Rosebud", -100f, 500f, 40f) }
+                d.save(f)
+            }
+            val b = (if (cropped) PdfBox(50f / 400, 1 - 178f / 500, (50 + wide("Rosebud", 40f)) / 400, 1 - 150f / 500) else PdfBox(100f / 595, 1 - 228f / 842, (100 + wide("Rosebud", 40f)) / 595, 1 - 200f / 842))
+            val (out, _) = blackOut(f, "Rosebud")
+            val r = Samples.render(out, 0, 1190)
+            val share = Samples.dark(r, b.left, b.top, b.right, b.bottom).toFloat() / ((b.right - b.left) * r.width * (b.bottom - b.top) * r.height)
+            assertTrue("cropped $cropped: only $share of it is black", share > 0.95f)
+        }
+    }
+
+    /** A stamp says it only in the way it's drawn. */
+    @Test fun aWordOnAStamp() {
+        val f = File(dir, "stamped.pdf")
+        PDDocument().use { d ->
+            val p = PDPage(PDRectangle.A4); d.addPage(p)
+            PDPageContentStream(d, p).use { it.words("Nothing here", 72f, 700f, 20f) }
+            val look = com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream(d).apply { bBox = PDRectangle(200f, 40f); resources = com.tom_roush.pdfbox.pdmodel.PDResources() }
+            PDPageContentStream(d, look).use { it.words("Rosebud", 5f, 10f, 24f) }
+            p.annotations = listOf(com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationRubberStamp().apply {
+                rectangle = PDRectangle(100f, 300f, 200f, 40f)
+                appearance = com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary().apply { setNormalAppearance(look) }
+            })
+            d.save(f)
+        }
+        val (out, _) = blackOut(f, "Rosebud")
+        PDDocument.load(out).use { d -> assertEquals("it's gone with the page's comments", 0, d.getPage(0).annotations.size) }
+        val r = Samples.render(out, 0, 1190)
+        assertTrue("its place is black", Samples.dark(r, 110f / 595, 1 - 335f / 842, 290f / 595, 1 - 305f / 842) > 0.9f * (180f / 595 * r.width) * (30f / 842 * r.height))
     }
 }

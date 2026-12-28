@@ -605,6 +605,7 @@ internal object PdfEdits {
     fun redact(j: RedactJob, task: TaskContext): File {
         val terms = j.terms.map { it.trim() }.filter { PdfSearch.squash(it).length >= 2 }
         if (terms.isEmpty() && j.terms.any { it.isNotBlank() }) throw IllegalArgumentException("Each word to black out needs at least 2 letters")
+        j.terms.map { it.trim() }.filter { it.isNotEmpty() && PdfSearch.squash(it).length < 2 }.takeIf { it.isNotEmpty() }?.let { task.warn("Too short to look for: ${it.joinToString(", ")}. Mark them by hand.") }
         val plain = PdfTools.decryptedCopy(j.input, j.password)
         // What the pictures are made from: with the comments and answers that Android's renderer leaves out.
         val look = PdfShow.copy(plain)
@@ -698,7 +699,7 @@ internal object PdfEdits {
             val c = android.graphics.Canvas(bmp)
             val paint = android.graphics.Paint()
             for (b in marks) {
-                paint.color = colors[b] ?: android.graphics.Color.BLACK
+                paint.color = (colors[b] ?: 0) or 0xFF000000.toInt()
                 c.drawRect(b.left * bmp.width - 2, b.top * bmp.height - 2, b.right * bmp.width + 2, b.bottom * bmp.height + 2, paint)
             }
             val img = JPEGFactory.createFromImage(doc, bmp, 0.9f)
@@ -811,7 +812,7 @@ internal class PdfFont(doc: PDDocument, files: List<File> = Face.SANS.files.map 
     /** Every letter of [s] can be written with this font, and stands alone: joined scripts have to be drawn instead. */
     fun has(s: String): Boolean {
         if (s.any { Character.getDirectionality(it).let { d -> d == Character.DIRECTIONALITY_RIGHT_TO_LEFT || d == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC } }) return false
-        return s.codePoints().allMatch { cp -> cp < 0x20 || ok.getOrPut(cp) { runCatching { font.encode(String(Character.toChars(cp))); true }.getOrDefault(false) } }
+        return s.codePoints().allMatch { cp -> cp >= 0x20 && ok.getOrPut(cp) { runCatching { font.encode(String(Character.toChars(cp))); true }.getOrDefault(false) } }
     }
     private val missing = LinkedHashSet<String>()
 

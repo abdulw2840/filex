@@ -107,7 +107,8 @@ private object DocCache {
         val f = File(path)
         val key = MessageDigest.getInstance("SHA-1").digest("$kind|$path|${f.length()}|${f.lastModified()}".toByteArray())
             .joinToString("") { "%02x".format(it) }.take(20)
-        val root = File(context.cacheDir, "docs").apply { mkdirs() }
+        // A book from the vault is unpacked where the vault wipes it when it locks.
+        val root = (if (com.filex.app.core.vault.Vault.isCopy(context, path)) File(context.cacheDir, com.filex.app.core.vault.Vault.VIEW + "/docs") else File(context.cacheDir, "docs")).apply { mkdirs() }
         val dir = File(root, key)
         if (dir.exists()) dir.setLastModified(System.currentTimeMillis())
         root.listFiles()?.filter { it != dir }?.sortedByDescending { it.lastModified() }?.drop(KEEP - 1)

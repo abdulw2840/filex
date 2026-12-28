@@ -114,7 +114,8 @@ internal class ChunkedInput(private val src: InputStream) : InputStream() {
     private var started = false
     private var ended = false
 
-    private fun line() = HttpRequest.line(src) ?: throw EOFException("Connection lost")
+    // A length that arrives a letter at a time doesn't hold the connection open.
+    private fun line() = HttpRequest.line(src, Deadline(15_000)) ?: throw EOFException("Connection lost")
 
     private fun ready(): Boolean {
         if (ended) return false

@@ -9,6 +9,12 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 /** What comes to the front when something is opened from elsewhere, another app for example: a page, or the files. */
 enum class Front { PAGE, FILES }
 
+/** What the pages are asked to do from elsewhere, one after the other. */
+sealed interface Step {
+    class Open(val screen: Screen) : Step
+    class To(val front: Front) : Step
+}
+
 /**
  * The pages over the files; the last one is on the screen, without any it's the files. They're opened and closed in here,
  * for the sake of one rule: work that isn't saved yet is only ever closed by the user, never because something else is
@@ -36,6 +42,7 @@ class Pages private constructor(private val list: SnapshotStateList<Screen>) : L
     private fun close(which: (Screen) -> Boolean) {
         val gone = list.filter(which)
         list.removeAll { p -> gone.any { it === p } }
+        if (gone.any { it === behind }) behind = null
         // The work of a document that was covered is put away now, so that it can be offered again right after.
         gone.forEach { (it as? Screen.PdfLive)?.onGone?.invoke() }
     }

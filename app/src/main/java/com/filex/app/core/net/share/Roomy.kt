@@ -37,10 +37,14 @@ internal object Roomy {
     class Channel(val file: SeekableByteChannel, private val free: () -> Long) : SeekableByteChannel by file {
         private var grown = 0L
         private var known = file.size()
+        private val began = known
+        /** What there was at the start. A file full of holes takes no room yet, but does as soon as they're filled. */
+        private val room = runCatching(free).getOrDefault(0L)
 
         override fun write(src: ByteBuffer): Int {
             val end = file.position() + src.remaining()
             if (end > known) {
+                if (room > 0 && end - began > room - SpaceGuard.RESERVE) throw full(room)
                 grown += end - known
                 if (grown >= SpaceGuard.STEP) {
                     // What's free now doesn't have this write in it yet.

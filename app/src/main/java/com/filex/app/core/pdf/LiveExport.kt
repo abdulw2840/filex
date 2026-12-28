@@ -132,6 +132,9 @@ internal object LiveExport {
                 doc.pages.forEachIndexed { i, p ->
                     val g = PageGeometry(p)
                     val marks = LiveLayers.of(j.doc, i, g.shownW, g.shownH, j.name) { path -> ratios.getOrPut(path) { ratioOf(path) } }
+                    if (i == 0) j.doc.words.filter { w -> marks.any { it is LiveText && PdfSearch.hasLoose(it.text, w) } }.takeIf { it.isNotEmpty() }?.let {
+                        outer.warn("The watermark, header or footer says ${it.joinToString(", ") { w -> "\"$w\"" }}, which you had blacked out")
+                    }
                     stamps.draw(p, marks, g.upright(), g.shownW, g.shownH)
                     tick(task, i)
                 }

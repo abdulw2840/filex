@@ -639,6 +639,38 @@ class Vault(private val context: Context) {
         return item
     }
 
+    /**
+     * What was changed in a readable copy ([path], in [viewDir]; or a file in an archive there) goes back into the
+     * vault, in the place of the item it came from. The old state stays until the new one is on the disk.
+     */
+    @Synchronized
+    fun update(path: String) {
+        if (!_unlocked.value) throw IllegalStateException("the vault is locked. Use \"Save as\" to keep your changes")
+        val sa = requireFiles()
+        val rest = path.removePrefix(viewDir().path + "/")
+        val id = rest.substringBefore('/')
+        val old = all.firstOrNull { it.id == id } ?: throw java.io.IOException("this is only a copy of a file in the vault. Use \"Save as\" to keep your changes")
+        val src = File(viewDir(), id + "/" + rest.substringAfter('/').substringBefore("!/"))
+        dataDir.mkdirs()
+        val tmp = File(dataDir, "$id.part")
+        try {
+            FileOutputStream(tmp).use { fos ->
+                val keepOpen = object : java.io.FilterOutputStream(fos) {
+                    override fun write(b: ByteArray, off: Int, len: Int) = fos.write(b, off, len)
+                    override fun close() = fos.flush()
+                }
+                sa.newEncryptingStream(keepOpen, id.toByteArray()).use { enc -> src.inputStream().use { copy(it, enc) {} } }
+                fos.fd.sync()
+            }
+            if (!tmp.renameTo(File(dataDir, id))) throw java.io.IOException("couldn't store ${old.name}")
+        } catch (e: Throwable) {
+            tmp.delete(); throw e
+        }
+        all = all.map { if (it.id == id) it.copy(size = src.length(), modified = src.lastModified()) else it }
+        saveIndex()
+        publish()
+    }
+
     /** Writes the index now (after [add] with save = false). */
     @Synchronized
     fun saveNow() { saveIndex(); publish() }
@@ -752,6 +784,8 @@ class Vault(private val context: Context) {
     companion object {
         /** In the cache: readable copies, for as long as the vault is open. */
         const val VIEW = "vault-view"
+        /** [path] is a readable copy of something in the vault. */
+        fun isCopy(context: Context, path: String) = path.startsWith(File(context.cacheDir, VIEW).path + "/")
         private const val ROUNDS = 210_000
         /** For new PINs. Existing shorter ones keep working until they're changed. */
         const val MIN_NEW_PIN = 6

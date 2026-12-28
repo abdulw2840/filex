@@ -264,7 +264,7 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
                 shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh, shadowElevation = 6.dp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
             ) {
                 Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { withText { Intents.copyText(context, "PDF text", it); r.chosen = null } }) { Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Copy") }
+                    TextButton(onClick = { withText { Intents.copyText(context, "PDF text", it, secret = s.fromVault); r.chosen = null } }) { Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Copy") }
                     TextButton(onClick = {
                         val c = r.chosen ?: return@TextButton
                         scope.launch {

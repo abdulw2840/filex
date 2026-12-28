@@ -210,7 +210,7 @@ internal class LiveHands(
             s.settle()
             if (m is LiveText) s.typing = m.id
         }
-        override fun cancel() = end()
+        override fun cancel() { stage.guides = emptyList(); s.giveUp() }
     }
 
     /** Something that isn't selected yet: a tap selects it, pulling at it takes it along. */
@@ -222,7 +222,7 @@ internal class LiveHands(
         override fun move(p: Offset, older: List<Offset>) { (going ?: Move(m, at, start).also { s.hold(); pick(); going = it }).move(p, older) }
         override fun end() { going?.end(); s.release() }
         override fun tap() = pick()
-        override fun cancel() { going?.cancel(); s.release() }
+        override fun cancel() { going?.let { it.cancel(); s.selected = null }; s.release() }
     }
 
     /** Bigger, smaller and turned, all with one finger. */
@@ -240,7 +240,7 @@ internal class LiveHands(
             s.liveReplace(m.scaled(by).let { it.placed(it.cx, it.cy, turn) })
         }
         override fun end() { s.settle() }
-        override fun cancel() = end()
+        override fun cancel() { s.giveUp() }
     }
 
     /** Pulls one side of a shape or a text's box; the other side stays where it is. */
@@ -269,7 +269,7 @@ internal class LiveHands(
             } else s.liveReplace(now.placed(cx, cy))
         }
         override fun end() { s.settle() }
-        override fun cancel() = end()
+        override fun cancel() { s.giveUp() }
     }
 
     private inner class Edges(val m: LiveHide, val at: Placed, start: Offset) : Grab() {
@@ -289,7 +289,7 @@ internal class LiveHands(
             s.liveReplace(m.copy(box = PdfBox(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y))))
         }
         override fun end() { s.settle() }
-        override fun cancel() = end()
+        override fun cancel() { s.giveUp() }
     }
 
     private inner class Draw(val at: Placed, start: Offset, val color: Int, val width: Float, val marker: Boolean, val straight: Boolean = false) : Grab() {
@@ -334,7 +334,7 @@ internal class LiveHands(
             if (gone.isNotEmpty()) { s.live { it.take(s.current, gone) }; tick() }
         }
         override fun end() { stage.eraser = null; s.settle() }
-        override fun cancel() = end()
+        override fun cancel() { stage.eraser = null; s.giveUp() }
     }
 
     private inner class MarkText(val at: Placed, val text: PdfPageLayer, val first: Int) : Grab() {
@@ -457,7 +457,7 @@ internal class LiveHands(
             s.live { d -> d.copy(watermark = d.watermark?.copy(nx = if (sx) 0.5f else x, ny = if (sy) 0.5f else y)) }
         }
         override fun end() { stage.guides = emptyList(); s.settle() }
-        override fun cancel() = end()
+        override fun cancel() { stage.guides = emptyList(); s.giveUp() }
     }
 
     // ------------------------------------------------------------------------------------------ taps

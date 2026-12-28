@@ -559,8 +559,9 @@ class OperationManager(
             val name = PathUtils.name(target)
             val tmp = PathUtils.join(parent, tempName(parent, name, "filex-part"))
             val kept = "${item.name}: \"$name\" in $parent was kept as it was"
+            var whole = true
             val copied = try {
-                if (item.isDirectory) transferItem(item, tmp, move = false) else { copyFile(item, tmp); true }
+                if (item.isDirectory) transferItem(item, tmp, move = false) else { whole = copyFile(item, tmp); true }
             } catch (e: CancellationException) {
                 removeQuietly(tmp)
                 throw e
@@ -591,11 +592,20 @@ class OperationManager(
             if (!removeQuietly(aside)) error("${existing.name}: the replaced item couldn't be fully deleted; what's left is \"${PathUtils.name(aside)}\" in $parent")
             if (move) {
                 val src = fs.stat(item.path)
+                if (!whole || src != null && !item.isDirectory && (src.size != item.size || src.lastModified != item.lastModified)) return dropSource(item, false)
+                // A folder that got something new meanwhile keeps it: only what was copied goes.
+                if (src != null && item.isDirectory && !sameTree(item.path, target)) { error("${item.name}: it changed while it was being moved, so the original was kept too"); return false }
                 if (src != null && !deleteSilently(src)) error("${item.name}: copied, but the original couldn't be fully removed")
                 else touch(item.path)
             }
             return true
         }
+
+        /** Everything in folder [from] is in [to] too, the files as big. */
+        private suspend fun sameTree(from: String, to: String): Boolean = runCatching { fs.list(from) }.getOrNull()?.all { c ->
+            val there = fs.stat(PathUtils.join(to, targetName(c.name))) ?: return@all false
+            if (c.isDirectory && !c.isSymlink) there.isDirectory && sameTree(c.path, there.path) else c.isSymlink || there.size == c.size
+        } == true
 
         /** Deletes [item]'s tree (never following links) without counting it as progress. */
         private suspend fun deleteSilently(item: FileItem): Boolean {

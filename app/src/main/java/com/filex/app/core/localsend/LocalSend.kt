@@ -284,7 +284,8 @@ class LocalSend(context: Context, private val ops: OperationManager) {
         if (Fingerprints.same(p.fingerprint, fingerprint)) return false
         var taken = false
         _peers.update { l -> val n = book.add(l, p); taken = n != null; n ?: l }
-        if (!taken && known(p.fingerprint)) _refused.value = p
+        // While the real one is there, somebody else using its name is no reason to forget what it proved.
+        if (!taken && known(p.fingerprint)) { if (_peers.value.none { it.verified && Fingerprints.same(it.fingerprint, p.fingerprint) }) _refused.value = p }
         else if (p.verified && Fingerprints.same(_refused.value?.fingerprint, p.fingerprint)) _refused.value = null
         return taken
     }

@@ -236,6 +236,44 @@ class AppPagesTest {
         rule.onNodeWithText("Not saved").assertExists()
     }
 
+    /** The same file once more from another app, with nothing unsaved: what's typed then belongs to the page that's open. */
+    @Test fun theSameFileAgain() {
+        val a = File(dir, "notes.txt").apply { writeText("first line\n") }
+        repeat(2) { rule.runOnUiThread { vm.openIncoming(Uri.fromFile(a), IncomingMode.EDIT) }; until("it's open") { text() == "first line\n" }; settle() }
+        rule.runOnUiThread { editor()!!.apply { setSelection(0, 0); commitText("typed ") } }
+        until("the open page knows there's something to save") { (vm.stack.single() as Screen.Editor).unsaved }
+        open(Screen.Settings)
+        back()
+        until("and it's still there") { text() == "typed first line\n" }
+    }
+
+    /** Text from the vault that's changed is changed in the vault, not only in the copy that's wiped. */
+    @Test fun textFromTheVault() {
+        val vault = (ctx.applicationContext as FilexApp).graph.vault
+        assumeTrue("no vault from before", !vault.exists())
+        try {
+            vault.create("123456")
+            val item = vault.add(File(dir, "secret.txt").apply { writeText("old\n") }) {}
+            val copy = File(vault.viewDir(), "${item.id}/secret.txt")
+            vault.extractForView(item, copy) {}
+            copy.writeText("new and longer\n")
+            vault.update(copy.path)
+            vault.lock()
+            assertFalse(copy.exists())
+            assertTrue("not while it's locked", runCatching { vault.update(copy.path) }.isFailure)
+            vault.unlock("123456")
+            val now = vault.items.value.single { it.id == item.id }
+            assertEquals("new and longer\n".length.toLong(), now.size)
+            val out = File(dir, "back.txt")
+            vault.extract(now, out) {}
+            assertEquals("new and longer\n", out.readText())
+            vault.remove(listOf(item.id))
+        } finally {
+            vault.lock()
+            File(Environment.getExternalStorageDirectory(), ".filex_vault").deleteRecursively()
+        }
+    }
+
     /** Another PDF is opened for editing: the one before makes room, and what was done to it is offered again at once. */
     @Test fun theOneBeforeIsOfferedAgain() {
         val a = Samples.report(File(dir, "one.pdf"), form = false); val b = Samples.report(File(dir, "two.pdf"), form = false)

@@ -45,11 +45,13 @@ object PrivatePlaces {
         // By the folder's real entries, compared the way the storage compares names, not by one spelling.
         fun inside(d: File, wanted: (String) -> Boolean) = d.list().orEmpty().filter { wanted(fold(it)) }.map { File(d, it) }
         if (inside(dir) { it in names }.isNotEmpty()) return true
-        fun inAndroid(android: File) = inside(android) { it in appFolders }.any { f -> inside(f) { it == PACKAGE }.isNotEmpty() }
+        // Android doesn't let anyone look into these two, so what's in them can't be told: they count as holding it.
+        fun closed(f: File) = fold(f.name) in setOf("data", "obb") && f.list().isNullOrEmpty()
+        fun inAndroid(android: File) = inside(android) { it in appFolders }.any { f -> closed(f) || inside(f) { it == PACKAGE }.isNotEmpty() }
         val here = fold(dir.name)
         if (inside(dir) { it == "android" }.any(::inAndroid)) return true
         if (here == "android" && inAndroid(dir)) return true
-        return here in appFolders && fold(dir.parentFile?.name ?: "") == "android" && inside(dir) { it == PACKAGE }.isNotEmpty()
+        return here in appFolders && fold(dir.parentFile?.name ?: "") == "android" && (closed(dir) || inside(dir) { it == PACKAGE }.isNotEmpty())
     }
 
     private fun same(a: File, b: File) = runCatching { a.exists() && b.exists() && Files.isSameFile(a.toPath(), b.toPath()) }.getOrDefault(false)

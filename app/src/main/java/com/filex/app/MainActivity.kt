@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.filex.app.ui.Screen
+import com.filex.app.ui.Step
 import com.filex.app.ui.cleaner.CleanerScreen
 import com.filex.app.ui.pdf.PdfToolsScreen
 import com.filex.app.ui.pdf.PdfViewerScreen
@@ -163,7 +164,7 @@ class MainActivity : ComponentActivity() {
         val vault = (application as FilexApp).graph.vault
         lifecycleScope.launch {
             // Also on the PIN pad and the recovery question, not only once it's open.
-            kotlinx.coroutines.flow.combine(vault.unlocked, vaultOnScreen) { open, shown -> open || shown }.collect { hide ->
+            kotlinx.coroutines.flow.combine(vault.unlocked, vaultOnScreen, com.filex.app.ui.common.PrivateScreens.shown) { open, shown, others -> open || shown || others > 0 }.collect { hide ->
                 if (hide) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
                 else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
             }
@@ -235,8 +236,8 @@ class MainActivity : ComponentActivity() {
                 DisposableEffect(Unit) { onDispose { if (!isChangingConfigurations) stack.forEach { (it as? Screen.PdfLive)?.onGone?.invoke() } } }
                 val pop: () -> Unit = stack::back
                 val push: (Screen) -> Unit = stack::open
-                LaunchedEffect(Unit) { vm.nav.collect { push(it) } }
-                LaunchedEffect(Unit) { vm.toFront.collect { stack.front(it) } }
+                // In the order they were asked for: making room after a page has opened would close it again.
+                LaunchedEffect(Unit) { vm.steps.collect { st -> when (st) { is Step.Open -> push(st.screen); is Step.To -> stack.front(st.front) } } }
                 // Leaving the vault locks it. A viewer opened from it sits on top of it, so the vault stays open for that.
                 val inVault = stack.any { it is Screen.Vault }
                 // A page with something unsaved outlasts the vault's own; if it shows something from there, that's still not for the recent apps.
@@ -381,23 +382,23 @@ class MainActivity : ComponentActivity() {
                     when (val top = shown.screen) {
                     null, Screen.Files -> BrowserScreen(vm) { push(Screen.Settings) }
                     Screen.Settings -> SettingsScreen(vm, pop)
-                    is Screen.Editor -> key(top) { EditorScreen(fs, top) { pop(); vm.refreshAll() } }
-                    is Screen.Images -> key(top) { ImageViewerScreen(top.paths, top.index, pop) }
-                    is Screen.Document -> key(top) { com.filex.app.ui.viewer.DocumentScreen(top.path, pop) }
-                    is Screen.Music -> key(top) { com.filex.app.ui.viewer.MusicPlayerScreen(top, pop) }
-                    is Screen.Media -> key(top) { MediaPlayerScreen(top.paths, top.index, top.video, pop) }
+                    is Screen.Editor -> key(shown) { EditorScreen(fs, top) { pop(); vm.refreshAll() } }
+                    is Screen.Images -> key(shown) { ImageViewerScreen(top.paths, top.index, pop) }
+                    is Screen.Document -> key(shown) { com.filex.app.ui.viewer.DocumentScreen(top.path, pop) }
+                    is Screen.Music -> key(shown) { com.filex.app.ui.viewer.MusicPlayerScreen(top, pop) }
+                    is Screen.Media -> key(shown) { MediaPlayerScreen(top.paths, top.index, top.video, pop) }
                     Screen.AppManager -> AppManagerScreen(pop)
-                    is Screen.Pdf -> key(top) { PdfViewerScreen(top.path, pop, onLive = { page -> push(Screen.PdfLive(listOf(top.path), top.dir, page)) }) { push(Screen.PdfTools(listOf(top.path), top.dir)) } }
-                    is Screen.PdfLive -> key(top) {
+                    is Screen.Pdf -> key(shown) { PdfViewerScreen(top.path, pop, onLive = { page -> push(Screen.PdfLive(listOf(top.path), top.dir, page)) }) { push(Screen.PdfTools(listOf(top.path), top.dir)) } }
+                    is Screen.PdfLive -> key(shown) {
                         com.filex.app.ui.pdf.live.PdfLiveScreen(top, isOpen = { stack.any { it === top } }, onClose = { pop(); vm.refreshAll() }, onOpen = { p -> push(Screen.Pdf(p, java.io.File(p).parent ?: com.filex.app.core.fs.StorageRoots.internal)) })
                     }
-                    is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir, onClose = { pop(); vm.refreshAll() }, onShowFolder = showFolder, onOpen = openList, onLocate = locate, onLive = { push(Screen.PdfLive(top.paths, top.dir)) }) }
-                    is Screen.Qr -> key(top) { QrScreen(top, onServer = { push(Screen.Net(url = it, scanned = true)) }, onClose = pop) }
+                    is Screen.PdfTools -> key(shown) { PdfToolsScreen(top.paths, top.dir, onClose = { pop(); vm.refreshAll() }, onShowFolder = showFolder, onOpen = openList, onLocate = locate, onLive = { push(Screen.PdfLive(top.paths, top.dir)) }) }
+                    is Screen.Qr -> key(shown) { QrScreen(top, onServer = { push(Screen.Net(url = it, scanned = true)) }, onClose = pop) }
                     Screen.WifiDns -> com.filex.app.ui.net.WifiDnsScreen(pop)
-                    is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
-                    is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
+                    is Screen.Markdown -> key(shown) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
+                    is Screen.Table -> key(shown) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     Screen.Cleaner -> CleanerScreen(onClose = { pop(); vm.refreshAll() }, onLocate = locate, onShowFolder = showFolder)
-                    is Screen.Downloader -> key(top) {
+                    is Screen.Downloader -> key(shown) {
                         com.filex.app.ui.download.DownloaderScreen(
                             // The handed-over link is offered once; it used to pop up again every time the screen came back.
                             remember(top) { if (top.url != null && Screen.Downloader.offered.add(top.launch)) top.url else null },
@@ -405,8 +406,8 @@ class MainActivity : ComponentActivity() {
                             onBrowser = { push(Screen.Browser) },
                         )
                     }
-                    is Screen.Terminal -> key(top) { com.filex.app.ui.terminal.TerminalScreen(top, onClose = { pop(); vm.refreshAll() }) }
-                    is Screen.LocalSend -> key(top) {
+                    is Screen.Terminal -> key(shown) { com.filex.app.ui.terminal.TerminalScreen(top, onClose = { pop(); vm.refreshAll() }) }
+                    is Screen.LocalSend -> key(shown) {
                         com.filex.app.ui.localsend.LocalSendScreen(top.paths, onClose = { pop(); vm.refreshAll() }, onOpen = { vm.openPath(it) }, onLocate = locate)
                     }
                     Screen.Browser -> com.filex.app.ui.download.WebBrowserScreen(onClose = pop) {
@@ -414,7 +415,7 @@ class MainActivity : ComponentActivity() {
                         if (stack.getOrNull(stack.lastIndex - 1) is Screen.Downloader) pop() else push(Screen.Downloader())
                     }
                     Screen.RecycleBin -> com.filex.app.ui.trash.RecycleBinScreen(onClose = { pop(); vm.refreshAll() }, onLocate = showFolder)
-                    is Screen.MediaTools -> key(top) { com.filex.app.ui.media.MediaToolsScreen(
+                    is Screen.MediaTools -> key(shown) { com.filex.app.ui.media.MediaToolsScreen(
                         top.paths, onClose = { pop(); vm.refreshAll() }, onShowFolder = showFolder,
                         onOpen = openList, onLocate = locate,
                     ) }
@@ -424,17 +425,17 @@ class MainActivity : ComponentActivity() {
                         onLocate = locate,
                         onShowFolder = showFolder,
                     )
-                    is Screen.Vault -> key(top) {
+                    is Screen.Vault -> key(shown) {
                         com.filex.app.ui.vault.VaultScreen(top, onClose = { pop(); vm.refreshAll() }, onOpenLocal = { vm.openPath(it) })
                     }
-                    is Screen.TeleDrive -> key(top) {
+                    is Screen.TeleDrive -> key(shown) {
                         com.filex.app.ui.teledrive.TeleDriveScreen(
                             top.request, onClose = { pop(); vm.refreshAll() },
                             onOpenLocal = { vm.openPath(it) },
                             onShowLocal = { p -> if (java.io.File(p).isDirectory) showFolder(p) else locate(p) },
                         )
                     }
-                    is Screen.Net -> key(top) {
+                    is Screen.Net -> key(shown) {
                         com.filex.app.ui.net.NetScreen(top, onClose = { pop(); vm.refreshAll() }, onOpenServer = vm::openServer)
                     }
                     // Never the page itself: it floats over the page below (see after this block).
@@ -454,4 +455,8 @@ class MainActivity : ComponentActivity() {
 }
 
 /** What the screen area shows: [screen] null (or [Screen.Files]) = the file browser; [depth] = how many pages are open. */
-private data class Page(val screen: Screen?, val depth: Int)
+private class Page(val screen: Screen?, val depth: Int) {
+    // The page itself, not one that's just like it: the same file opened anew is another page, with work of its own.
+    override fun equals(other: Any?) = other is Page && other.screen === screen && other.depth == depth
+    override fun hashCode() = System.identityHashCode(screen) * 31 + depth
+}

@@ -449,8 +449,8 @@ private fun PageCanvas(ws: PdfWorkspace, page: Int, onPage: (Int) -> Unit, overl
     }
 }
 
-/** Every touch is taken at once (no slop), so drawing never scrolls the screen; [onUp] gets the points (0..1). */
-private fun Modifier.drawGesture(onMove: (List<Offset>) -> Unit, onUp: (List<Offset>) -> Unit) = pointerInput(Unit) {
+/** Every touch is taken at once (no slop), so drawing never scrolls the screen; [onUp] gets the points (0..1). [on]: what's drawn on; another PDF starts anew. */
+private fun Modifier.drawGesture(on: Any?, onMove: (List<Offset>) -> Unit, onUp: (List<Offset>) -> Unit) = pointerInput(on) {
     awaitEachGesture {
         val down = awaitFirstDown()
         down.consume()
@@ -485,7 +485,7 @@ fun RedactPanel(ws: PdfWorkspace) {
     SectionCard("Areas to black out") {
         Hint("Drag on the page to cover a picture, a signature or anything else.")
         PageCanvas(ws, page, { page = it }) {
-            Canvas(Modifier.fillMaxSize().drawGesture(
+            Canvas(Modifier.fillMaxSize().drawGesture(boxes,
                 onMove = { pts -> drag = box(pts.first(), pts.last()) },
                 onUp = { pts ->
                     val b = box(pts.first(), pts.last())
@@ -567,7 +567,7 @@ fun AnnotatePanel(ws: PdfWorkspace) {
                     val down = awaitFirstDown(); down.consume()
                     noteAt = Offset(down.position.x / size.width, down.position.y / size.height)
                 }
-            } else Modifier.drawGesture(
+            } else Modifier.drawGesture(marks,
                 onMove = { stroke = it },
                 onUp = { pts ->
                     stroke = emptyList()

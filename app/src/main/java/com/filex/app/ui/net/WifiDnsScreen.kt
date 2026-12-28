@@ -99,11 +99,7 @@ fun WifiDnsScreen(onClose: () -> Unit) {
     var qrFor by remember { mutableStateOf<SavedWifi?>(null) }
 
     // Passwords on screen: keep them out of screenshots and the recent-apps preview.
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        val w = (ctx as? android.app.Activity)?.window
-        w?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { if (!(ctx.applicationContext as com.filex.app.FilexApp).graph.vault.unlocked.value) w?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
-    }
+    com.filex.app.ui.common.KeepPrivate()
 
     LaunchedEffect(tick) {
         val (p, r) = withContext(Dispatchers.IO) { RootShell.privileged() to RootShell.available() }

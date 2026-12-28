@@ -90,6 +90,8 @@ private class EditorWork(path: String?) {
     var stamp = 0L
     var charset: Charset = Charsets.UTF_8
     var bom: ByteArray? = null
+    /** The file doesn't say how its letters are stored, and it isn't UTF-8: what's shown may not be what it says. */
+    var guessed = false
     var wrap by mutableStateOf(false)
     /** The text with its cursor and undo steps, from the last time an editor showed it. */
     var text: Content? = null
@@ -166,6 +168,7 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
             stamp = withContext(Dispatchers.IO) { runCatching { fs.stat(initialPath)?.lastModified }.getOrNull() ?: 0L }
             charset = loaded.charset
             bom = loaded.bom
+            work.guessed = loaded.guessed
             // Syntax highlighting on multi-MB files makes the editor crawl: show them as plain text.
             if (loaded.text.length > 1_500_000) {
                 editor.setEditorLanguage(io.github.rosemoe.sora.lang.EmptyLanguage())
@@ -216,10 +219,26 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
                 var note = ""
                 var useCharset = charset
                 var useBom = bom
-                if (!useCharset.newEncoder().canEncode(text)) { useCharset = Charsets.UTF_8; useBom = null; note = " (now UTF-8, so every character fits)" }
+                val fits = useCharset.newEncoder().canEncode(text)
+                // If the guess was wrong, turning it into UTF-8 would garble every other letter for good.
+                if (!fits && work.guessed && !force) {
+                    saving = false
+                    val r = snackbar.showSnackbar("This file isn't UTF-8, and a character you added doesn't fit in it. Saved as UTF-8, its other special letters may come out wrong.", actionLabel = "Save anyway", duration = SnackbarDuration.Long)
+                    if (r == SnackbarResult.ActionPerformed) save(target, force = true, after = after)
+                    return@launch
+                }
+                if (!fits) { useCharset = Charsets.UTF_8; useBom = null; note = " (now UTF-8, so every character fits)" }
                 // To the end, also when another page covers this one meanwhile.
                 withContext(NonCancellable) {
-                    withContext(Dispatchers.IO) { TextFiles.write(fs, target, text, useCharset, useBom) }
+                    withContext(Dispatchers.IO) {
+                        val vault = (context.applicationContext as com.filex.app.FilexApp).graph.vault
+                        val copy = com.filex.app.core.vault.Vault.isCopy(context, target)
+                        if (copy && !vault.unlocked.value) throw IllegalStateException("the vault is locked. Use \"Save as\" to keep your changes")
+                        TextFiles.write(fs, target, text, useCharset, useBom)?.let { note += ". $it" }
+                        // The file is a copy that's wiped when the vault locks: what counts is the one in the vault.
+                        if (copy) { vault.update(target); note += " in the vault" }
+                    }
+                    if (!fits) work.guessed = false
                     // Only after the write really succeeded.
                     charset = useCharset; bom = useBom
                     stamp = withContext(Dispatchers.IO) { runCatching { fs.stat(target)?.lastModified }.getOrNull() ?: 0L }

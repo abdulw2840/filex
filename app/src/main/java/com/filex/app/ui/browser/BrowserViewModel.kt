@@ -166,9 +166,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun swapActive() { _active.value = 1 - _active.value }
 
     // A channel, not a SharedFlow: a destination asked for before the UI collects (Open with filex at launch) is kept.
-    private val _nav = kotlinx.coroutines.channels.Channel<Screen>(kotlinx.coroutines.channels.Channel.BUFFERED)
-    /** Full-screen destinations (editor, viewers) for the activity to show. */
-    val nav = _nav.receiveAsFlow()
+    // One for both: a page that opens and the others making room for it have to happen in the order they were asked for.
+    private val _steps = kotlinx.coroutines.channels.Channel<com.filex.app.ui.Step>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+    /** Full-screen destinations (editor, viewers) for the activity to show, and what comes to the front. */
+    val steps = _steps.receiveAsFlow()
+    private fun go(s: Screen) { _steps.trySend(com.filex.app.ui.Step.Open(s)) }
+    /** The open pages make way: for one that opens next, or for the file browser. */
+    private fun front(f: Front) { _steps.trySend(com.filex.app.ui.Step.To(f)) }
 
     /** Folder or archive → browse it. Anything else → built-in viewer/editor, or another app. */
     fun open(paneIndex: Int, item: FileItem) {
@@ -201,7 +205,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun openInstaller(path: String) {
         viewModelScope.launch(failed) {
             val local = if (withContext(Dispatchers.IO) { isDirectlyReadable(path) }) path else cacheCopy(path) ?: return@launch
-            _nav.send(Screen.Installer(local))
+            go(Screen.Installer(local))
         }
     }
 
@@ -279,7 +283,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The Servers entry: the list of saved servers, or the screen to add one when there are none. */
     fun openServers() {
-        if (graph.remoteStore.servers.value.isEmpty()) _nav.trySend(Screen.Net())
+        if (graph.remoteStore.servers.value.isEmpty()) go(Screen.Net())
         else activePane.navigate(RemotePaths.ROOT)
     }
 
@@ -398,13 +402,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun openLocalSend(paths: List<String>) {
         if (serverListGuard(null, paths)) return
         activePane.clearSelection()
-        fromServer(paths) { _nav.send(Screen.LocalSend(it)) }
+        fromServer(paths) { go(Screen.LocalSend(it)) }
     }
 
     fun openMediaTools(paths: List<String>) {
         if (serverListGuard(null, paths)) return
         activePane.clearSelection()
-        fromServer(paths) { _nav.send(Screen.MediaTools(it)) }
+        fromServer(paths) { go(Screen.MediaTools(it)) }
     }
 
     fun openVault(paths: List<String>) {
@@ -414,20 +418,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         activePane.clearSelection()
-        _nav.trySend(Screen.Vault(paths))
+        go(Screen.Vault(paths))
     }
 
-    fun openAppManager() { _nav.trySend(Screen.AppManager) }
-    fun openQr() { _nav.trySend(Screen.Qr()) }
-    fun openCleaner() { _nav.trySend(Screen.Cleaner) }
-    fun openRecycleBin() { _nav.trySend(Screen.RecycleBin) }
-    fun openScreen(s: Screen) { _nav.trySend(s) }
+    fun openAppManager() { go(Screen.AppManager) }
+    fun openQr() { go(Screen.Qr()) }
+    fun openCleaner() { go(Screen.Cleaner) }
+    fun openRecycleBin() { go(Screen.RecycleBin) }
+    fun openScreen(s: Screen) { go(s) }
     fun openTeleDrive(uploadPaths: List<String> = emptyList()) {
         if (serverListGuard(null, uploadPaths)) return
         activePane.clearSelection()
-        if (uploadPaths.isEmpty()) { _nav.trySend(Screen.TeleDrive(com.filex.app.ui.teledrive.DriveRequest.Browse)); return }
+        if (uploadPaths.isEmpty()) { go(Screen.TeleDrive(com.filex.app.ui.teledrive.DriveRequest.Browse)); return }
         // Files on a server go to TeleDrive from a downloaded copy.
-        fromServer(uploadPaths) { _nav.send(Screen.TeleDrive(com.filex.app.ui.teledrive.DriveRequest.UploadPaths(it))) }
+        fromServer(uploadPaths) { go(Screen.TeleDrive(com.filex.app.ui.teledrive.DriveRequest.UploadPaths(it))) }
     }
 
     /** Opens a local file by path in filex's own viewers (e.g. a file downloaded from TeleDrive). */
@@ -478,7 +482,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(failed) {
             val fetched = fromServer(paths) ?: return@launch
             val local = fetched.mapNotNull { p -> if (withContext(Dispatchers.IO) { isDirectlyReadable(p) }) p else cacheCopy(p) }
-            _nav.send(Screen.PdfTools(local, realDir(paths.firstOrNull())))
+            go(Screen.PdfTools(local, realDir(paths.firstOrNull())))
         }
     }
 
@@ -490,7 +494,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun openEditor(path: String?) {
         // A new file is saved in the folder shown, also on a server (the editor writes through the file layer).
         val here = activePane.path.takeUnless { ArchivePaths.isInside(it) || RemotePaths.isServerList(it) }
-        _nav.trySend(Screen.Editor(path, path?.let { PathUtils.parent(it) } ?: here ?: StorageRoots.internal))
+        go(Screen.Editor(path, path?.let { PathUtils.parent(it) } ?: here ?: StorageRoots.internal))
     }
 
     /** A file shared/opened from another app ("Open with filex"): copied in, then shown in the right viewer. */
@@ -628,10 +632,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         return shared.contentEquals(local)
     }
 
-    private val _front = kotlinx.coroutines.channels.Channel<Front>(kotlinx.coroutines.channels.Channel.CONFLATED)
-    /** The open pages make way: for one that opens next, or for the file browser. */
-    val toFront = _front.receiveAsFlow()
-    private fun front(f: Front) { _front.trySend(f) }
 
     /** Files shared into Media tools / PDF tools / Locate in folder from another app. */
     fun openShared(uris: List<android.net.Uri>, mode: SharedMode) {
@@ -655,11 +655,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             front(if (mode == SharedMode.LOCATE) Front.FILES else Front.PAGE)
             when (mode) {
                 SharedMode.LOCATE -> locateMany(paths, total = uris.size)
-                SharedMode.LOCALSEND -> _nav.send(Screen.LocalSend(paths))
-                SharedMode.MEDIA -> _nav.send(Screen.MediaTools(paths))
+                SharedMode.LOCALSEND -> go(Screen.LocalSend(paths))
+                SharedMode.MEDIA -> go(Screen.MediaTools(paths))
                 SharedMode.PDF -> {
                     val real = paths.firstOrNull { !it.startsWith(ctx.cacheDir.path) }
-                    _nav.send(Screen.PdfTools(paths, real?.let { File(it).parent } ?: File(StorageRoots.internal, "Download").path))
+                    go(Screen.PdfTools(paths, real?.let { File(it).parent } ?: File(StorageRoots.internal, "Download").path))
                 }
             }
         }
@@ -753,7 +753,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Whether [p] is a readable copy of something in the vault. */
-    fun isVaultCopy(p: String) = p.startsWith(graph.vault.viewDir().path + "/")
+    fun isVaultCopy(p: String) = com.filex.app.core.vault.Vault.isCopy(getApplication(), p)
 
     /** A file from the vault that filex can't show: another app would get a readable copy, so that's asked first. */
     private val _vaultExternal = MutableStateFlow<String?>(null)
@@ -809,8 +809,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 FileKind.TEXT, FileKind.CODE -> when (item.extension) {
                     "sh", "bash" -> if (ArchivePaths.isInside(item.path) || RemotePaths.isInside(item.path)) openEditor(item.path) else _scriptPrompt.value = item.path
-                    "md", "markdown", "mdown", "mkd" -> _nav.send(Screen.Markdown(item.path))
-                    "csv", "tsv" -> _nav.send(Screen.Table(item.path))
+                    "md", "markdown", "mdown", "mkd" -> go(Screen.Markdown(item.path))
+                    "csv", "tsv" -> go(Screen.Table(item.path))
                     else -> openEditor(item.path)
                 }
                 FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO -> {
@@ -826,7 +826,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                         list = listOf(cacheCopy(item.path) ?: return@launch)
                         index = 0
                     }
-                    _nav.send(when (kind) {
+                    go(when (kind) {
                         FileKind.IMAGE -> Screen.Images(list, index)
                         FileKind.AUDIO -> Screen.Music(list, index)
                         else -> Screen.Media(list, index, video = true)
@@ -835,12 +835,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 FileKind.DOCUMENT -> {
                     if (!com.filex.app.ui.viewer.DocumentFormats.supports(item.extension)) { external(item.path); return@launch }
                     val direct = withContext(Dispatchers.IO) { isDirectlyReadable(item.path) }
-                    _nav.send(Screen.Document(if (direct) item.path else cacheCopy(item.path) ?: return@launch))
+                    go(Screen.Document(if (direct) item.path else cacheCopy(item.path) ?: return@launch))
                 }
                 FileKind.PDF -> {
                     val direct = withContext(Dispatchers.IO) { isDirectlyReadable(item.path) }
                     val local = if (direct) item.path else cacheCopy(item.path) ?: return@launch
-                    _nav.send(Screen.Pdf(local, realDir(item.path)))
+                    go(Screen.Pdf(local, realDir(item.path)))
                 }
                 FileKind.OTHER -> {
                     val text = item.size <= 2L * 1024 * 1024 &&
@@ -859,7 +859,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) {
             // Copies made for earlier looks are dropped first (they only exist for viewing): a big video opened from
             // Android/data used to stay in cache until filex was restarted.
-            val openRoot = File(getApplication<Application>().cacheDir, "open")
+            // What's inside an archive from the vault is wiped with it.
+            val openRoot = if (isVaultCopy(path)) File(graph.vault.viewDir(), "open") else File(getApplication<Application>().cacheDir, "open")
             com.filex.app.util.TempFiles.dropOlderThan(openRoot, 10 * 60_000L)
             com.filex.app.util.TempFiles.trim(openRoot, 800L * 1024 * 1024)
             val dir = File(openRoot, System.nanoTime().toString()).apply { mkdirs() }
@@ -1212,12 +1213,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         // "sftp://me@nas/home/me": a saved server with that address opens there; otherwise it can be added.
         com.filex.app.core.net.ServerUrl.parse(typed)?.let { u ->
             val match = graph.remoteStore.servers.value.firstOrNull { u.matches(it) }
-            if (match == null) { _nav.trySend(Screen.Net(url = typed)); return }
+            if (match == null) { go(Screen.Net(url = typed)); return }
             if (u.path.isEmpty() || u.path == "/") connect(_active.value, match.id)
             else navigateActive(RemotePaths.of(match.id, u.path))
             return
         }
-        val path = raw.trim().removePrefix("file://").let { if (it.startsWith("/sdcard")) StorageRoots.internal + it.removePrefix("/sdcard") else it }.trimEnd('/').ifEmpty { "/" }
+        val path = raw.trim().removePrefix("file://").let { if (it == "/sdcard" || it.startsWith("/sdcard/")) StorageRoots.internal + it.removePrefix("/sdcard") else it }.trimEnd('/').ifEmpty { "/" }
         viewModelScope.launch(failed) {
             // Through the file layer: folders only root or Shizuku can see (Android/data…) are found too.
             val found = withContext(Dispatchers.IO) { runCatching { fs.stat(path) } }
@@ -1525,19 +1526,19 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissScript() { _scriptPrompt.value = null }
     fun runScript(path: String, root: Boolean) {
         _scriptPrompt.value = null
-        _nav.trySend(Screen.Terminal(PathUtils.parent(path), path, root))
+        go(Screen.Terminal(PathUtils.parent(path), path, root))
     }
 
     fun openTaskFromNotification(id: Long, origin: String?) {
         front(Front.PAGE)
         when (origin) {
-            "downloader" -> _nav.trySend(Screen.Downloader())
-            "teledrive" -> _nav.trySend(Screen.TeleDrive(com.filex.app.ui.teledrive.DriveRequest.Browse))
-            "media" -> _nav.trySend(Screen.MediaTools())
-            "pdf" -> _nav.trySend(Screen.PdfTools(emptyList(), StorageRoots.internal))
-            "vault" -> _nav.trySend(Screen.Vault())
-            "analyzer" -> _nav.trySend(Screen.Cleaner)
-            "localsend" -> _nav.trySend(Screen.LocalSend())
+            "downloader" -> go(Screen.Downloader())
+            "teledrive" -> go(Screen.TeleDrive(com.filex.app.ui.teledrive.DriveRequest.Browse))
+            "media" -> go(Screen.MediaTools())
+            "pdf" -> go(Screen.PdfTools(emptyList(), StorageRoots.internal))
+            "vault" -> go(Screen.Vault())
+            "analyzer" -> go(Screen.Cleaner)
+            "localsend" -> go(Screen.LocalSend())
             else -> {
                 front(Front.FILES)
                 if (operations.tasks.value.any { it.id == id && it.isActive }) showTask(id) else say("That task has finished — see Tasks")

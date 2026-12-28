@@ -8,6 +8,7 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import java.util.IdentityHashMap
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -136,7 +137,7 @@ class LivePainter(private val pictures: (String) -> Bitmap?) {
         // Room for what sticks out of the lines: tails, accents, slanted letters.
         val margin = t.size * 0.5f
         val w = b.width + 2 * margin; val h = b.height + 2 * margin
-        val k = min(pageWidth, sqrt(8_000_000f / (w * h).coerceAtLeast(1e-6f)))
+        val k = minOf(pageWidth, sqrt(8_000_000f / (w * h).coerceAtLeast(1e-6f)), 8000f / max(w, h).coerceAtLeast(1e-6f))
         val bmp = Bitmap.createBitmap((w * k).toInt().coerceIn(1, 8000), (h * k).toInt().coerceIn(1, 8000), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.translate(w * k / 2, h * k / 2)

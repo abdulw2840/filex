@@ -181,6 +181,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
                 Text(dir.removePrefix(StorageRoots.internal).ifEmpty { "Internal storage" }.removePrefix("/"), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 TextButton(onClick = { folders = true }) { Text("Change") }
             }
+            if (s.fromVault) Hint("This comes from your vault. The saved file won't be in it: anyone who gets to that folder can open it" + (if (kind == Kind.PDF) ", unless you protect it with a password." else "."))
             OptionGrid(Kind.entries.map { it to it.label }, kind) { kind = it }
             if (kind == Kind.PDF) {
                 FxLabel("Size")

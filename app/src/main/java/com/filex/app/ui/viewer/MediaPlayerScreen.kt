@@ -73,6 +73,7 @@ import java.io.File
 @OptIn(UnstableApi::class)
 @Composable
 fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onClose: () -> Unit) {
+    com.filex.app.ui.common.OnBlack()
     val context = LocalContext.current
     val activity = LocalActivity.current
     var title by remember { mutableStateOf(PathUtils.name(paths.getOrElse(startIndex) { "" })) }

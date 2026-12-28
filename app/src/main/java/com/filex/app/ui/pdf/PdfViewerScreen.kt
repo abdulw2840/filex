@@ -362,7 +362,7 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Un
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
             ) {
                 Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { withSelectedText { Intents.copyText(context, "PDF text", it); selection = null } }) {
+                    TextButton(onClick = { withSelectedText { Intents.copyText(context, "PDF text", it, secret = com.filex.app.core.vault.Vault.isCopy(context, path)); selection = null } }) {
                         Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp)); androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp)); Text("Copy")
                     }
                     TextButton(onClick = {

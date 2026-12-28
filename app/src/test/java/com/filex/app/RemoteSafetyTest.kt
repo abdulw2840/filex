@@ -264,6 +264,13 @@ class RemoteSafetyTest {
             assertTrue(runCatching { room.write(ByteBuffer.wrap(byteArrayOf(1))) }.exceptionOrNull() is IOException)
         }
         assertEquals(3L, f.length())
+        // In small steps it's the same: holes take no room now, but do when they're filled.
+        val holes = File(root, "holes")
+        FileChannel.open(holes.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { ch ->
+            val room = Roomy.Channel(ch) { 100L * mb }
+            assertTrue(runCatching { for (i in 1..20) { room.position(i * 10L * mb); room.write(ByteBuffer.wrap(byteArrayOf(1))) } }.exceptionOrNull() is IOException)
+        }
+        assertTrue(holes.length() < 100L * mb)
         // Nothing known about the free space: not in the way.
         Roomy.need(Long.MAX_VALUE / 2) { 0L }
     }

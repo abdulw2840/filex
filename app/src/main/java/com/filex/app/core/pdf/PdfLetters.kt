@@ -76,7 +76,7 @@ internal class PdfPageLetters(page: PDPage) {
 
         override fun showGlyph(textRenderingMatrix: Matrix, font: PDFont, code: Int, unicode: String?, displacement: Vector) {
             // The library leaves these out without a word.
-            if (unicode == null && font !is PDSimpleFont) unknown++
+            if (unicode == null && (font !is PDSimpleFont || code != 32)) unknown++
             super.showGlyph(textRenderingMatrix, font, code, unicode, displacement)
         }
 

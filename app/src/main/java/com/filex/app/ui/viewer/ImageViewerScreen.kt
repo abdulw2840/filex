@@ -47,6 +47,7 @@ import java.io.File
 @Composable
 fun ImageViewerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
+    com.filex.app.ui.common.OnBlack()
     val context = LocalContext.current
     val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, (paths.size - 1).coerceAtLeast(0))) { paths.size }
     var chrome by remember { mutableStateOf(true) }

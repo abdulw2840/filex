@@ -127,6 +127,9 @@ internal class LiveSession(context: Context) : PageWork {
     })
     val renderer = LiveRenderer()
 
+    /** Something of it comes from the vault. */
+    val fromVault get() = sources.any { com.filex.app.core.vault.Vault.isCopy(app, it.file.path) }
+
     // ------------------------------------------------------------------------------------------ the document
 
     var doc by mutableStateOf(LiveDoc(emptyList()))
@@ -159,6 +162,8 @@ internal class LiveSession(context: Context) : PageWork {
     fun edit(how: (LiveDoc) -> LiveDoc) = history.edit(how)
     fun live(how: (LiveDoc) -> LiveDoc) = history.live(how)
     fun settle() { history.settle() }
+    /** The change that's going on is given up: everything as before it. */
+    fun giveUp() { history.giveUp() }
 
     fun undo() = step { history.undo() }
     fun redo() = step { history.redo() }
@@ -691,7 +696,7 @@ internal class LiveSession(context: Context) : PageWork {
             val f = made.firstOrNull()
             val how = t?.status
             when {
-                f != null && how == TaskStatus.Done -> say("Saved ${f.name}", if (show != null) "Show" else null) { show?.invoke(f.path) }
+                f != null && how == TaskStatus.Done -> say((listOf("Saved ${f.name}") + t.errors.distinct()).joinToString("\n"), if (show != null) "Show" else null) { show?.invoke(f.path) }
                 how is TaskStatus.Failed -> say("It wasn't saved: ${how.message}")
                 else -> say("Cancelled, nothing was saved")
             }

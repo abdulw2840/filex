@@ -118,7 +118,14 @@ private enum class Pick { OPEN_PDF, OPEN_PICTURES, ADD_PDF, ADD_PICTURES, PICTUR
  * page is still there (covered by another one, or gone).
  */
 @Composable
-fun PdfLiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> Unit, onOpen: (String) -> Unit) {
+fun PdfLiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> Unit, onOpen: (String) -> Unit) =
+    // Places on a page count from the left, also on a phone set to a language that runs the other way.
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+        LiveScreen(screen, isOpen, onClose, onOpen)
+    }
+
+@Composable
+private fun LiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: () -> Unit, onOpen: (String) -> Unit) {
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
     val s = remember(screen) { (screen.session as? LiveSession) ?: LiveSession(context).also { screen.session = it } }
