@@ -380,6 +380,21 @@ class LiveExportTest {
         for (x in listOf(20, 150, 280)) { val c = b.getPixel(x, 100); assertTrue(kotlin.math.abs(android.graphics.Color.red(c) - android.graphics.Color.blue(c)) < 12) }
     }
 
+    /** Someone who wants a smaller file is told when there isn't one. */
+    @Test fun smallerIsNotAlwaysPossible() {
+        val words = mapOf(0 to Samples.report(File(dir, "w.pdf"), form = false))
+        val pages = LiveDoc(List(4) { page(0, it) })
+        val pic = Samples.picture(File(dir, "big.png"), 2400, 1600)
+        fun said(doc: LiveDoc, output: LiveOutput) = Samples.Log().also { save(doc, words, "o${System.nanoTime()}", output, it) }.warnings.joinToString()
+        assertEquals("", said(pages, LiveOutput()))
+        said(pages, LiveOutput(shrink = CompressPreset.BALANCED)).let { assertTrue(it, "no pictures inside" in it) }
+        said(pages, LiveOutput(shrink = CompressPreset.SMALL, flatten = true)).let { assertTrue(it, "take more room" in it && "As it is" in it && "preset" !in it) }
+        // Black and white is always made of pictures: "As it is" wouldn't help there.
+        said(pages, LiveOutput(shrink = CompressPreset.SMALL, gray = true)).let { assertTrue(it, "take more room" in it && "As it is" !in it) }
+        assertEquals("", said(pages, LiveOutput(gray = true)))
+        assertEquals("", said(LiveDoc(listOf(LivePage(id(), PageFrom.Picture(pic.path, 595f, 397f)))), LiveOutput(shrink = CompressPreset.SMALL)))
+    }
+
     @Test fun ownBookmarksAndAGoneFile() {
         val a = Samples.report(File(dir, "g.pdf"), listOf("ALPHA", "BRAVO"), form = false)
         val p1 = page(0, 0); val p2 = page(0, 1)

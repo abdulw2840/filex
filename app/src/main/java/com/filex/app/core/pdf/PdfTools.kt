@@ -280,7 +280,10 @@ object PdfTools {
         is PdfJob.Sign -> listOf(sign(job, task))
         is PdfJob.Watermark -> listOf(watermark(job, task))
         is PdfJob.PageNumbers -> listOf(pageNumbers(job, task))
-        is PdfJob.Rasterize -> listOf(rasterize(job, task))
+        is PdfJob.Rasterize -> listOf(rasterize(job, task)).also {
+            val before = job.input.length(); val after = job.out.length()
+            if (!job.grayscale && after >= before) task.warn("Result isn't smaller than the original (${com.filex.app.util.Format.size(before)} → ${com.filex.app.util.Format.size(after)}); try a smaller preset")
+        }
         is PdfJob.SmartCompress -> listOf(smartCompress(job, task))
         is PdfJob.ExtractImages -> extractImages(job, task)
         is PdfJob.PagesPerSheet -> listOf(pagesPerSheet(job, task))
@@ -518,7 +521,6 @@ object PdfTools {
             look?.delete()
             if (plain != j.input) plain.delete()
         }
-        if (!j.grayscale && j.out.length() >= j.input.length()) task.warn("Result isn't smaller than the original (${com.filex.app.util.Format.size(j.input.length())} → ${com.filex.app.util.Format.size(j.out.length())}); try a smaller preset")
         return j.out
     }
 

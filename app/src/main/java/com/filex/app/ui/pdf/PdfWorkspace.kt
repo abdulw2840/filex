@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -194,12 +195,13 @@ fun SingleInputCard(ws: PdfWorkspace, onPick: () -> Unit) {
     }
 }
 
+/** [next]: another field follows, and the keyboard goes on to it (it may well cover that one). */
 @Composable
-fun PasswordField(value: String, label: String, onChange: (String) -> Unit) {
+fun PasswordField(value: String, label: String, next: Boolean = false, onChange: (String) -> Unit) {
     OutlinedTextField(
         value, onChange, singleLine = true, label = { Text(label) },
         visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (next) ImeAction.Next else ImeAction.Done), modifier = Modifier.fillMaxWidth(),
     )
 }
 

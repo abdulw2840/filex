@@ -398,8 +398,8 @@ private fun ProtectPanel(ws: PdfWorkspace) {
     var copy by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf(false) }
     SectionCard("New password") {
-        PasswordField(pw, "Password to open") { pw = it }
-        PasswordField(confirm, "Repeat password") { confirm = it }
+        PasswordField(pw, "Password to open", next = true) { pw = it }
+        PasswordField(confirm, "Repeat password", next = true) { confirm = it }
         if (confirm.isNotEmpty() && confirm != pw) Text("Passwords don't match", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
         PasswordField(owner, "Owner password (optional, for permissions)") { owner = it }
         listOf(Triple("Allow printing", print) { v: Boolean -> print = v }, Triple("Allow copying text", copy) { v: Boolean -> copy = v }, Triple("Allow editing", edit) { v: Boolean -> edit = v })

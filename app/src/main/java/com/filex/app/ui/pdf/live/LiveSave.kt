@@ -192,7 +192,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
                 FxSwitchRow("Protect with a password", if (locked != null && lock) "The same as the original" else "Nobody opens it without", lock) { lock = it }
                 AnimatedVisibility(lock, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PasswordField(password, "Password") { password = it }
+                        PasswordField(password, "Password", next = true) { password = it }
                         PasswordField(again, "Repeat password") { again = it }
                         if (again.isNotEmpty() && password != again) Text("The passwords don't match", color = cs.error, style = MaterialTheme.typography.bodySmall)
                         FxSwitchRow("Allow printing", null, print) { print = it }

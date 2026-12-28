@@ -11,9 +11,9 @@ adb shell pm disable-user --user 0 com.google.android.googlequicksearchbox || tr
 sleep 8
 # A system that has only just started is busy with itself for a while, and gives up on apps that don't get to begin.
 for i in $(seq 1 40); do
-  load=$(adb shell cut -d. -f1 /proc/loadavg | tr -d '\r')
-  [ "${load:-99}" -lt 4 ] && break
-  sleep 5
+  # How much of the processor was in use during four seconds, in percent.
+  busy=$(adb shell 'read n a b c d e f g h r < /proc/stat; sleep 4; read n A B C D E F G H r < /proc/stat; i=$((D+E-d-e)); t=$((A+B+C+D+E+F+G+H-a-b-c-d-e-f-g-h)); echo $((100-100*i/t))' | tr -d '\r')
+  [ "${busy:-100}" -lt 35 ] && break
 done
-echo "load $load after $i rounds"
+echo "$busy % busy after $i rounds"
 adb logcat -c

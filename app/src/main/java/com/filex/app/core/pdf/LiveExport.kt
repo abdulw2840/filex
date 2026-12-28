@@ -3,6 +3,7 @@ package com.filex.app.core.pdf
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import com.filex.app.core.ops.TaskContext
+import com.filex.app.util.Format
 import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
@@ -143,9 +144,15 @@ internal object LiveExport {
                 // The pages become new ones: the bookmarks to them are put back.
                 val marks = runCatching { PdfEdits.readBookmarks(before, null) }.getOrDefault(emptyList())
                 PdfTools.rasterize(PdfJob.Rasterize(before, j.output.shrink ?: CompressPreset.HIGH, j.output.gray, after, null), task)
+                if (j.output.shrink != null && after.length() >= before.length()) {
+                    outer.warn("As pictures, these pages take more room than with their text (${Format.size(before.length())} → ${Format.size(after.length())})." + if (j.output.gray) "" else " \"As it is\" gives the smaller file.")
+                }
                 doc = load(after)
                 if (marks.isNotEmpty()) PdfEdits.writeBookmarks(doc, marks)
-            } else j.output.shrink?.let { s -> outer.status("Making it smaller…"); PdfTools.shrinkPictures(doc, s) { tick(task, it) } }
+            } else j.output.shrink?.let { s ->
+                outer.status("Making it smaller…")
+                if (PdfTools.shrinkPictures(doc, s) { tick(task, it) } == 0) outer.warn("There are no pictures inside that could get smaller, so the size stays about the same.")
+            }
             if (picture || j.doc.info != null) doc.documentInformation = doc.documentInformation.apply {
                 title = info.title.ifBlank { null }; author = info.author.ifBlank { null }; subject = info.subject.ifBlank { null }; keywords = info.keywords.ifBlank { null }
             }
