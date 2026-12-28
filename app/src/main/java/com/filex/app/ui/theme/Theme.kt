@@ -2,6 +2,9 @@ package com.filex.app.ui.theme
 
 import androidx.compose.runtime.getValue
 import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -12,6 +15,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -55,6 +59,17 @@ fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = n
         ThemeMode.DARK -> true
     }
     val ctx = LocalContext.current
+    // The clock and the icons next to it have to be readable on filex's theme, which needn't be the phone's, and which can
+    // change while filex is open. The colours are the ones androidx puts behind the bar at the bottom on older phones.
+    (ctx as? ComponentActivity)?.let { window ->
+        DisposableEffect(window, dark) {
+            window.enableEdgeToEdge(
+                SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
+                SystemBarStyle.auto(android.graphics.Color.argb(0xe6, 0xFF, 0xFF, 0xFF), android.graphics.Color.argb(0x80, 0x1b, 0x1b, 0x1b)) { dark },
+            )
+            onDispose { }
+        }
+    }
     // Seed color picked from the background picture (vibrant first), then a full Material You scheme from it.
     val seed by androidx.compose.runtime.produceState<Int?>(null, picture) {
         value = picture?.let { p ->

@@ -68,6 +68,21 @@ class PagesTest {
         assertNull(pages.behind)
     }
 
+    /** A covered document puts its work away the moment it's closed, and only then. */
+    @Test fun itsWorkIsPutAwayOnce() {
+        val a = pdf("a.pdf", Unfinished.DRAFT)
+        val gone = ArrayList<String>()
+        a.onGone = { gone += "a, with ${pages.size} left" }
+        pages.open(a); pages.open(Screen.Settings); pages.makeRoom(); pages.showFiles()
+        pages.open(pdf("a.pdf", Unfinished.NOTHING))
+        assertEquals("it only came forward", emptyList<String>(), gone)
+        pages.open(Screen.Settings)
+        pages.open(pdf("b.pdf", Unfinished.NOTHING))
+        assertEquals("before the next one is there", listOf("a, with 1 left"), gone)
+        pages.back(); pages.back(); pages.back()
+        assertEquals(1, gone.size)
+    }
+
     @Test fun anotherPdf() {
         // One whose changes are written down makes room: it's offered again.
         pages.open(pdf("a.pdf", Unfinished.DRAFT))

@@ -9,9 +9,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.filex.app.data.ThemeMode
 import com.filex.app.ui.Screen
 import com.filex.app.ui.browser.BrowserViewModel
 import com.filex.app.ui.browser.IncomingMode
@@ -225,6 +227,45 @@ class AppPagesTest {
         back()
         assertSame(live, vm.stack.single()); assertSame("with all that was done", s, live.session); assertTrue(s.changed)
         rule.onNodeWithText("Not saved").assertExists()
+    }
+
+    /** Another PDF is opened for editing: the one before makes room, and what was done to it is offered again at once. */
+    @Test fun theOneBeforeIsOfferedAgain() {
+        val a = Samples.report(File(dir, "one.pdf"), form = false); val b = Samples.report(File(dir, "two.pdf"), form = false)
+        val first = Screen.PdfLive(listOf(a.path), dir.path)
+        open(first)
+        until("the PDF is open") { (first.session as? LiveSession)?.let { it.loaded && it.busy == null } == true }
+        rule.runOnUiThread { (first.session as LiveSession).run { turnPages(setOf(doc.pages[0].id)) } }
+        settle(300)
+        open(Screen.Pdf(b.path, dir.path))
+        val fresh = Screen.PdfLive(emptyList(), dir.path)
+        open(fresh)
+        assertNull("closed", first.session)
+        until("offered") { rule.onAllNodesWithText("Go on").fetchSemanticsNodes().isNotEmpty() }
+        shot("7-offered-again")
+        rule.onNodeWithText("Go on").performClick()
+        until("with what was done to it") { (fresh.session as? LiveSession)?.let { it.loaded && it.busy == null && it.changed && it.doc.pages[0].turn == 90 } == true }
+        rule.onNodeWithText("Not saved").assertExists()
+    }
+
+    /** filex's own theme decides about the clock and the icons next to it, whatever the phone's theme is. */
+    @Test fun theClockCanBeRead() {
+        fun darkIcons(): Boolean {
+            var on = false
+            rule.runOnUiThread { on = rule.activity.window.let { WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightStatusBars } }
+            return on
+        }
+        try {
+            for (mode in listOf(ThemeMode.DARK, ThemeMode.LIGHT, ThemeMode.DARK)) {
+                rule.runOnUiThread { vm.setTheme(mode) }
+                until("dark icons only on the light theme: $mode") { darkIcons() == (mode == ThemeMode.LIGHT) }
+            }
+            anew()
+            until("in a new window as well") { !darkIcons() }
+            shot("6-dark")
+        } finally {
+            rule.runOnUiThread { vm.setTheme(ThemeMode.SYSTEM) }; settle()
+        }
     }
 
     @Test fun aScriptRunsOnce() {

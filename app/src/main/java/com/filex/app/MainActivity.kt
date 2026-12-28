@@ -25,7 +25,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.filex.app.ui.Screen
@@ -232,15 +231,8 @@ class MainActivity : ComponentActivity() {
               ) {
                 var granted by remember { mutableStateOf(StoragePermission.granted(this@MainActivity)) }
                 val stack = vm.stack
-                // Documents that were covered by another page when they were closed, or when all of this goes: their work is put away.
+                // When all of this goes: the work of documents that are covered by another page is put away.
                 DisposableEffect(Unit) { onDispose { if (!isChangingConfigurations) stack.forEach { (it as? Screen.PdfLive)?.onGone?.invoke() } } }
-                LaunchedEffect(Unit) {
-                    var before = emptyList<Screen>()
-                    snapshotFlow { stack.toList() }.collect { now ->
-                        before.forEach { x -> if (x is Screen.PdfLive && now.none { it === x }) x.onGone?.invoke() }
-                        before = now
-                    }
-                }
                 val pop: () -> Unit = stack::back
                 val push: (Screen) -> Unit = stack::open
                 LaunchedEffect(Unit) { vm.nav.collect { push(it) } }

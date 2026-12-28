@@ -26,10 +26,18 @@ class Pages private constructor(private val list: SnapshotStateList<Screen>) : L
      */
     fun open(s: Screen) {
         val page = list.lastOrNull { it.unfinished != Unfinished.NOTHING && it.isAbout(s) } ?: s
-        list.removeAll { it === page || it::class == s::class && it.unfinished != Unfinished.ONLY_HERE }
+        list.removeAll { it === page }
+        close { it::class == s::class && it.unfinished != Unfinished.ONLY_HERE }
         list.add(page)
         // Nothing waits below them any more, and at the very bottom the files are there anyway.
         if (list.first() === Screen.Files) list.removeAt(0)
+    }
+
+    private fun close(which: (Screen) -> Boolean) {
+        val gone = list.filter(which)
+        list.removeAll { p -> gone.any { it === p } }
+        // The work of a document that was covered is put away now, so that it can be offered again right after.
+        gone.forEach { (it as? Screen.PdfLive)?.onGone?.invoke() }
     }
 
     private fun Screen.isAbout(s: Screen) = when {
@@ -38,12 +46,12 @@ class Pages private constructor(private val list: SnapshotStateList<Screen>) : L
         else -> false
     }
 
-    fun back() { if (list.isNotEmpty()) list.removeAt(list.lastIndex) }
+    fun back() { list.lastOrNull()?.let { top -> close { it === top } } }
 
     fun front(f: Front) { if (f == Front.FILES) showFiles() else makeRoom() }
 
     /** For a page that opens from elsewhere, not from the one that's shown: Back shouldn't lead through all of these. */
-    fun makeRoom() { list.removeAll { it.unfinished == Unfinished.NOTHING } }
+    fun makeRoom() = close { it.unfinished == Unfinished.NOTHING }
 
     /** The files to the front, for a folder or a file that's shown there. */
     fun showFiles() {

@@ -61,9 +61,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -277,6 +279,8 @@ internal class LiveSession(context: Context) : PageWork {
         if (begun) return
         begun = true
         scope.launch {
+            // One that was closed for this one is still being written down.
+            withTimeoutOrNull(3000) { closing.toList().joinAll() }
             kept = withContext(Dispatchers.IO) { findKept() }
             if (paths.isEmpty()) return@launch
             val first = File(paths.first())
@@ -812,7 +816,7 @@ internal class LiveSession(context: Context) : PageWork {
         val opened = sources.toList()
         val mine = opened.flatMap { listOfNotNull(it.plain.takeIf { p -> p != it.file }, it.view.takeIf { v -> v != it.plain }) }
         @Suppress("OPT_IN_USAGE")
-        kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
+        val end = kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
             renderer.close()
             // Written down first; a save that's still running needs the files, and may make the draft superfluous.
             if (last != null) keep(last)
@@ -822,12 +826,16 @@ internal class LiveSession(context: Context) : PageWork {
             if (last == null || last.doc == clean) home.deleteRecursively()
             inUse -= home.name
         }
+        // A save can take long, and what comes of it is only known then.
+        if (saving == null) { closing += end; end.invokeOnCompletion { closing -= end } }
     }
 
     companion object {
         private fun root(app: Context) = File(app.filesDir, "live")
         /** Folders of the documents that are open right now. */
         private val inUse: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        /** Documents that are being put away right now. */
+        private val closing: MutableSet<Job> = ConcurrentHashMap.newKeySet()
         val pictureTypes = setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif", "gif")
         const val UNDO = "Undo"
     }
