@@ -82,7 +82,7 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
         }
         // Nothing that stays may lead to one that went: it would be saved along with it.
         if (gone.isNotEmpty()) for (i in 0 until keep.size()) (keep.getObject(i) as? COSDictionary)?.let { a ->
-            for (k in listOf("IRT", "Popup", "Parent")) if (a.dict(k) in gone) a.removeItem(n(k))
+            for (k in listOf("IRT", "Popup", "Parent")) if (a.dict(k)?.let { it in gone } == true) a.removeItem(n(k))
         }
         page.cosObject.setItem(n("Annots"), keep)
         return found
