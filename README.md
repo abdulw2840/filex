@@ -63,6 +63,10 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 <td align="center" width="50%"><img src="docs/screenshots/08-pdf-tools.png" width="100%"><br><sub>PDF tools, fully offline</sub></td>
 </tr>
 <tr>
+<td align="center" width="50%"><img src="docs/screenshots/13-ftp-servers.png" width="100%"><br><sub>FTP &amp; SFTP: your servers, like folders</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/14-share-phone.png" width="100%"><br><sub>Share this phone with a computer or another phone</sub></td>
+</tr>
+<tr>
 <td align="center" width="50%"><img src="docs/screenshots/06-storage-analyzer.png" width="100%"><br><sub>Storage analyzer: see what takes up space</sub></td>
 <td align="center" width="50%"><img src="docs/screenshots/07-clean-up.png" width="100%"><br><sub>Clean up caches, junk, empty folders and duplicates</sub></td>
 </tr>
