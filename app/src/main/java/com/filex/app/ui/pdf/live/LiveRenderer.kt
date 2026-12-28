@@ -144,6 +144,8 @@ class LiveRenderer {
                 PageSize(p.width.toFloat().coerceAtLeast(1f), p.height.toFloat().coerceAtLeast(1f)) to if (k == 1) b else Bitmap.createScaledBitmap(b, w, h, true).also { b.recycle() }
             }.also { if (it == null && !closed) broken[from] = true }?.let { (size, b) -> if (sizes[from] != size) sizes[from] = size; b }
         } ?: return null
+        // It didn't work before, for lack of memory perhaps: now it does.
+        broken.remove(from)
         kept.put(key, made)
         return made
     }

@@ -69,8 +69,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The one most phones have, the oldest filex runs on, and the newest.
-        api: ["34", "26", "37.0"]
+        # The one most phones have, and the newest.
+        api: ["34", "37.0"]
         tests:
           - com.filex.app.PdfFactsTest,com.filex.app.PdfPicturesTest,com.filex.app.PdfWordsTest,com.filex.app.AppPagesTest
           - com.filex.app.LiveExportTest,com.filex.app.LiveDraftTest

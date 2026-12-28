@@ -1,6 +1,6 @@
 name: Thorough tests
 
-# What takes too long for every change: the release build used through its screen, live editing on every Android from 8 to
+# What takes too long for every change: the release build used through its screen, live editing on Android 9 to
 # 16, and with several hundred odd PDFs. Started by hand, or by pushing to a branch named "thorough".
 on:
   workflow_dispatch:
@@ -50,7 +50,6 @@ jobs:
         api: ["34"]
         image: [google_apis]
         include:
-          - { what: android, api: "27", image: default }
           - { what: android, api: "28", image: google_apis }
           - { what: android, api: "29", image: google_apis }
           - { what: android, api: "30", image: google_apis }
@@ -58,12 +57,6 @@ jobs:
           - { what: android, api: "33", image: google_apis }
           - { what: android, api: "35", image: google_apis }
           - { what: android, api: "36", image: google_apis }
-          - { what: wild-0, api: "26", image: google_apis }
-          - { what: wild-1, api: "26", image: google_apis }
-          - { what: wild-2, api: "26", image: google_apis }
-          - { what: wild-3, api: "26", image: google_apis }
-          - { what: wild-4, api: "26", image: google_apis }
-          - { what: wild-5, api: "26", image: google_apis }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

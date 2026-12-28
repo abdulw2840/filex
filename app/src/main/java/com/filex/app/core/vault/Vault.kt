@@ -294,6 +294,7 @@ class Vault(private val context: Context) {
     private fun readKeyFile() = if (keyFile.isFile) JSONObject(keyFile.readText()) else JSONObject()
 
     /** Rewrites the PIN part of vault.key, keeping the recovery part. */
+    @Synchronized
     private fun writeKeys(pin: String, fileKeys: KeysetHandle, indexKeys: KeysetHandle) {
         val old = readKeyFile()
         val json = wrap(pin, fileKeys, indexKeys).put("v", 1)
@@ -311,6 +312,7 @@ class Vault(private val context: Context) {
     private fun normalize(answer: String) = answer.lowercase().filter { it.isLetterOrDigit() }
 
     /** Sets (or replaces) the recovery question. Needs the vault unlocked. */
+    @Synchronized
     fun setRecovery(question: String, answer: String) {
         val fk = fileHandle ?: throw IllegalStateException("Unlock the vault first")
         val ik = indexHandle ?: throw IllegalStateException("Unlock the vault first")
@@ -321,6 +323,7 @@ class Vault(private val context: Context) {
         atomicWrite(keyFile, json.toString().toByteArray())
     }
 
+    @Synchronized
     fun removeRecovery() {
         val json = readKeyFile(); json.remove("recovery")
         atomicWrite(keyFile, json.toString().toByteArray())

@@ -753,9 +753,12 @@ internal class LiveSession(context: Context) : PageWork {
     private fun keep(d: LiveDraft) {
         runCatching {
             home.mkdirs()
-            val tmp = File(home, "draft.new")
-            tmp.writeText(LiveJson.write(d))
-            tmp.renameTo(draftFile)
+            // One at a time, and on the disk before it takes the place of the last one.
+            synchronized(this) {
+                val tmp = File(home, "draft.new")
+                java.io.FileOutputStream(tmp).use { it.write(LiveJson.write(d).toByteArray()); it.fd.sync() }
+                tmp.renameTo(draftFile)
+            }
         }
     }
 

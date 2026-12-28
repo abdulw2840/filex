@@ -38,7 +38,8 @@ object PdfOpen {
             OpenPdf(fd, PdfRenderer(fd))
         } catch (e: Throwable) {
             runCatching { fd.close() }
-            if (!forgetful) stuck = true
+            // Out of memory says nothing about the PDF, nor about the next one.
+            if (!forgetful && e !is OutOfMemoryError) stuck = true
             throw e
         }
     }

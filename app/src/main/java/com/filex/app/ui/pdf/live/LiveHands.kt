@@ -505,7 +505,7 @@ internal class LiveHands(
 
     fun canLift(p: Offset): Boolean {
         val page = s.page ?: return false
-        if (s.tool != null || s.typing != null || s.doc.pages.size < 2 || !stage.settled) return false
+        if (s.tool != null || s.typing != null || s.doc.pages.size < 2 || !stage.settled || stage.zoom > 1.02f) return false
         val at = stage.placed(page)
         return p.x in at.left..(at.left + at.width) && p.y in at.top..(at.top + at.height)
     }

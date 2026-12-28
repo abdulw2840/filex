@@ -541,7 +541,7 @@ object PdfTools {
         if (after >= before) {
             // A bigger "compressed" PDF helps nobody: the result is the original again.
             if (!isProtected(j.input)) j.input.inputStream().use { i -> j.out.outputStream().use { i.copyTo(it) } }
-            task.warn("This PDF is already as small as it gets this way, so the copy is the same size (${com.filex.app.util.Format.size(before)}). " +
+            task.warn("This PDF is already as small as it gets this way, so " + (if (isProtected(j.input)) "the copy without its password isn't smaller (${com.filex.app.util.Format.size(before)} → ${com.filex.app.util.Format.size(after)}). " else "the copy is the same size (${com.filex.app.util.Format.size(before)}). ") +
                 "\"Flatten pages\" can shrink it further, but its text stops being selectable.")
         } else if (shrunk == 0) task.warn(
             "This PDF has no pictures that could be made smaller; only repacking helped (${com.filex.app.util.Format.size(before)} → ${com.filex.app.util.Format.size(after)})."
@@ -794,7 +794,9 @@ object PdfTools {
                     }
                     val page = PDPage(rect)
                     doc.addPage(page)
-                    val img = JPEGFactory.createFromImage(doc, bmp, 0.9f)
+                    // A JPEG has nothing see-through: that would come out black instead of white like the paper.
+                    val solid = if (!bmp.hasAlpha()) bmp else Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888).also { o -> Canvas(o).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(bmp, 0f, 0f, null) } }
+                    val img = try { JPEGFactory.createFromImage(doc, solid, 0.9f) } finally { if (solid !== bmp) solid.recycle() }
                     val m = j.margin.toFloat()
                     val fit = minOf((rect.width - 2 * m) / iw, (rect.height - 2 * m) / ih)
                     val w = iw * fit; val h = ih * fit
@@ -843,7 +845,7 @@ object PdfTools {
         if (!d.isEncrypted) input
         else File(placeFor(input), "filex_dec_${System.nanoTime()}.pdf").also {
             d.isAllSecurityToBeRemoved = true
-            d.save(it)
+            try { d.save(it) } catch (e: Throwable) { it.delete(); throw e }
         }
     }
 
