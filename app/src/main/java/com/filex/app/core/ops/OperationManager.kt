@@ -660,7 +660,8 @@ class OperationManager(
             if (destVolume?.isFat32 == true && item.size > VolumeInfo.FAT32_MAX) {
                 throw FsException("${item.name}: ${humanSize(item.size)} is too large for this FAT32 drive (max 4 GB per file). Format it as exFAT to copy it.")
             }
-            val buf = ByteArray(1024 * 1024)
+            // Only made when it's needed: a folder of thousands of small files would ask for a megabyte each.
+            val buf by lazy(LazyThreadSafetyMode.NONE) { ByteArray(1024 * 1024) }
             // Plain files the app can reach directly are copied by the kernel (FileChannel.transferTo),
             // without passing every byte through the app — much faster, less battery.
             val direct = !ArchivePaths.isInside(item.path) && !ArchivePaths.isInside(dest) &&

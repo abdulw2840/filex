@@ -37,6 +37,14 @@ class RoutingFileSystem(
     /** Root reads app folders at their real place (/data/media); Shizuku's shell user goes through /storage as is. */
     private fun real(h: RootFileSystem, p: String) = if (usesRoot(h)) toReal(norm(p)) else norm(p)
 
+    // Made once: these are asked for every file of a folder.
+    private val userStorage = Regex("^/storage/emulated/\\d+$")
+    private val inEmulated = Regex("^/storage/emulated/(\\d+)(?:/|$)")
+    private val inVolume = Regex("^/storage/(?!emulated(?:/|$)|self(?:/|$))([^/]+)(?:/|$)")
+    private val inMedia = Regex("^/data/media/(\\d+)/")
+    private val inRaw = Regex("^/mnt/media_rw/([^/]+)/")
+    private val disk = Regex("^(/data/media/\\d+|/mnt/media_rw/[^/]+|/mnt/expand/[^/]+|/storage/[^/]+|/mnt/[^/]+|/[^/]*)(?:/|$)")
+
     /** Android/data and Android/obb in any letter case (storage ignores case): spelled the way they really are. */
     private val appCase = Regex("^(/storage/emulated/\\d+|/sdcard|/storage/(?!emulated/|self/)[^/]+)/(?i:android)/(?i:(data|obb))(?=/|$)")
 
@@ -48,7 +56,9 @@ class RoutingFileSystem(
     private fun norm(p: String): String {
         if (ArchivePaths.isInside(p)) return p
         var s = p
-        if (s.startsWith("/")) {
+        // Nearly every path is written the usual way already; this runs for every single file.
+        if (s.startsWith("/") && !s.contains("//") && !s.contains("/.") && (s.length == 1 || !s.endsWith("/"))) Unit
+        else if (s.startsWith("/")) {
             val parts = ArrayList<String>()
             for (part in s.split('/')) when (part) {
                 "", "." -> Unit
@@ -63,8 +73,9 @@ class RoutingFileSystem(
         }
         if (s == "/storage/self/primary" || s.startsWith("/storage/self/primary/")) {
             val me = runCatching { StorageRoots.internal }.getOrNull()
-            if (me != null && Regex("^/storage/emulated/\\d+$").matches(me)) s = me + s.removePrefix("/storage/self/primary")
+            if (me != null && userStorage.matches(me)) s = me + s.removePrefix("/storage/self/primary")
         }
+        if (!s.contains("/android/", ignoreCase = true)) return s
         return appCase.replace(s) { m -> m.groupValues[1] + "/Android/" + m.groupValues[2].lowercase() }
     }
     private fun FileItem.shownFrom(h: RootFileSystem) = if (usesRoot(h)) shown() else this
@@ -81,13 +92,13 @@ class RoutingFileSystem(
 
     /** Where root really finds a storage path: /data/media/<user>/… inside, /mnt/media_rw/<id>/… for SD cards and USB. */
     private fun toReal(p: String): String {
-        Regex("^/storage/emulated/(\\d+)(?:/|$)").find(p)?.let { m ->
+        inEmulated.find(p)?.let { m ->
             val rest = p.substring(m.value.length)
             return if (rest.isEmpty()) "/data/media/${m.groupValues[1]}" else "/data/media/${m.groupValues[1]}/$rest"
         }
         if (p == "/sdcard") return "/data/media/0"
         if (p.startsWith("/sdcard/")) return "/data/media/0/" + p.removePrefix("/sdcard/")
-        Regex("^/storage/(?!emulated(?:/|$)|self(?:/|$))([^/]+)(?:/|$)").find(p)?.let { m ->
+        inVolume.find(p)?.let { m ->
             val rest = p.substring(m.value.length)
             return if (rest.isEmpty()) "/mnt/media_rw/${m.groupValues[1]}" else "/mnt/media_rw/${m.groupValues[1]}/$rest"
         }
@@ -95,8 +106,8 @@ class RoutingFileSystem(
     }
 
     private fun fromReal(p: String): String {
-        Regex("^/data/media/(\\d+)/").find(p)?.let { m -> return "/storage/emulated/${m.groupValues[1]}/" + p.substring(m.value.length) }
-        Regex("^/mnt/media_rw/([^/]+)/").find(p)?.let { m -> return "/storage/${m.groupValues[1]}/" + p.substring(m.value.length) }
+        inMedia.find(p)?.let { m -> return "/storage/emulated/${m.groupValues[1]}/" + p.substring(m.value.length) }
+        inRaw.find(p)?.let { m -> return "/storage/${m.groupValues[1]}/" + p.substring(m.value.length) }
         return p
     }
 
@@ -107,8 +118,7 @@ class RoutingFileSystem(
      */
     private fun diskOf(shown: String): String {
         val r = toReal(norm(shown))
-        return Regex("^(/data/media/\\d+|/mnt/media_rw/[^/]+|/mnt/expand/[^/]+|/storage/[^/]+|/mnt/[^/]+|/[^/]*)(?:/|$)")
-            .find(r)?.groupValues?.get(1) ?: "/"
+        return disk.find(r)?.groupValues?.get(1) ?: "/"
     }
 
     /**
