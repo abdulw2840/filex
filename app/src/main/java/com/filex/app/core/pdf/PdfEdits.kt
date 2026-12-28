@@ -26,7 +26,6 @@ import com.tom_roush.pdfbox.pdmodel.interactive.form.PDRadioButton
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDSignatureField
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTerminalField
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.util.Matrix
 import java.io.File
 import java.text.SimpleDateFormat
@@ -415,7 +414,7 @@ internal object PdfEdits {
     /** Null when the page's text can't be read: that isn't the same as a page without text. */
     private fun pageLines(doc: PDDocument, p: Int): List<String>? {
         for (sorted in listOf(true, false)) runCatching {
-            return PDFTextStripper().apply { sortByPosition = sorted; startPage = p + 1; endPage = p + 1 }.getText(doc)
+            return PdfPageReader().apply { sortByPosition = sorted }.read(doc.getPage(p))
                 .split('\n').map { it.trim().replace(Regex("\\s+"), " ") }.filter { it.isNotEmpty() }
         }
         return null
@@ -623,10 +622,11 @@ internal object PdfEdits {
                 val unread = ArrayList<Int>()
                 if (terms.isNotEmpty()) for (p in 0 until n) {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                    val glyphs = pageText(doc, p)
-                    if (glyphs == null || !glyphs.any { PdfSearch.readable(it) }) { if (hasPictures(doc.getPage(p)) || glyphs == null) unread += p }
-                    val found = glyphs.orEmpty().flatMap { g -> terms.flatMap { PdfSearch.findLoose(g, it) } }
-                    if (found.isNotEmpty()) boxes.getOrPut(p) { ArrayList() } += found.flatMap { g -> PdfPageLayer.lines(g.map { it.cover }) }
+                    val page = doc.getPage(p)
+                    val text = pageText(page)
+                    if (text == null || !text.readable && !(text.none && blank(page))) unread += p
+                    val found = text?.let { t -> terms.flatMap { t.find(it) } }.orEmpty()
+                    if (found.isNotEmpty()) boxes.getOrPut(p) { ArrayList() } += found
                 }
                 val unreadText = if (unread.isEmpty()) null else "Page${if (unread.size == 1) "" else "s"} ${ranges(unread.map { it + 1 })}: " +
                     "a picture or unreadable text, so the words can't be looked for there. Check ${if (unread.size == 1) "it" else "them"} and mark areas by hand."
@@ -656,7 +656,7 @@ internal object PdfEdits {
             }
             task.status("Checking the result…")
             PdfTools.load(j.out, null).use { doc ->
-                val left = (0 until doc.numberOfPages).filter { p -> pageText(doc, p).orEmpty().any { g -> terms.any { PdfSearch.findLoose(g, it).isNotEmpty() } } }
+                val left = if (terms.isEmpty()) emptyList<Int>() else (0 until doc.numberOfPages).filter { p -> pageText(doc.getPage(p))?.let { t -> terms.any(t::says) } == true }
                 if (left.isNotEmpty()) throw IllegalStateException("A word was still readable on page ${ranges(left.map { it + 1 })} afterwards, so nothing was saved. Mark it by hand and try again.")
             }
         } finally {
@@ -666,15 +666,29 @@ internal object PdfEdits {
         return j.out
     }
 
-    /** The page's text read twice, as seen and as stored: a phrase over two columns or lines is whole in one of them. Null: unreadable. */
-    private fun pageText(doc: PDDocument, p: Int): List<List<PdfSearch.Glyph?>>? =
-        listOf(true, false).mapNotNull { sorted -> runCatching { PdfSearch.glyphs(doc, p, sorted) }.getOrNull() }.takeIf { it.isNotEmpty() }
+    /** Null: unreadable. */
+    private fun pageText(page: PDPage): PdfSearch.PageText? = runCatching { PdfSearch.letters(page) }.getOrNull()
+
+    /** Nothing a word could be in: no pictures and next to no drawing (words can be drawn as shapes, too). */
+    private fun blank(page: PDPage): Boolean = !hasPictures(page) && runCatching {
+        val some = ByteArray(400)
+        var n = 0
+        page.contents?.use { s -> while (n < some.size) { val r = s.read(some, n, some.size - n); if (r < 0) break; n += r } }
+        n < some.size
+    }.getOrDefault(false)
 
     private fun hasPictures(page: PDPage): Boolean = runCatching { page.resources?.xObjectNames?.any() == true }.getOrDefault(true)
 
     private fun blackOut(doc: PDDocument, scrub: PdfScrub, target: PDPage, p: PdfRenderer.Page, marks: List<PdfBox>, colors: Map<PdfBox, Int>) {
-        val scale = (200f / 72f).coerceAtMost(3000f / maxOf(p.width, p.height).coerceAtLeast(1))
-        val bmp = Bitmap.createBitmap((p.width * scale).toInt().coerceAtLeast(1), (p.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        // The renderer only knows whole points: on a page the size of a stamp that's off by a lot.
+        val g = PageGeometry(target)
+        val exact = kotlin.math.abs(g.shownW - p.width) < 1.5f && kotlin.math.abs(g.shownH - p.height) < 1.5f
+        val w = if (exact) g.shownW else p.width.toFloat()
+        val h = if (exact) g.shownH else p.height.toFloat()
+        // 200 dots per inch. A small page gets more, as it's still looked at as big as the screen.
+        val long = maxOf(w, h).coerceAtLeast(1f)
+        val scale = maxOf(200f / 72f, 1200f / long).coerceAtMost(3000f / long)
+        val bmp = Bitmap.createBitmap((w * scale).toInt().coerceAtLeast(1), (h * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         try {
             bmp.eraseColor(android.graphics.Color.WHITE)
             // As shown on the screen: a comment that only appears in print would come up unseen, and uncovered.
@@ -686,8 +700,8 @@ internal object PdfEdits {
                 c.drawRect(b.left * bmp.width - 2, b.top * bmp.height - 2, b.right * bmp.width + 2, b.bottom * bmp.height + 2, paint)
             }
             val img = JPEGFactory.createFromImage(doc, bmp, 0.9f)
-            scrub.empty(target, p.width.toFloat(), p.height.toFloat())
-            PDPageContentStream(doc, target).use { it.drawImage(img, 0f, 0f, p.width.toFloat(), p.height.toFloat()) }
+            scrub.empty(target, w, h)
+            PDPageContentStream(doc, target).use { it.drawImage(img, 0f, 0f, w, h) }
         } finally {
             bmp.recycle()
         }

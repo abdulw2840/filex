@@ -373,14 +373,25 @@ internal class LiveSession(context: Context) {
     private fun prepare(s: LiveSource) {
         scope.launch {
             // All of it in one go: a big file takes a while to read.
-            val (found, marks, look) = withContext(Dispatchers.IO) {
+            val read = withContext(Dispatchers.IO) {
                 runCatching {
                     PdfTools.load(s.plain).use { d ->
+                        val there = d.pages.asSequence().count()
+                        if (there < s.pages) throw java.io.IOException("Only $there of ${s.pages} pages can be read")
                         Triple(runCatching { PdfEdits.spotsOf(d) }.getOrDefault(emptyList()), runCatching { PdfEdits.bookmarksOf(d) }.getOrDefault(emptyList()), runCatching { PdfShow.needed(d) }.getOrDefault(false))
                     }
-                }.getOrDefault(Triple(emptyList<PdfEdits.Spot>(), emptyList<BookmarkEntry>(), false))
+                }
             }
             if (s !in sources) return@launch
+            // Android shows some damaged files that can't be written again. Better to know before the work than after it.
+            read.exceptionOrNull()?.let { e ->
+                say(when (e) {
+                    is PdfTools.WrongPassword -> "Part of ${s.file.name} has a password of its own: you can read it here, but changes can't be saved"
+                    is OutOfMemoryError -> "${s.file.name} is very big: this phone may not have the memory to save changes to it"
+                    else -> "${s.file.name} is damaged inside: you can read it here, but changes can't be saved"
+                })
+            }
+            val (found, marks, look) = read.getOrDefault(Triple(emptyList<PdfEdits.Spot>(), emptyList<BookmarkEntry>(), false))
             found.groupBy { it.page }.forEach { (p, l) -> spots[PageFrom.Pdf(s.id, p)] = l }
             contents[s.id] = marks
             if (look) drawAnswers(s, answers(s.id))

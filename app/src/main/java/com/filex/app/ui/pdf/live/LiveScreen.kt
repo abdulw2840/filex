@@ -75,6 +75,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -318,7 +319,8 @@ private fun EditArea(
     val push by animateFloatAsState(-covered, motionSpatial(), label = "push")
 
     val pages = @Composable { m: Modifier ->
-        Box(m) {
+        // Pushed up above the keyboard, a page goes behind the title bar, not over it.
+        Box(m.clipToBounds()) {
             LiveEdit(s, stage, Modifier.fillMaxSize().onGloballyPositioned { if (push == 0f) start = it.positionInRoot().y }.graphicsLayer { translationY = push }, onAdd = does.add, onSpot = onSpot)
             LiveNotices(s, Modifier.align(Alignment.BottomCenter))
         }

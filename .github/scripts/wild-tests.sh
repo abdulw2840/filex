@@ -21,5 +21,5 @@ tar -xOf out/shots.tar shots/wild.txt | sort > out/wild.txt
 cut -f1 out/wild.txt | sort > out/ended.txt
 echo "begun $(wc -l < out/begun.txt), ended $(wc -l < out/ended.txt)"
 echo "took the app down:"; comm -23 out/begun.txt out/ended.txt | tee out/crashed.txt
-echo "failed:"; grep -P '\t(FAILED|TOO SLOW)' out/wild.txt
+echo "failed:"; grep -P '\t(FAILED|TOO SLOW|HANGS)' out/wild.txt
 [ "$(wc -l < out/begun.txt)" = "$(wc -l < out/files.txt)" ]

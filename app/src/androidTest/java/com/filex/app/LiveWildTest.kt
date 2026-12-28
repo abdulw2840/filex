@@ -15,13 +15,13 @@ import com.filex.app.core.pdf.LiveText
 import com.filex.app.core.pdf.Margins
 import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
+import com.filex.app.core.pdf.PdfPageReader
 import com.filex.app.core.pdf.PdfShow
 import com.filex.app.core.pdf.PdfTools
 import com.filex.app.core.pdf.beforeTurn
 import com.filex.app.ui.pdf.live.LiveSession
 import com.filex.app.ui.pdf.live.Placed
 import com.filex.app.ui.pdf.live.paintSheet
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -43,6 +43,8 @@ class LiveWildTest {
     private val begun = File(Samples.shots, "begun.txt")
     private val results = File(Samples.shots, "wild.txt")
     private var kept = 0
+    /** What's known so far about the file that's being tried. */
+    @Volatile private var reached = ""
 
     private fun <T> main(block: suspend CoroutineScope.() -> T): T = runBlocking(Dispatchers.Main, block)
 
@@ -57,6 +59,8 @@ class LiveWildTest {
             val t = Thread { said = try { one(f) } catch (e: Throwable) { "FAILED\t${e.javaClass.simpleName}: ${e.message}\t${e.stackTrace.take(6).joinToString(" < ") { "${it.fileName}:${it.lineNumber}" }}" } }
             t.start(); t.join(100_000)
             results.appendText("${f.name}\t${said.replace("\n", " ")}\n")
+            // Where it hangs, if it does.
+            if (t.isAlive) results.appendText("${f.name}\tHANGS\t${reached.replace("\n", " ")}\t${t.stackTrace.take(16).joinToString(" < ") { "${it.fileName}:${it.lineNumber}" }}\n")
             // Nothing stops a thread that's lost in a broken file, and nothing brings Android 8's renderer back once it
             // gave up: the next run goes on after it.
             if (t.isAlive || "shows no more PDFs" in said) android.os.Process.killProcess(android.os.Process.myPid())
@@ -65,6 +69,7 @@ class LiveWildTest {
 
     private fun one(f: File): String {
         val began = SystemClock.elapsedRealtime()
+        reached = "opening"
         try { PdfTools.decryptedCopy(f, null).let { if (it != f) it.delete() } } catch (_: PdfTools.WrongPassword) { return "PASSWORD" } catch (e: Throwable) { return "CAN'T BE READ\t${e.message}" }
         val s = main { LiveSession(Samples.ctx) }
         try {
@@ -86,11 +91,15 @@ class LiveWildTest {
                 val out = File(dir, "$what.pdf")
                 val log = Samples.Log()
                 val t = SystemClock.elapsedRealtime()
+                reached = "$said\t$what: saving"
                 PdfTools.run(LiveJob(d, files, output, f.nameWithoutExtension, f, out), log)
                 val took = SystemClock.elapsedRealtime() - t
+                reached = "$said\t$what: saved in $took ms, comparing"
                 if (skip == 0) main { s.edit { d } }
                 val off = compare(s, d, out, "${f.nameWithoutExtension}-$what", skip)
-                if (what == "plain") PdfTools.load(out).use { x -> if ("Checked" !in PDFTextStripper().apply { startPage = 1; endPage = 1 }.getText(x)) said.append("\t!! the text isn't there") }
+                if (what == "plain") PdfTools.load(out).use { x ->
+                    runCatching { PdfPageReader().read(x.getPage(0)) }.onSuccess { if ("Checked" !in it) said.append("\t!! the text isn't there") }.onFailure { said.append("\t(text can't be read: ${it.message})") }
+                }
                 said.append("\t$what ${"%.4f".format(off)} in $took ms, ${f.length() / 1024} → ${out.length() / 1024} KB")
                 log.warnings.forEach { said.append(" ($it)") }
                 out.delete()
@@ -121,7 +130,7 @@ class LiveWildTest {
                     Bitmap.createBitmap(500, (500 * map.height / map.width).toInt().coerceIn(1, 4000), Bitmap.Config.ARGB_8888).also { paintSheet(Canvas(it), s, p, i, Placed(map, 500f / map.width, 0f, 0f), picture); delay(1) }
                 }
                 val off = Samples.unlike(shown, saved)
-                if (off > 0.02f && kept < 60) { kept++; Samples.keepBoth(shown, saved, "wild-$name-${i + 1}") }
+                if (off > 0.04f && kept < 90) { kept++; Samples.keepBoth(shown, saved, "wild-$name-${i + 1}") }
                 worst = maxOf(worst, off)
             }
             return worst

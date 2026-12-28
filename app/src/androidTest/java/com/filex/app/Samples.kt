@@ -143,7 +143,7 @@ object Samples {
 
     fun render(f: File, page: Int, width: Int): Bitmap = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
         PdfRenderer(fd).use { r -> r.openPage(page).use { p ->
-            Bitmap.createBitmap(width, width * p.height / p.width, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE); p.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
+            Bitmap.createBitmap(width, (width * p.height / p.width.coerceAtLeast(1)).coerceIn(1, 8000), Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE); p.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
         } }
     }
 

@@ -1,11 +1,10 @@
 package com.filex.app.core.pdf
 
-import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import java.io.File
 import java.text.Normalizer
+import java.util.IdentityHashMap
 import java.util.Locale
 
 /** One match: page index and its boxes as fractions (0..1) of the page width/height, top-left origin. */
@@ -25,7 +24,7 @@ object PdfSearch {
             for (p in 0 until n) {
                 if (cancelled()) break
                 onPage(p, n)
-                val glyphs = runCatching { glyphs(doc, p, sorted = true) }.getOrNull() ?: continue
+                val glyphs = runCatching { glyphs(doc.getPage(p)) }.getOrNull() ?: continue
                 // Words are separated by a gap (null): read as one space.
                 match(glyphs, q) { g -> if (g == null) " " else fold(g.text) }.forEach { found ->
                     val b = found.map { it.box }.reduce { a, c -> a.union(c) }
@@ -63,12 +62,26 @@ object PdfSearch {
             for (p in 0 until n) {
                 if (cancelled()) break
                 onPage(p, n)
-                val texts = listOf(true, false).mapNotNull { sorted -> runCatching { glyphs(doc, p, sorted) }.getOrNull() }
+                val text = runCatching { letters(doc.getPage(p)) }.getOrNull() ?: continue
                 for (w in words) {
-                    val found = texts.flatMap { t -> findLoose(t, w).flatMap { g -> PdfPageLayer.lines(g.map { it.cover }) } }.distinct()
-                    if (found.isNotEmpty()) out.getValue(w)[p] = found
+                    val found = text.find(w)
+                    if (found.isNotEmpty()) out.getValue(w)[p] = places(found)
                 }
             }
+        }
+        return out
+    }
+
+    /** A word that's drawn twice, a hair apart, is one place. */
+    private fun places(boxes: List<PdfBox>): List<PdfBox> {
+        fun area(b: PdfBox) = (b.right - b.left).coerceAtLeast(0f) * (b.bottom - b.top).coerceAtLeast(0f)
+        val out = ArrayList<PdfBox>()
+        for (b in boxes) {
+            val i = out.indexOfFirst { a ->
+                val both = PdfBox(maxOf(a.left, b.left), maxOf(a.top, b.top), minOf(a.right, b.right), minOf(a.bottom, b.bottom))
+                a == b || both.right > both.left && both.bottom > both.top && area(both) > 0.8f * minOf(area(a), area(b))
+            }
+            if (i < 0) out += b else out[i] = out[i].union(b)
         }
         return out
     }
@@ -99,30 +112,37 @@ object PdfSearch {
         }
     }
 
-    /** Everything written on page [p]. [sorted]: line by line as seen; else in the order the file has it. */
-    internal fun glyphs(doc: PDDocument, p: Int, sorted: Boolean): List<Glyph?> {
-        val page = doc.getPage(p)
+    private fun glyph(tp: TextPosition, page: PDPage) = Glyph(tp.unicode ?: "", boxOf(tp, page, 0.8f, 0.2f), boxOf(tp, page, 1.0f, 0.3f))
+
+    /** Everything written on [page], line by line as seen; null where there's a gap. */
+    private fun glyphs(page: PDPage): List<Glyph?> {
         val out = ArrayList<Glyph?>()
-        val stripper = object : PDFTextStripper() {
+        val reader = object : PdfPageReader() {
             override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
-                for (tp in textPositions) out += Glyph(tp.unicode ?: "", boxOf(tp, page, 0.8f, 0.2f), boxOf(tp, page, 1.0f, 0.3f))
+                for (tp in textPositions) out += glyph(tp, page)
                 out += null
             }
         }
-        stripper.sortByPosition = sorted
-        stripper.setShouldSeparateByBeads(false)
-        stripper.startPage = p + 1
-        stripper.endPage = p + 1
-        stripper.getText(doc)
+        reader.sortByPosition = true
+        reader.setShouldSeparateByBeads(false)
+        reader.read(page)
         return out
     }
 
-    /** False when what the page's text says can't be told: none at all (a scan), or letters without a meaning. */
-    internal fun readable(glyphs: List<Glyph?>): Boolean {
-        val text = glyphs.filterNotNull().joinToString("") { it.text }.filterNot { it.isWhitespace() }
-        if (text.isEmpty()) return false
-        val unknown = text.count { it == '\uFFFD' || it in '\uE000'..'\uF8FF' || it.isISOControl() }
-        return unknown * 4 < text.length
+    /** What a page says, for blacking words out. [readable]: false when that can't be told: a scan, or letters without a meaning. */
+    internal class PageText(private val orders: List<List<Glyph>>, val readable: Boolean, val none: Boolean) {
+        /** Every place [word] is at, a box for each line of it. */
+        fun find(word: String): List<PdfBox> = orders.flatMap { findLoose(it, word) }.distinct().flatMap { g -> PdfPageLayer.lines(g.map { it.cover }) }.distinct()
+        fun says(word: String): Boolean = orders.any { findLoose(it, word).isNotEmpty() }
+    }
+
+    internal fun letters(page: PDPage): PageText {
+        val l = PdfPageLetters(page)
+        val known = IdentityHashMap<TextPosition, Glyph>()
+        val orders = l.orders.map { o -> o.map { tp -> known.getOrPut(tp) { glyph(tp, page) } } }
+        val text = orders[0].joinToString("") { it.text }.filterNot { it.isWhitespace() }
+        val unknown = l.unknown + text.count { it == '\uFFFD' || it in '\uE000'..'\uF8FF' || it.isISOControl() }
+        return PageText(orders, text.isNotEmpty() && unknown * 4 < text.length + l.unknown, text.isEmpty() && l.unknown == 0)
     }
 
     /**

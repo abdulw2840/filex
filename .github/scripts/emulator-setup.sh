@@ -9,6 +9,8 @@ adb shell appops set com.filex.app MANAGE_EXTERNAL_STORAGE allow
 adb shell settings put global hide_error_dialogs 1
 adb shell cmd uimode night yes; adb shell cmd uimode night no
 adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher
+# The same goes for the search app: on Android 8 it keeps crashing, and its message stays on top of everything.
+adb shell pm disable-user --user 0 com.google.android.googlequicksearchbox || true
 # Until all that has gone round: a screen that's opened too early is built again in the middle of a test.
 sleep 8
 # A system that has only just started is busy with itself for a while, and gives up on apps that don't get to begin.

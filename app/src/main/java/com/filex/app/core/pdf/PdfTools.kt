@@ -23,7 +23,6 @@ import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.util.Matrix
 import java.io.File
 import java.util.zip.ZipEntry
@@ -123,8 +122,7 @@ object PdfTools {
     class WrongPassword : Exception("This PDF is password-protected: enter the correct password")
 
     fun load(file: File, password: String? = null): PDDocument = try {
-        if (password.isNullOrEmpty()) PDDocument.load(file, MemoryUsageSetting.setupMixed(64L shl 20))
-        else PDDocument.load(file, password, MemoryUsageSetting.setupMixed(64L shl 20))
+        PdfParser.load(file, password.orEmpty())
     } catch (e: InvalidPasswordException) {
         throw WrongPassword()
     }
@@ -183,8 +181,14 @@ object PdfTools {
             tmp?.delete()
             // Folder outputs: remove only the files this run created.
             splitOutputs(job)?.let { now -> (now - (existing ?: emptySet())).forEach { it.deleteRecursively() } }
-            throw e
+            throw inWords(e)
         }
+    }
+
+    /** What the PDF library says about a damaged file means nothing to most people: the plain reason goes first. */
+    private fun inWords(e: Throwable): Throwable {
+        val from = e.stackTrace.firstOrNull()?.className.orEmpty()
+        return if (e is java.io.IOException && from.startsWith("com.tom_roush.") && !from.startsWith("com.tom_roush.pdfbox.io.")) java.io.IOException("The PDF is damaged inside and can't be read to the end (${e.message})", e) else e
     }
 
     /** Working on a protected PDF makes one anybody can open: said, since nothing else shows it. */
@@ -490,7 +494,8 @@ object PdfTools {
                     val scale = j.preset.dpi / 72f
                     for (i in 0 until r.pageCount) {
                         r.openPage(i).use { p ->
-                            val bmp = pageBitmap(p.width, p.height, scale)
+                            // A page the size of a stamp is still looked at as big as the screen.
+                            val bmp = pageBitmap(p.width, p.height, maxOf(scale, 600f / maxOf(p.width, p.height, 1)))
                             bmp.eraseColor(android.graphics.Color.WHITE)
                             p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                             val fin = if (j.grayscale) grayscale(bmp).also { bmp.recycle() } else bmp
@@ -804,12 +809,11 @@ object PdfTools {
         // sits in memory as one huge string.
         val n = d.numberOfPages
         task.setTotals(n, 0)
-        val stripper = PDFTextStripper()
+        val reader = PdfPageReader()
         var any = false
         j.out.bufferedWriter().use { w ->
             for (p in 1..n) {
-                stripper.startPage = p; stripper.endPage = p
-                val t = stripper.getText(d)
+                val t = reader.read(d.getPage(p - 1))
                 if (t.isNotBlank()) any = true
                 w.write(t)
                 task.tick("Page $p")

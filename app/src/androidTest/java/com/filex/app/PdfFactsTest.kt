@@ -3,7 +3,6 @@ package com.filex.app
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
-import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.filex.app.core.ops.TaskContext
@@ -11,6 +10,7 @@ import com.filex.app.core.pdf.LiveLock
 import com.filex.app.core.pdf.OpenPdf
 import com.filex.app.core.pdf.PdfJob
 import com.filex.app.core.pdf.PdfOpen
+import com.filex.app.core.pdf.PdfShow
 import com.filex.app.core.pdf.PdfTools
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.cos.COSStream
@@ -116,7 +116,8 @@ class PdfFactsTest {
         } }
     }
 
-    @Test fun androidDoesNotDrawFormAnswers() {
+    /** Android draws the answers in a form only since version 15 or so. filex puts them on the page itself: once, on every version. */
+    @Test fun formAnswersAreOnThePageOnce() {
         val f = File(dir, "form.pdf")
         PDDocument().use { d ->
             val p = PDPage(PDRectangle.A4); d.addPage(p)
@@ -130,16 +131,49 @@ class PdfFactsTest {
             field.value = "MMMMMMMM"
             d.save(f)
         }
-        val dark = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-            PdfRenderer(fd).use { r -> r.openPage(0).use { p ->
-                val b = Bitmap.createBitmap(p.width, p.height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
-                p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                var n = 0
-                for (y in 150 until 260) for (x in 40 until 460) if (Color.red(b.getPixel(x, y)) < 128) n++
-                n
-            } }
-        }
-        assertEquals("dark dots where the answer is", 0, dark)
+        fun dark(x: File) = Samples.dark(Samples.render(x, 0, 595), 0.07f, 0.18f, 0.77f, 0.31f)
+        if (android.os.Build.VERSION.SDK_INT <= 34) assertEquals("dark dots where the answer is, by itself", 0, dark(f))
+        val copy = PdfShow.copy(f)!!
+        assertTrue("dark dots where the answer is: ${dark(copy)}", dark(copy) > 1500)
+        // Nothing left that a newer Android would draw a second time.
+        PDDocument.load(copy).use { d -> assertEquals(0, d.getPage(0).annotations.size); assertTrue(d.documentCatalog.acroForm == null) }
+        copy.delete()
+    }
+
+    /** See-through ink laid down twice would be darker. */
+    @Test fun aHighlightIsLaidDownOnce() {
+        val f = Samples.report(File(dir, "marked.pdf"), form = false)
+        Samples.addHighlight(f)
+        val copy = PdfShow.copy(f)!!
+        val b = Samples.render(copy, 0, 1190)
+        // Within the band, right above the letters.
+        val c = b.getPixel((360f / 595 * b.width).toInt(), (138f / 842 * b.height).toInt())
+        assertTrue("the band is yellow: ${Integer.toHexString(c)}", Color.red(c) > 240 && Color.green(c) in 215..245 && Color.blue(c) < 40)
+        PDDocument.load(copy).use { d -> assertTrue("still a comment", d.getPage(0).annotations.none { it.subtype == "Highlight" }) }
+        copy.delete()
+    }
+
+    /** "44endobj", without a space: some programs write their numbers like that. Such a PDF opened, and then couldn't be saved. */
+    @Test fun numbersThatRunIntoTheNextWord() {
+        val text = "BT /F1 24 Tf 72 700 Td (GLUED TOGETHER) Tj ET"
+        val out = StringBuilder("%PDF-1.4\n")
+        val at = ArrayList<Int>()
+        fun obj(body: String) { at += out.length; out.append("${at.size} 0 obj\n$body") }
+        obj("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+        obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
+        obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Rotate 7 0 R /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> >>\nendobj\n")
+        obj("<< /Length 5 0 R >>\nstream\n$text\nendstream\nendobj\n")
+        obj("${text.length}endobj\n")
+        obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+        obj("0endobj\n")
+        val table = out.length
+        out.append("xref\n0 ${at.size + 1}\n0000000000 65535 f \n")
+        at.forEach { out.append("%010d 00000 n \n".format(it)) }
+        out.append("trailer\n<< /Size ${at.size + 1} /Root 1 0 R >>\nstartxref\n$table\n%%EOF\n")
+        val f = File(dir, "glued.pdf").apply { writeBytes(out.toString().toByteArray(Charsets.ISO_8859_1)) }
+        val done = File(dir, "glued-out.pdf")
+        PdfTools.run(PdfJob.Organize(f, listOf(0), emptyMap(), done, null), Quiet)
+        assertEquals("GLUED TOGETHER", PDDocument.load(done).use { PDFTextStripper().getText(it).trim() })
     }
 
     @Test fun deletedPagesAreReallyGone() {

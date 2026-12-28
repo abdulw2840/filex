@@ -9,7 +9,6 @@ import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDDestination
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDNamedDestination
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -133,7 +132,7 @@ class PdfTextLayers(private val file: File) : AutoCloseable {
         val ph = if (rot % 180 != 0) crop.width else crop.height
         val sb = StringBuilder()
         val boxes = ArrayList<PdfBox?>()
-        val stripper = object : PDFTextStripper() {
+        val reader = object : PdfPageReader() {
             override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
                 for (tp in textPositions) {
                     val h = tp.heightDir.coerceAtLeast(1f)
@@ -145,10 +144,8 @@ class PdfTextLayers(private val file: File) : AutoCloseable {
             override fun writeWordSeparator() { sb.append(' '); boxes.add(null) }
             override fun writeLineSeparator() { sb.append('\n'); boxes.add(null) }
         }
-        stripper.sortByPosition = true
-        stripper.startPage = index + 1
-        stripper.endPage = index + 1
-        runCatching { stripper.getText(d) }
+        reader.sortByPosition = true
+        runCatching { reader.read(page) }
 
         val links = ArrayList<PdfLink>()
         for (a in runCatching { page.annotations }.getOrDefault(emptyList())) {

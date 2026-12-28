@@ -80,7 +80,7 @@ jobs:
         env:
           WHAT: ${{ matrix.what }}
           SHARDS: 6
-          TESTS: com.filex.app.PdfFactsTest,com.filex.app.PdfPicturesTest,com.filex.app.LiveUiTest,com.filex.app.LiveExportTest
+          TESTS: com.filex.app.PdfFactsTest,com.filex.app.PdfPicturesTest,com.filex.app.PdfWordsTest,com.filex.app.LiveUiTest,com.filex.app.LiveExportTest
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.image }}
