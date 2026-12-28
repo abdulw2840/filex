@@ -1,6 +1,5 @@
 package com.filex.app.ui.browser
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TextButton
@@ -155,7 +154,7 @@ private fun Fold(title: String, summary: String, open: Boolean, onToggle: () -> 
                 Text(summary, style = MaterialTheme.typography.labelMedium, color = cs.primary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp).padding(end = 4.dp))
                 Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
             }
-            AnimatedVisibility(open) {
+            com.filex.app.ui.theme.Unfold(open) {
                 Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
             }
         }

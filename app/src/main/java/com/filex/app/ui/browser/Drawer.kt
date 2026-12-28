@@ -183,15 +183,16 @@ fun BrowserDrawer(
                         val p = c.positionInWindow(); center = androidx.compose.ui.geometry.Offset(p.x + c.size.width / 2f, p.y + c.size.height / 2f)
                     },
                 ) {
+                    val fade = com.filex.app.ui.theme.motionEffects<Float>(); val grow = com.filex.app.ui.theme.motionSpatial<Float>()
                     androidx.compose.animation.AnimatedContent(
                         targetState = isDark,
                         transitionSpec = {
-                            (androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.3f))
-                                .togetherWith(androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = 0.3f))
+                            (androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(grow, initialScale = 0.3f))
+                                .togetherWith(androidx.compose.animation.fadeOut(fade) + androidx.compose.animation.scaleOut(grow, targetScale = 0.3f))
                         },
                         label = "themeIcon",
                     ) { dark ->
-                        val spin by androidx.compose.animation.core.animateFloatAsState(if (dark) 360f else 0f, androidx.compose.animation.core.tween(600), label = "spin")
+                        val spin by androidx.compose.animation.core.animateFloatAsState(if (dark) 360f else 0f, grow, label = "spin")
                         androidx.compose.material3.Icon(
                             if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
                             if (dark) "Switch to light mode" else "Switch to dark mode",

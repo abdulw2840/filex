@@ -59,7 +59,7 @@ fun HeroCard(
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelLarge, color = fg.copy(alpha = 0.8f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelLarge, color = fg.copy(alpha = 0.8f), maxLines = 5, overflow = TextOverflow.Ellipsis)
                 }
                 trailing?.invoke()
             }

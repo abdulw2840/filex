@@ -112,7 +112,10 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     val right by vm.panes[1].state.collectAsState()
     val clip by vm.clip.collectAsState()
     val roots by vm.roots.collectAsState()
-    val tasks by vm.operations.tasks.collectAsState()
+    // Only how many: the progress of a copy changes many times a second.
+    val taskList = vm.operations.tasks.collectAsState()
+    val activeTasks by remember { androidx.compose.runtime.derivedStateOf { taskList.value.count { it.isActive } } }
+    val totalTasks by remember { androidx.compose.runtime.derivedStateOf { taskList.value.size } }
     val states = listOf(left, right)
     val active = states[activeIndex]
     val dual = settings.dualPane
@@ -267,8 +270,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         state = active,
                         dual = dual,
                         searching = searching,
-                        activeTasks = tasks.count { it.isActive },
-                        totalTasks = tasks.size,
+                        activeTasks = activeTasks,
+                        totalTasks = totalTasks,
                         showHidden = settings.showHidden,
                         bookmarked = active.path in settings.bookmarks,
                         onMenu = { scope.launch { drawer.open() } },
@@ -573,7 +576,13 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         dismissButton = { TextButton(onClick = { vm.setRecycleBin(false); askBin = false }) { Text("Delete right away") } },
     )
 
-    // ---- Task UI: conflicts always surface; progress dialog until sent to background.
+    TaskDialogs(vm, quiet = dialog != null, showTasks) { showTasks = false }
+}
+
+/** Conflicts always surface; the progress dialog stays until it's sent to the background. On its own: progress changes many times a second. */
+@Composable
+private fun TaskDialogs(vm: BrowserViewModel, quiet: Boolean, showTasks: Boolean, onHide: () -> Unit) {
+    val tasks by vm.operations.tasks.collectAsState()
     val conflict = tasks.firstOrNull { it.status is TaskStatus.Conflict }
     val shownId by vm.shownTask.collectAsState()
     val foreground = tasks.firstOrNull { it.id == shownId && it.isActive }
@@ -583,7 +592,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             onAnswer = { choice, all -> vm.answerConflict(conflict.id, choice, all) },
             onCancelTask = { vm.cancelTask(conflict.id) },
         )
-        foreground != null && dialog == null -> TaskDialog(
+        foreground != null && !quiet -> TaskDialog(
             foreground,
             onBackground = vm::backgroundTask,
             onCancel = { vm.cancelTask(foreground.id) },
@@ -592,8 +601,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     if (showTasks) {
         TasksSheet(
             tasks = tasks,
-            onDismiss = { showTasks = false },
-            onOpen = { id -> showTasks = false; vm.showTask(id) },
+            onDismiss = { onHide() },
+            onOpen = { id -> onHide(); vm.showTask(id) },
             onCancel = vm::cancelTask,
             onRemove = { vm.operations.dismiss(it) },
             onClearFinished = { vm.operations.clearFinished() },

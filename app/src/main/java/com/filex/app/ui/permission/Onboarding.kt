@@ -1,5 +1,6 @@
 package com.filex.app.ui.permission
 
+import androidx.compose.animation.togetherWith
 import kotlinx.coroutines.launch
 import android.Manifest
 import android.content.Context
@@ -27,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -138,7 +138,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
     androidx.activity.compose.BackHandler(enabled = pager.currentPage > 0) { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }
     // The page colour washes over the top of the screen and changes as you swipe.
     val tone = when (val pg = pager.currentPage) { 0, last -> TileToneLike.PRIMARY; else -> features[pg - 1].tone }
-    val wash by androidx.compose.animation.animateColorAsState(tone.container(cs), androidx.compose.animation.core.tween(500), label = "wash")
+    val wash by androidx.compose.animation.animateColorAsState(tone.container(cs), com.filex.app.ui.theme.motionEffects(), label = "wash")
 
     Surface(Modifier.fillMaxSize(), color = cs.surface) {
         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to wash.copy(alpha = 0.55f), 0.55f to cs.surface))) {
@@ -148,7 +148,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
                         if (pager.currentPage == last) stringResource(R.string.onb_last_step) else stringResource(R.string.onb_page_of, pager.currentPage + 1, total),
                         style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f),
                     )
-                    androidx.compose.animation.AnimatedVisibility(pager.currentPage < last, enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
+                    androidx.compose.animation.AnimatedVisibility(pager.currentPage < last, enter = androidx.compose.animation.fadeIn(com.filex.app.ui.theme.motionEffects()), exit = androidx.compose.animation.fadeOut(com.filex.app.ui.theme.motionFastEffects())) {
                         TextButton(onClick = { scope.launch { pager.animateScrollToPage(last) } }) { Text(stringResource(R.string.onb_skip)) }
                     }
                 }
@@ -248,8 +248,9 @@ fun OnboardingScreen(onDone: () -> Unit) {
                         enabled = pager.currentPage < last || storageOk,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
                     ) {
+                        val fades = com.filex.app.ui.theme.motionFastEffects<Float>()
                         androidx.compose.animation.AnimatedContent(
-                            when (pager.currentPage) { 0 -> 0; last -> 2; else -> 1 }, label = "cta",
+                            when (pager.currentPage) { 0 -> 0; last -> 2; else -> 1 }, transitionSpec = { androidx.compose.animation.fadeIn(fades) togetherWith androidx.compose.animation.fadeOut(fades) }, label = "cta",
                         ) { k ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(stringResource(when (k) { 0 -> R.string.onb_take_tour; 2 -> R.string.onb_get_started; else -> R.string.onb_next }), style = MaterialTheme.typography.titleMedium)
@@ -362,9 +363,8 @@ private fun featurePages() = listOf(
 @Composable
 private fun WelcomePage(offset: Float) {
     val cs = MaterialTheme.colorScheme
-    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "welcome")
-    val spin by t.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(9000, easing = androidx.compose.animation.core.LinearEasing)), label = "spin")
-    val breathe by t.animateFloat(0.96f, 1.04f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1800), androidx.compose.animation.core.RepeatMode.Reverse), label = "breathe")
+    val spin by com.filex.app.ui.theme.endless(0f, 360f, 9000)
+    val breathe by com.filex.app.ui.theme.endless(0.96f, 1.04f, 1800, back = true, rest = 1f)
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
     // Centred on tall screens, scrollable on short ones.
@@ -386,8 +386,8 @@ private fun WelcomePage(offset: Float) {
         }
         Spacer(Modifier.height(36.dp))
         androidx.compose.animation.AnimatedVisibility(
-            shown, enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(600)) +
-                androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(600)) { it / 3 },
+            shown, enter = androidx.compose.animation.fadeIn(com.filex.app.ui.theme.motionEffects()) +
+                androidx.compose.animation.slideInVertically(com.filex.app.ui.theme.motionSpatial()) { it / 3 },
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("filex", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold)
@@ -450,7 +450,7 @@ private fun FeaturePageView(p: FeaturePage, offset: Float) {
                 p.points.forEachIndexed { i, (icon, text) ->
                     androidx.compose.animation.AnimatedVisibility(
                         i < shown,
-                        enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInHorizontally { it / 4 },
+                        enter = androidx.compose.animation.fadeIn(com.filex.app.ui.theme.motionEffects()) + androidx.compose.animation.slideInHorizontally(com.filex.app.ui.theme.motionSpatial()) { it / 4 },
                     ) {
                         Row(
                             Modifier.fillMaxWidth().background(cs.surfaceContainerHigh).padding(horizontal = 14.dp, vertical = if (compact) 11.dp else 14.dp),
@@ -475,9 +475,8 @@ private fun FeaturePageView(p: FeaturePage, offset: Float) {
 private fun Orbit(p: FeaturePage, size: androidx.compose.ui.unit.Dp) {
     val cs = MaterialTheme.colorScheme
     val k = size / 240.dp
-    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "orbit")
-    val angle by t.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(16000, easing = androidx.compose.animation.core.LinearEasing)), label = "angle")
-    val bob by t.animateFloat(-6f, 6f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1600), androidx.compose.animation.core.RepeatMode.Reverse), label = "bob")
+    val angle = com.filex.app.ui.theme.endless(0f, 360f, 16_000)
+    val bob by com.filex.app.ui.theme.endless(-6f, 6f, 1600, back = true, rest = 0f)
     val density = androidx.compose.ui.platform.LocalDensity.current
     val radius = with(density) { (96.dp * k).toPx() }
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
@@ -487,9 +486,10 @@ private fun Orbit(p: FeaturePage, size: androidx.compose.ui.unit.Dp) {
         )
         Box(Modifier.size(192.dp * k).clip(CircleShape).background(cs.outlineVariant.copy(alpha = 0.25f)).padding(1.dp).clip(CircleShape).background(cs.surface.copy(alpha = 0.35f)))
         p.orbit.forEachIndexed { i, ic ->
-            val a = Math.toRadians((angle + i * 360f / p.orbit.size).toDouble())
             Box(
                 Modifier.graphicsLayer {
+                    // Read here, the page itself isn't built again for every frame.
+                    val a = Math.toRadians((angle.value + i * 360f / p.orbit.size).toDouble())
                     translationX = (kotlin.math.cos(a) * radius).toFloat()
                     translationY = (kotlin.math.sin(a) * radius).toFloat()
                 }.size(40.dp * k).clip(RoundedCornerShape(14.dp * k)).background(cs.surfaceContainerHighest),
@@ -509,8 +509,8 @@ private fun PagerDots(count: Int, current: Int) {
     val cs = MaterialTheme.colorScheme
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(count) { i ->
-            val w by androidx.compose.animation.core.animateDpAsState(if (i == current) 28.dp else 8.dp, androidx.compose.animation.core.spring(androidx.compose.animation.core.Spring.DampingRatioMediumBouncy), label = "dot")
-            val c by androidx.compose.animation.animateColorAsState(if (i == current) cs.primary else cs.outlineVariant, label = "dotc")
+            val w by androidx.compose.animation.core.animateDpAsState(if (i == current) 28.dp else 8.dp, com.filex.app.ui.theme.motionFastSpatial(), label = "dot")
+            val c by androidx.compose.animation.animateColorAsState(if (i == current) cs.primary else cs.outlineVariant, com.filex.app.ui.theme.motionFastEffects(), label = "dotc")
             Box(Modifier.size(w, 8.dp).clip(RoundedCornerShape(4.dp)).background(c))
         }
     }

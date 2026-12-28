@@ -18,6 +18,10 @@ object AppIcons {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
 
+    /** A fling past hundreds of APKs reads a few at a time; those that are gone from the screen by then aren't read at all. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val few = Dispatchers.IO.limitedParallelism(4)
+
     @Suppress("DEPRECATION")
     private fun load(context: Context, key: String, apkPath: String?): ImageBitmap? {
         cache.get(key)?.let { return it }
@@ -45,7 +49,11 @@ object AppIcons {
                 ai.sourceDir = apkPath
                 ai.publicSourceDir = apkPath
                 ai.loadIcon(pm)
-            } else pm.getApplicationIcon(key)
+            } else runCatching { pm.getApplicationIcon(key) }.getOrElse {
+                // Hidden from filex by the system: from its APK instead.
+                val apk = com.filex.app.core.apps.AppRepository.concealedApk(key) ?: return null
+                pm.getPackageArchiveInfo(apk, 0)?.applicationInfo?.apply { sourceDir = apk; publicSourceDir = apk }?.loadIcon(pm) ?: return null
+            }
         }.getOrNull() ?: return null
         val px = (48 * context.resources.displayMetrics.density).toInt().coerceAtLeast(48)
         val bmp = runCatching { drawable.toBitmap(px, px).asImageBitmap() }.getOrNull() ?: return null
@@ -56,13 +64,13 @@ object AppIcons {
     @Composable
     fun forPackage(pkg: String): ImageBitmap? {
         val ctx = LocalContext.current
-        return produceState(cache.get(pkg), pkg) { value = withContext(Dispatchers.IO) { load(ctx, pkg, null) } }.value
+        return produceState(cache.get(pkg), pkg) { value = cache.get(pkg) ?: withContext(few) { load(ctx, pkg, null) } }.value
     }
 
     @Composable
     fun forApk(path: String, modified: Long): ImageBitmap? {
         val ctx = LocalContext.current
         val key = "apk:$path:$modified"
-        return produceState(cache.get(key), key) { value = withContext(Dispatchers.IO) { load(ctx, key, path) } }.value
+        return produceState(cache.get(key), key) { value = cache.get(key) ?: withContext(few) { load(ctx, key, path) } }.value
     }
 }

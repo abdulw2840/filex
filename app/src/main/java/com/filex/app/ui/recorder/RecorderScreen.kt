@@ -149,7 +149,7 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
             item(key = "recorder") {
             Surface(
                 shape = RoundedCornerShape(32.dp), color = cs.surfaceContainer,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).animateContentSize(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).animateContentSize(com.filex.app.ui.theme.motionSpatial()),
             ) {
                 Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text(

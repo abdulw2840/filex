@@ -1,12 +1,6 @@
 package com.filex.app.ui.common
 
 import android.content.Context
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -125,9 +119,8 @@ fun FloatingTip(title: String, text: String, demo: HintDemo, onDismiss: () -> Un
 @Composable
 private fun HintDemoBox(demo: HintDemo) {
     val cs = MaterialTheme.colorScheme
-    val t by rememberInfiniteTransition(label = "hint").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart), label = "t",
-    )
+    // Standing still it shows the gesture halfway through.
+    val t by com.filex.app.ui.theme.endless(0f, 1f, 2600, rest = 0.5f)
     val ink = cs.onSecondaryContainer
     val accent = cs.primary
     Box(Modifier.size(84.dp).clip(RoundedCornerShape(18.dp)).background(cs.surface.copy(alpha = 0.55f))) {

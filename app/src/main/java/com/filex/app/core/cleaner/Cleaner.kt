@@ -150,10 +150,13 @@ class Cleaner(private val context: Context) {
         val installed = runCatching {
             context.packageManager.getInstalledPackages(PackageManager.MATCH_UNINSTALLED_PACKAGES).mapTo(HashSet()) { it.packageName }
         }.getOrDefault(HashSet())
+        // Apps the system hides from filex are still installed: their folders are not leftovers.
+        val hidden = com.filex.app.core.apps.SystemPackages.listed().keys
         val result = ArrayList<CleanItem>()
         // A broken or cut-short app list (an error, a hidden-apps restriction) would make every app's data look like
         // a leftover. Only trust it when it clearly is the full list.
         if (context.packageName !in installed || "android" !in installed || installed.size < 30) return result
+        installed += hidden
         // Android/media is left out on purpose: it's where apps keep things meant for you that stay after
         // uninstalling (WhatsApp's photos and videos, recordings). Calling that "leftover junk" deleted them.
         for (sub in listOf("Android/obb", "Android/data")) {

@@ -14,14 +14,14 @@ object NaturalOrder : Comparator<String> {
                 val si = i; val sj = j
                 while (i < a.length && a[i].isAsciiDigit()) i++
                 while (j < b.length && b[j].isAsciiDigit()) j++
-                val na = a.substring(si, i).trimStart('0')
-                val nb = b.substring(sj, j).trimStart('0')
-                if (na.length != nb.length) return na.length - nb.length
-                val c = na.compareTo(nb)
-                if (c != 0) return c
+                // Compared where they are: this runs hundreds of thousands of times for a big folder.
+                var x = si; var y = sj
+                while (x < i && a[x] == '0') x++
+                while (y < j && b[y] == '0') y++
+                if (i - x != j - y) return (i - x) - (j - y)
+                while (x < i) { val c = a[x] - b[y]; if (c != 0) return c; x++; y++ }
             } else {
-                val c = ca.lowercaseChar().compareTo(cb.lowercaseChar())
-                if (c != 0) return c
+                if (ca != cb) { val c = ca.lowercaseChar().compareTo(cb.lowercaseChar()); if (c != 0) return c }
                 i++; j++
             }
         }

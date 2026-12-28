@@ -216,8 +216,9 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
             }
             keptBack += kept.map { File(it.path).name }
             val pm = getApplication<android.app.Application>().packageManager
+            val listed by lazy { com.filex.app.core.apps.SystemPackages.listed().keys }
             @Suppress("DEPRECATION")
-            val installed = { p: String -> runCatching { pm.getPackageInfo(p, android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES) }.isSuccess }
+            val installed = { p: String -> p in listed || runCatching { pm.getPackageInfo(p, android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES) }.isSuccess }
             Cleaner.clean(toClean, this, graph.recycleBin, installed) { item, toBin -> if (toBin) binned.incrementAndGet() else gone += item }
         }
         _ui.value = _ui.value.copy(results = null, selected = emptySet(), cleaning = true, done = null)
@@ -473,14 +474,16 @@ private fun StatTile(label: String, value: String, bg: androidx.compose.ui.graph
 private fun CleanDone(r: CleanResult, modifier: Modifier, onScan: () -> Unit, onClose: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val progress = remember(r) { androidx.compose.animation.core.Animatable(0f) }
+    val motion = com.filex.app.ui.theme.LocalMotion.current
     LaunchedEffect(r) {
+        if (!motion) { progress.snapTo(1f); return@LaunchedEffect }
         kotlinx.coroutines.delay(200)
         progress.animateTo(1f, androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.FastOutSlowInEasing))
     }
     val p = progress.value
     val pop by androidx.compose.animation.core.animateFloatAsState(
         if (p > 0.85f) 1f else 0f,
-        androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 300f), label = "pop",
+        if (motion) androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 300f) else androidx.compose.animation.core.snap(), label = "pop",
     )
     val total = r.total.coerceAtLeast(1).toFloat()
     val before = r.usedBefore / total
@@ -663,7 +666,8 @@ private fun AnalyzerOverview(
         else if (system > 0) add(Slice(null, "System & apps", system, androidx.compose.ui.graphics.Color(0xFFBDBDBD)))
     }
     val sweepAnim = remember { androidx.compose.animation.core.Animatable(0f) }
-    LaunchedEffect(a) { sweepAnim.snapTo(0f); sweepAnim.animateTo(1f, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+    val motion = com.filex.app.ui.theme.LocalMotion.current
+    LaunchedEffect(a) { if (!motion) { sweepAnim.snapTo(1f); return@LaunchedEffect }; sweepAnim.snapTo(0f); sweepAnim.animateTo(1f, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
     // Kept duplicate copies are never deleted, so they don't count towards what can be freed.
     val cleanable = ui.results?.let { r -> r.filterKeys { it.selectByDefault }.values.flatten().filter { !it.keep && !it.review }.sumOf { it.size } }
     val dupes = ui.results?.get(CleanCategory.DUPLICATES).orEmpty()
@@ -688,7 +692,7 @@ private fun AnalyzerOverview(
                         androidx.compose.runtime.key(sl.label) {
                             androidx.compose.animation.core.animateFloatAsState(
                                 if (pointed == sl.label) 1f else 0f,
-                                androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 380f), label = "pop",
+                                if (motion) androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 380f) else androidx.compose.animation.core.snap(), label = "pop",
                             )
                         }
                     }

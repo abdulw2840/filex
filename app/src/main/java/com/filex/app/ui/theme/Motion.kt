@@ -8,6 +8,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -106,3 +107,27 @@ fun <T> motionFastEffects(): androidx.compose.animation.core.FiniteAnimationSpec
 @androidx.compose.runtime.Composable
 fun <T> motionEffects(): androidx.compose.animation.core.FiniteAnimationSpec<T> =
     if (LocalMotion.current) androidx.compose.material3.MaterialTheme.motionScheme.defaultEffectsSpec() else androidx.compose.animation.core.snap()
+
+/** Something that opens downwards and closes again. */
+@androidx.compose.runtime.Composable
+fun Unfold(visible: Boolean, modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier, content: @androidx.compose.runtime.Composable () -> Unit) =
+    androidx.compose.animation.AnimatedVisibility(
+        visible, modifier,
+        enter = fadeIn(motionEffects()) + androidx.compose.animation.expandVertically(motionSpatial()),
+        exit = fadeOut(motionFastEffects()) + androidx.compose.animation.shrinkVertically(motionSpatial()),
+    ) { content() }
+
+/**
+ * A movement without end, from [from] to [to] in [millis] (there and back if [back]); standing still at [rest] with
+ * animations off. Read it while drawing (in a graphicsLayer), not while composing: it changes with every frame.
+ */
+@androidx.compose.runtime.Composable
+fun endless(from: Float, to: Float, millis: Int, back: Boolean = false, rest: Float = from): androidx.compose.runtime.State<Float> =
+    if (!LocalMotion.current) androidx.compose.runtime.rememberUpdatedState(rest)
+    else androidx.compose.animation.core.rememberInfiniteTransition(label = "endless").animateFloat(
+        from, to,
+        androidx.compose.animation.core.infiniteRepeatable(
+            if (back) tween(millis) else tween(millis, easing = LinearEasing),
+            if (back) androidx.compose.animation.core.RepeatMode.Reverse else androidx.compose.animation.core.RepeatMode.Restart,
+        ), label = "endless",
+    )

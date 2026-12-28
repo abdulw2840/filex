@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.first
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.automirrored.rounded.Send
 import kotlinx.coroutines.launch
@@ -208,15 +207,11 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                 // ------------------------------------------------------------ RECEIVE
                 0 -> {
                     item {
-                        val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "pulse")
-                        val scale by pulse.animateFloat(
-                            0.94f, if (running) 1.07f else 0.94f,
-                            androidx.compose.animation.core.infiniteRepeatable<Float>(androidx.compose.animation.core.tween<Float>(1300), androidx.compose.animation.core.RepeatMode.Reverse),
-                            label = "scale",
-                        )
+                        // Only beats while it's on: at rest nothing is drawn again and again.
+                        val beat = if (running) com.filex.app.ui.theme.endless(0.94f, 1.07f, 1300, back = true, rest = 1f) else null
                         Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(
-                                Modifier.size(124.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
+                                Modifier.size(124.dp).graphicsLayer { val k = beat?.value ?: 0.94f; scaleX = k; scaleY = k }.clip(CircleShape)
                                     .background(if (running) cs.primaryContainer else cs.surfaceContainerHigh)
                                     .clickable { if (running) LocalSendService.stop(context) else LocalSendService.start(context) },
                                 contentAlignment = Alignment.Center,

@@ -163,7 +163,7 @@ private fun FileListCard(ws: PdfWorkspace, title: String, images: Boolean, onAdd
         ) { i, f, dragging ->
             key(f.path) {
                 ReorderableItem {
-                    val elevation by animateDpAsState(if (dragging) 8.dp else 0.dp, label = "lift")
+                    val elevation by animateDpAsState(if (dragging) 8.dp else 0.dp, com.filex.app.ui.theme.motionFastSpatial(), label = "lift")
                     Surface(shape = RoundedCornerShape(14.dp), shadowElevation = elevation,
                         color = if (dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
                         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -274,7 +274,7 @@ private fun OrganizePanel(ws: PdfWorkspace) {
         ) {
             itemsIndexed(order, key = { _, p -> p }) { pos, orig ->
                 ReorderableItem(reorder, key = orig) { dragging ->
-                    val elevation by animateDpAsState(if (dragging) 10.dp else 0.dp, label = "lift")
+                    val elevation by animateDpAsState(if (dragging) 10.dp else 0.dp, com.filex.app.ui.theme.motionFastSpatial(), label = "lift")
                     Surface(
                         shape = RoundedCornerShape(14.dp), shadowElevation = elevation,
                         color = if (dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,

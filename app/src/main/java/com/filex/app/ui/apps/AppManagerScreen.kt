@@ -10,14 +10,15 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -133,6 +134,11 @@ import com.filex.app.util.Format
 import com.filex.app.util.Intents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.filex.app.ui.theme.LocalMotion
+import com.filex.app.ui.theme.motionEffects
+import com.filex.app.ui.theme.motionFastEffects
+import com.filex.app.ui.theme.motionFastSpatial
+import com.filex.app.ui.theme.motionSpatial
 
 private sealed interface Confirm {
     data class ClearData(val apps: List<AppEntry>) : Confirm
@@ -176,6 +182,8 @@ fun AppManagerScreen(onClose: () -> Unit) {
     val ui by vm.ui.collectAsState()
     val busy by vm.busy.collectAsState()
     val access by vm.access.collectAsState()
+    val motion = LocalMotion.current
+    val fades = motionFastEffects<Float>(); val sizes = motionFastSpatial<androidx.compose.ui.unit.IntSize>()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var details by remember { mutableStateOf<String?>(null) }
@@ -229,7 +237,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                     else IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 },
                 title = {
-                    AnimatedContent(selecting, label = "title") { sel ->
+                    AnimatedContent(selecting, transitionSpec = { fadeIn(fades) togetherWith fadeOut(fades) using SizeTransform(clip = false) { _, _ -> sizes } }, label = "title") { sel ->
                         if (sel) Text("${ui.selection.size} selected", fontWeight = FontWeight.SemiBold)
                         else Text("Apps", fontWeight = FontWeight.SemiBold)
                     }
@@ -249,7 +257,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                AnimatedVisibility(searching || ui.query.isNotEmpty(), enter = fadeIn() + slideInVertically(), exit = fadeOut() + slideOutVertically()) {
+                AnimatedVisibility(searching || ui.query.isNotEmpty(), enter = fadeIn(motionEffects()) + expandVertically(motionSpatial()), exit = fadeOut(motionFastEffects()) + shrinkVertically(motionSpatial())) {
                     SearchField(ui.query, vm::setQuery) { vm.setQuery(""); searching = false }
                 }
                 if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
@@ -284,7 +292,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                                 first = i == 0, last = i == ui.apps.lastIndex,
                                 onClick = { if (selecting) vm.toggle(app.pkg) else details = app.pkg },
                                 onLongClick = { vm.toggle(app.pkg) },
-                                modifier = Modifier.animateItem(),
+                                modifier = if (motion) Modifier.animateItem() else Modifier,
                             )
                         }
                     }
@@ -293,7 +301,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
             // Floating toolbar for the selected apps.
             AnimatedVisibility(
                 selecting, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
-                enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it },
+                enter = fadeIn(motionEffects()) + slideInVertically(motionSpatial()) { it }, exit = fadeOut(motionFastEffects()) + slideOutVertically(motionSpatial()) { it },
             ) {
                 SelectionToolbar(
                     apps = vm.selectedApps(),
@@ -476,7 +484,7 @@ private fun Overview(ui: AppListUi, access: String, modifier: Modifier = Modifie
     val user = ui.counts[AppFilter.USER] ?: 0
     val system = ui.counts[AppFilter.SYSTEM] ?: 0
     val total = (ui.userBytes + ui.systemBytes).coerceAtLeast(1)
-    val userShare by animateFloatAsState((ui.userBytes.toFloat() / total).coerceIn(0.02f, 0.98f), label = "share")
+    val userShare by animateFloatAsState((ui.userBytes.toFloat() / total).coerceIn(0.02f, 0.98f), motionSpatial(), label = "share")
     Surface(shape = RoundedCornerShape(24.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.Top) {
@@ -548,9 +556,9 @@ private fun FilterBar(selected: AppFilter, counts: Map<AppFilter, Int>, trackers
         ) {
             AppFilter.entries.forEach { f ->
                 val sel = f == selected
-                val bg by animateColorAsState(if (sel) cs.secondaryContainer else Color.Transparent, label = "tab")
-                val fg by animateColorAsState(if (sel) cs.onSecondaryContainer else cs.onSurfaceVariant, label = "tabfg")
-                val corner by animateDpAsState(if (sel) 18.dp else 24.dp, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "corner")
+                val bg by animateColorAsState(if (sel) cs.secondaryContainer else Color.Transparent, motionFastEffects(), label = "tab")
+                val fg by animateColorAsState(if (sel) cs.onSecondaryContainer else cs.onSurfaceVariant, motionFastEffects(), label = "tabfg")
+                val corner by animateDpAsState(if (sel) 18.dp else 24.dp, motionFastSpatial(), label = "corner")
                 Column(
                     Modifier.weight(1f).clip(RoundedCornerShape(corner)).background(bg).clickable { onPick(f) }.padding(vertical = 8.dp, horizontal = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -658,6 +666,7 @@ private fun StatusPills(app: AppEntry) {
         app.state == AppState.HIDDEN -> Pill("Hidden", cs.tertiary, Icons.Rounded.VisibilityOff)
         app.frozen -> Pill("Frozen", cs.primary, Icons.Rounded.AcUnit)
     }
+    if (app.concealed) Pill("Hidden by the system", cs.tertiary, Icons.Rounded.VisibilityOff)
 }
 
 /** Grouped list: rows share one rounded container (big outer corners, small inner ones). */
@@ -672,7 +681,7 @@ private fun AppRow(
         topStart = if (first) big else small, topEnd = if (first) big else small,
         bottomStart = if (last) big else small, bottomEnd = if (last) big else small,
     )
-    val bg by animateColorAsState(if (selected) cs.secondaryContainer else cs.surfaceContainerLow, label = "row")
+    val bg by animateColorAsState(if (selected) cs.secondaryContainer else cs.surfaceContainerLow, motionFastEffects(), label = "row")
     Row(
         modifier.fillMaxWidth().clip(shape).background(bg)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
@@ -680,7 +689,8 @@ private fun AppRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The icon turns into a tick when picked (and back).
-        AnimatedContent(selected, transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) }, label = "pick") { sel ->
+        val turn = motionFastSpatial<Float>(); val fade = motionFastEffects<Float>()
+        AnimatedContent(selected, transitionSpec = { (scaleIn(turn) + fadeIn(fade)) togetherWith (scaleOut(turn) + fadeOut(fade)) }, label = "pick") { sel ->
             if (sel) Box(Modifier.size(46.dp).clip(RoundedCornerShape(16.dp)).background(cs.primary), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.Check, null, tint = cs.onPrimary)
             } else Box(Modifier.alpha(if (app.frozen || app.state != AppState.INSTALLED) 0.5f else 1f)) { AppIcon(app.pkg, 46) }
@@ -693,7 +703,7 @@ private fun AppRow(
                 style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             val t = trackers?.takeIf { it.trackers > 0 }
-            if (t != null || app.frozen || app.state != AppState.INSTALLED) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (t != null || app.frozen || app.concealed || app.state != AppState.INSTALLED) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusPills(app)
                 if (t != null) Pill(
                     when {
@@ -931,7 +941,7 @@ private fun ActionRow(
             Icon(icon, null, tint = tone)
         }
         Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f).animateContentSize()) {
+        Column(Modifier.weight(1f).animateContentSize(motionSpatial())) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (tone == cs.error) cs.error else cs.onSurface)
             when (state) {
                 is RowState.Done -> ResultLine(state.outcome)
@@ -953,7 +963,7 @@ private fun TrackersHeader(ui: AppListUi, busy: Boolean, onBlockSafe: () -> Unit
     val apps = ui.apps.size
     val total = ui.apps.sumOf { ui.trackers[it.pkg]?.trackers ?: 0 }
     val blocked = ui.apps.sumOf { ui.trackers[it.pkg]?.blocked ?: 0 }
-    val progress by animateFloatAsState(if (total == 0) 0f else blocked.toFloat() / total, label = "blocked")
+    val progress by animateFloatAsState(if (total == 0) 0f else blocked.toFloat() / total, motionSpatial(), label = "blocked")
     Surface(
         shape = RoundedCornerShape(28.dp), color = cs.tertiaryContainer, contentColor = cs.onTertiaryContainer,
         modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp).padding(bottom = 4.dp).fillMaxWidth(),

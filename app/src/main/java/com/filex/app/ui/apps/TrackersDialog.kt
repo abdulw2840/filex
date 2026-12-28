@@ -115,7 +115,7 @@ fun TrackersDialog(pkg: String, label: String, onDismiss: () -> Unit, onChanged:
                                 val risk = if (safe.isEmpty()) risky.firstOrNull()?.risk else null
                                 Column(
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHighest)
-                                        .animateContentSize().padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                                        .animateContentSize(com.filex.app.ui.theme.motionSpatial()).padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         if (canBlock) Checkbox(on, { ticked = if (on) ticked - main.toSet() else ticked + main })

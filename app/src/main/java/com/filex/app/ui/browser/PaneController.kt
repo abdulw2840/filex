@@ -171,12 +171,20 @@ class PaneController(
     private fun load(keepSelection: Boolean) {
         loadJob?.cancel()
         val target = path
+        val before = raw
+        val wanted = options
         _state.update { it.copy(loading = true) }
         loadJob = scope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
                     // The same path twice (an odd root listing) would crash the list, which needs one row per path.
-                    Result.success(Triple(fs.list(target).distinctBy { it.path }, fs.freeSpace(target), fs.totalSpace(target)))
+                    val found = fs.list(target).distinctBy { it.path }
+                    // Folder item counts we already know (refresh) are kept, so rows don't flicker.
+                    val known = if (before.isEmpty()) emptyMap() else before.associate { it.path to it.childCount }
+                    val items = if (known.isEmpty()) found
+                        else found.map { if (it.isDirectory && it.childCount < 0) known[it.path]?.takeIf { c -> c >= 0 }?.let { c -> it.copy(childCount = c) } ?: it else it }
+                    // Sorted here: thousands of names would hold up the screen.
+                    Result.success(Loaded(items, visible(items, wanted), fs.freeSpace(target), fs.totalSpace(target)))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: FsException) {
@@ -189,19 +197,18 @@ class PaneController(
             }
             if (target != path) return@launch
             result.fold(
-                onSuccess = { (list, free, total) ->
-                    // Folder item counts we already know (refresh) are kept, so rows don't flicker.
-                    val known = raw.associate { it.path to it.childCount }
-                    raw = list.map { if (it.isDirectory && it.childCount < 0) known[it.path]?.takeIf { c -> c >= 0 }?.let { c -> it.copy(childCount = c) } ?: it else it }
+                onSuccess = { (list, sorted, free, total) ->
+                    raw = list
+                    sortedCache = (list to wanted.copy(fuzzy = false)) to sorted
                     // Taken once, outside update {} (which may run its block again).
                     val toSelect = pendingSelect
                     pendingSelect = emptySet()
                     _state.update { s ->
-                        val paths = list.mapTo(HashSet()) { it.path }
+                        val paths by lazy(LazyThreadSafetyMode.NONE) { list.mapTo(HashSet()) { it.path } }
                         val sel = if (toSelect.isNotEmpty()) toSelect.filterTo(HashSet()) { it in paths }
                             // Subfolder results: selections below this folder are kept (the search re-run prunes the gone ones).
                             else if (s.deep) (if (keepSelection) s.selection else emptySet())
-                            else if (keepSelection) s.selection.filterTo(HashSet()) { it in paths } else emptySet()
+                            else if (keepSelection && s.selection.isNotEmpty()) s.selection.filterTo(HashSet()) { it in paths } else emptySet()
                         rebuild(s.copy(loading = false, error = null, free = free, total = total, selection = sel, passwordFor = null))
                     }
                     countChildren(target)
@@ -233,7 +240,10 @@ class PaneController(
                 }
                 if (target != path) return@launch
                 val fill: (FileItem) -> FileItem = { f -> counts[f.path]?.let { c -> f.copy(childCount = c) } ?: f }
-                raw = raw.map(fill)
+                val old = raw
+                raw = old.map(fill)
+                // The order stays, so typing in the search after this doesn't sort everything again.
+                sortedCache?.takeIf { it.first.first === old }?.let { (key, sorted) -> sortedCache = (raw to key.second) to sorted.map(fill) }
                 // Counts don't change the order, so the visible list is patched in place (no re-sort).
                 _state.update { st -> st.copy(items = st.items.map(fill)) }
             }
@@ -275,11 +285,11 @@ class PaneController(
             // Path -> score, for ranking fuzzy results.
             val scores = HashMap<String, Int>()
             var lastPush = 0L
-            fun push(done: Boolean) {
-                val byOrder = comparator(options.sort)
-                val list = synchronized(found) {
-                    if (match.ranked) found.sortedWith(compareByDescending<FileItem> { scores[it.path] ?: 0 }.then(byOrder))
-                    else found.sortedWith(byOrder)
+            suspend fun push(done: Boolean) {
+                // Nothing is added meanwhile: the walk waits for this. Sorted off the main thread.
+                val list = withContext(Dispatchers.Default) {
+                    val inOrder = sortFiles(found, options.sort)
+                    if (match.ranked) inOrder.sortedByDescending { scores[it.path] ?: 0 } else inOrder
                 }
                 val folders = list.count { it.isDirectory }
                 // When finished, selections of results that are gone (or no longer match) are dropped: actions only touch what's shown.
@@ -334,18 +344,21 @@ class PaneController(
     /** The folder's entries sorted once; typing in the filter only narrows this list (no re-sort per key). */
     private var sortedCache: Pair<Pair<List<FileItem>, ViewOptions>, List<FileItem>>? = null
 
+    /** A folder's entries, the same in the order they're shown, and the room on its storage. */
+    private data class Loaded(val items: List<FileItem>, val sorted: List<FileItem>, val free: Long, val total: Long)
+
+    private fun visible(items: List<FileItem>, o: ViewOptions): List<FileItem> = sortFiles(
+        // filex's own recycle bin and vault folders are never shown as folders.
+        items.filter { (o.showHidden || !it.isHidden) && it.name !in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS }, o.sort,
+    )
+
     private fun rebuild(s: PaneState): PaneState {
         if (s.deep) return s
         val q = s.filter.trim()
         // Switching fuzzy search on or off doesn't need a re-sort.
         val key = raw to options.copy(fuzzy = false)
         val sorted = sortedCache?.takeIf { it.first.first === raw && it.first.second == key.second }?.second
-            ?: raw.asSequence()
-                .filter { options.showHidden || !it.isHidden }
-                // filex's own recycle bin and vault folders are never shown as folders.
-                .filter { it.name !in com.filex.app.core.trash.RecycleBin.HIDDEN_ROOT_DIRS }
-                .sortedWith(comparator(options.sort))
-                .toList().also { sortedCache = key to it }
+            ?: visible(raw, options).also { sortedCache = key to it }
         val visible = if (q.isEmpty()) sorted else filtered(sorted, com.filex.app.core.search.NameMatcher.compile(q, options.fuzzy))
         val folders = visible.count { it.isDirectory }
         // Selection follows what's shown: items hidden by the filter or the hidden-files setting are never acted on.
@@ -365,15 +378,25 @@ class PaneController(
         return hits.map { it.first }
     }
 
-    private fun comparator(o: SortOptions): Comparator<FileItem> {
-        val byName = Comparator<FileItem> { a, b -> NaturalOrder.compare(a.name, b.name) }
-        var c: Comparator<FileItem> = when (o.by) {
-            SortBy.NAME -> byName
-            SortBy.SIZE -> compareBy<FileItem> { it.size }.then(byName)
-            SortBy.DATE -> compareBy<FileItem> { it.lastModified }.then(byName)
-            SortBy.TYPE -> compareBy<FileItem> { FileTypes.kindOf(it).ordinal }.thenBy { it.extension }.then(byName)
+}
+
+/** [items] in the order [o] asks for. */
+internal fun sortFiles(items: List<FileItem>, o: SortOptions): List<FileItem> {
+    // What kind a file is takes a moment to find out: once for each, not at every comparison.
+    class Row(val item: FileItem, val kind: Int, val ext: String)
+    val typed = o.by == SortBy.TYPE
+    val rows = items.map { if (typed) Row(it, FileTypes.kindOf(it).ordinal, it.extension) else Row(it, 0, "") }
+    val c = Comparator<Row> { a, b ->
+        val x = a.item; val y = b.item
+        if (o.foldersFirst && x.isDirectory != y.isDirectory) return@Comparator if (x.isDirectory) -1 else 1
+        var r = when (o.by) {
+            SortBy.NAME -> 0
+            SortBy.SIZE -> x.size.compareTo(y.size)
+            SortBy.DATE -> x.lastModified.compareTo(y.lastModified)
+            SortBy.TYPE -> a.kind.compareTo(b.kind).let { k -> if (k != 0) k else a.ext.compareTo(b.ext) }
         }
-        if (!o.ascending) c = c.reversed()
-        return if (o.foldersFirst) compareBy<FileItem> { !it.isDirectory }.then(c) else c
+        if (r == 0) r = NaturalOrder.compare(x.name, y.name)
+        if (o.ascending) r else -r
     }
+    return rows.sortedWith(c).map { it.item }
 }

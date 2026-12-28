@@ -23,6 +23,8 @@ data class AppEntry(
     val updated: Long,
     val targetSdk: Int,
     val dataDir: String?,
+    /** The system leaves it out of the list apps get (a sandboxed or hidden app on some systems). */
+    val concealed: Boolean = false,
 ) {
     val frozen: Boolean get() = !enabled
     val isSplit: Boolean get() = apks.size > 1
@@ -47,7 +49,27 @@ object AppRepository {
             }
             entry(pm, pi, ai, state)
         }.collect(java.util.stream.Collectors.toList()).filterNotNull()
-        return refineWithRoot(list)
+        val left = if (RootShell.privileged()) runCatching { concealed(context) { p -> list.none { it.pkg == p } } }.getOrDefault(emptyList()) else emptyList()
+        return refineWithRoot(list + left)
+    }
+
+    /** APKs of [concealed] apps: their icons can't be asked for by name. */
+    private val concealedApks = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun concealedApk(pkg: String): String? = concealedApks[pkg]
+
+    /** Apps `pm` knows that Android didn't tell filex about, those [wanted]; read from their APKs. */
+    private fun concealed(context: Context, wanted: (String) -> Boolean): List<AppEntry> {
+        val left = SystemPackages.listed().filterKeys(wanted)
+        if (left.isEmpty()) return emptyList()
+        val pm = context.packageManager
+        val system = SystemPackages.ofSystem()
+        return left.map { (pkg, apk) ->
+            concealedApks[pkg] = apk
+            val pi = runCatching { pm.getPackageArchiveInfo(apk, 0) }.getOrNull()?.takeIf { it.packageName == pkg }
+            val ai = pi?.applicationInfo?.apply { sourceDir = apk; publicSourceDir = apk }
+            if (pi != null && ai != null) entry(pm, pi, ai, AppState.INSTALLED).copy(system = pkg in system, installed = 0, updated = 0, dataDir = "/data/user/0/$pkg", concealed = true)
+            else AppEntry(pkg, pkg, "", 0, pkg in system, true, AppState.INSTALLED, listOf(apk), runCatching { File(apk).length() }.getOrDefault(0L), 0, 0, 0, "/data/user/0/$pkg", concealed = true)
+        }
     }
 
     /**
@@ -55,7 +77,7 @@ object AppRepository {
      * (and may report no APK paths, hence "0 B"). With root, ask the system directly for those.
      */
     private fun refineWithRoot(list: List<AppEntry>): List<AppEntry> {
-        val odd = list.filter { it.state != AppState.INSTALLED || it.apkSize == 0L }
+        val odd = list.filter { it.state != AppState.INSTALLED || it.apkSize == 0L || it.concealed }
         if (odd.isEmpty() || !RootShell.privileged()) return list
         val script = odd.joinToString("; ") { a ->
             val p = RootShell.q(a.pkg)
@@ -105,7 +127,7 @@ object AppRepository {
             else -> AppState.INSTALLED
         }
         entry(pm, pi, ai, state)
-    }.getOrNull()
+    }.getOrNull() ?: runCatching { if (RootShell.privileged()) refineWithRoot(concealed(context) { it == pkg }).firstOrNull() else null }.getOrNull()
 
     @Suppress("DEPRECATION")
     private fun entry(pm: PackageManager, pi: PackageInfo, ai: ApplicationInfo, state: AppState): AppEntry {

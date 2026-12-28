@@ -1,7 +1,6 @@
 package com.filex.app.ui.media
 
 import androidx.compose.material.icons.rounded.HideSource
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.ColumnScope
@@ -541,8 +540,9 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         info = withContext(Dispatchers.IO) { VideoTools.info(f) }
         thumb = withContext(Dispatchers.IO) {
             runCatching {
-                val r = android.media.MediaMetadataRetriever(); r.setDataSource(f.path)
+                val r = android.media.MediaMetadataRetriever()
                 try {
+                    r.setDataSource(f.path)
                     (if (android.os.Build.VERSION.SDK_INT >= 27) {
                         r.getScaledFrameAtTime(1_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 320)
                     } else {
@@ -634,8 +634,9 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                         value = withContext(Dispatchers.IO) {
                             runCatching {
                                 val path = file ?: return@runCatching null
-                                val r = android.media.MediaMetadataRetriever(); r.setDataSource(path)
+                                val r = android.media.MediaMetadataRetriever()
                                 try {
+                                    r.setDataSource(path)
                                     (if (android.os.Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(at * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 640, 640)
                                     else r.getFrameAtTime(at * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST))?.asImageBitmap()
                                 } finally { r.release() }
@@ -1100,15 +1101,14 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
 @Composable
 private fun ColumnScope.EmptyHero(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, points: List<Pair<androidx.compose.ui.graphics.vector.ImageVector, String>>, button: String, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val spin = androidx.compose.animation.core.rememberInfiniteTransition(label = "hero")
-    val angle by spin.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(24000, easing = androidx.compose.animation.core.LinearEasing)), label = "spin")
+    val angle = com.filex.app.ui.theme.endless(0f, 360f, 24_000)
     Column(
         Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Spacer(Modifier.weight(1f, fill = false).height(8.dp))
         Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = angle }.clip(androidx.compose.material3.MaterialShapes.Cookie9Sided.toShape()).background(cs.primaryContainer))
+            Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = angle.value }.clip(androidx.compose.material3.MaterialShapes.Cookie9Sided.toShape()).background(cs.primaryContainer))
             Icon(icon, null, Modifier.size(56.dp), tint = cs.onPrimaryContainer)
         }
         Spacer(Modifier.height(20.dp))

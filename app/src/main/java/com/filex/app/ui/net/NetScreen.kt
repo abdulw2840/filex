@@ -1,7 +1,6 @@
 package com.filex.app.ui.net
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -476,7 +475,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
             // Lifted above the keyboard; the test result sits here, always in view.
             Surface(color = cs.surfaceContainer) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AnimatedVisibility(test != null) { TestCard(test, startPath, onRefuse = { test = null }, onTrust = { r ->
+                    com.filex.app.ui.theme.Unfold(test != null) { TestCard(test, startPath, onRefuse = { test = null }, onTrust = { r ->
                         trusted = r.ask.fingerprint
                         trustedFor = r.address
                         runTest()
@@ -530,7 +529,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                         ) { Text(label) }
                     }
                 }
-                AnimatedVisibility(protocol.isTls) {
+                com.filex.app.ui.theme.Unfold(protocol.isTls) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("TLS", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
                         FilterChip(protocol == RemoteProtocol.FTPS, { setProtocol(RemoteProtocol.FTPS) }, label = { Text("Explicit · 21") })
@@ -566,7 +565,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
             }
             FxCard("Login") {
                 if (isFtp) FxSwitchRow("Log in as a guest", "Anonymous, for public servers", anonymous) { anonymous = it; test = null }
-                AnimatedVisibility(!guest) {
+                com.filex.app.ui.theme.Unfold(!guest) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             user, { user = it.filterNot { c -> c == '\n' || c == '\r' }; test = null }, label = { Text("User name") }, singleLine = true,
@@ -603,7 +602,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                         FilledTonalButton(onClick = { picking = true }) { Text(if (shownKey == null) "Choose" else "Change") }
                     }
                     keyError?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
-                    AnimatedVisibility(shownKey != null) {
+                    com.filex.app.ui.theme.Unfold(shownKey != null) {
                         OutlinedTextField(
                             passphrase, { passphrase = it; keyError = null; test = null }, label = { Text("Key passphrase (if it has one)") }, singleLine = true,
                             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -624,7 +623,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                     }
                     Icon(if (advanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (advanced) "Hide" else "Show")
                 }
-                AnimatedVisibility(advanced) {
+                com.filex.app.ui.theme.Unfold(advanced) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             name, { name = it }, label = { Text("Name (optional)") }, placeholder = { Text(host.ifBlank { "My NAS" }) }, singleLine = true,
@@ -828,18 +827,18 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
                 FxSwitchRow("Read-only", "Others can open and download, but not change, add or delete anything", config.readOnly, enabled = !locked) {
                     change(config.copy(readOnly = it, anonymous = config.anonymous && it))
                 }
-                AnimatedVisibility(config.readOnly) {
+                com.filex.app.ui.theme.Unfold(config.readOnly) {
                     FxSwitchRow("Guests without a password", "FTP only: anyone on this network can browse and download", config.anonymous, enabled = !locked) {
                         change(config.copy(anonymous = it))
                     }
                 }
                 HorizontalDivider()
                 FxSwitchRow("SFTP", "Encrypted. Works with most file apps on computers and phones", config.sftp, enabled = !locked) { change(config.copy(sftp = it)) }
-                AnimatedVisibility(config.sftp) {
+                com.filex.app.ui.theme.Unfold(config.sftp) {
                     PortField(sftpPortText, enabled = !locked) { t -> sftpPortText = t; t.toIntOrNull()?.let { change(config.copy(sftpPort = it)) } }
                 }
                 FxSwitchRow("FTP", "Unencrypted. For older devices and apps that only speak FTP", config.ftp, enabled = !locked) { change(config.copy(ftp = it)) }
-                AnimatedVisibility(config.ftp) {
+                com.filex.app.ui.theme.Unfold(config.ftp) {
                     PortField(ftpPortText, enabled = !locked) { t -> ftpPortText = t; t.toIntOrNull()?.let { change(config.copy(ftpPort = it)) } }
                 }
                 HorizontalDivider()

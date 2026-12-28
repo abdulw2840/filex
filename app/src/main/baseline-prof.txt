@@ -1,0 +1,18 @@
+# Code that runs whenever filex starts, a folder opens or a list is scrolled: Android prepares it when the app is
+# installed instead of working it out while it's being used.
+HSPLcom/filex/app/*;->**(**)**
+HSPLcom/filex/app/data/**->**(**)**
+HSPLcom/filex/app/core/fs/**->**(**)**
+HSPLcom/filex/app/core/ops/**->**(**)**
+HSPLcom/filex/app/core/search/**->**(**)**
+HSPLcom/filex/app/core/archive/ArchivePaths**->**(**)**
+HSPLcom/filex/app/ui/*;->**(**)**
+HSPLcom/filex/app/ui/browser/**->**(**)**
+HSPLcom/filex/app/ui/common/**->**(**)**
+HSPLcom/filex/app/ui/theme/**->**(**)**
+HSPLcom/filex/app/util/**->**(**)**
+Lcom/filex/app/*;
+Lcom/filex/app/data/**;
+Lcom/filex/app/core/fs/**;
+Lcom/filex/app/ui/browser/**;
+Lcom/filex/app/ui/theme/**;

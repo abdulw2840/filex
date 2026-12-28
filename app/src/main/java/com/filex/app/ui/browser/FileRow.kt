@@ -1,5 +1,6 @@
 package com.filex.app.ui.browser
 
+import kotlinx.coroutines.currentCoroutineContext
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.drawBehind
@@ -72,14 +73,18 @@ fun FileRow(
     val cs = MaterialTheme.colorScheme
     // Three soft pulses, then it settles back.
     val pulse = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
-    androidx.compose.runtime.LaunchedEffect(highlighted) {
-        if (highlighted) {
+    val motion = com.filex.app.ui.theme.LocalMotion.current
+    androidx.compose.runtime.LaunchedEffect(highlighted, motion) {
+        // Without animations (filex's own setting or Android's) it's lit steadily: a pulse of no length would flicker.
+        val still = !motion || currentCoroutineContext()[androidx.compose.ui.MotionDurationScale]?.scaleFactor == 0f
+        if (still) pulse.snapTo(if (highlighted) 0.8f else 0f)
+        else if (highlighted) {
             // Pulses for as long as it's highlighted (5 s), then fades out.
             while (true) {
                 pulse.animateTo(1f, androidx.compose.animation.core.tween(450))
                 pulse.animateTo(0.35f, androidx.compose.animation.core.tween(450))
             }
-        } else pulse.animateTo(0f, androidx.compose.animation.core.tween(600))
+        } else if (pulse.value != 0f) pulse.animateTo(0f, androidx.compose.animation.core.tween(600))
     }
     val base by androidx.compose.animation.animateColorAsState(if (selected) cs.secondaryContainer else Color.Transparent, com.filex.app.ui.theme.motionFastEffects(), label = "sel")
     val flash = cs.tertiaryContainer
@@ -127,7 +132,7 @@ fun FileRow(
                 val right = when {
                     item.isDirectory && item.childCount >= 0 -> if (item.childCount == 1) "1 item" else "${item.childCount} items"
                     item.isDirectory -> ""
-                    else -> Format.size(item.size)
+                    else -> androidx.compose.runtime.remember(item.size) { Format.size(item.size) }
                 }
                 Text(right, style = meta, color = cs.onSurfaceVariant, maxLines = 1)
             }

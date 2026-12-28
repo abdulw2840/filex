@@ -247,7 +247,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshOnly(pkgs: List<String>) {
         viewModelScope.launch(failed) {
             val fresh = withContext(Dispatchers.IO) { pkgs.associateWith { runCatching { AppRepository.get(getApplication(), it) }.getOrNull() } }
-            all.value = all.value.mapNotNull { e -> if (e.pkg in fresh) fresh[e.pkg]?.let { n -> n.copy(apkSize = if (n.apkSize > 0) n.apkSize else e.apkSize) } else e }
+            all.value = all.value.mapNotNull { e -> if (e.pkg in fresh) fresh[e.pkg]?.let { n -> n.copy(apkSize = if (n.apkSize > 0) n.apkSize else e.apkSize, concealed = n.concealed || e.concealed) } else e }
         }
     }
 
