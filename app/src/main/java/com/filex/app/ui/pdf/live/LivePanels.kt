@@ -410,7 +410,7 @@ private fun EnhancePanel(s: LiveSession) {
     if (p.from is PageFrom.Blank) { Hint("This page is empty. Go to one with a photo or a scan."); return }
     val t = p.tone
     OptionGrid(listOf<Pair<Tone?, String>>(null to "Original") + Tone.entries.map { it to it.label }, t?.kind) { k ->
-        s.edit { it.change(p.id) { x -> x.copy(tone = k?.let { LiveTone(k, t?.strength ?: 0.8f) }) } }
+        s.edit { it.change(p.id) { x -> x.copy(tone = k?.let { LiveTone(k) }) } }
     }
     if (t != null) Slide("Strength ${(t.strength * 100).roundToInt()}%", t.strength, 0.2f..1f, s::settle) { v ->
         val step = (v * 20).roundToInt() / 20f
@@ -427,8 +427,8 @@ private fun EnhancePanel(s: LiveSession) {
     Hint(if (t != null && why != null) why else when (t?.kind) {
         null -> "Makes dim photos and scans easier to see. Text in the PDF stays as it is."
         Tone.BRIGHT -> "Lifts dark photos and keeps their colours."
-        Tone.PAPER -> "For photographed pages: evens out shadows and makes the paper white."
-        Tone.INK -> "For photographed pages: dark letters on white paper."
+        Tone.PAPER -> "For photographed pages: no shadows, white paper."
+        Tone.INK -> "For photographed pages: dark letters, white paper."
     })
 }
 

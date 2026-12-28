@@ -195,6 +195,7 @@ class LiveModelTest {
         assertEquals("after a removal, the one in its place", 4L, whereChanged(d, d.remove(setOf(3))))
         assertEquals("the last one removed", 5L, whereChanged(d, d.remove(setOf(6))))
         assertEquals("the one that's back", 3L, whereChanged(d.remove(setOf(3)), d))
+        assertNull("several at once: stay", whereChanged(d, d.turn(setOf(2, 3))))
         assertNull("nothing on a single page", whereChanged(d, d.copy(words = listOf("x"))))
     }
 

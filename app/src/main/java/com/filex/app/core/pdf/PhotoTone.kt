@@ -6,11 +6,11 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
-/** Ways to make a dim photo easier to see. */
-enum class Tone(val label: String) { BRIGHT("Brighten"), PAPER("Clean paper"), INK("Black & white") }
+/** Ways to make a dim photo easier to see; [usual]: how strong it is to begin with. */
+enum class Tone(val label: String, val usual: Float) { BRIGHT("Brighten", 0.8f), PAPER("Clean paper", 1f), INK("Black & white", 1f) }
 
 /** [strength]: 0 leaves the photo as it is, 1 is all of it. */
-data class LiveTone(val kind: Tone, val strength: Float = 0.8f)
+data class LiveTone(val kind: Tone, val strength: Float = kind.usual)
 
 /**
  * The light in a photo: how dark and bright it gets, and how bright its paper is from place to place (a flash lights

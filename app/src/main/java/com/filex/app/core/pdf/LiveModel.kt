@@ -524,7 +524,10 @@ data class LiveDoc(
 /** The page to look at when [a] became [b] (after undo, say): the one that changed, moved or is new; null when the change isn't on a single page. */
 fun whereChanged(a: LiveDoc, b: LiveDoc): Long? {
     val before = a.pages.associateBy { it.id }
-    b.pages.firstOrNull { before[it.id] !== it && before[it.id] != it }?.let { return it.id }
+    b.pages.firstOrNull { it.id !in before }?.let { return it.id }
+    // Something that was done to several pages at once: there's no need to go anywhere.
+    val other = b.pages.filter { before[it.id] !== it && before[it.id] != it }
+    if (other.isNotEmpty()) return other.singleOrNull()?.id
     val x = a.pages.map { it.id }; val y = b.pages.map { it.id }
     if (x == y) return null
     val i = x.indices.firstOrNull { x[it] != y.getOrNull(it) } ?: return y.lastOrNull()
