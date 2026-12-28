@@ -26,6 +26,8 @@ object TempFiles {
             root.listFiles()?.filter { f -> loosePrefixes.any { f.name.startsWith(it) } }?.forEach { FileTrees.delete(it) }
             File(root, "incoming").listFiles()?.filter { now - it.lastModified() > DAY }?.forEach { FileTrees.delete(it) }
         }
+        // Live editing's own copies of documents without unsaved work, from when filex was ended in the middle of it.
+        File(ctx.filesDir, "live").listFiles()?.filter { !File(it, "draft.json").exists() && now - it.lastModified() > DAY }?.forEach { FileTrees.delete(it) }
         trim(File(ctx.cacheDir, "teledrive-open"), 300 * MB)
         trim(File(ctx.cacheDir, "docs"), 500 * MB)
     }

@@ -127,6 +127,29 @@ class LiveMoreTest : LiveUi() {
         assertEquals("nothing is kept", emptyList<String>(), File(Samples.ctx.filesDir, "live").list().orEmpty().toList())
     }
 
+    /** A PDF from another app is only a copy in the cache: unsaved work on it survives all the same, and is offered when it's opened again. */
+    @Test fun goingOnWithAFileFromAnotherApp() {
+        val cache = File(Samples.ctx.cacheDir, "incoming")
+        fun copy(name: String) = File(cache, "$name/mail.pdf").apply { parentFile!!.mkdirs() }
+        val f = Samples.report(copy("1")); val inside = f.readBytes()
+        show(listOf(f), folder = cache)
+        button("Rotate page 1"); settle(1500)
+        shut()
+        cache.deleteRecursively()
+        val again = copy("2").apply { writeBytes(inside); setLastModified(1_600_000_000_000) }
+        show(listOf(again), keep = true, wait = false, folder = cache)
+        rule.waitUntil(20_000) { s.again != null }; settle()
+        rule.onAllNodesWithText("Go on").onLast().performClick()
+        rule.waitUntil(20_000) { s.loaded && s.busy == null }; settle()
+        assertEquals(90, s.doc.pages[0].turn)
+        cache.deleteRecursively()
+        press("Save")
+        PDDocument.load(save("mail_edited")).use { assertEquals(4, it.numberOfPages); assertEquals(90, it.getPage(0).rotation) }
+        press("Keep editing")
+        shut()
+        rule.waitUntil(10_000) { File(Samples.ctx.filesDir, "live").listFiles().orEmpty().isEmpty() }
+    }
+
     @Test fun onATurnedAndCroppedPage() {
         show(listOf(Samples.report(File(dir, "turned.pdf"))))
         button("Rotate page 1")

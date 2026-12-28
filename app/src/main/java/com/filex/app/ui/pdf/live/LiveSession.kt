@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import com.filex.app.FilexApp
 import com.filex.app.core.ops.TaskState
 import com.filex.app.core.ops.TaskStatus
 import com.filex.app.core.pdf.BandStyle
@@ -274,7 +275,10 @@ internal class LiveSession(context: Context) {
         scope.launch {
             kept = withContext(Dispatchers.IO) { findKept() }
             if (paths.isEmpty()) return@launch
-            again = kept.firstOrNull { it.there && it.draft.files.firstOrNull()?.path == paths.first() }
+            val first = File(paths.first())
+            // Handed over by another app once more, it's a new copy of the same file.
+            val look = withContext(Dispatchers.IO) { if (passing(first)) runCatching { FileLook.of(first) }.getOrNull() else null }
+            again = kept.firstOrNull { k -> k.there && k.draft.files.firstOrNull()?.let { it.path == first.path || look != null && mine(File(it.path)) && look.same(it.look) } == true }
             if (again == null) start(paths, page, read)
         }
     }
@@ -295,7 +299,7 @@ internal class LiveSession(context: Context) {
             for (path in paths) {
                 val f = File(path)
                 busy = "Opening ${f.name}…"
-                val r = runCatching { if (f.extension.lowercase() in pictureTypes) listOf(picturePage(f)) else pdfPages(f) }
+                val r = runCatching { if (f.extension.lowercase() in pictureTypes) listOf(picturePage(f)) else pdfPages(lasting(f)) }
                 r.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
                 r.onSuccess { if (it == null) failed += "${f.name} wasn't opened" else new += it }.onFailure { failed += "${f.name}: ${it.message ?: "can't be read"}" }
             }
@@ -317,6 +321,22 @@ internal class LiveSession(context: Context) {
         }
         if (failed.isNotEmpty()) say(failed.joinToString("\n"))
         return true
+    }
+
+    private fun mine(f: File) = f.startsWith(root(app))
+    /** It's in filex's own folders and gone soon. What's next to a draft stays as long as that does. */
+    private fun passing(f: File) = !mine(f) && Intents.isPrivate(app, f.path)
+
+    /**
+     * What another app handed over, and what comes out of an archive or from a server, is a copy in filex's cache that's
+     * tidied up sooner or later. This document gets its own, so unsaved work on it survives like any other. Not so from the
+     * vault: nothing readable of it may stay behind, so there's no draft of it either.
+     */
+    private suspend fun lasting(f: File): File = withContext(Dispatchers.IO) {
+        val much = f.length() > 300L * 1024 * 1024 || f.length() * 3 > app.filesDir.usableSpace
+        if (!passing(f) || much || f.startsWith((app as FilexApp).graph.vault.viewDir())) return@withContext f
+        val copy = File(home, "files/${System.nanoTime()}/${f.name}")
+        runCatching { f.copyTo(copy) }.getOrElse { copy.delete(); f }
     }
 
     /** Null: the user didn't give its password. */
@@ -343,7 +363,7 @@ internal class LiveSession(context: Context) {
             val n = try { renderer.open(id, plain) } catch (e: Throwable) { if (plain != f) plain.delete(); throw java.io.IOException(PdfOpen.reason(e, "this PDF can't be shown on Android"), e) }
             if (n == 0) { renderer.drop(id); if (plain != f) plain.delete(); throw java.io.IOException("it has no pages") }
             val s = withContext(Dispatchers.IO) {
-                val passing = Intents.isPrivate(app, f.path)
+                val passing = passing(f)
                 LiveSource(id, f, plain, n, password, passing, look, if (passing) runCatching { ParcelFileDescriptor.open(plain, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull() else null)
             }
             sources += s
@@ -701,7 +721,7 @@ internal class LiveSession(context: Context) {
 
     private var writing: Job? = null
 
-    /** Files in filex's own folders (from the vault, a server, an archive) are only there for a while: no draft for them. */
+    /** A file that's gone soon (from the vault, or too big for a copy of its own): there's no going on without it, so no draft. */
     private val keepsDraft get() = sources.none { it.passing }
 
     private fun writeDraft() {

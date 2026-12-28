@@ -127,7 +127,8 @@ Built with Kotlin, Jetpack Compose and Material 3 Expressive, with colours taken
 - Write, sign (drawn, typed or cut out of a photo), draw, highlight along the text, pictures, shapes, crop, watermark, page numbers, header and footer
 - Redact areas or words: they're removed from the file for good, not just covered
 - Fill in a form by tapping its fields
-- What you see is what gets saved, and every step can be undone; unsaved work survives closing the app
+- What you see is what gets saved, and every step can be undone
+- Unsaved work survives closing the app; only work on PDFs from the vault leaves nothing behind
 - Save as it is, smaller, in black and white, with a password, or as pictures. The original is never touched
 
 ### 📄 Documents

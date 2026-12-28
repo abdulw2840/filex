@@ -12,6 +12,8 @@ import java.util.zip.CRC32
  * written, and programs that copy or sync change it as well.
  */
 data class FileLook(val size: Long, val time: Long, val pieces: Long) {
+    /** The same file in another place, or a new copy of it. */
+    fun same(other: FileLook) = size == other.size && pieces == other.pieces
     fun fits(file: File) = file.isFile && file.length() == size && (file.lastModified() == time || runCatching { pieces(file) }.getOrNull() == pieces)
 
     companion object {
