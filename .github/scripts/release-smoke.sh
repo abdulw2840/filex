@@ -6,7 +6,6 @@ python3 -m pip install -q pymupdf
 adb root; sleep 3; adb wait-for-device
 adb install -r -g app/build/outputs/apk/release/app-release.apk || exit 1
 adb shell appops set com.filex.app MANAGE_EXTERNAL_STORAGE allow
-adb shell settings put global hide_error_dialogs 1
 adb shell settings put system accelerometer_rotation 0
 # The welcome tour has been seen.
 U=$(adb shell stat -c %u /data/data/com.filex.app | tr -d '\r')
@@ -17,7 +16,7 @@ adb shell "chown -R $U:$U /data/data/com.filex.app/shared_prefs; chmod 771 /data
 curl -sfL -o paper.pdf https://raw.githubusercontent.com/mozilla/pdf.js/master/web/compressed.tracemonkey-pldi-09.pdf || exit 1
 ls -la paper.pdf
 adb push paper.pdf /sdcard/Download/paper.pdf
-adb logcat -c
+bash .github/scripts/emulator-calm.sh
 python3 .github/scripts/release_smoke.py; r=$?
 adb logcat -d > out/logcat.txt
 if grep -A 25 "FATAL EXCEPTION" out/logcat.txt | grep -q "com.filex.app"; then echo "::error::filex crashed"; grep -A 25 "FATAL EXCEPTION" out/logcat.txt | head -60; exit 1; fi
