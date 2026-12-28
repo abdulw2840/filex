@@ -175,6 +175,8 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
             editor.setText(loaded.text)
             ignoreChanges = false
             modified = false
+        } catch (e: CancellationException) {
+            throw e // covered by another page while loading: it loads when the page is back
         } catch (e: OutOfMemoryError) {
             loadError = "This file is too big to open here (not enough memory)"
         } catch (e: Exception) {

@@ -96,6 +96,7 @@ import com.filex.app.ui.common.BalancedGrid
 import com.filex.app.ui.common.FxSwitchRow
 import com.filex.app.ui.common.GridAction
 import com.filex.app.ui.common.OptionGrid
+import com.filex.app.ui.common.sheetSides
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -178,7 +179,7 @@ internal fun AnswerBar(s: LiveSession, from: PageFrom.Pdf, spot: PdfEdits.Spot, 
 @Composable
 internal fun AddSheet(where: String, onDismiss: () -> Unit, onPdf: () -> Unit, onPictures: () -> Unit, onBlank: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.sheetSides().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Add pages $where", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             BalancedGrid {
                 GridAction("Another PDF", onPdf, icon = Icons.Rounded.PictureAsPdf)
@@ -289,7 +290,7 @@ internal fun SignSheet(s: LiveSession, photo: File?, onPhoto: () -> Unit, onDism
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().imePadding().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).sheetSides().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Signature", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             if (kept.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 kept.forEach { k ->

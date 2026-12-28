@@ -94,6 +94,7 @@ import com.filex.app.core.pdf.SheetMap
 import com.filex.app.core.pdf.boxAround
 import com.filex.app.core.pdf.inWidths
 import com.filex.app.core.pdf.webLink
+import com.filex.app.ui.common.sheetSides
 import com.filex.app.ui.theme.LocalMotion
 import com.filex.app.ui.theme.motionEffects
 import com.filex.app.ui.theme.motionSpatial
@@ -423,7 +424,7 @@ private fun ContentsSheet(s: LiveSession, onDismiss: () -> Unit) {
     var adding by remember { mutableStateOf(false) }
     val all = s.bookmarks
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.sheetSides().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Bookmarks", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 val has = all.any { it.page == s.current }

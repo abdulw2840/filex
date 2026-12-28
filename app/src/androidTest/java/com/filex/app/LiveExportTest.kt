@@ -268,7 +268,9 @@ class LiveExportTest {
         val t = texts(out).single()
         val b = render(out, 0, 612)
         keep(b, "nosize")
-        assertTrue(t, "Checked" in t && "PUBLIC" in t); assertFalse(t, "SECRET" in t)
+        // A page with something blacked out becomes a picture: what's left on it is seen, not read.
+        assertTrue(t, "Checked" in t); assertFalse("SECRET" in everything(out))
+        assertTrue("the rest is still there", dark(b, 0.1f, 0.7f, 0.4f, 0.76f) > 900)
         assertTrue("the area is black", dark(b, 0.1f, 0.25f, 0.9f, 0.4f, 40) > 0.95f * 0.8f * 612 * 0.15f * 792)
         assertTrue("and it ends where it should", dark(b, 0.1f, 0.45f, 0.9f, 0.6f, 40) == 0)
     }

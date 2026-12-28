@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -74,6 +72,7 @@ import com.filex.app.ui.common.FxSwitchRow
 import com.filex.app.ui.common.GridAction
 import com.filex.app.ui.common.LocalLocate
 import com.filex.app.ui.common.OptionGrid
+import com.filex.app.ui.common.sheetSides
 import com.filex.app.ui.pdf.PasswordField
 import com.filex.app.ui.theme.motionEffects
 import com.filex.app.ui.theme.motionSpatial
@@ -159,7 +158,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.animateContentSize(motionSpatial()).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().imePadding().padding(bottom = 16.dp),
+            Modifier.animateContentSize(motionSpatial()).verticalScroll(rememberScrollState()).sheetSides().padding(horizontal = 16.dp).padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             val end = s.saveEnd
@@ -228,7 +227,8 @@ private fun Ended(t: TaskState, made: List<File>, s: LiveSession, all: Boolean, 
     val failed = t.status as? TaskStatus.Failed
     val ok = t.status == TaskStatus.Done && made.isNotEmpty()
     val first = made.firstOrNull()
-    val facts by produceState<Pair<Long, Long>?>(null, made) { value = withContext(Dispatchers.IO) { (made.sumOf { f -> if (f.isDirectory) f.listFiles()?.sumOf { it.length() } ?: 0L else f.length() }) to (if (all) s.used.sumOf { it.look.size } else 0L) } }
+    // How big it is, and how big the original was: that only says something about a PDF.
+    val facts by produceState<Pair<Long, Long>?>(null, made) { value = withContext(Dispatchers.IO) { (made.sumOf { f -> if (f.isDirectory) f.listFiles()?.sumOf { it.length() } ?: 0L else f.length() }) to (if (all && first?.extension == "pdf") s.used.sumOf { it.look.size } else 0L) } }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.Error, null, Modifier.size(32.dp), tint = if (ok) cs.primary else cs.error)
         Spacer(Modifier.width(12.dp))

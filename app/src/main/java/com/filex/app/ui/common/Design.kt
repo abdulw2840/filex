@@ -17,12 +17,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -35,8 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 
 /*
@@ -47,7 +56,19 @@ import androidx.compose.ui.unit.dp
  *  - OptionGrid / OptionButton (OptionGrid.kt): choices in even rows (3 = two + one wide)
  *  - GridAction: one-off actions in the same even rows
  *  - IconOption: icon-only choices that show their name when picked
+ *  - sheetSides: goes on the content of a bottom sheet
  */
+
+/**
+ * For what's inside a bottom sheet: room at the sides only as far as a button bar or a camera hole really covers it.
+ * The sheet leaves room at the top and the bottom by itself, and it sits in the middle, [BottomSheetDefaults.SheetMaxWidth] wide at most.
+ */
+@Composable
+fun Modifier.sheetSides(): Modifier {
+    val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val free = ((window - BottomSheetDefaults.SheetMaxWidth) / 2).coerceAtLeast(0.dp)
+    return windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).exclude(WindowInsets(left = free, right = free)))
+}
 
 @Composable
 fun FxCard(title: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
