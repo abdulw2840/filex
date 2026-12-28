@@ -9,8 +9,6 @@ on:
         description: "Test class, or empty for all"
         required: false
         default: ""
-  push:
-    branches: [live-editing]
 
 permissions:
   contents: read
