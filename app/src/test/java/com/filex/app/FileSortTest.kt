@@ -35,7 +35,8 @@ class FileSortTest {
     }
 
     private val random = Random(7)
-    private fun name() = String(CharArray(random.nextInt(1, 9)) { "aAbB0012.\u0130é"[random.nextInt(12)] })
+    private val letters = "aAbB0012.\u0130é"
+    private fun name() = String(CharArray(random.nextInt(1, 9)) { letters[random.nextInt(letters.length)] })
 
     @Test fun namesCompareAsBefore() = repeat(200_000) {
         val a = name(); val b = name()
