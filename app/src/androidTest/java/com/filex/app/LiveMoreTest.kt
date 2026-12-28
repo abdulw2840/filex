@@ -71,6 +71,9 @@ class LiveMoreTest : LiveUi() {
     /** A PDF from the vault: its readable copy is wiped as soon as filex is left, also in the middle of the work. */
     @Test fun aFileThatIsWipedMeanwhile() {
         val there = File(Samples.ctx.cacheDir, "vault-view/test")
+        /** Readable copies outside that folder, which the vault doesn't wipe. */
+        fun left() = Samples.ctx.cacheDir.list().orEmpty().filter { it.startsWith("filex_") } + File(Samples.ctx.filesDir, "live").walk().filter { it.name == "draft.json" || it.extension == "pdf" }.map { it.path }
+        Samples.ctx.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("filex_") }.forEach { it.delete() }
         // Once with a form, whose pages are shown from a copy of their own, and once as it is.
         for (form in listOf(true, false)) {
             there.mkdirs()
@@ -84,6 +87,7 @@ class LiveMoreTest : LiveUi() {
             }
             settle(2500)
             if (!form) rule.waitUntil(30_000) { s.hidden["Jane Example"].orEmpty().size == 4 }
+            assertEquals(emptyList<String>(), left())
             press("Save")
             val made = save("wiped_edited")
             PDDocument.load(made).use { d ->
@@ -95,6 +99,8 @@ class LiveMoreTest : LiveUi() {
             shut()
             // Nothing of it is kept.
             rule.waitUntil(10_000) { File(Samples.ctx.filesDir, "live").listFiles().orEmpty().isEmpty() }
+            assertEquals(emptyList<String>(), left())
+            assertEquals("nor next to where it was", emptyList<File>(), there.walk().filter { it.isFile }.toList())
         }
     }
 

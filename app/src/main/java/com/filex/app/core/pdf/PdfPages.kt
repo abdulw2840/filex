@@ -74,7 +74,7 @@ internal object PdfPages {
             // Read while the old order still stands: some files name pages by number.
             pruneBookmarks(doc, lost)
             for (p in pages) pruneLinks(doc, p.cosObject, lost)
-            pruneFields(catalog, gone)
+            pruneFields(doc, gone)
             // What the file opens with: a place, or an action that goes to one.
             val open = catalog.dict("OpenAction")?.getItem(n("D")) ?: catalog.array("OpenAction")
             if (open != null && target(doc, open) in lost) catalog.removeItem(n("OpenAction"))
@@ -98,7 +98,9 @@ internal object PdfPages {
     }
 
     /** Another copy of [page] in the same file (at its end, until [arrange] puts it in place). */
-    fun twin(doc: PDDocument, page: PDPage): PDPage {
+    fun twin(doc: PDDocument, page: PDPage): PDPage = PdfShow.twin(doc, page) { copy(doc, page) }
+
+    private fun copy(doc: PDDocument, page: PDPage): PDPage {
         settle(page.cosObject)
         val copy = doc.importPage(page)
         own(copy)
@@ -299,13 +301,20 @@ internal object PdfPages {
     }
 
     /** Form fields that were only on the pages that go. */
-    private fun pruneFields(catalog: COSDictionary, gone: List<COSDictionary>) {
-        val form = catalog.dict("AcroForm") ?: return
-        val dead = identitySet<COSDictionary>()
+    private fun pruneFields(doc: PDDocument, gone: List<COSDictionary>) {
+        val boxes = identitySet<COSDictionary>()
         for (p in gone) p.array("Annots")?.let { l ->
-            for (i in 0 until l.size()) (l.getObject(i) as? COSDictionary)?.takeIf { it.getNameAsString(COSName.SUBTYPE) == "Widget" }?.let(dead::add)
+            for (i in 0 until l.size()) (l.getObject(i) as? COSDictionary)?.takeIf { it.getNameAsString(COSName.SUBTYPE) == "Widget" }?.let(boxes::add)
         }
-        if (dead.isEmpty()) return
+        dropFields(doc, boxes)
+    }
+
+    /** The places to answer in [boxes] aren't there any more. A field that had no others goes from the form as well. */
+    fun dropFields(doc: PDDocument, boxes: Set<COSDictionary>) {
+        val catalog = doc.documentCatalog.cosObject
+        val form = catalog.dict("AcroForm") ?: return
+        if (boxes.isEmpty()) return
+        val dead = identitySet<COSDictionary>().apply { addAll(boxes) }
         fun filter(l: COSArray, depth: Int): COSArray {
             val out = COSArray()
             for (i in 0 until l.size()) {

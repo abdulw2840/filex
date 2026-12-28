@@ -1,7 +1,26 @@
 package com.filex.app.ui
 
-/** Full-screen destinations stacked on top of the browser. */
-sealed interface Screen {
+/** Work in a page that isn't saved yet. */
+enum class Unfinished {
+    NOTHING,
+    /** It's written down: when the page is closed, it's offered again later. */
+    DRAFT,
+    /** Only in the page: closed, it's gone. */
+    ONLY_HERE,
+}
+
+/** What a page is working on. */
+interface PageWork {
+    val unfinished: Unfinished
+    /** Its file's name, to tell which work it is. */
+    val title: String
+}
+
+/** Full-screen destinations stacked on top of the browser: see [Pages]. */
+sealed interface Screen : PageWork {
+    override val unfinished get() = Unfinished.NOTHING
+    override val title get() = ""
+
     /**
      * A page that does something as soon as it opens: runs a script, plays a song, moves files into the vault. Kept with
      * the page, so it's done once, and not again when it comes back from under another page or in a new window.
@@ -9,14 +28,18 @@ sealed interface Screen {
     abstract class Acts { var done = false }
 
     data object Settings : Screen
+    /** The files, in front of a page with unsaved work. */
+    data object Files : Screen
     /** [path] null = new, unsaved file that will be saved into [dir]. */
     data class Editor(val path: String?, val dir: String) : Screen {
         /** The text and how it was left, for as long as this page is open: kept here while another page covers it. */
         var work: Any? = null
         /** The file it's on now; another one than [path] after "Save as". */
         var file = path
-        /** There are changes that aren't saved: this page isn't replaced by another file, it waits below it. */
+        /** There are changes that aren't saved. */
         var unsaved = false
+        override val unfinished get() = if (unsaved) Unfinished.ONLY_HERE else Unfinished.NOTHING
+        override val title get() = file?.substringAfterLast('/') ?: "Your text"
     }
     data class Images(val paths: List<String>, val index: Int) : Screen
     data object AppManager : Screen
@@ -27,8 +50,10 @@ sealed interface Screen {
     /** One PDF, everything on one screen. [paths]: what to open (PDFs, pictures), empty = ask. [page]: where to begin. */
     data class PdfLive(val paths: List<String>, val dir: String, val page: Int = 0, val read: Boolean = false) : Screen {
         /** The unfinished work, for as long as this page is open: kept here while another page covers it. */
-        var session: Any? = null
+        var session: PageWork? = null
         var reading: Any? = null
+        override val unfinished get() = session?.unfinished ?: Unfinished.NOTHING
+        override val title get() = session?.title ?: ""
         /** Puts that work away. Only there while another page covers this one: closed from up there, nobody else would. */
         var onGone: (() -> Unit)? = null
     }

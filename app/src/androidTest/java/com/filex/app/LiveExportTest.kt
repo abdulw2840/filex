@@ -12,11 +12,13 @@ import com.filex.app.Samples.texts
 import com.filex.app.Samples.unlike
 import com.filex.app.Samples.write
 import com.filex.app.core.pdf.Anchor
+import com.filex.app.core.pdf.AnnotateJob
 import com.filex.app.core.pdf.BandStyle
 import com.filex.app.core.pdf.CompressPreset
 import com.filex.app.core.pdf.Face
 import com.filex.app.core.pdf.FieldKey
 import com.filex.app.core.pdf.FillFormJob
+import com.filex.app.core.pdf.InkMark
 import com.filex.app.core.pdf.InsertPagesJob
 import com.filex.app.core.pdf.LiveBand
 import com.filex.app.core.pdf.LiveBookmark
@@ -50,14 +52,21 @@ import com.filex.app.ui.pdf.live.LiveSession
 import com.filex.app.ui.pdf.live.Placed
 import com.filex.app.ui.pdf.live.paintSheet
 import com.tom_roush.pdfbox.cos.COSArray
+import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSInteger
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDColor
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB
 import com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentGroup
 import com.tom_roush.pdfbox.pdmodel.graphics.optionalcontent.PDOptionalContentProperties
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationSquareCircle
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceCharacteristicsDictionary
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDAcroForm
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -307,6 +316,91 @@ class LiveExportTest {
         keep(h, "comment")
         val c = h.getPixel((365f / 595 * 600).toInt(), (152f / 595 * 600).toInt())
         assertTrue("a highlight from another app is yellow: ${Integer.toHexString(c)}", android.graphics.Color.blue(c) < 160 && android.graphics.Color.red(c) > 200)
+    }
+
+    /**
+     * A form has each field once. On a second copy of its page the answers are part of the page, also the ones that were
+     * only stored as words, left to be drawn by whoever opens the file.
+     */
+    @Test fun aFormPageTwiceShowsItsAnswersTwice() {
+        val a = Samples.report(File(dir, "f2.pdf"), listOf("ALPHA", "FORM"))
+        PDDocument.load(a).use { d ->
+            // Without what the library repairs by itself.
+            val form = PDAcroForm(d, d.documentCatalog.cosObject.getDictionaryObject(COSName.ACRO_FORM) as COSDictionary)
+            for (f in form.fields) { f.cosObject.setString(COSName.V, "Answer to ${f.partialName}"); f.widgets.forEach { it.cosObject.removeItem(COSName.AP) } }
+            form.setNeedAppearances(true)
+            d.save(a)
+        }
+        val b = PdfEdits.readSpots(a).first { it.field.name == "name" }.box
+        val out = save(LiveDoc(listOf(page(0, 1), page(0, 1))), mapOf(0 to a), "form-twice")
+        val fields = PDDocument.load(out).use { d ->
+            assertEquals(2, d.documentCatalog.acroForm.fields.size)
+            d.pages.map { p -> p.annotations.count { it is PDAnnotationWidget } }
+        }
+        assertEquals("only one of them can be filled in", listOf(0, 2), fields.sorted())
+        val seen = PdfShow.copy(out)!!
+        for (i in 0..1) {
+            keep(render(seen, i, 600), "form-twice-$i")
+            val n = dark(render(if (fields[i] == 0) out else seen, i, 600), b.left, b.top, b.right, b.bottom)
+            assertTrue("the answer on page ${i + 1}: $n", n > 100)
+        }
+    }
+
+    /**
+     * Fields of a form, and boxes made in other apps, lie on top of their page. What's put there now has to be seen all
+     * the same, with live editing and with the tools for signing and drawing. What isn't covered stays what it was.
+     */
+    @Test fun whatIsPutOnAFormIsSeen() {
+        val a = Samples.report(File(dir, "over.pdf"), listOf("ALPHA", "FORM"))
+        val white = PDColor(floatArrayOf(1f, 1f, 1f), PDDeviceRGB.INSTANCE)
+        PDDocument.load(a).use { d ->
+            // "name" has a background, as in many forms. "city" is see-through and empty.
+            (d.documentCatalog.acroForm.getField("name") as PDTextField).apply {
+                widgets[0].appearanceCharacteristics = PDAppearanceCharacteristicsDictionary(COSDictionary()).apply { background = white }
+                value = "Jane"
+            }
+            // Two boxes from another app.
+            for (y in listOf(520f, 200f)) d.getPage(0).annotations.add(PDAnnotationSquareCircle(PDAnnotationSquareCircle.SUB_TYPE_SQUARE).apply {
+                rectangle = PDRectangle(100f, y, 200f, 40f); page = d.getPage(0); interiorColor = white; color = PDColor(floatArrayOf(0f, 0f, 0f), PDDeviceRGB.INSTANCE)
+                constructAppearances(d)
+            })
+            d.save(a)
+        }
+        val w = 595f; val h = 842f
+        /** Is there something black at a place, given in points from the lower left, with everything on the page that lies on top of it? */
+        fun black(f: File, page: Int, x: Float, y: Float): Boolean {
+            val b = render(PdfShow.copy(f) ?: f, page, 595)
+            keep(b, "over-${f.nameWithoutExtension}-$page")
+            return android.graphics.Color.red(b.getPixel(x.toInt(), (b.height - y / h * b.height).toInt())) < 60
+        }
+        fun PDDocument.fields() = documentCatalog.acroForm?.fields.orEmpty().map { it.partialName }
+        fun block(x: Float, y: Float, w1: Float = 60f, h1: Float = 20f, fill: Boolean = true) =
+            LiveShape(id(), x / w, (h - y) / w, 0f, ShapeKind.BOX, w1 / w, h1 / w, 0xFF000000.toInt(), 2f / w, if (fill) 0xFF000000.toInt() else null)
+
+        assertFalse(black(a, 1, 255f, 287f))
+        val out = save(
+            LiveDoc(listOf(page(0, 0, 0, null, block(200f, 540f)), page(0, 1, 0, null, block(255f, 287f), block(255f, 247f)))), mapOf(0 to a), "covered",
+        )
+        assertTrue("on the box", black(out, 0, 200f, 540f)); assertTrue("on the filled field", black(out, 1, 255f, 287f)); assertTrue("on the empty one", black(out, 1, 255f, 247f))
+        PDDocument.load(out).use { d ->
+            assertEquals("the covered field is part of the page, the see-through one is still a field", listOf("city"), d.fields())
+            assertEquals("the other box is still there", 1, d.getPage(0).annotations.count { it is PDAnnotationSquareCircle })
+        }
+        assertTrue("its answer can still be read", "Jane" in texts(out)[1])
+        // A frame around a field leaves it alone.
+        val framed = save(LiveDoc(listOf(page(0, 1, 0, null, block(255f, 287f, 290f, 40f, fill = false)))), mapOf(0 to a), "framed")
+        PDDocument.load(framed).use { d -> assertEquals(listOf("name", "city"), d.fields()) }
+
+        // The tools of old.
+        val drawn = File(dir, "drawn.pdf")
+        PdfTools.run(AnnotateJob(a, mapOf(1 to listOf(InkMark(listOf(0.3f, 0.6f), List(2) { (h - 287f) / h }, 0xFF000000.toInt(), 0.02f, false))), drawn, null), Samples.Log())
+        assertTrue("a line on the field", black(drawn, 1, 255f, 287f))
+        PDDocument.load(drawn).use { d -> assertEquals(listOf("city"), d.fields()) }
+        val signed = File(dir, "signed.pdf")
+        val stamp = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF000000.toInt()) }
+        PdfTools.run(PdfJob.Sign(a, stamp, 1, Anchor.BOTTOM_CENTER, 2f, signed, null), Samples.Log())
+        assertTrue("a signature on the field", black(signed, 1, 255f, 287f))
+        assertEquals(2, Samples.pages(signed))
     }
 
     @Test fun theOtherToolsKeepNothingOfDeletedPages() {

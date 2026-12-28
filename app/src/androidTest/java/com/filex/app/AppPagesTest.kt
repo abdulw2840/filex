@@ -1,9 +1,11 @@
 package com.filex.app
 
+import android.net.Uri
 import android.os.Environment
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -12,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.filex.app.ui.Screen
 import com.filex.app.ui.browser.BrowserViewModel
+import com.filex.app.ui.browser.IncomingMode
 import com.filex.app.ui.pdf.live.LiveSession
 import io.github.rosemoe.sora.widget.CodeEditor
 import org.junit.Assert.assertEquals
@@ -42,6 +45,8 @@ class AppPagesTest {
         override fun before() {
             ctx.getSharedPreferences("onboarding", 0).edit().putBoolean("done", true).putBoolean("setupDoneShown", true).commit()
             ctx.getSharedPreferences("filex_motion", 0).edit().putBoolean("opening", false).commit()
+            // The files' own first question.
+            (ctx.applicationContext as FilexApp).graph.recycleBin.enabled = true
             dir.deleteRecursively(); dir.mkdirs()
             // No unsaved work from another time: that would be asked about first.
             File(ctx.filesDir, "live").deleteRecursively()
@@ -158,6 +163,68 @@ class AppPagesTest {
         // Nothing to lose any more: the next file takes its place.
         open(Screen.Editor(b.path, dir.path))
         assertEquals(1, vm.stack.count { it is Screen.Editor })
+    }
+
+    /** Other apps open files with filex while something in it isn't saved yet. */
+    @Test fun whatIsntSavedWaitsBelow() {
+        val pdf = Samples.report(File(dir, "work.pdf"))
+        val a = File(dir, "notes.txt").apply { writeText("first line\n") }
+        val b = File(dir, "other.txt").apply { writeText("another file\n") }
+        fun from(f: File, mode: IncomingMode = IncomingMode.OPEN) = rule.runOnUiThread { vm.openIncoming(Uri.fromFile(f), mode) }
+        open(Screen.Settings)
+        val live = Screen.PdfLive(listOf(pdf.path), dir.path)
+        open(live)
+        until("the PDF is open") { (live.session as? LiveSession)?.let { it.loaded && it.busy == null } == true }
+        val s = live.session as LiveSession
+        rule.runOnUiThread { s.turnPages(setOf(s.doc.pages[0].id)) }; settle()
+
+        from(a, IncomingMode.EDIT)
+        until("the first text") { text() == "first line\n" }
+        assertSame("the PDF waits below it, the settings had nothing to lose", live, vm.stack.first())
+        assertEquals(2, vm.stack.size)
+        val notes = vm.stack.last() as Screen.Editor
+        rule.runOnUiThread { editor()!!.apply { setSelection(0, 0); commitText("typed ") } }
+        until("it knows there's something to save") { notes.unsaved }
+        anew()
+        until("in a new window too") { text() == "typed first line\n" }
+        from(b, IncomingMode.EDIT)
+        until("the second text") { text() == "another file\n" }
+        assertEquals(3, vm.stack.size)
+        back()
+        until("the first one again") { text() == "typed first line\n" }
+
+        // A folder comes to the front. What waits behind it is mentioned, and one tap leads back.
+        from(b, IncomingMode.LOCATE)
+        until("the files") { vm.stack.last() === Screen.Files }; settle()
+        rule.onNodeWithText("other.txt").assertExists()
+        rule.onNodeWithText("notes.txt isn't saved yet").assertExists()
+        shot("4-files-in-front")
+        rule.onNodeWithText("Open").performClick()
+        until("the text") { text() == "typed first line\n" }
+        assertEquals(2, vm.stack.size)
+        // Back does it as well, once there's no folder left to go up to.
+        from(b, IncomingMode.LOCATE)
+        until("the files again") { vm.stack.last() === Screen.Files }; settle()
+        for (i in 1..12) if (vm.stack.last() === Screen.Files) back()
+        assertSame(notes, vm.stack.last())
+        until("the text again") { text() == "typed first line\n" }
+
+        // A script asks what to do with it, over whatever is open.
+        val script = File(dir, "hello.sh").apply { writeText("echo hello\n") }
+        from(script)
+        until("the question") { rule.onAllNodesWithText("Run this script in the terminal, or open it in the editor.").fetchSemanticsNodes().isNotEmpty() }
+        shot("5-script-question")
+        assertSame(notes, vm.stack.last())
+        rule.onNodeWithText("Edit").performClick()
+        until("the script") { text() == "echo hello\n" }
+        back()
+        until("and the text") { text() == "typed first line\n" }
+
+        rule.onNodeWithContentDescription("Save").performClick()
+        until("saved") { a.readText() == "typed first line\n" && !notes.unsaved }
+        back()
+        assertSame(live, vm.stack.single()); assertSame("with all that was done", s, live.session); assertTrue(s.changed)
+        rule.onNodeWithText("Not saved").assertExists()
     }
 
     @Test fun aScriptRunsOnce() {

@@ -50,6 +50,8 @@ import com.filex.app.core.pdf.reach
 import com.filex.app.core.pdf.toPage
 import com.filex.app.core.pdf.whereChanged
 import com.filex.app.core.pdf.withId
+import com.filex.app.ui.PageWork
+import com.filex.app.ui.Unfinished
 import com.filex.app.util.Intents
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -76,24 +78,26 @@ enum class LiveTool(val title: String) {
 
 /**
  * An opened file, and its [look] at that time. [plain]: what filex reads (without its password); [view]: what's shown,
- * with comments and answers on the pages. [passing]: it's in filex's own folders and gone soon; [held]: so it's kept open.
+ * with comments and answers on the pages. [passing]: it's in filex's own folders and gone soon.
  */
-class LiveSource(
-    val id: Int, val file: File, val plain: File, val pages: Int, val password: String?, val passing: Boolean, val look: FileLook,
-    private val held: ParcelFileDescriptor?,
-) {
+class LiveSource(val id: Int, val file: File, val plain: File, val pages: Int, val password: String?, val passing: Boolean, val look: FileLook) {
     var view: File = plain
     /** The answers that are drawn into [view]. */
     var drawn: Map<String, String> = emptyMap()
     val locked get() = plain != file
     /** Another app wrote into the file since it was opened: its pages aren't the ones on the screen any more. */
     val stale get() = plain == file && file.isFile && !look.fits(file)
+
+    private val held = ConcurrentHashMap<File, ParcelFileDescriptor>()
     /**
-     * Where to read [f] from: [plain] or [view]. The vault wipes what it opened as soon as filex is left. Whoever still has
-     * a file open can go on reading it all the same, so the work isn't lost over a look at another app.
+     * The vault wipes what it opened as soon as filex is left. Whoever has a file open can go on reading it all the same, so
+     * [f], [plain] or [view], is kept open: the work isn't lost over a look at another app.
      */
-    fun still(f: File): File = if (held == null || f != plain || f.isFile) f else File("/proc/self/fd/${held.fd}")
-    fun letGo() { runCatching { held?.close() } }
+    fun hold(f: File) { if (passing) runCatching { ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()?.let { held.put(f, it)?.close() } }
+    /** Where [f] can be read. */
+    fun still(f: File): File = if (f.isFile) f else held[f]?.let { File("/proc/self/fd/${it.fd}") } ?: f
+    fun letGo(f: File) { runCatching { held.remove(f)?.close() } }
+    fun letGo() { held.keys.toList().forEach(::letGo) }
 }
 
 /** A file that needs its password: the screen asks, null = not opened. */
@@ -113,7 +117,7 @@ class LiveGo(val page: Long, val soft: Boolean, val at: Float? = null)
  * also while another one covers it. Unsaved work is written down as a draft after each change.
  */
 @Stable
-internal class LiveSession(context: Context) {
+internal class LiveSession(context: Context) : PageWork {
     private val app: Context = context.applicationContext
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
         android.util.Log.w("filex", "Live editing", e)
@@ -324,8 +328,8 @@ internal class LiveSession(context: Context) {
     }
 
     private fun mine(f: File) = f.startsWith(root(app))
-    /** It's in filex's own folders and gone soon. What's next to a draft stays as long as that does. */
-    private fun passing(f: File) = !mine(f) && Intents.isPrivate(app, f.path)
+    /** It's in filex's own folders, its cache above all, and gone soon. What's next to a draft stays as long as that does. */
+    private fun passing(f: File) = !mine(f) && Intents.isPrivateIncoming(app, f.path)
 
     /**
      * What another app handed over, and what comes out of an archive or from a server, is a copy in filex's cache that's
@@ -362,10 +366,7 @@ internal class LiveSession(context: Context) {
             val id = ++lastSource
             val n = try { renderer.open(id, plain) } catch (e: Throwable) { if (plain != f) plain.delete(); throw java.io.IOException(PdfOpen.reason(e, "this PDF can't be shown on Android"), e) }
             if (n == 0) { renderer.drop(id); if (plain != f) plain.delete(); throw java.io.IOException("it has no pages") }
-            val s = withContext(Dispatchers.IO) {
-                val passing = passing(f)
-                LiveSource(id, f, plain, n, password, passing, look, if (passing) runCatching { ParcelFileDescriptor.open(plain, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull() else null)
-            }
+            val s = withContext(Dispatchers.IO) { LiveSource(id, f, plain, n, password, passing(f), look).apply { hold(plain) } }
             sources += s
             prepare(s)
             return List(n) { LivePage(id(), PageFrom.Pdf(id, it)) }
@@ -435,14 +436,14 @@ internal class LiveSession(context: Context) {
     /** Shows file [s] with [answers] and its comments drawn into the pages. */
     private suspend fun drawAnswers(s: LiveSource, answers: Map<String, String>) {
         // Finished even when it isn't wanted any more: nobody else would delete the copy then.
-        val copy = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { PdfShow.copy(s.still(s.plain), null, answers) }
+        val copy = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { PdfShow.copy(s.still(s.plain), null, answers, near = s.plain)?.also(s::hold) }
         if (copy == null) { s.drawn = answers; return }
-        if (!kotlinx.coroutines.currentCoroutineContext().isActive || !renderer.swap(s.id, copy)) { copy.delete(); return }
+        if (!kotlinx.coroutines.currentCoroutineContext().isActive || !renderer.swap(s.id, copy)) { s.letGo(copy); copy.delete(); return }
         val old = s.view
         s.view = copy
         s.drawn = answers
         texts.remove(s.id)?.close()
-        if (old != s.plain) old.delete()
+        if (old != s.plain) { s.letGo(old); old.delete() }
         // A word to black out may be in an answer now.
         if (doc.words.isNotEmpty()) findWords()
     }
@@ -723,6 +724,9 @@ internal class LiveSession(context: Context) {
 
     /** A file that's gone soon (from the vault, or too big for a copy of its own): there's no going on without it, so no draft. */
     private val keepsDraft get() = sources.none { it.passing }
+
+    override val unfinished get() = if (!changed || !loaded) Unfinished.NOTHING else if (keepsDraft) Unfinished.DRAFT else Unfinished.ONLY_HERE
+    override val title get() = "$name.pdf"
 
     private fun writeDraft() {
         writing?.cancel()

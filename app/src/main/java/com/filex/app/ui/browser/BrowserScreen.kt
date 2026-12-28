@@ -87,6 +87,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -181,6 +182,16 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         vm.renamed.collect { done ->
             val r = snackbar.showSnackbar("Renamed ${done.size} item${if (done.size == 1) "" else "s"}", actionLabel = "Undo", duration = SnackbarDuration.Long)
             if (r == SnackbarResult.ActionPerformed) vm.undoRename(done)
+        }
+    }
+
+    // The files were put in front of a page with something unsaved: that's said once, with the way back to it.
+    LaunchedEffect(Unit) {
+        snapshotFlow { vm.stack.behind }.collect { page ->
+            if (page == null) return@collect
+            vm.stack.behind = null
+            val r = snackbar.showSnackbar("${page.title} isn't saved yet", actionLabel = "Open", duration = SnackbarDuration.Long)
+            if (r == SnackbarResult.ActionPerformed && vm.stack.lastOrNull() === com.filex.app.ui.Screen.Files) vm.stack.back()
         }
     }
 
@@ -546,45 +557,6 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         )
     }
 
-    // ---- Script tapped: edit or run it (like a desktop's "Run / Edit" prompt).
-    val script by vm.scriptPrompt.collectAsState()
-    val termux = com.filex.app.ui.terminal.rememberTermuxLauncher()
-    script?.let { path ->
-        var asRoot by remember(path) { mutableStateOf(false) }
-        // Checking for root can block (su prompt): never on the main thread.
-        val rootOk by androidx.compose.runtime.produceState(false, settings.rootEnabled) {
-            // Only when root is turned on in settings: otherwise asking would pop up the root manager.
-            value = settings.rootEnabled && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.core.apps.RootShell.available() }
-        }
-        AlertDialog(
-            onDismissRequest = vm::dismissScript,
-            icon = { Icon(Icons.Rounded.Terminal, null) },
-            title = { Text(com.filex.app.core.fs.PathUtils.name(path), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Run this script in the terminal, or open it in the editor.")
-                    Row(
-                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(enabled = rootOk) { asRoot = !asRoot },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        androidx.compose.material3.Checkbox(asRoot, { asRoot = it }, enabled = rootOk)
-                        Column {
-                            Text("Run as root")
-                            if (!rootOk) Text("Root isn't available", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Row {
-                    TextButton(onClick = { vm.dismissScript(); termux(com.filex.app.core.fs.PathUtils.parent(path) ?: "/", path, asRoot) }) { Text("In Termux") }
-                    TextButton(onClick = { vm.runScript(path, asRoot) }) { Text("Run") }
-                }
-            },
-            dismissButton = { TextButton(onClick = { vm.dismissScript(); vm.openEditor(path) }) { Text("Edit") } },
-        )
-    }
-
     // ---- First start: recycle bin on or off?
     var askBin by remember { mutableStateOf(vm.recycleBinEnabled == null) }
     if (askBin) AlertDialog(
@@ -625,6 +597,49 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             onCancel = vm::cancelTask,
             onRemove = { vm.operations.dismiss(it) },
             onClearFinished = { vm.operations.clearFinished() },
+        )
+    }
+}
+
+/** A script was opened: edit or run it, like a desktop's "Run / Edit" question. Over whatever page it was opened from. */
+@Composable
+fun ScriptPrompt(vm: BrowserViewModel) {
+    val settings by vm.settings.collectAsState()
+    val script by vm.scriptPrompt.collectAsState()
+    val termux = com.filex.app.ui.terminal.rememberTermuxLauncher()
+    script?.let { path ->
+        var asRoot by remember(path) { mutableStateOf(false) }
+        // Checking for root can block (su prompt): never on the main thread.
+        val rootOk by androidx.compose.runtime.produceState(false, settings.rootEnabled) {
+            // Only when root is turned on in settings: otherwise asking would pop up the root manager.
+            value = settings.rootEnabled && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.core.apps.RootShell.available() }
+        }
+        AlertDialog(
+            onDismissRequest = vm::dismissScript,
+            icon = { Icon(Icons.Rounded.Terminal, null) },
+            title = { Text(com.filex.app.core.fs.PathUtils.name(path), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Run this script in the terminal, or open it in the editor.")
+                    Row(
+                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(enabled = rootOk) { asRoot = !asRoot },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.Checkbox(asRoot, { asRoot = it }, enabled = rootOk)
+                        Column {
+                            Text("Run as root")
+                            if (!rootOk) Text("Root isn't available", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = { vm.dismissScript(); termux(com.filex.app.core.fs.PathUtils.parent(path) ?: "/", path, asRoot) }) { Text("In Termux") }
+                    TextButton(onClick = { vm.runScript(path, asRoot) }) { Text("Run") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { vm.dismissScript(); vm.openEditor(path) }) { Text("Edit") } },
         )
     }
 }

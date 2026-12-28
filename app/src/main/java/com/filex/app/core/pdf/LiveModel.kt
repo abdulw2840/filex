@@ -145,6 +145,21 @@ class Trail(val xy: FloatArray) {
         return hypot(px - (ax + t * dx), py - (ay + t * dy))
     }
 
+    /** Does the line, [thick] to each side, run through [b]? */
+    fun crosses(b: PdfBox, thick: Float): Boolean {
+        val l = b.left - thick; val t = b.top - thick; val r = b.right + thick; val m = b.bottom + thick
+        if (size == 1) return x(0) in l..r && y(0) in t..m
+        return (1 until size).any { i ->
+            val dx = x(i) - x(i - 1); val dy = y(i) - y(i - 1)
+            // The part of this piece that's still inside, side by side.
+            var from = 0f; var to = 1f
+            for ((p, q) in listOf(-dx to x(i - 1) - l, dx to r - x(i - 1), -dy to y(i - 1) - t, dy to m - y(i - 1))) {
+                if (p == 0f) { if (q < 0f) to = -1f } else if (p < 0f) from = max(from, q / p) else to = min(to, q / p)
+            }
+            from <= to
+        }
+    }
+
     override fun equals(other: Any?) = this === other || (other is Trail && xy.contentEquals(other.xy))
     override fun hashCode() = xy.contentHashCode()
     override fun toString() = "Trail($size)"
@@ -364,6 +379,47 @@ fun boxAround(mark: LiveMark, text: (LiveText) -> Pair<Float, Float>): PdfBox = 
     is LiveInk -> mark.trail.box()
     is LiveBand -> mark.boxes.reduce { a, b -> a.union(b) }
     is LiveHide -> mark.box
+}
+
+/** The outline of a shape as plain lines. */
+private class Outline : LivePen {
+    private val lines = ArrayList<ArrayList<Float>>()
+    val trails get() = lines.map { Trail(it.toFloatArray()) }
+    override fun move(x: Float, y: Float) { lines += arrayListOf(x, y) }
+    override fun line(x: Float, y: Float) { lines.last().let { it += x; it += y } }
+    override fun curve(x1: Float, y1: Float, x2: Float, y2: Float, x: Float, y: Float) {
+        val l = lines.last()
+        val x0 = l[l.size - 2]; val y0 = l[l.size - 1]
+        for (i in 1..8) {
+            val t = i / 8f; val u = 1 - t
+            line(u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x, u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y)
+        }
+    }
+    override fun close() { lines.last().let { line(it[0], it[1]) } }
+}
+
+/**
+ * Is [mark] on top of [box] (page widths, upright)? Lines are only where they run: a signature isn't on everything around
+ * it, and a frame isn't on what it goes around. What one sees through (a highlight) doesn't count.
+ */
+fun covers(mark: LiveMark, box: PdfBox, text: (LiveText) -> Pair<Float, Float>): Boolean = when (mark) {
+    is LiveBand, is LiveHide -> false
+    is LiveInk -> !mark.marker && mark.trail.crosses(box, mark.width / 2)
+    is LiveSign -> {
+        val m = Affine.move(-0.5f, -mark.ratio / 2).then(Affine.scale(mark.width)).then(mark.toPage())
+        mark.lines.any { it.map(m).crosses(box, mark.pen * mark.width / 2) }
+    }
+    is LiveThing -> if (mark is LiveShape && (mark.fill == null || mark.kind != ShapeKind.BOX && mark.kind != ShapeKind.CIRCLE)) {
+        val m = mark.toPage()
+        Outline().also { LiveShapes.shape(mark.kind, mark.width, mark.height, mark.line, it) }.trails.any { it.map(m).crosses(box, mark.line / 2) }
+    } else {
+        // Two boxes, one of them turned: apart as soon as they're apart along a side of either.
+        val (w, h) = mark.extent(text)
+        val a = boxAround(mark, text)
+        val c = listOf(box.left to box.top, box.right to box.top, box.right to box.bottom, box.left to box.bottom).map { (x, y) -> mark.local(x, y) }
+        a.left < box.right && a.right > box.left && a.top < box.bottom && a.bottom > box.top &&
+            c.minOf { it.first } < w / 2 && c.maxOf { it.first } > -w / 2 && c.minOf { it.second } < h / 2 && c.maxOf { it.second } > -h / 2
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ pages

@@ -90,6 +90,7 @@ internal object LiveExport {
                 // Areas on a part that's cropped off hide nothing.
                 val areas = lp.marks.filterIsInstance<LiveHide>().mapNotNull { h -> map.shownBox(h.box)?.also { colors[it] = h.color } }
                 val last = if (areas.isEmpty()) -1 else lp.marks.indexOfLast { it is LiveHide }
+                if (lp.from is PageFrom.Pdf && lp.marks.isNotEmpty()) PdfShow.bakeUnder(doc, p) { b -> b.inWidths(g.shownH / g.shownW).let { on -> lp.marks.any { covers(it, on, LiveFonts.size) } } }
                 writer.draw(p, (if (last < 0) lp.marks else lp.marks.subList(0, last)).filter { it !is LiveHide }, g.upright(), g.shownW, g.shownH)
                 if (last >= 0) {
                     boxes[i] = areas

@@ -3,6 +3,9 @@ package com.filex.app.core.pdf
 import com.tom_roush.pdfbox.cos.COSArray
 import com.tom_roush.pdfbox.cos.COSDictionary
 import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.cos.COSString
+import com.tom_roush.pdfbox.contentstream.operator.Operator
+import com.tom_roush.pdfbox.pdfparser.PDFStreamParser
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
@@ -15,6 +18,8 @@ import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
 import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTerminalField
 import com.tom_roush.pdfbox.util.Matrix
 import java.io.File
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Android's PDF renderer only draws what's printed on the pages themselves. Highlights, stamps and comments made in
@@ -40,8 +45,9 @@ internal object PdfShow {
     /**
      * [file] the way it should look, with [answers] filled into its form: a copy in the cache that's the caller's to
      * delete, or null when the file is fine as it is (or can't be read that way: it's then shown without them).
+     * [near]: where [file] really is, if it's read through something else.
      */
-    fun copy(file: File, password: String? = null, answers: Map<String, String> = emptyMap()): File? {
+    fun copy(file: File, password: String? = null, answers: Map<String, String> = emptyMap(), near: File = file): File? {
         if (file.length() > MAX) return null
         return runCatching {
             PdfTools.load(file, password).use { doc ->
@@ -49,7 +55,7 @@ internal object PdfShow {
                 doc.isAllSecurityToBeRemoved = true
                 if (answers.isNotEmpty()) PdfEdits.fill(doc, answers) { _, _ -> }
                 bake(doc)
-                val out = File(System.getProperty("java.io.tmpdir") ?: return@use null, "filex_view_${System.nanoTime()}.pdf")
+                val out = File(PdfTools.placeFor(near), "filex_view_${System.nanoTime()}.pdf")
                 try { doc.save(out); out } catch (e: Throwable) { out.delete(); throw e }
             }
         }.getOrNull()
@@ -61,7 +67,7 @@ internal object PdfShow {
      */
     fun bake(doc: PDDocument, answersOnly: Boolean = false) {
         drawAnswers(doc)
-        for (p in doc.pages) if (notes(p).any(::shows)) runCatching { bake(doc, p, answersOnly) }
+        for (p in doc.pages) if (notes(p).any(::shows)) runCatching { bake(doc, p) { shows(it.cosObject) && (!answersOnly || it is PDAnnotationWidget) } }
         // The answers are on the pages now: left as fields too, they'd be drawn twice by other readers.
         runCatching {
             val left = doc.pages.any { p -> notes(p).any { it.getNameAsString(COSName.SUBTYPE) == "Widget" } }
@@ -69,27 +75,101 @@ internal object PdfShow {
         }
     }
 
-    /** Some programs leave drawing the answers to whoever opens the form. */
-    private fun drawAnswers(doc: PDDocument) {
+    /** Some programs leave drawing the answers to whoever opens the form. [only]: just for these boxes of it. */
+    private fun drawAnswers(doc: PDDocument, only: Set<COSDictionary>? = null) {
         val form = runCatching { doc.documentCatalog.acroForm }.getOrNull() ?: return
         val all = form.needAppearances
         for (f in form.fieldTree) {
             if (f !is PDTerminalField) continue
-            if (all || f.widgets.any { it.normalAppearanceStream == null && !it.isHidden }) runCatching { form.refreshAppearances(listOf(f)) }
+            val boxes = f.widgets
+            if (only != null && boxes.none { it.cosObject in only }) continue
+            if (all || boxes.any { it.normalAppearanceStream == null && !it.isHidden }) runCatching { form.refreshAppearances(listOf(f)) }
         }
     }
 
-    private fun bake(doc: PDDocument, page: PDPage, answersOnly: Boolean) {
+    private fun boxes(l: List<PDAnnotation>): Set<COSDictionary> = Collections.newSetFromMap(IdentityHashMap<COSDictionary, Boolean>()).apply { l.forEach { if (it is PDAnnotationWidget) add(it.cosObject) } }
+
+    /**
+     * [make] gives a second copy of [page]. A form has each of its fields once, so on the copy the answers become part of
+     * the page: left as they are, fields without a look of their own would come out empty there.
+     */
+    fun twin(doc: PDDocument, page: PDPage, make: () -> PDPage): PDPage {
+        val fields = boxes(runCatching { page.annotations }.getOrDefault(emptyList()))
+        if (fields.isEmpty()) return make()
+        drawAnswers(doc, fields)
+        return make().also { runCatching { bake(doc, it) { a -> a is PDAnnotationWidget } } }
+    }
+
+    /** Can hide what's under it. Lines, marked text and notes hardly do, and a box that came with a remark keeps it. */
+    private fun solid(a: PDAnnotation) = when (a.subtype) {
+        "Widget", "FreeText", "Stamp" -> true
+        "Square", "Circle", "Polygon" -> a.contents.isNullOrBlank()
+        else -> false
+    }
+
+    /**
+     * Fields, and boxes made in other apps, always lie on top of what's printed on their page: they'd hide a signature that's
+     * put there now. Those that are [under] something new (asked with their place, in fractions of [page] as it's shown) become part of
+     * the page first. An empty field one can see through stays a field.
+     */
+    fun bakeUnder(doc: PDDocument, page: PDPage, under: (PdfBox) -> Boolean) {
+        runCatching {
+            val c = page.seen
+            val there = page.annotations.filter { a ->
+                val r = a.rectangle
+                r != null && solid(a) && !a.isInvisible && !a.isHidden && !a.isNoView && under(
+                    PdfSearch.shown(page, (r.lowerLeftX - c.lowerLeftX) / c.width, (r.lowerLeftY - c.lowerLeftY) / c.height, (r.upperRightX - c.lowerLeftX) / c.width, (r.upperRightY - c.lowerLeftY) / c.height),
+                )
+            }
+            if (there.isEmpty()) return
+            boxes(there).let { if (it.isNotEmpty()) drawAnswers(doc, it) }
+            val go = Collections.newSetFromMap(IdentityHashMap<COSDictionary, Boolean>())
+            there.forEach { if (it !is PDAnnotationWidget || paints(it.normalAppearanceStream)) go.add(it.cosObject) }
+            if (go.isEmpty()) return
+            PdfPages.own(page)
+            val gone = bake(doc, page) { it.cosObject in go }
+            PdfPages.dropFields(doc, boxes(gone))
+        }
+    }
+
+    /** There's something to see in [look]: letters, a picture, or an area that's filled. */
+    private fun paints(look: PDAppearanceStream?): Boolean {
+        if (look == null) return false
+        fun says(b: Any?): Boolean = when (b) {
+            is COSString -> b.bytes.any { it.toInt() != 0 && it.toInt() != 32 }
+            is COSArray -> (0 until b.size()).any { says(b.getObject(it)) }
+            else -> false
+        }
+        return runCatching {
+            val p = PDFStreamParser(look.cosObject.createInputStream().use { it.readBytes() })
+            var text = false
+            while (true) {
+                val t = p.parseNextToken() ?: break
+                if (t !is Operator) { if (says(t)) text = true; continue }
+                if (t.name in fills || text && t.name in letters) return true
+                text = false
+            }
+            false
+        }.getOrDefault(true)
+    }
+
+    private val fills = setOf("f", "F", "f*", "B", "B*", "b", "b*", "sh", "Do", "BI")
+    private val letters = setOf("Tj", "TJ", "'", "\"")
+
+    /** Draws what [which] picks of the comments and fields on [page] into it. Returns those that are gone as such. */
+    private fun bake(doc: PDDocument, page: PDPage, which: (PDAnnotation) -> Boolean): List<PDAnnotation> {
         val stay = ArrayList<PDAnnotation>()
+        val gone = ArrayList<PDAnnotation>()
         val draw = ArrayList<Pair<PDAnnotation, PDAppearanceStream>>()
         for (a in page.annotations) {
-            if (!shows(a.cosObject) || (answersOnly && a !is PDAnnotationWidget)) { stay += a; continue }
-            if (a.isInvisible || a.isHidden || a.isNoView) continue
+            if (!which(a)) { stay += a; continue }
+            if (a.isInvisible || a.isHidden || a.isNoView) { gone += a; continue }
             var look = a.normalAppearanceStream
             if (look == null && a !is PDAnnotationWidget) { runCatching { a.constructAppearances(doc) }; look = a.normalAppearanceStream }
             val box = look?.bBox
-            if (look == null || box == null || box.width <= 0f || box.height <= 0f || a.rectangle == null) { if (a !is PDAnnotationWidget) stay += a; continue }
+            if (look == null || box == null || box.width <= 0f || box.height <= 0f || a.rectangle == null) { if (a is PDAnnotationWidget) gone += a else stay += a; continue }
             draw += a to look
+            gone += a
         }
         if (draw.isNotEmpty()) PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
             for ((a, look) in draw) {
@@ -102,6 +182,7 @@ internal object PdfShow {
             }
         }
         page.annotations = stay
+        return gone
     }
 
     /** The look's own box, once its own matrix is applied, stretched onto the comment's place (PDF 32000, 12.5.5). */

@@ -397,6 +397,7 @@ object PdfTools {
         val cy = box.lowerLeftY + box.height * (1f - j.anchor.ny)
         val x = clampIn(cx - w / 2, box.lowerLeftX + 12f, box.upperRightX - w - 12f)
         val y = clampIn(cy - h / 2, box.lowerLeftY + 12f, box.upperRightY - h - 12f)
+        PdfShow.bakeUnder(doc, page) { b -> b.left * box.width < x + w && b.right * box.width > x && (1f - b.bottom) * box.height < y + h && (1f - b.top) * box.height > y }
         PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { it.transform(g.upright()); it.drawImage(img, x, y, w, h) }
         doc.save(j.out)
         task.tick(j.out.name)
@@ -840,10 +841,16 @@ object PdfTools {
 
     private fun decryptedCopySlow(input: File, password: String?): File = load(input, password).use { d ->
         if (!d.isEncrypted) input
-        else File(System.getProperty("java.io.tmpdir") ?: throw java.io.IOException("No temporary folder"), "filex_dec_${System.nanoTime()}.pdf").also {
+        else File(placeFor(input), "filex_dec_${System.nanoTime()}.pdf").also {
             d.isAllSecurityToBeRemoved = true
             d.save(it)
         }
+    }
+
+    /** Where a readable copy of [file] may lie while it's looked at. What's from the vault stays in the folder that's wiped when the vault locks. */
+    internal fun placeFor(file: File): File {
+        val cache = File(System.getProperty("java.io.tmpdir") ?: throw java.io.IOException("No temporary folder"))
+        return file.parentFile?.takeIf { it.startsWith(File(cache, com.filex.app.core.vault.Vault.VIEW)) }?.apply { mkdirs() } ?: cache
     }
 
     /** A page bitmap at [scale], capped at about 24 megapixels so huge pages (posters, plans) can't run out of memory. */

@@ -12,6 +12,8 @@ import com.filex.app.core.fs.FileKind
 import com.filex.app.core.fs.FileSniffer
 import com.filex.app.core.fs.FileTypes
 import com.filex.app.core.text.TextFiles
+import com.filex.app.ui.Front
+import com.filex.app.ui.Pages
 import com.filex.app.ui.Screen
 import com.filex.app.core.fs.FsException
 import com.filex.app.core.fs.PathUtils
@@ -48,7 +50,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** A failure nobody caught (a full disk, a file that vanished) becomes a message instead of closing filex. */
     private val failed = kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
         android.util.Log.w("filex", "Unhandled error", e)
-        _messages.tryEmit("Something went wrong: ${e.message ?: e.javaClass.simpleName}")
+        say("Something went wrong: ${e.message ?: e.javaClass.simpleName}")
     }
     private val graph = (app as FilexApp).graph
     private val fs = graph.fs
@@ -67,8 +69,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Screens stacked over the browser (settings, editor, viewers); empty = the browser. Kept here, so they outlast a window that Android starts anew. */
-    val stack = androidx.compose.runtime.mutableStateListOf<Screen>()
+    /** The pages over the browser (settings, editor, viewers). Kept here, so they outlast a window that Android starts anew. */
+    val stack = Pages()
 
     private val _active = MutableStateFlow(0)
     val active: StateFlow<Int> = _active.asStateFlow()
@@ -84,6 +86,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     val savedFile: kotlinx.coroutines.flow.SharedFlow<String> = _savedFile
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
+    /** Said where the user is: a screen that shows [messages] itself does so, over any other one it's a toast. */
+    private fun say(text: String) { if (_messages.subscriptionCount.value > 0) _messages.tryEmit(text) else Intents.toast(getApplication(), text) }
 
     val activePane: PaneController get() = panes[_active.value]
     val otherPane: PaneController get() = panes[1 - _active.value]
@@ -114,7 +118,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             refreshRoots()
         }
         viewModelScope.launch(failed) { graph.serversLeft.collect { id -> panes.forEach { it.leaveServer(id, StorageRoots.internal) } } }
-        viewModelScope.launch(failed) { Installer.results.collect { _messages.tryEmit(it) } }
+        viewModelScope.launch(failed) { Installer.results.collect { say(it) } }
         viewModelScope.launch(failed) {
             settings.collect { s -> panes.forEach { it.setOptions(ViewOptions(s.sort, s.showHidden, s.fuzzySearch)) } }
         }
@@ -124,10 +128,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 panes.forEach { it.refresh() }
                 refreshRoots()
                 when (val st = task.status) {
-                    is TaskStatus.Failed -> _messages.tryEmit("${task.kind.verb} failed: ${st.message}")
-                    is TaskStatus.Cancelled -> _messages.tryEmit("${task.kind.verb} cancelled")
+                    is TaskStatus.Failed -> say("${task.kind.verb} failed: ${st.message}")
+                    is TaskStatus.Cancelled -> say("${task.kind.verb} cancelled")
                     is TaskStatus.Done -> if (task.errors.isNotEmpty()) {
-                        _messages.tryEmit("${task.kind.verb} finished with ${task.errors.size} problem(s) — see Tasks")
+                        say("${task.kind.verb} finished with ${task.errors.size} problem(s) — see Tasks")
                     } else {
                         // "Save as APK" from the installer: its window is long gone, so this is the only word that it's done.
                         if (task.kind == com.filex.app.core.ops.OpKind.CONVERT) task.destination?.let { _savedFile.tryEmit(it) }
@@ -223,7 +227,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     if (pane.path == to) pane.refresh() else pane.navigate(to)
                     _active.value = paneIndex
                 }
-                    .onFailure { e -> if (e !is kotlinx.coroutines.CancellationException) _messages.tryEmit(e.message ?: "Couldn't connect") }
+                    .onFailure { e -> if (e !is kotlinx.coroutines.CancellationException) say(e.message ?: "Couldn't connect") }
             } finally {
                 if (connectJob == coroutineContext[kotlinx.coroutines.Job]) { _connecting.value = null; connectingId = null }
             }
@@ -280,7 +284,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A server's folder from the FTP & SFTP screen ("Open"): the browser shows it in the active pane. */
-    fun openServer(id: String) { _home.trySend(Unit); connect(_active.value, id) }
+    fun openServer(id: String) { front(Front.FILES); connect(_active.value, id) }
 
     /** An archive on a server: downloaded into filex's cache, then browsed; going up from it returns to the server folder. */
     private fun openServerArchive(paneIndex: Int, item: FileItem) {
@@ -312,7 +316,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             }
             null
         }
-        if (problem != null) { _messages.tryEmit(problem); return null }
+        if (problem != null) { say(problem); return null }
         val root = File(ctx.cacheDir, SERVER_CACHE)
         val total = items.sumOf { it.size }
         val free = withContext(Dispatchers.IO) {
@@ -321,7 +325,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             ctx.cacheDir.usableSpace
         }
         if (total > free - 300L * 1024 * 1024) {
-            _messages.tryEmit("Not enough free space on this phone: needs ${com.filex.app.util.Format.size(total)}, ${com.filex.app.util.Format.size((free - 300L * 1024 * 1024).coerceAtLeast(0))} free")
+            say("Not enough free space on this phone: needs ${com.filex.app.util.Format.size(total)}, ${com.filex.app.util.Format.size((free - 300L * 1024 * 1024).coerceAtLeast(0))} free")
             return null
         }
         val dir = File(root, System.nanoTime().toString())
@@ -372,7 +376,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** Tools that work on files on this phone only (split, encrypt, links, the vault…). */
     private fun localOnlyGuard(vararg paths: String): Boolean {
         if (paths.any { RemotePaths.isInside(it) }) {
-            _messages.tryEmit("Not for files on a server: copy them to this phone first")
+            say("Not for files on a server: copy them to this phone first")
             return true
         }
         return false
@@ -381,11 +385,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** The list of servers holds servers, not files: nothing is copied into it or out of it as a folder. */
     private fun serverListGuard(dest: String?, sources: List<String> = emptyList()): Boolean {
         if (dest != null && RemotePaths.isServerList(dest)) {
-            _messages.tryEmit("Open a server first, then paste or save there")
+            say("Open a server first, then paste or save there")
             return true
         }
         if (sources.any { RemotePaths.isServerList(it) || RemotePaths.isServerRoot(it) }) {
-            _messages.tryEmit("Open the server and select its files (a whole server isn't copied as a folder)")
+            say("Open the server and select its files (a whole server isn't copied as a folder)")
             return true
         }
         return false
@@ -406,7 +410,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun openVault(paths: List<String>) {
         if (serverListGuard(null, paths)) return
         if (paths.any { RemotePaths.isInside(it) }) {
-            _messages.tryEmit("Files on a server can't go into the vault directly: copy them to this phone first")
+            say("Files on a server can't go into the vault directly: copy them to this phone first")
             return
         }
         activePane.clearSelection()
@@ -624,9 +628,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         return shared.contentEquals(local)
     }
 
-    private val _home = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
-    /** Back to the file browser (closes viewers/tools on top). */
-    val home = _home.receiveAsFlow()
+    private val _front = kotlinx.coroutines.channels.Channel<Front>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    /** The open pages make way: for one that opens next, or for the file browser. */
+    val toFront = _front.receiveAsFlow()
+    private fun front(f: Front) { _front.trySend(f) }
 
     /** Files shared into Media tools / PDF tools / Locate in folder from another app. */
     fun openShared(uris: List<android.net.Uri>, mode: SharedMode) {
@@ -647,7 +652,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 Intents.toast(ctx, if (mode == SharedMode.LOCATE) "filex couldn't find that file on your storage: the app didn't say where it is, and nothing with that name and size turned up. It may only exist inside the app; save it to your phone first, then try again" else "Couldn't read the shared file")
                 return@launch
             }
-            _home.trySend(Unit)
+            front(if (mode == SharedMode.LOCATE) Front.FILES else Front.PAGE)
             when (mode) {
                 SharedMode.LOCATE -> locateMany(paths, total = uris.size)
                 SharedMode.LOCALSEND -> _nav.send(Screen.LocalSend(paths))
@@ -703,10 +708,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             // Storage permission granted and startup restore done (a few ms normally).
             kotlinx.coroutines.withTimeoutOrNull(15_000) { restored.await() }
             if (Intents.pointsToPrivate(ctx, uri)) { Intents.toast(ctx, "Couldn't open that file"); return@launch }
-            _home.trySend(Unit)
+            front(Front.PAGE)
             if (mode == IncomingMode.LOCATE) {
                 val real = withContext(Dispatchers.IO) { realPath(ctx, uri, search = true) ?: uri.takeIf { it.scheme == "file" }?.path }
-                if (real != null) { _home.trySend(Unit); locate(real); return@launch }
+                if (real != null) { front(Front.FILES); locate(real); return@launch }
                 Intents.toast(ctx, "That app didn't share where the file is stored — opening it instead")
             }
             var failure: String? = null
@@ -747,7 +752,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun isVaultCopy(p: String) = p.startsWith(graph.vault.viewDir().path + "/")
+    /** Whether [p] is a readable copy of something in the vault. */
+    fun isVaultCopy(p: String) = p.startsWith(graph.vault.viewDir().path + "/")
 
     /** A file from the vault that filex can't show: another app would get a readable copy, so that's asked first. */
     private val _vaultExternal = MutableStateFlow<String?>(null)
@@ -776,7 +782,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val external: (String) -> Unit = { p ->
             if (isVaultCopy(p)) _vaultExternal.value = p
             else if (!fromOutside) openExternal(p)
-            else if (!p.startsWith(getApplication<Application>().cacheDir.path)) locate(p)
+            else if (!p.startsWith(getApplication<Application>().cacheDir.path)) { front(Front.FILES); locate(p) }
             else Intents.toast(getApplication(), "filex can't open this kind of file")
         }
         viewModelScope.launch(failed) {
@@ -789,14 +795,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 FileKind.APK -> openInstaller(item.path)
                 FileKind.ARCHIVE -> when {
                     RemotePaths.isInside(item.path) && ArchivePaths.isArchive(item.name) && !ApkBundle.isBundleName(item.name) -> {
-                        _home.trySend(Unit)
+                        front(Front.FILES)
                         openServerArchive(_active.value, item)
                     }
                     ApkBundle.isBundleName(item.name) -> openInstaller(item.path)
                     ArchivePaths.isArchive(item.name) && !ArchivePaths.isInside(item.path) -> {
                         if (isVaultCopy(item.path)) vaultArchive = item.path
                         // Opened from the vault, downloads, LocalSend…: show the browser, or "nothing happens".
-                        _home.trySend(Unit)
+                        front(Front.FILES)
                         activePane.navigate(ArchivePaths.root(item.path))
                     }
                     else -> external(item.path)
@@ -867,7 +873,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             out.path
         }
     } catch (e: Exception) {
-        _messages.tryEmit(e.message ?: "Cannot open file")
+        say(e.message ?: "Cannot open file")
         null
     }
 
@@ -935,7 +941,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun readOnlyGuard(vararg paths: String): Boolean {
         if (paths.any { ArchivePaths.isInside(it) }) {
-            _messages.tryEmit("Archives are read-only — copy or extract files out instead")
+            say("Archives are read-only — copy or extract files out instead")
             return true
         }
         return false
@@ -966,13 +972,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     leftOut = withContext(Dispatchers.IO) { graph.archives.leftOut(archive) }
                     // "Delete the archive afterwards": only when everything came out without problems and nothing was skipped.
                     if (deleteAfter) when {
-                        t.status !is TaskStatus.Done || t.errors.isNotEmpty() -> _messages.tryEmit("Kept ${item.name}: extraction didn't finish cleanly")
-                        conflicted -> _messages.tryEmit("Kept ${item.name}: some files already existed there, so not everything may have come out")
-                        leftOut > 0 -> _messages.tryEmit("Kept ${item.name}: $leftOut link${if (leftOut == 1) "" else "s"} in it can't be extracted here")
+                        t.status !is TaskStatus.Done || t.errors.isNotEmpty() -> say("Kept ${item.name}: extraction didn't finish cleanly")
+                        conflicted -> say("Kept ${item.name}: some files already existed there, so not everything may have come out")
+                        leftOut > 0 -> say("Kept ${item.name}: $leftOut link${if (leftOut == 1) "" else "s"} in it can't be extracted here")
                         else -> {
                             val problem = withContext(Dispatchers.IO) { removeOriginal(item.path) }
                             panes.forEach { it.refresh() }
-                            if (problem != null) _messages.tryEmit("Extracted, but couldn't delete ${item.name}: $problem")
+                            if (problem != null) say("Extracted, but couldn't delete ${item.name}: $problem")
                         }
                     }
                     // The downloaded copy has done its job.
@@ -1107,7 +1113,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         // Only plain ZIP streams straight from and to a server; the other formats and split archives need files on this phone.
         val zipStream = o.format == com.filex.app.core.archive.ArchiveFormat.ZIP && o.splitBytes == 0L
         if (!zipStream && (paths + dir).any { RemotePaths.isInside(it) }) {
-            _messages.tryEmit("With files on a server, pick ZIP (one file); other formats need the files on this phone")
+            say("With files on a server, pick ZIP (one file); other formats need the files on this phone")
             return
         }
         activePane.clearSelection()
@@ -1187,9 +1193,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     panes.forEach { it.refresh() }
-                    if (failed > 0) _messages.tryEmit("Couldn't delete $failed of ${local.size} originals ($firstProblem)")
-                    if (links > 0) _messages.tryEmit("Kept $links original${if (links == 1) "" else "s"} that are or contain links (links aren't stored in archives)")
-                } else _messages.tryEmit("Kept the originals: compressing didn't finish cleanly")
+                    if (failed > 0) say("Couldn't delete $failed of ${local.size} originals ($firstProblem)")
+                    if (links > 0) say("Kept $links original${if (links == 1) "" else "s"} that are or contain links (links aren't stored in archives)")
+                } else say("Kept the originals: compressing didn't finish cleanly")
             }
         }
     }
@@ -1220,8 +1226,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             when {
                 // On a server that can't be reached right now: opened like a folder, which logs in again or says why not.
                 why != null && RemotePaths.split(path) != null -> navigateActive(path)
-                why != null -> _messages.tryEmit("Couldn't open $path: ${why.message ?: why.javaClass.simpleName}")
-                st == null -> _messages.tryEmit("No such folder or file: $path")
+                why != null -> say("Couldn't open $path: ${why.message ?: why.javaClass.simpleName}")
+                st == null -> say("No such folder or file: $path")
                 st.isDirectory -> navigateActive(path)
                 else -> locate(path)
             }
@@ -1243,7 +1249,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** "New folder / file" in the list of servers: servers are added in their own screen. */
     private fun serverListGuardNew(): Boolean {
         if (!RemotePaths.isServerList(activePane.path)) return false
-        _messages.tryEmit("Add servers in Tools → FTP & SFTP")
+        say("Add servers in Tools → FTP & SFTP")
         return true
     }
 
@@ -1279,11 +1285,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(failed) {
             try {
                 withContext(Dispatchers.IO) { block() }
-                success?.let { _messages.tryEmit(it) }
+                success?.let { say(it) }
             } catch (e: FsException) {
-                _messages.tryEmit(e.message ?: "Operation failed")
+                say(e.message ?: "Operation failed")
             } catch (e: Exception) {
-                _messages.tryEmit("Error: ${e.message ?: e.javaClass.simpleName}")
+                say("Error: ${e.message ?: e.javaClass.simpleName}")
             }
             panes.forEach { it.refresh() }
         }
@@ -1311,7 +1317,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if ((cut && readOnlyGuard(*paths.toTypedArray())) || serverListGuard(null, paths)) return
         _clip.value = Clip(paths, cut)
         activePane.clearSelection()
-        _messages.tryEmit("${paths.size} item(s) ${if (cut) "cut" else "copied"} — open a folder and tap Paste")
+        say("${paths.size} item(s) ${if (cut) "cut" else "copied"} — open a folder and tap Paste")
     }
 
     fun clearClip() { _clip.value = null }
@@ -1326,13 +1332,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             // Not being able to look (the server is away) isn't the same as gone: what was copied stays ready to paste.
             val present = checked.getOrElse { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _messages.tryEmit("Nothing pasted: ${e.message ?: "couldn't read the copied items"}. They're still ready to paste")
+                say("Nothing pasted: ${e.message ?: "couldn't read the copied items"}. They're still ready to paste")
                 return@launch
             }
             // A second tap on Paste while the first was still looking pastes nothing twice.
             if (!_clip.compareAndSet(c, null)) return@launch
-            if (present.isEmpty()) { _messages.tryEmit("Nothing to paste: the copied items are gone"); return@launch }
-            if (present.size < c.paths.size) _messages.tryEmit("${c.paths.size - present.size} of ${c.paths.size} copied items are gone; pasting the rest")
+            if (present.isEmpty()) { say("Nothing to paste: the copied items are gone"); return@launch }
+            if (present.size < c.paths.size) say("${c.paths.size - present.size} of ${c.paths.size} copied items are gone; pasting the rest")
             show(if (c.cut) operations.move(present, dest) else operations.copy(present, dest))
         }
     }
@@ -1341,7 +1347,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(paths: List<String>, permanent: Boolean = false) {
         if (paths.isEmpty() || readOnlyGuard(*paths.toTypedArray())) return
         if (paths.any { RemotePaths.isServerRoot(it) || RemotePaths.isServerList(it) }) {
-            _messages.tryEmit("To remove a saved server, open Tools → FTP & SFTP")
+            say("To remove a saved server, open Tools → FTP & SFTP")
             return
         }
         panes.forEach { it.clearSelection() }
@@ -1359,12 +1365,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     val renamed = _renamed.asSharedFlow()
 
     fun batchRename(items: List<com.filex.app.core.rename.RenamePreview>) {
-        if (items.any { RemotePaths.isServerRoot(it.from) }) { _messages.tryEmit("Rename saved servers one at a time"); return }
+        if (items.any { RemotePaths.isServerRoot(it.from) }) { say("Rename saved servers one at a time"); return }
         panes.forEach { it.clearSelection() }
         viewModelScope.launch(failed) {
             val (done, errors) = withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(items, fs = fs) }
             panes.forEach { it.refresh() }
-            if (errors.isNotEmpty()) _messages.tryEmit("Renamed ${done.size}, ${errors.size} failed: ${errors.first()}")
+            if (errors.isNotEmpty()) say("Renamed ${done.size}, ${errors.size} failed: ${errors.first()}")
             if (done.isNotEmpty()) _renamed.tryEmit(done)
         }
     }
@@ -1409,7 +1415,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         panes.forEach { it.clearSelection() }
         val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.swapNames(File(a), File(b)) } }
         panes.forEach { it.refresh() }
-        _messages.tryEmit(r.exceptionOrNull()?.message ?: "Names swapped")
+        say(r.exceptionOrNull()?.message ?: "Names swapped")
     }
 
     fun createSymlink(target: String, name: String) = viewModelScope.launch(failed) {
@@ -1418,7 +1424,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         panes.forEach { it.clearSelection() }
         val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.symlink(File(target), File(dir), name, com.filex.app.core.apps.RootShell.privileged()) } }
         panes.forEach { it.refresh() }
-        _messages.tryEmit(r.exceptionOrNull()?.message ?: "Link created")
+        say(r.exceptionOrNull()?.message ?: "Link created")
     }
 
     fun exportFileList(paths: List<String>) = viewModelScope.launch(failed) {
@@ -1428,7 +1434,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         panes.forEach { it.clearSelection() }
         val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.exportList(paths.map(::File), dir) } }
         panes.forEach { it.refresh() }
-        r.onSuccess { locate(it.path) }.onFailure { _messages.tryEmit(it.message ?: "Couldn't write the list") }
+        r.onSuccess { locate(it.path) }.onFailure { say(it.message ?: "Couldn't write the list") }
     }
 
     fun createShortcut(context: android.content.Context, path: String) {
@@ -1448,7 +1454,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         panes.forEach { it.clearSelection() }
         val ok = androidx.core.content.pm.ShortcutManagerCompat.isRequestPinShortcutSupported(context) &&
             androidx.core.content.pm.ShortcutManagerCompat.requestPinShortcut(context, info, null)
-        if (!ok) _messages.tryEmit("Your home screen doesn't accept shortcuts")
+        if (!ok) say("Your home screen doesn't accept shortcuts")
     }
 
     /**
@@ -1464,22 +1470,22 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val ctx = getApplication<Application>()
             val trusted = withContext(Dispatchers.IO) { runCatching { com.filex.app.util.Shortcuts.verify(ctx, path, sig) }.getOrDefault(false) }
             if (!trusted && withContext(Dispatchers.IO) { Intents.isPrivateIncoming(ctx, path) }) {
-                _messages.tryEmit("Couldn't open that shortcut")
+                say("Couldn't open that shortcut")
                 return@launch
             }
             // Through the file layer: root, Android/data and archive shortcuts work too.
             val st = withContext(Dispatchers.IO) {
                 // A server that can't be reached isn't the same as a file that's gone.
-                runCatching { fs.stat(path) }.onFailure { e -> if (RemotePaths.isInside(path)) { _messages.tryEmit(e.message ?: "Couldn't connect"); return@withContext null to true } }.getOrNull() to false
+                runCatching { fs.stat(path) }.onFailure { e -> if (RemotePaths.isInside(path)) { say(e.message ?: "Couldn't connect"); return@withContext null to true } }.getOrNull() to false
             }.let { (found, said) -> if (said) return@launch else found }
             when {
-                st == null -> _messages.tryEmit("\"${PathUtils.name(path)}\" no longer exists")
-                st.isDirectory -> { _home.trySend(Unit); navigateActive(path) }
+                st == null -> say("\"${PathUtils.name(path)}\" no longer exists")
+                st.isDirectory -> { front(Front.FILES); navigateActive(path) }
                 trusted -> openFile(st)
                 else -> {
-                    _home.trySend(Unit)
+                    front(Front.FILES)
                     locate(path)
-                    _messages.tryEmit("Shown in its folder: tap it to open")
+                    say("Shown in its folder: tap it to open")
                 }
             }
         }
@@ -1490,7 +1496,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val back = done.map { (now, before) -> com.filex.app.core.rename.RenamePreview(now, java.io.File(before).name, null) }
             val (restored, errors) = withContext(Dispatchers.IO) { com.filex.app.core.rename.BatchRename.run(back, fs = fs) }
             panes.forEach { it.refresh() }
-            _messages.tryEmit(
+            say(
                 if (errors.isEmpty()) "Names restored (${restored.size})"
                 else "Restored ${restored.size} of ${done.size}, ${errors.size} failed: ${errors.first()}"
             )
@@ -1523,7 +1529,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openTaskFromNotification(id: Long, origin: String?) {
-        _home.trySend(Unit)
+        front(Front.PAGE)
         when (origin) {
             "downloader" -> _nav.trySend(Screen.Downloader())
             "teledrive" -> _nav.trySend(Screen.TeleDrive(com.filex.app.ui.teledrive.DriveRequest.Browse))
@@ -1532,7 +1538,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             "vault" -> _nav.trySend(Screen.Vault())
             "analyzer" -> _nav.trySend(Screen.Cleaner)
             "localsend" -> _nav.trySend(Screen.LocalSend())
-            else -> if (operations.tasks.value.any { it.id == id && it.isActive }) showTask(id) else _messages.tryEmit("That task has finished — see Tasks")
+            else -> {
+                front(Front.FILES)
+                if (operations.tasks.value.any { it.id == id && it.isActive }) showTask(id) else say("That task has finished — see Tasks")
+            }
         }
     }
     fun backgroundTask() { _shownTask.value = null }
@@ -1574,7 +1583,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 .onFailure { out.delete() }
                 .getOrNull()
         }
-        if (path == null) { _messages.tryEmit("Couldn't read that picture; the background wasn't changed"); return@launch }
+        if (path == null) { say("Couldn't read that picture; the background wasn't changed"); return@launch }
         graph.settings.setWallpaper(path)
     }
 
@@ -1584,10 +1593,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             if (v) {
                 val ok = withContext(Dispatchers.IO) { graph.root.isAvailable() }
                 if (!ok) {
-                    _messages.tryEmit("Root access was not granted")
+                    say("Root access was not granted")
                     return@launch
                 }
-                _messages.tryEmit("Root access enabled")
+                say("Root access enabled")
             }
             graph.rootEnabled = v
             graph.settings.setRootEnabled(v)

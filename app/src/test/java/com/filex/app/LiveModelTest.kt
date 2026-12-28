@@ -18,6 +18,7 @@ import com.filex.app.core.pdf.LiveInk
 import com.filex.app.core.pdf.LiveJson
 import com.filex.app.core.pdf.LiveLines
 import com.filex.app.core.pdf.LiveLock
+import com.filex.app.core.pdf.LiveMark
 import com.filex.app.core.pdf.LiveNumbers
 import com.filex.app.core.pdf.LivePage
 import com.filex.app.core.pdf.LivePen
@@ -36,6 +37,7 @@ import com.filex.app.core.pdf.Trail
 import com.filex.app.core.pdf.WatermarkSpec
 import com.filex.app.core.pdf.afterTurn
 import com.filex.app.core.pdf.beforeTurn
+import com.filex.app.core.pdf.covers
 import com.filex.app.core.pdf.hits
 import com.filex.app.core.pdf.moved
 import com.filex.app.core.pdf.onPage
@@ -227,6 +229,34 @@ class LiveModelTest {
     }
 
     // ---- things
+
+    /** What's next to a field of a form, or goes around it, isn't on it: the field can stay a field. */
+    @Test fun onTopOnlyWhereItReallyIs() {
+        val field = PdfBox(0.3f, 0.5f, 0.7f, 0.55f)
+        fun on(m: LiveMark) = covers(m, field, none)
+        fun shape(kind: ShapeKind, w: Float, h: Float, fill: Int? = null, x: Float = 0.5f, turn: Float = 0f) = LiveShape(next(), x, 0.525f, turn, kind, w, h, 1, 0.006f, fill)
+        assertFalse("a frame around it", on(shape(ShapeKind.BOX, 0.6f, 0.2f)))
+        assertFalse("a ring around it", on(shape(ShapeKind.CIRCLE, 0.7f, 0.3f)))
+        assertTrue("filled, it's on it", on(shape(ShapeKind.BOX, 0.6f, 0.2f, 0xFFFFFF)))
+        assertTrue("its sides run across", on(shape(ShapeKind.BOX, 0.2f, 0.2f)))
+        assertTrue("so does the ring", on(shape(ShapeKind.CIRCLE, 0.2f, 0.2f)))
+        assertTrue("a line across, without any of its points in there", on(shape(ShapeKind.LINE, 0.5f, 0f, turn = 90f)))
+        assertFalse("the same line beside it", on(shape(ShapeKind.LINE, 0.5f, 0f, x = 0.8f, turn = 90f)))
+        assertTrue("a tick in it", on(shape(ShapeKind.TICK, 0.04f, 0.04f)))
+        // Text is 0.2 wide and 0.05 high here.
+        fun text(x: Float, y: Float, turn: Float = 0f) = LiveText(next(), x, y, turn, "x", 0.04f, 1)
+        assertTrue(on(text(0.5f, 0.525f))); assertFalse("right above it", on(text(0.5f, 0.47f)))
+        // Lying across the corner: the box around it reaches in, the text itself doesn't.
+        assertFalse(on(text(0.74f, 0.46f, 45f))); assertTrue(on(text(0.71f, 0.49f, 45f)))
+        // A signature is where its lines run, not everywhere between them.
+        val sign = LiveSign(next(), 0.5f, 0.525f, 0f, listOf(Trail(floatArrayOf(0f, 0f, 1f, 0f)), Trail(floatArrayOf(0f, 0.5f, 1f, 0.5f))), 0.5f, 0.6f, 1, 0.01f)
+        assertFalse(on(sign)); assertTrue(on(sign.copy(lines = sign.lines + Trail(floatArrayOf(0f, 0.25f, 1f, 0.25f)))))
+        // Drawn on it, a dot too; one sees through a marker, and what's blacked out is gone anyway.
+        val across = Trail(floatArrayOf(0.1f, 0.4f, 0.9f, 0.65f))
+        assertTrue(on(LiveInk(next(), across, 1, 0.01f, marker = false))); assertFalse(on(LiveInk(next(), across, 1, 0.03f, marker = true)))
+        assertTrue(on(LiveInk(next(), Trail(floatArrayOf(0.4f, 0.52f)), 1, 0.01f, marker = false)))
+        assertFalse(on(LiveHide(next(), field, 0))); assertFalse(on(LiveBand(next(), listOf(field), 1, BandStyle.MARK)))
+    }
 
     @Test fun turnedThingsAreHitWhereTheyAre() {
         // A long flat line standing upright.

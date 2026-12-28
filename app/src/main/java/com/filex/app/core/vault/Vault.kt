@@ -410,7 +410,7 @@ class Vault(private val context: Context) {
     private var missing: List<VaultItem> = emptyList()
     val missingCount: Int @Synchronized get() = missing.size
 
-    fun viewDir() = File(context.cacheDir, "vault-view")
+    fun viewDir() = File(context.cacheDir, VIEW)
 
     /**
      * Decrypts [item] to [dest] inside [viewDir] for looking at. Locking meanwhile wins: the readable copy is deleted
@@ -750,6 +750,8 @@ class Vault(private val context: Context) {
     private fun unb64(s: String) = Base64.decode(s, Base64.NO_WRAP)
 
     companion object {
+        /** In the cache: readable copies, for as long as the vault is open. */
+        const val VIEW = "vault-view"
         private const val ROUNDS = 210_000
         /** For new PINs. Existing shorter ones keep working until they're changed. */
         const val MIN_NEW_PIN = 6

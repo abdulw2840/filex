@@ -720,6 +720,16 @@ internal object PdfEdits {
             if (p !in 0 until doc.numberOfPages) continue
             val page = doc.getPage(p)
             val g = PageGeometry(page)
+            PdfShow.bakeUnder(doc, page) { b -> list.any { m ->
+                when (m) {
+                    is InkMark -> !m.highlighter && Trail(FloatArray(m.xs.size * 2) { k -> if (k % 2 == 0) m.xs[k / 2] else m.ys[k / 2] }).crosses(b, 0f)
+                    is NoteMark -> {
+                        val size = (m.size * g.shownW).coerceIn(4f, 200f)
+                        val l = m.text.split('\n')
+                        m.x < b.right && m.x + l.maxOf { font.width(font.safe(it), size) } / g.shownW > b.left && m.y < b.bottom && m.y + l.size * 1.25f * size / g.shownH > b.top
+                    }
+                }
+            } }
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                 for (m in list) when (m) {
                     is InkMark -> if (m.xs.isNotEmpty()) {

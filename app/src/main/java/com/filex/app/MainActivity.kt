@@ -241,21 +241,16 @@ class MainActivity : ComponentActivity() {
                         before = now
                     }
                 }
-                val pop: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
-                // Opening a screen that's already open brings that one forward instead of stacking a copy,
-                // so Back always returns to the page you came from, never to a duplicate.
-                // Text that isn't saved yet is never replaced: its page waits below, or comes back when it's the same file.
-                val push: (Screen) -> Unit = { s ->
-                    val open = stack.lastOrNull { it is Screen.Editor && it.unsaved && s is Screen.Editor && s.path != null && s.path == it.file } ?: s
-                    stack.removeAll { it === open || it::class == s::class && (it as? Screen.Editor)?.unsaved != true }
-                    stack.add(open)
-                }
+                val pop: () -> Unit = stack::back
+                val push: (Screen) -> Unit = stack::open
                 LaunchedEffect(Unit) { vm.nav.collect { push(it) } }
-                LaunchedEffect(Unit) { vm.home.collect { stack.clear() } }
+                LaunchedEffect(Unit) { vm.toFront.collect { stack.front(it) } }
                 // Leaving the vault locks it. A viewer opened from it sits on top of it, so the vault stays open for that.
                 val inVault = stack.any { it is Screen.Vault }
+                // A page with something unsaved outlasts the vault's own; if it shows something from there, that's still not for the recent apps.
+                val secret = inVault || stack.any { s -> s is Screen.Editor && s.path?.let(vm::isVaultCopy) == true || s is Screen.PdfLive && s.paths.any(vm::isVaultCopy) }
+                LaunchedEffect(secret) { vaultOnScreen.value = secret }
                 LaunchedEffect(inVault) {
-                    vaultOnScreen.value = inVault
                     if (!inVault) vm.awaitVaultArchiveLeft()
                     if (!inVault) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { (application as FilexApp).graph.vault.lock() }
                 }
@@ -269,7 +264,8 @@ class MainActivity : ComponentActivity() {
                 }
                                 val fs = (application as FilexApp).graph.fs
                 // "Show in folder" from any viewer: back to the browser, file highlighted.
-                val locate: (String) -> Unit = { p -> stack.clear(); vm.locate(p) }
+                val locate: (String) -> Unit = { p -> stack.showFiles(); vm.locate(p) }
+                val showFolder: (String) -> Unit = { dir -> stack.showFiles(); vm.navigateActive(dir) }
                 // Open one item of a list (Recent galleries): swipe through the pictures / videos of that list.
                 val openList: (List<String>, Int) -> Unit = { list, i ->
                     val p = list[i]
@@ -300,6 +296,8 @@ class MainActivity : ComponentActivity() {
                 } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool,
                     com.filex.app.ui.common.LocalReadQr provides { p -> push(Screen.Qr(p)) }) {
                     com.filex.app.ui.common.InterruptedWorkDialog()
+                    // A script was opened, from whatever screen: run it or edit it?
+                    com.filex.app.ui.browser.ScriptPrompt(vm)
                     // A server connection asking to be trusted, for a password or a code: over whatever screen is open.
                     com.filex.app.ui.net.RemotePromptDialog()
                     // Another device wants to send something: also over any screen.
@@ -320,7 +318,7 @@ class MainActivity : ComponentActivity() {
                     com.filex.app.ui.common.SetupDoneDialog(justFinishedTour = !onboardedAtStart)
                     // Update reminder: at most one check a day, only after the user has seen that choice.
                     LaunchedEffect(Unit) { com.filex.app.core.update.Updates.checkIfDue(applicationContext) }
-                    com.filex.app.ui.common.UpdatePrompt { apk -> stack.clear(); vm.openScreen(Screen.Downloader(apk)) }
+                    com.filex.app.ui.common.UpdatePrompt { apk -> stack.makeRoom(); vm.openScreen(Screen.Downloader(apk)) }
                     // The page on top (the installer floats over it as a dialog) and how deep it sits, so opening slides
                     // forward and Back slides back.
                     val pageIndex = stack.indexOfLast { it !is Screen.Installer }
@@ -389,7 +387,7 @@ class MainActivity : ComponentActivity() {
                             .background(MaterialTheme.colorScheme.background),
                     ) {
                     when (val top = shown.screen) {
-                    null -> BrowserScreen(vm) { push(Screen.Settings) }
+                    null, Screen.Files -> BrowserScreen(vm) { push(Screen.Settings) }
                     Screen.Settings -> SettingsScreen(vm, pop)
                     is Screen.Editor -> key(top) { EditorScreen(fs, top) { pop(); vm.refreshAll() } }
                     is Screen.Images -> key(top) { ImageViewerScreen(top.paths, top.index, pop) }
@@ -401,12 +399,12 @@ class MainActivity : ComponentActivity() {
                     is Screen.PdfLive -> key(top) {
                         com.filex.app.ui.pdf.live.PdfLiveScreen(top, isOpen = { stack.any { it === top } }, onClose = { pop(); vm.refreshAll() }, onOpen = { p -> push(Screen.Pdf(p, java.io.File(p).parent ?: com.filex.app.core.fs.StorageRoots.internal)) })
                     }
-                    is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) }, onOpen = openList, onLocate = locate, onLive = { push(Screen.PdfLive(top.paths, top.dir)) }) }
+                    is Screen.PdfTools -> key(top) { PdfToolsScreen(top.paths, top.dir, onClose = { pop(); vm.refreshAll() }, onShowFolder = showFolder, onOpen = openList, onLocate = locate, onLive = { push(Screen.PdfLive(top.paths, top.dir)) }) }
                     is Screen.Qr -> key(top) { QrScreen(top, onServer = { push(Screen.Net(url = it, scanned = true)) }, onClose = pop) }
                     Screen.WifiDns -> com.filex.app.ui.net.WifiDnsScreen(pop)
                     is Screen.Markdown -> key(top) { com.filex.app.ui.viewer.MarkdownViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
                     is Screen.Table -> key(top) { com.filex.app.ui.viewer.TableViewerScreen(top.path, pop) { push(Screen.Editor(top.path, com.filex.app.core.fs.PathUtils.parent(top.path) ?: "/")) } }
-                    Screen.Cleaner -> CleanerScreen(onClose = { pop(); vm.refreshAll() }, onLocate = locate, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) })
+                    Screen.Cleaner -> CleanerScreen(onClose = { pop(); vm.refreshAll() }, onLocate = locate, onShowFolder = showFolder)
                     is Screen.Downloader -> key(top) {
                         com.filex.app.ui.download.DownloaderScreen(
                             // The handed-over link is offered once; it used to pop up again every time the screen came back.
@@ -423,16 +421,16 @@ class MainActivity : ComponentActivity() {
                         // Downloads: back to the downloader if we came from it, else open it.
                         if (stack.getOrNull(stack.lastIndex - 1) is Screen.Downloader) pop() else push(Screen.Downloader())
                     }
-                    Screen.RecycleBin -> com.filex.app.ui.trash.RecycleBinScreen(onClose = { pop(); vm.refreshAll() }) { dir -> stack.clear(); vm.navigateActive(dir) }
+                    Screen.RecycleBin -> com.filex.app.ui.trash.RecycleBinScreen(onClose = { pop(); vm.refreshAll() }, onLocate = showFolder)
                     is Screen.MediaTools -> key(top) { com.filex.app.ui.media.MediaToolsScreen(
-                        top.paths, onClose = { pop(); vm.refreshAll() }, onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) },
+                        top.paths, onClose = { pop(); vm.refreshAll() }, onShowFolder = showFolder,
                         onOpen = openList, onLocate = locate,
                     ) }
                     Screen.Recorder -> com.filex.app.ui.recorder.RecorderScreen(
                         onClose = pop,
                         onPlay = { paths, i -> push(Screen.Music(paths, i)) },
                         onLocate = locate,
-                        onShowFolder = { dir -> stack.clear(); vm.navigateActive(dir) },
+                        onShowFolder = showFolder,
                     )
                     is Screen.Vault -> key(top) {
                         com.filex.app.ui.vault.VaultScreen(top, onClose = { pop(); vm.refreshAll() }, onOpenLocal = { vm.openPath(it) })
@@ -441,11 +439,11 @@ class MainActivity : ComponentActivity() {
                         com.filex.app.ui.teledrive.TeleDriveScreen(
                             top.request, onClose = { pop(); vm.refreshAll() },
                             onOpenLocal = { vm.openPath(it) },
-                            onShowLocal = { p -> if (java.io.File(p).isDirectory) { stack.clear(); vm.navigateActive(p) } else locate(p) },
+                            onShowLocal = { p -> if (java.io.File(p).isDirectory) showFolder(p) else locate(p) },
                         )
                     }
                     is Screen.Net -> key(top) {
-                        com.filex.app.ui.net.NetScreen(top, onClose = { pop(); vm.refreshAll() }, onOpenServer = { id -> stack.clear(); vm.openServer(id) })
+                        com.filex.app.ui.net.NetScreen(top, onClose = { pop(); vm.refreshAll() }, onOpenServer = { id -> stack.showFiles(); vm.openServer(id) })
                     }
                     // Never the page itself: it floats over the page below (see after this block).
                     is Screen.Installer -> Unit
@@ -463,5 +461,5 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** What the screen area shows: [screen] null = the file browser; [depth] = how many pages are open. */
+/** What the screen area shows: [screen] null (or [Screen.Files]) = the file browser; [depth] = how many pages are open. */
 private data class Page(val screen: Screen?, val depth: Int)

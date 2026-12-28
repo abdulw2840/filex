@@ -58,7 +58,7 @@ object TempFiles {
      */
     fun clear(ctx: Context) {
         for (root in roots(ctx)) {
-            root.listFiles()?.filter { it.name != "vault-view" && it.name != "WebView" && it.name != "image_cache" }?.forEach { FileTrees.delete(it) }
+            root.listFiles()?.filter { it.name != com.filex.app.core.vault.Vault.VIEW && it.name != "WebView" && it.name != "image_cache" }?.forEach { FileTrees.delete(it) }
         }
         runCatching {
             val loader = coil3.SingletonImageLoader.get(ctx)
