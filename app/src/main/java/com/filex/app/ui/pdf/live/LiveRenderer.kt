@@ -13,11 +13,11 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
 import com.filex.app.core.pdf.LiveTone
 import com.filex.app.core.pdf.PageFrom
+import com.filex.app.core.pdf.PageLight
 import com.filex.app.core.pdf.PdfBox
 import com.filex.app.core.pdf.PdfOpen
 import com.filex.app.core.pdf.PdfRender
 import com.filex.app.core.pdf.PdfTools
-import com.filex.app.core.pdf.PhotoTones
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -44,7 +44,8 @@ class LiveRenderer {
     private val docs = HashMap<Int, Doc>()
     @Volatile private var closed = false
 
-    private data class Key(val from: PageFrom, val width: Int, val look: Int, val tone: LiveTone?)
+    /** [found]: it was known where the photos on it are when it was made. */
+    private data class Key(val from: PageFrom, val width: Int, val look: Int, val tone: LiveTone?, val found: Boolean = true)
     private val kept = object : LruCache<Key, Bitmap>((Runtime.getRuntime().maxMemory() / 5).coerceIn(24L shl 20, 160L shl 20).toInt()) {
         override fun sizeOf(key: Key, value: Bitmap) = value.byteCount
     }
@@ -89,11 +90,7 @@ class LiveRenderer {
                 true
             }
         }
-        if (ok) {
-            looks[id] = (looks[id] ?: 0) + 1
-            untouched.keys.filter { it is PageFrom.Pdf && it.source == id }.forEach { untouched.remove(it) }
-            look++
-        }
+        if (ok) { looks[id] = (looks[id] ?: 0) + 1; look++ }
         return ok
     }
 
@@ -123,28 +120,66 @@ class LiveRenderer {
     /** Widths pages are drawn at: a few steps, so a slightly different size doesn't mean drawing again. */
     private fun step(width: Int) = when { width <= 200 -> 200; width <= 360 -> 360; width <= 720 -> 720; width <= 1080 -> 1080; else -> 1440 }
 
-    /** The best picture of the page, with its photos in this [tone], that's there already. */
+    // ---- enhanced pages
+
+    /** Where the photos on the pages are, as far as they've been looked at. */
+    private val photos = mutableStateMapOf<PageFrom.Pdf, List<PdfBox>>()
+    fun found(some: Map<PageFrom.Pdf, List<PdfBox>>) { photos.putAll(some) }
+
+    /** The photos and scans on a page (parts of it, as its file shows it); null: nobody has looked yet, so all of it counts as one. */
+    fun photos(from: PageFrom): List<PdfBox>? = when (from) { is PageFrom.Pdf -> photos[from]; is PageFrom.Picture -> ALL; is PageFrom.Blank -> emptyList() }
+
+    /** What [tone] comes to on this page: nothing when it only changes photos and there are none. */
+    private fun real(from: PageFrom, tone: LiveTone?) = tone?.takeIf { PageLight.changes(it, photos(from) ?: ALL) }
+
+    private fun key(from: PageFrom, width: Int, tone: LiveTone?) = Key(from, step(width), lookOf(from), tone, tone == null || photos(from) != null)
+
+    /** The light on the pages. Measured once, so a page changes in the same way at every size and in every part of it. */
+    private val lights = LruCache<Key, PageLight>(120)
+
+    private fun light(from: PageFrom, page: Bitmap): PageLight {
+        val areas = photos(from)
+        val key = Key(from, 0, lookOf(from), null, areas != null)
+        // Seen small, a page says too little about its light.
+        return lights.get(key) ?: PageLight.of(page, areas ?: ALL).also { if (page.width >= 300) lights.put(key, it) }
+    }
+
+    // ---- pictures of pages
+
+    /** The width pages are being shown at. */
+    @Volatile var wide = 1080
+
+    /** The best picture of the page in this [tone] that's there already. */
     fun ready(from: PageFrom, width: Int, tone: LiveTone? = null): Bitmap? {
-        val l = lookOf(from)
-        kept.get(Key(from, step(width), l, tone))?.let { return it }
-        for (w in listOf(1440, 1080, 720, 360, 200)) for (k in listOf(l, l - 1)) kept.get(Key(from, w, k, tone))?.let { return it }
+        val best = key(from, width, real(from, tone))
+        kept.get(best)?.let { return it }
+        for (old in 0..1) for (w in listOf(1440, 1080, 720, 360, 200)) {
+            val k = best.copy(width = w, look = best.look - old)
+            (kept.get(k) ?: if (k.tone != null) kept.get(k.copy(found = !k.found)) else null)?.let { return it }
+        }
         return null
     }
 
-    fun sharpEnough(from: PageFrom, width: Int, tone: LiveTone? = null): Boolean = kept.get(Key(from, step(width), lookOf(from), tone)) != null
+    fun sharpEnough(from: PageFrom, width: Int, tone: LiveTone? = null): Boolean = kept.get(key(from, width, real(from, tone))) != null
 
-    /** The page about [width] pixels wide; null when it can't be drawn. */
-    suspend fun picture(from: PageFrom, width: Int, tone: LiveTone? = null, hurry: Boolean = true): Bitmap? {
-        val key = Key(from, step(width), lookOf(from), tone)
+    /** The page about [width] pixels wide, enhanced as [tone] says; null when it can't be drawn. */
+    suspend fun picture(from: PageFrom, width: Int, tone: LiveTone? = null): Bitmap? {
+        val now = real(from, tone)
+        val key = key(from, width, now)
         kept.get(key)?.let { return it }
-        if (tone != null && from is PageFrom.Picture) {
+        if (now != null) {
             val plain = picture(from, width) ?: return null
-            return withContext(Dispatchers.Default) { runCatching { PhotoTones.apply(plain, tone, wide = hurry) }.getOrNull() }?.also { kept.put(key, it) }
+            // Better the page as it is than none.
+            val new = withContext(Dispatchers.Default) { runCatching { light(from, plain).apply(plain, now) }.getOrNull() } ?: return plain
+            // A slider leaves many behind: only the last one counts.
+            kept.snapshot().keys.forEach { if (it.tone != null && it != key && it.from == from && it.width == key.width) kept.remove(it) }
+            kept.put(key, new)
+            return new
         }
         val made = when (from) {
             is PageFrom.Blank -> return null
             is PageFrom.Picture -> withContext(Dispatchers.IO) { runCatching { PdfTools.decodeSampled(File(from.path), (key.width * 1.5f).toInt()) }.getOrNull() }.also { if (it == null) broken[from] = true }
-            is PageFrom.Pdf -> page(from, tone, full = false, hurry) { p ->
+            is PageFrom.Pdf -> page(from) { p ->
                 val (w, h) = PdfRender.fit(p.width, p.height, key.width)
                 // Android 8 draws small letters fat and unevenly spaced: they're drawn twice as big and made smaller.
                 val k = if (Build.VERSION.SDK_INT < 28 && key.width <= 720 && w.toLong() * h < 3_000_000) 2 else 1
@@ -163,7 +198,7 @@ class LiveRenderer {
     /** Only [box] (fractions of the page as its file shows it), [width] × [height] pixels: sharp however far it's zoomed in. */
     suspend fun part(from: PageFrom, box: PdfBox, width: Int, height: Int, tone: LiveTone? = null): Bitmap? {
         if (from !is PageFrom.Pdf || width < 1 || height < 1) return null
-        return page(from, tone, full = true, hurry = true) { p ->
+        val b = page(from) { p ->
             // A page whose file cuts everything off it has no size at all.
             if (p.width < 1 || p.height < 1) return@page null
             val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -174,64 +209,10 @@ class LiveRenderer {
             }
             p.render(b, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             b
-        }
-    }
-
-    // ---- pages with enhanced photos
-
-    /** Where file [id] can be read right now, and where it really is. */
-    var where: (Int) -> Pair<File, File>? = { null }
-    private val tones = LiveTones { where(it) }
-    /** Those that were shown last, opened. */
-    private val shown = LinkedHashMap<LiveTones.Key, Doc>(8, 0.75f, true)
-    /** Pages nothing changes on when they're enhanced, and why. */
-    private val untouched = mutableStateMapOf<PageFrom, String>()
-    fun whyPlain(from: PageFrom): String? = untouched[from]
-
-    /** Goes up with every page that's done. */
-    private var done by mutableIntStateOf(0)
-    private val count = java.util.concurrent.atomic.AtomicInteger()
-    private val finished = ConcurrentHashMap.newKeySet<LiveTones.Key>()
-
-    /** Page [from] in this [tone] is made, or there's nothing to make: it can be shown at once. */
-    fun toneReady(from: PageFrom, tone: LiveTone): Boolean {
-        done
-        return from !is PageFrom.Pdf || untouched.containsKey(from) || LiveTones.Key(from, lookOf(from), tone) in finished
-    }
-
-    /** The width pages are being shown at. */
-    @Volatile var wide = 1080
-
-    /**
-     * Gets page [from] ready in this [tone] while nobody waits for it: small, for the overview and for the first moment,
-     * and with [near] also as large as it's shown.
-     */
-    suspend fun ahead(from: PageFrom, tone: LiveTone, near: Boolean) {
-        if (near) picture(from, wide, tone, hurry = false)
-        else if (from is PageFrom.Pdf) picture(from, 200, tone, hurry = false)
-    }
-
-    private suspend fun <R> page(from: PageFrom.Pdf, tone: LiveTone?, full: Boolean, hurry: Boolean, block: (PdfRenderer.Page) -> R): R? {
-        if (tone == null || untouched.containsKey(from)) return page(from, block)
-        var key = LiveTones.Key(from, lookOf(from), tone)
-        var out = tones.get(key, hurry)
-        if (out is LiveTones.Plain) untouched[from] = out.why
-        if (out != null && finished.add(key)) done = count.incrementAndGet()
-        // Zoomed in, the photos have to be as sharp as they'll be saved.
-        if (full && (out as? LiveTones.Copy)?.reduced == true) { key = key.copy(full = true); out = tones.get(key, hurry) }
-        val copy = out as? LiveTones.Copy ?: return page(from, block)
-        val seen = withContext(Dispatchers.IO) {
-            turn.withLock {
-                if (closed) return@withLock null
-                val d = shown[key] ?: runCatching { Doc(copy.file) }.getOrNull()?.also {
-                    shown[key] = it
-                    while (shown.size > 6) shown.remove(shown.keys.first())?.close()
-                } ?: return@withLock null
-                runCatching { d.pdf.openPage(0).use(block) }.getOrNull()
-            }
-        }
-        // Its copy just made room for another one: better the page as it is than none.
-        return seen ?: page(from, block)
+        } ?: return null
+        val now = real(from, tone) ?: return b
+        val page = picture(from, 360) ?: return null
+        return withContext(Dispatchers.Default) { runCatching { light(from, page).paint(b, b, now, box); b }.getOrNull() }
     }
 
     // ---- pictures and stamps on the pages
@@ -248,11 +229,12 @@ class LiveRenderer {
         return null
     }
 
+    private companion object { val ALL = listOf(PageLight.WHOLE) }
+
     /** Waits for a page that's being drawn: Android's renderer crashes when its file is closed under it. */
     suspend fun close() = withContext(Dispatchers.IO) {
         closed = true
-        tones.close()
-        turn.withLock { shown.values.forEach { it.close() }; shown.clear(); docs.values.forEach { it.close() }; docs.clear() }
+        turn.withLock { docs.values.forEach { it.close() }; docs.clear() }
         kept.evictAll()
     }
 }

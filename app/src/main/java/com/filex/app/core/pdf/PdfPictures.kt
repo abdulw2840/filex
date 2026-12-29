@@ -13,7 +13,7 @@ import com.tom_roush.pdfbox.cos.COSStream
 import com.tom_roush.pdfbox.cos.COSString
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
-import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.common.PDStream
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
@@ -42,7 +42,26 @@ internal object PdfPictures {
      * [read] in two steps: this one takes what it needs out of the PDF, the one it gives back does the unpacking and can
      * run on any thread, while the PDF is used for something else. What it makes can be written to.
      */
-    fun prepare(img: PDImageXObject, side: Int = Int.MAX_VALUE): (() -> Bitmap?)? = runCatching { prepare(img.cosObject, side, mask = false) }.getOrNull()
+    fun prepare(img: PDImageXObject, side: Int = Int.MAX_VALUE): (() -> Bitmap?)? = taken(img.cosObject, side)?.let { t -> { t.full() } }
+
+    /** The same for picture [d], when it's to be looked at first. */
+    fun taken(d: COSStream, side: Int = Int.MAX_VALUE): Taken? = runCatching { prepare(d, side, mask = false) }.getOrNull()
+
+    /** A picture that doesn't need its PDF any more. [sub]: so many times smaller than it is each way is enough. */
+    class Taken(private val width: Int, private val height: Int, private val sub: Int, private val unpack: (Int) -> Bitmap?) {
+        /** What's unpacked already. */
+        constructor(b: Bitmap) : this(b.width, b.height, 1, { b })
+
+        /** All of it. Can be written to. */
+        fun full(): Bitmap? = unpack(sub)
+
+        /** Only to look at, never to be changed: at least [side] dots along its longer side, if it has that many. */
+        fun small(side: Int): Bitmap? {
+            var k = sub
+            while (maxOf(width, height) / (k * 2) >= side) k *= 2
+            return unpack(k)
+        }
+    }
 
     /** [img] as it's meant to be seen, see-through parts included: for saving it as a file of its own. */
     fun whole(img: PDImageXObject): Bitmap? = runCatching {
@@ -70,10 +89,13 @@ internal object PdfPictures {
 
     /**
      * [img] the way Android's own PDF renderer draws it, dot for dot on white: for the kinds that aren't read here, like
-     * printing colours, JPEG 2000 and JBIG2. Null when Android can't draw it either.
+     * printing colours, JPEG 2000 and JBIG2. Its longer side has at most [side] dots. Null when Android can't draw it either.
      */
-    fun drawn(img: PDImageXObject): Bitmap? = runCatching {
-        val w = img.width; val h = img.height
+    fun drawn(img: PDImageXObject, side: Int = Int.MAX_VALUE): Bitmap? = drawn(img.cosObject, side)
+
+    fun drawn(img: COSStream, side: Int = Int.MAX_VALUE): Bitmap? = runCatching {
+        val w = img.getInt(COSName.WIDTH, 0); val h = img.getInt(COSName.HEIGHT, 0)
+        if (w <= 0 || h <= 0) return null
         val f = File(System.getProperty("java.io.tmpdir") ?: return null, "filex_live_${System.nanoTime()}.pdf")
         try {
             PDDocument().use { d ->
@@ -81,7 +103,9 @@ internal object PdfPictures {
                 val k = minOf(1f, 14_000f / maxOf(w, h))
                 val page = PDPage(PDRectangle(w * k, h * k))
                 d.addPage(page)
-                PDPageContentStream(d, page).use { it.drawImage(img, 0f, 0f, w * k, h * k) }
+                val name = COSName.getPDFName("P")
+                page.resources = PDResources(COSDictionary().apply { setItem(COSName.XOBJECT, COSDictionary().apply { setItem(name, img) }) })
+                page.setContents(PDStream(d).apply { createOutputStream().use { it.write("${w * k} 0 0 ${h * k} 0 0 cm /P Do".toByteArray()) } })
                 d.save(f)
             }
             PdfOpen.open(f).use { open -> open.pdf.openPage(0).use { p ->
@@ -90,7 +114,8 @@ internal object PdfPictures {
                 p.render(probe, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 val px = IntArray(48 * 48).also { probe.getPixels(it, 0, 48, 0, 0, 48, 48); probe.recycle() }
                 if (px.all { it ushr 24 == 0 }) return null
-                Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                val z = minOf(1f, side.toFloat() / maxOf(w, h))
+                Bitmap.createBitmap((w * z).toInt().coerceAtLeast(1), (h * z).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).apply {
                     eraseColor(Color.WHITE)
                     p.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     setHasAlpha(false)
@@ -100,12 +125,14 @@ internal object PdfPictures {
     }.getOrNull()
 
     /** What the numbers of an RGB picture stand for when it isn't plain RGB (a colour profile): a copy made of the same numbers needs it too. */
-    fun profile(img: PDImageXObject): COSBase? =
-        img.cosObject.getItem(COSName.COLORSPACE)?.takeIf { img.cosObject.getDictionaryObject(COSName.COLORSPACE) is COSArray && colors(img.cosObject.getDictionaryObject(COSName.COLORSPACE), 0) == Rgb }
+    fun profile(img: PDImageXObject): COSBase? = profile(img.cosObject)
 
-    private fun read(d: COSStream, side: Int, mask: Boolean): Bitmap? = prepare(d, side, mask)?.invoke()
+    fun profile(img: COSStream): COSBase? =
+        img.getItem(COSName.COLORSPACE)?.takeIf { img.getDictionaryObject(COSName.COLORSPACE) is COSArray && colors(img.getDictionaryObject(COSName.COLORSPACE), 0) == Rgb }
 
-    private fun prepare(d: COSStream, side: Int, mask: Boolean): (() -> Bitmap?)? {
+    private fun read(d: COSStream, side: Int, mask: Boolean): Bitmap? = prepare(d, side, mask)?.full()
+
+    private fun prepare(d: COSStream, side: Int, mask: Boolean): Taken? {
         val w = d.getInt(COSName.WIDTH, 0); val h = d.getInt(COSName.HEIGHT, 0)
         val stencil = d.getBoolean(COSName.IMAGE_MASK, false)
         if (w <= 0 || h <= 0 || (stencil && !mask)) return null
@@ -122,11 +149,10 @@ internal object PdfPictures {
             val look = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, look)
             if (look.outWidth <= 0) return null
-            return { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sub; inMutable = true }) }
+            return Taken(w, h, sub) { k -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = k; inMutable = true }) }
         }
         if (bits !in setOf(1, 2, 4, 8, 16)) return null
-        val b = stream.createInputStream().use { dots(it, w, h, bits, colors, flip, sub) } ?: return null
-        return { b }
+        return stream.createInputStream().use { dots(it, w, h, bits, colors, flip, sub) }?.let { Taken(it) }
     }
 
     /** Dots row by row, [sub] × [sub] of them averaged into one. Null when there are fewer than there should be. */

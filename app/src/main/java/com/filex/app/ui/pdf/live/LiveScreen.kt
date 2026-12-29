@@ -157,7 +157,6 @@ private fun LiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: (
     val side = with(LocalDensity.current) { window.width > window.height && window.width >= 600.dp.toPx() }
     // A keyboard on such a screen leaves room for little more than the line that's typed.
     val low = side && window.height < with(LocalDensity.current) { 600.dp.toPx() }
-    LaunchedEffect(s.current) { s.enhanceAhead() }
     // The table the pages lie on: paper has to stand out from it, in daylight too.
     val table = if (!s.loaded) MaterialTheme.colorScheme.surface else if (s.view == LiveView.PAGES) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerHighest
     Surface(Modifier.fillMaxSize(), color = table) {

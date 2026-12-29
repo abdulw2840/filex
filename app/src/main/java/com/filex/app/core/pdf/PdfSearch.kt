@@ -171,13 +171,14 @@ object PdfSearch {
         return shown(page, xs.min() / crop.width, ys.min() / crop.height, xs.max() / crop.width, ys.max() / crop.height)
     }
 
-    /** From fractions of the page as stored (origin bottom left) to the page as shown (turned, origin top left). */
+    /** From a place on the page as stored (parts of it, origin bottom left) to the page as shown (turned, origin top left). */
+    internal fun shown(page: PDPage, u: Float, v: Float): Pair<Float, Float> = when (((page.rotation % 360) + 360) % 360) {
+        90 -> v to u; 180 -> (1f - u) to v; 270 -> (1f - v) to (1f - u); else -> u to (1f - v)
+    }
+
     internal fun shown(page: PDPage, u0: Float, v0: Float, u1: Float, v1: Float): PdfBox {
-        fun at(u: Float, v: Float): Pair<Float, Float> = when (((page.rotation % 360) + 360) % 360) {
-            90 -> v to u; 180 -> (1f - u) to v; 270 -> (1f - v) to (1f - u); else -> u to (1f - v)
-        }
-        val (a0, b0) = at(u0, v0)
-        val (a1, b1) = at(u1, v1)
+        val (a0, b0) = shown(page, u0, v0)
+        val (a1, b1) = shown(page, u1, v1)
         return PdfBox(minOf(a0, a1), minOf(b0, b1), maxOf(a0, a1), maxOf(b0, b1))
     }
 }

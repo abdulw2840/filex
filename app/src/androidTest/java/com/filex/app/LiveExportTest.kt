@@ -76,8 +76,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -214,24 +212,135 @@ class LiveExportTest {
         assertTrue("paper is white, in the dark corner too: ${corner(r[0])}", corner(r[0]) > 215)
         assertTrue("and there's still writing on it", dark(r[0], 0.2f, 0.25f, 0.8f, 0.75f, 100) > 5000)
 
+        val off = shown(a, pages).mapIndexed { i, b -> keepBoth(b, r[i], "tones-${i + 1}"); unlike(b, r[i]) }
+        assertTrue("the saved pages look different from the screen: $off", off.all { it < 0.02f })
+    }
+
+    /** [pages] of [f] the way the screen shows them, once filex knows where the photos on them are. */
+    private suspend fun shown(f: File, pages: List<LivePage>, look: (LiveSession) -> Unit = {}): List<Bitmap> {
         val s = withContext(Dispatchers.Main) { LiveSession(Samples.ctx) }
-        assertTrue(withContext(Dispatchers.Main) { s.open(listOf(a.path)) })
+        assertTrue(withContext(Dispatchers.Main) { s.open(listOf(f.path)) })
         withContext(Dispatchers.Main) { s.edit { LiveDoc(pages) } }
-        val off = pages.mapIndexed { i, p ->
-            val shown = withContext(Dispatchers.Main) {
+        val end = android.os.SystemClock.elapsedRealtime() + 30_000
+        while (withContext(Dispatchers.Main) { pages.any { s.renderer.photos(it.from) == null } } && android.os.SystemClock.elapsedRealtime() < end) delay(30)
+        return withContext(Dispatchers.Main) {
+            pages.mapIndexed { i, p ->
                 val picture = s.renderer.picture(p.from, 1080, p.tone)
                 val map = s.map(p)
                 Bitmap.createBitmap(620, (620 * map.height / map.width).toInt(), Bitmap.Config.ARGB_8888).also { paintSheet(Canvas(it), s, p, i, Placed(map, 620f / map.width, 0f, 0f), picture) }
-            }
-            keepBoth(shown, r[i], "tones-${i + 1}")
-            unlike(shown, r[i])
+            }.also { look(s); s.close(keepDraft = false) }
         }
-        withContext(Dispatchers.Main) {
-            assertNotNull("said that there's nothing to enhance", s.renderer.whyPlain(pages[3].from))
-            assertNull(s.renderer.whyPlain(pages[0].from))
-            s.close(keepDraft = false)
+    }
+
+    /** Also a page without any photo, like a cover: that's where black and white did nothing. */
+    @Test fun blackAndWhiteIsForTheWholePage() = runBlocking {
+        val photo = Samples.dimSheet(File(dir, "bw.jpg"))
+        val f = File(dir, "cover.pdf")
+        PDDocument().use { d ->
+            repeat(2) { Samples.cover(d) }
+            val p = PDPage(PDRectangle.A4); d.addPage(p)
+            PDPageContentStream(d, p).use { it.drawImage(com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory.createFromStream(d, photo.inputStream()), 0f, 0f, 595f, 793f) }
+            d.save(f)
         }
+        fun at(i: Int, t: LiveTone?) = LivePage(id(), PageFrom.Pdf(0, i), tone = t)
+        val pages = listOf(at(0, LiveTone(Tone.INK)), at(1, null), at(2, LiveTone(Tone.INK)), at(1, LiveTone(Tone.INK, 0.5f)), at(0, LiveTone(Tone.PAPER)))
+        val log = Samples.Log()
+        val out = save(LiveDoc(pages), mapOf(0 to f), "cover-out", log = log)
+        assertEquals(emptyList<String>(), log.warnings)
+        val r = pages.indices.map { render(out, it, 620) }
+        assertTrue("colour left on the cover: ${Samples.color(r[0])}", Samples.color(r[0]) <= 4)
+        assertTrue("colour left on the photo: ${Samples.color(r[2])}", Samples.color(r[2]) <= 4)
+        assertTrue("the other page keeps its colours", Samples.color(r[1]) > 150)
+        assertTrue("half of them at half strength: ${Samples.color(r[3])}", Samples.color(r[3]) in 60..Samples.color(r[1]) - 40)
+        assertTrue("without a photo the paper isn't touched", unlike(r[1], r[4]) < 0.002f)
+        // Nothing went white: the field, the bar at the top, the writing.
+        assertTrue("the bar: ${Samples.light(r[0], 0.3f, 0.03f, 0.7f, 0.08f)}", Samples.light(r[0], 0.3f, 0.03f, 0.7f, 0.08f) in 50..130)
+        assertTrue("the writing", dark(r[0], 0.1f, 0.28f, 0.6f, 0.35f, 140) > 800)
+        assertTrue("COVER PAGE" in texts(out)[0] && "Second line" in texts(out)[0])
+        PDDocument.load(out).use { d -> assertTrue("what the highlight says is still there", d.getPage(0).annotations.any { it.contents == "Look at this again" }) }
+
+        val seen = shown(f, pages) { s ->
+            assertEquals("no photo on the cover", emptyList<PdfBox>(), s.renderer.photos(pages[0].from))
+            assertEquals(1, s.renderer.photos(pages[2].from)!!.size)
+        }
+        assertTrue("colour left on the screen: ${Samples.color(seen[0])}", Samples.color(seen[0]) <= 4)
+        val off = seen.mapIndexed { i, b -> keepBoth(b, r[i], "bw-${i + 1}"); unlike(b, r[i]) }
         assertTrue("the saved pages look different from the screen: $off", off.all { it < 0.02f })
+    }
+
+    /** Scanners save a sheet in strips, or on its side. The light is that of the whole sheet all the same: no seams. */
+    @Test fun aScanInPiecesIsOneSheet() = runBlocking {
+        val photo = Samples.dimSheet(File(dir, "strips.jpg"))
+        val whole = android.graphics.BitmapFactory.decodeFile(photo.path)
+        val f = File(dir, "strips.pdf")
+        fun jpeg(d: PDDocument, b: Bitmap) = com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory.createFromImage(d, b, 0.95f)
+        PDDocument().use { d ->
+            fun page(draw: (PDPageContentStream) -> Unit) = PDPage(PDRectangle(600f, 800f)).also { p -> d.addPage(p); PDPageContentStream(d, p).use(draw) }
+            page { it.drawImage(jpeg(d, whole), 0f, 0f, 600f, 800f) }
+            // Twelve strips, then the picture turned and put upright again.
+            page { cs -> for (i in 0 until 12) cs.drawImage(jpeg(d, Bitmap.createBitmap(whole, 0, i * 100, 900, 100)), 0f, 800f - (i + 1) * 800f / 12, 600f, 800f / 12) }
+            val turned = Bitmap.createBitmap(whole, 0, 0, 900, 1200, android.graphics.Matrix().apply { postRotate(90f) }, true)
+            page { cs -> cs.drawImage(jpeg(d, turned), com.tom_roush.pdfbox.util.Matrix(0f, 800f, -600f, 0f, 600f, 0f)) }
+            // Only the middle of it is seen: the rest is cut off, and there's writing next to it.
+            page { cs -> cs.addRect(100f, 200f, 400f, 400f); cs.clip(); cs.drawImage(jpeg(d, whole), 0f, 0f, 600f, 800f) }
+            d.save(f)
+        }
+        val pages = List(4) { LivePage(id(), PageFrom.Pdf(0, it), tone = LiveTone(Tone.PAPER)) }
+        val log = Samples.Log()
+        val out = save(LiveDoc(pages), mapOf(0 to f), "strips-out", log = log)
+        assertEquals(emptyList<String>(), log.warnings)
+        val r = pages.indices.map { render(out, it, 620) }
+        assertTrue("the paper is white", Samples.light(r[0], 0.88f, 0.3f, 0.93f, 0.8f) > 225)
+        assertTrue("strips: ${unlike(r[0], r[1])}", unlike(r[0], r[1]) < 0.01f)
+        assertTrue("on its side: ${unlike(r[0], r[2])}", unlike(r[0], r[2]) < 0.01f)
+        val seen = shown(f, pages) { s ->
+            for (i in 0..2) assertEquals("page ${i + 1}", 1, s.renderer.photos(pages[i].from)!!.size)
+            s.renderer.photos(pages[3].from)!!.single().let { b -> assertEquals(100 / 600f, b.left, 0.01f); assertEquals(0.25f, b.top, 0.01f); assertEquals(500 / 600f, b.right, 0.01f); assertEquals(0.75f, b.bottom, 0.01f) }
+        }
+        val off = seen.mapIndexed { i, b -> keepBoth(b, r[i], "strips-${i + 1}"); unlike(b, r[i]) }
+        assertTrue("the saved pages look different from the screen: $off", off.all { it < 0.02f })
+    }
+
+    /** Some programs give all pages one long list of pictures. Only what a page really shows counts, and only that page changes. */
+    @Test fun aListForAllPages() {
+        val one = Samples.dimSheet(File(dir, "one.jpg")); val two = Samples.dimSheet(File(dir, "two.jpg"), 800, 1100)
+        val f = File(dir, "list.pdf")
+        PDDocument().use { d ->
+            val list = PDResources()
+            val images = listOf(one, two).map { com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory.createFromStream(d, it.inputStream()) }
+            val names = images.map { list.add(it) }
+            for (k in 0..2) {
+                val p = PDPage(PDRectangle(600f, 800f)); p.resources = list; d.addPage(p)
+                p.setContents(com.tom_roush.pdfbox.pdmodel.common.PDStream(d).apply { createOutputStream().use { it.write((if (k < 2) "q 600 0 0 800 0 0 cm /${names[k].name} Do Q" else "0 0 1 rg 100 100 200 200 re f").toByteArray()) } })
+            }
+            d.save(f)
+        }
+        val out = save(LiveDoc(listOf(page(0, 0).copy(tone = LiveTone(Tone.PAPER)), page(0, 1), page(0, 2).copy(tone = LiveTone(Tone.PAPER)))), mapOf(0 to f), "list-out")
+        val was = List(3) { render(f, it, 400) }; val now = List(3) { render(out, it, 400) }
+        assertTrue(Samples.light(now[0], 0.88f, 0.3f, 0.93f, 0.8f) > 225)
+        assertTrue("the second page keeps its photo", unlike(was[1], now[1]) < 0.002f)
+        assertTrue("the third has none", unlike(was[2], now[2]) < 0.002f)
+    }
+
+    /** Black and white for the whole PDF: no colour is left, and it's still a PDF with text, not a stack of pictures. */
+    @Test fun blackAndWhiteKeepsTheText() {
+        val f = File(dir, "colours.pdf")
+        PDDocument().use { d -> Samples.cover(d); Samples.cover(d); d.save(f) }
+        Samples.addHighlight(f)
+        val doc = LiveDoc(listOf(page(0, 0, 0, null, text("Mine", 0.5f, 0.9f, color = 0xFFD32F2F.toInt())), page(0, 1, 90)))
+        val plain = save(doc, mapOf(0 to f), "colour"); val gray = save(doc, mapOf(0 to f), "no-colour", LiveOutput(gray = true)); val both = save(doc, mapOf(0 to f), "no-colour-small", LiveOutput(gray = true, shrink = CompressPreset.SMALL, flatten = true))
+        for (i in 0..1) {
+            val was = render(plain, i, 500); val now = render(gray, i, 500)
+            keepBoth(was, now, "grey-${i + 1}")
+            assertTrue(Samples.color(was) > 150)
+            assertTrue("colour left on page ${i + 1}: ${Samples.color(now)}", Samples.color(now) <= 4)
+            assertTrue("as pictures: ${Samples.color(render(both, i, 500))}", Samples.color(render(both, i, 500)) <= 12)
+            // The same picture without its colours, not a white page.
+            assertTrue("page ${i + 1} looks different: ${unlike(was, now)}", unlike(was, now) < 0.02f)
+        }
+        texts(gray).let { t -> assertTrue("$t", "COVER PAGE" in t[0] && "Mine" in t[0] && "COVER PAGE" in t[1]) }
+        assertEquals("", texts(both)[0])
+        assertTrue("${plain.length()} → ${gray.length()}", gray.length() < plain.length() * 1.3 + 5000)
     }
 
     @Test fun whatIsBlackedOutIsReallyGone() {
@@ -526,8 +635,7 @@ class LiveExportTest {
         assertEquals("", said(pages, LiveOutput()))
         said(pages, LiveOutput(shrink = CompressPreset.BALANCED)).let { assertTrue(it, "no pictures inside" in it) }
         said(pages, LiveOutput(shrink = CompressPreset.SMALL, flatten = true)).let { assertTrue(it, "take more room" in it && "As it is" in it && "preset" !in it) }
-        // Black and white is always made of pictures: "As it is" wouldn't help there.
-        said(pages, LiveOutput(shrink = CompressPreset.SMALL, gray = true)).let { assertTrue(it, "take more room" in it && "As it is" !in it) }
+        said(pages, LiveOutput(shrink = CompressPreset.SMALL, gray = true)).let { assertTrue(it, "no pictures inside" in it) }
         assertEquals("", said(pages, LiveOutput(gray = true)))
         assertEquals("", said(LiveDoc(listOf(LivePage(id(), PageFrom.Picture(pic.path, 595f, 397f)))), LiveOutput(shrink = CompressPreset.SMALL)))
     }

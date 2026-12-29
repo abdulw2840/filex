@@ -160,6 +160,9 @@ internal fun LiveEdit(s: LiveSession, stage: LiveStage, modifier: Modifier = Mod
         }
     }
     LaunchedEffect(s.current) { stage.zoom = 1f; stage.pan = Offset.Zero; stage.draft = null }
+    // The pages one goes to next are drawn while nothing else is going on.
+    val near = listOf(1, -1, 2).mapNotNull { s.doc.pages.getOrNull(s.index + it) }.map { it.from to it.tone }
+    LaunchedEffect(near, s.renderer.look) { delay(250); for ((from, tone) in near) s.renderer.picture(from, s.renderer.wide, tone) }
 
     var carrying by remember { mutableStateOf<Job?>(null) }
     fun lift(at: Offset) {
@@ -408,7 +411,7 @@ private fun PageButtons(s: LiveSession, stage: LiveStage, page: LivePage) {
         val on = stage.wide.value < 0.5f
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalIconButton(onClick = { s.turnPages(setOf(page.id)) }, enabled = on, modifier = Modifier.size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.RotateRight, "Rotate page ${s.index + 1}", Modifier.size(20.dp)) }
-            FilledTonalIconButton(onClick = { s.startEnhance() }, enabled = on, modifier = Modifier.size(40.dp)) { Icon(Icons.Rounded.AutoFixHigh, "Enhance page ${s.index + 1}", Modifier.size(20.dp)) }
+            FilledTonalIconButton(onClick = { s.start(LiveTool.ENHANCE) }, enabled = on, modifier = Modifier.size(40.dp)) { Icon(Icons.Rounded.AutoFixHigh, "Enhance page ${s.index + 1}", Modifier.size(20.dp)) }
         }
         Text("${s.index + 1} of $many", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FilledTonalIconButton(

@@ -162,8 +162,8 @@ class LiveUiTest : LiveUi() {
         rule.onNodeWithText("Black & white").performClick(); made(); shot("14-ink")
         rule.onNodeWithText("Use on all pages").performScrollTo().performClick(); settle()
         assertTrue(s.doc.pages.all { it.tone?.kind == Tone.INK })
-        // All of them get done without going there.
-        rule.waitUntil(60_000) { s.enhancedSoFar == 3 to 3 }
+        // Any of them is there at once, without waiting for each.
+        for (p in s.doc.pages) rule.runOnIdle { kotlinx.coroutines.runBlocking { org.junit.Assert.assertNotNull(s.renderer.picture(p.from, 720, p.tone)) } }
         assertEquals("still on the first page", 0, s.index)
         settle(); shot("14b-all-pages")
         done()

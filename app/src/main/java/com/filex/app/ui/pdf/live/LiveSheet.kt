@@ -11,9 +11,10 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
 import com.filex.app.core.pdf.Affine
@@ -25,27 +26,32 @@ import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
 import com.filex.app.core.pdf.inWidths
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 
 internal fun Affine.android() = Matrix().apply { setValues(floatArrayOf(a, c, e, b, d, f, 0f, 0f, 1f)) }
 
 /** The page's picture, about [width] pixels wide; the best one there is while a better one is being made. */
 @Composable
 internal fun pagePicture(s: LiveSession, page: LivePage, width: Int): State<Bitmap?> {
-    val look = s.renderer.look
-    val tone = page.tone
-    if (width > 400) SideEffect { s.renderer.wide = width }
-    return produceState(s.renderer.ready(page.from, width, tone) ?: s.renderer.ready(page.from, width), page.from, width, look, tone) {
-        // While its photos are being enhanced the page stays as it was a moment ago.
-        value = s.renderer.ready(page.from, width, tone) ?: value ?: s.renderer.ready(page.from, width)
-        s.renderer.measure(page.from)
-        if (width > 0 && !s.renderer.sharpEnough(page.from, width, tone)) {
+    val r = s.renderer
+    val from = page.from
+    val tone by rememberUpdatedState(page.tone)
+    // Where its photos are only matters when they're to look different.
+    val found = page.tone == null || r.photos(from) != null
+    if (width > 400) SideEffect { r.wide = width }
+    val shown = remember(from) { mutableStateOf(r.ready(from, width, page.tone)) }
+    LaunchedEffect(from, width, r.look, found) {
+        r.measure(from)
+        // While a slider moves, each picture is finished and shown, and the next one is for where the slider is by then.
+        snapshotFlow { tone }.conflate().collect { t ->
             // First something quickly, then sharp: a long scroll doesn't draw every page it passes in full.
-            if (value == null && width > 400) value = s.renderer.picture(page.from, 200)
-            // One that still has to be enhanced waits a moment longer: the slider may be moving.
-            if (tone == null) delay(30) else if (!s.renderer.toneReady(page.from, tone)) delay(110)
-            s.renderer.picture(page.from, width, tone)?.let { value = it }
+            if (shown.value == null) shown.value = r.ready(from, width, t) ?: if (width > 400) r.picture(from, 200, t) else null
+            if (width <= 0) return@collect
+            if (!r.sharpEnough(from, width)) delay(30)
+            r.picture(from, width, t)?.let { shown.value = it }
         }
     }
+    return shown
 }
 
 /** A piece of a page drawn for exactly the size it's shown at. [box] is in fractions of the page. */
@@ -58,7 +64,7 @@ internal class Sharp(val from: PageFrom, val tone: LiveTone?, val box: PdfBox, v
 @Composable
 internal fun sharpPart(s: LiveSession, page: LivePage?, vararg still: Any?, seen: () -> Triple<PdfBox, Int, Int>?): Sharp? {
     var part by remember { mutableStateOf<Sharp?>(null) }
-    LaunchedEffect(page?.from, page?.tone, s.renderer.look, *still) {
+    LaunchedEffect(page?.from, page?.tone, s.renderer.look, page?.tone != null && s.renderer.photos(page.from) != null, *still) {
         val p = page ?: run { part = null; return@LaunchedEffect }
         delay(140)
         val (box, w, h) = seen() ?: run { part = null; return@LaunchedEffect }

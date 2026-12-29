@@ -54,10 +54,12 @@ internal object LiveExport {
         val pages = j.doc.pages
         if (pages.isEmpty()) throw IllegalArgumentException("A PDF needs at least one page")
         val task = Steps(outer)
-        val picture = j.output.flatten || j.output.gray
+        val picture = j.output.flatten
+        // As pictures, the pages lose their colours on the way.
+        val gray = j.output.gray && !picture
         val every = j.doc.watermark != null || j.doc.numbers != null || j.doc.lines?.empty == false
         val enhanced = pages.any { it.tone != null && it.from is PageFrom.Pdf }
-        val steps = 1 + listOf(enhanced, j.doc.hides, every, picture || j.output.shrink != null).count { it }
+        val steps = 1 + listOf(enhanced, j.doc.hides, every, picture, gray, j.output.shrink != null && !picture).count { it }
         outer.setTotals(pages.size * steps, 0)
 
         val temps = ArrayList<File>()
@@ -78,15 +80,25 @@ internal object LiveExport {
             }
             val made = collect(j, doc, first, sources, task)
 
-            // Before anything is put on the pages: only their own photos. Several at a time, each page's in its turn.
+            // Before anything is put on the pages: only what they came with. Several at a time, each page in its turn.
             if (enhanced) {
-                outer.status("Enhancing the photos…")
+                outer.status("Enhancing the pages…")
                 val tones = PdfTone(doc)
+                val colorless = PdfGray(doc)
+                fun tone(i: Int) = pages[i].tone?.takeIf { it.strength > 0f && pages[i].from is PageFrom.Pdf }
                 Hands.inOrder(
-                    pages.indices, bytes = { i -> if (pages[i].tone != null) 60L shl 20 else 0L },
-                    start = { i -> val t = pages[i].tone?.takeIf { pages[i].from is PageFrom.Pdf }?.let { tones.begin(made[i], it) }; { t?.work(wide = false); t } },
-                    take = { i, t ->
-                        if (t != null && t.finish().failed > 0) outer.warn("Page ${i + 1}: a photo couldn't be enhanced and stays as it was")
+                    pages.indices, bytes = { i -> if (tone(i) != null) 60L shl 20 else 0L },
+                    start = { i ->
+                        val t = tone(i)
+                        val p = t?.let { tones.begin(made[i], it) }
+                        // Black and white is for the whole page, with what others marked on it.
+                        if (t?.kind == Tone.INK) PdfShow.bakeComments(doc, made[i]);
+                        { p?.work(wide = false); p }
+                    },
+                    take = { i, p ->
+                        val t = tone(i)
+                        if (p != null && p.finish().failed > 0) outer.warn("Page ${i + 1}: a photo couldn't be enhanced" + if (t?.kind == Tone.INK) " and is only grey" else " and stays as it was")
+                        if (t?.kind == Tone.INK) colorless.cover(made[i], t.strength)
                         tick(task, i)
                     },
                 )
@@ -160,20 +172,28 @@ internal object LiveExport {
             }
             val info = j.doc.info ?: doc.documentInformation.let { LiveInfo(it.title.orEmpty(), it.author.orEmpty(), it.subject.orEmpty(), it.keywords.orEmpty()) }
             if (picture) {
-                outer.status(if (j.output.gray) "Making it black and white…" else "Making it smaller…")
+                outer.status(if (j.output.gray) "Making it smaller, in black and white…" else "Making it smaller…")
                 val before = reload(doc)
                 val after = temp()
                 // The pages become new ones: the bookmarks to them are put back.
                 val marks = runCatching { PdfEdits.readBookmarks(before, null) }.getOrDefault(emptyList())
                 PdfTools.rasterize(PdfJob.Rasterize(before, j.output.shrink ?: CompressPreset.HIGH, j.output.gray, after, null), task)
                 if (j.output.shrink != null && after.length() >= before.length()) {
-                    outer.warn("As pictures, these pages take more room than with their text (${Format.size(before.length())} → ${Format.size(after.length())})." + if (j.output.gray) "" else " \"As it is\" gives the smaller file.")
+                    outer.warn("As pictures, these pages take more room than with their text (${Format.size(before.length())} → ${Format.size(after.length())}). \"As it is\" gives the smaller file.")
                 }
                 doc = load(after)
                 if (marks.isNotEmpty()) PdfEdits.writeBookmarks(doc, marks)
-            } else j.output.shrink?.let { s ->
-                outer.status("Making it smaller…")
-                if (PdfTools.shrinkPictures(doc, s) { tick(task, it) } == 0) outer.warn("There are no pictures inside that could get smaller, so the size stays about the same.")
+            } else {
+                j.output.shrink?.let { s ->
+                    outer.status("Making it smaller…")
+                    if (PdfTools.shrinkPictures(doc, s) { tick(task, it) } == 0) outer.warn("There are no pictures inside that could get smaller, so the size stays about the same.")
+                }
+                if (gray) {
+                    outer.status("Making it black and white…")
+                    PdfShow.bake(doc, remarks = true)
+                    val colorless = PdfGray(doc)
+                    doc.pages.forEachIndexed { i, p -> colorless.cover(p); tick(task, i) }
+                }
             }
             if (picture || j.doc.info != null) doc.documentInformation = doc.documentInformation.apply {
                 title = info.title.ifBlank { null }; author = info.author.ifBlank { null }; subject = info.subject.ifBlank { null }; keywords = info.keywords.ifBlank { null }
@@ -241,7 +261,8 @@ internal object LiveExport {
             o.setHasAlpha(false)
             read.recycle()
         }
-        return Jpeg.of(if (tone == null) flat else PhotoTones.change(flat, tone, wide = false), 92)
+        // The photo is all of the page: changed the way the screen shows it.
+        return Jpeg.of(if (tone == null) flat else PageLight.of(flat, listOf(PageLight.WHOLE)).change(flat, tone, wide = false), 92)
     }
 
     private fun picturePage(doc: PDDocument, f: PageFrom.Picture, jpeg: Jpeg): PDPage {

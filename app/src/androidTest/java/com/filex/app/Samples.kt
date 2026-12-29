@@ -159,6 +159,36 @@ object Samples {
         }
     }
 
+    /**
+     * The cover of a report, made on a computer: coloured writing, a coloured field and a small logo, but no photo. With a
+     * highlight from another app that says something.
+     */
+    fun cover(d: PDDocument): PDPage {
+        val p = PDPage(PDRectangle.A4); d.addPage(p)
+        val logo = Bitmap.createBitmap(108, 46, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF1E88E5.toInt()); Canvas(this).drawCircle(30f, 23f, 14f, Paint().apply { color = 0xFFFFB300.toInt() }) }
+        PDPageContentStream(d, p).use { cs ->
+            cs.setNonStrokingColor(0.1f, 0.35f, 0.8f); cs.addRect(0f, 742f, 595f, 100f); cs.fill()
+            cs.setNonStrokingColor(0.85f, 0.95f, 0.85f); cs.addRect(72f, 200f, 451f, 160f); cs.fill()
+            cs.drawImage(com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory.createFromImage(d, logo), 72f, 640f, 108f, 46f)
+            for ((text, y, c) in listOf(Triple("COVER PAGE", 560f, floatArrayOf(0.8f, 0.1f, 0.1f)), Triple("Second line", 500f, floatArrayOf(0f, 0.5f, 0.2f)))) {
+                cs.beginText(); cs.setNonStrokingColor(c[0], c[1], c[2]); cs.setFont(PDType1Font.HELVETICA_BOLD, 34f); cs.newLineAtOffset(72f, y); cs.showText(text); cs.endText()
+            }
+        }
+        p.annotations.add(PDAnnotationTextMarkup(PDAnnotationTextMarkup.SUB_TYPE_HIGHLIGHT).apply {
+            rectangle = PDRectangle(72f, 495f, 200f, 36f); page = p; contents = "Look at this again"
+            color = com.tom_roush.pdfbox.pdmodel.graphics.color.PDColor(floatArrayOf(1f, 0.9f, 0f), com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB.INSTANCE)
+            quadPoints = floatArrayOf(72f, 531f, 272f, 531f, 72f, 495f, 272f, 495f)
+            constructAppearances(d)
+        })
+        return p
+    }
+
+    /** How strong the strongest colour is: 0 when everything is grey, 255 at most. */
+    fun color(b: Bitmap): Int {
+        val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        return px.maxOf { c -> maxOf(Color.red(c), Color.green(c), Color.blue(c)) - minOf(Color.red(c), Color.green(c), Color.blue(c)) }
+    }
+
     /** How bright a part of the picture is on average (fractions), 0 to 255. */
     fun light(b: Bitmap, l: Float, t: Float, r: Float, m: Float): Int {
         val x0 = (l * b.width).toInt(); val y0 = (t * b.height).toInt(); val w = (r * b.width).toInt() - x0; val h = (m * b.height).toInt() - y0

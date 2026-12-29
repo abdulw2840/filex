@@ -88,8 +88,8 @@ class EnhanceSpeedTest {
         Unit
     }
 
-    /** "Use on all pages": everything gets done without anybody going there, and the screen stays free meanwhile. */
-    @Test fun allPagesInTheBackground() = runBlocking {
+    /** On all pages at once: there's nothing to wait for wherever one goes, and a slider shows every step. */
+    @Test fun allPagesAtOnce() = runBlocking {
         val n = 16
         val f = scan(n)
         val s = withContext(Dispatchers.Main) { LiveSession(Samples.ctx) }
@@ -98,24 +98,22 @@ class EnhanceSpeedTest {
         val worst = java.util.concurrent.atomic.AtomicLong()
         val watch = Thread { runCatching { while (true) { val from = SystemClock.elapsedRealtime(); runBlocking { withContext(Dispatchers.Main) {} }; worst.accumulateAndGet(SystemClock.elapsedRealtime() - from, ::maxOf); Thread.sleep(8) } } }.apply { isDaemon = true; start() }
         val tone = LiveTone(Tone.PAPER)
-        time("all $n pages in the background") {
-            withContext(Dispatchers.Main) { s.edit { d -> d.change(d.pages.map { it.id }.toSet()) { it.copy(tone = tone) } } }
-            val end = SystemClock.elapsedRealtime() + 120_000
-            while (withContext(Dispatchers.Main) { s.enhancedSoFar.first } < n && SystemClock.elapsedRealtime() < end) delay(20)
+        suspend fun all(t: LiveTone?) = withContext(Dispatchers.Main) { for (i in 0 until n) assertNotNull(s.renderer.picture(PageFrom.Pdf(0, i), 1080, t)) }
+        time("going to all $n pages") { all(null) }
+        time("the same with all of them enhanced") { all(tone) }
+        time("where the photos are on all pages") {
+            val end = SystemClock.elapsedRealtime() + 60_000
+            while (withContext(Dispatchers.Main) { (0 until n).any { s.renderer.photos(PageFrom.Pdf(0, it)) == null } } && SystemClock.elapsedRealtime() < end) delay(20)
+        }
+        for (kind in Tone.entries) {
+            val from = SystemClock.elapsedRealtime()
+            withContext(Dispatchers.Main) { for (k in 1..20) assertNotNull(s.renderer.picture(PageFrom.Pdf(0, 3), 1080, LiveTone(kind, k / 20f))) }
+            val each = (SystemClock.elapsedRealtime() - from) / 20
+            notes.appendText("a step of the slider, ${kind.label}: $each ms\n")
+            assertTrue("a step of the slider takes $each ms", each < 250)
         }
         watch.interrupt()
         notes.appendText("the screen waited at most ${worst.get()} ms\n")
-        withContext(Dispatchers.Main) {
-            assertEquals(n to n, s.enhancedSoFar)
-            time("then going to every page") { for (i in 0 until n) assertNotNull(s.renderer.picture(PageFrom.Pdf(0, i), 1080, tone)) }
-            // Another strength, then all of it taken back: nothing is left to do.
-            s.edit { d -> d.change(d.pages.map { it.id }.toSet()) { it.copy(tone = tone.copy(strength = 0.5f)) } }
-            assertEquals(0, s.enhancedSoFar.first)
-            s.undo()
-            assertEquals(n to n, s.enhancedSoFar)
-            s.close(keepDraft = false)
-        }
-        delay(1500)
-        assertEquals("copies left behind", emptyList<String>(), Samples.ctx.cacheDir.list()!!.filter { it.startsWith("filex_live_tone") })
+        withContext(Dispatchers.Main) { s.close(keepDraft = false) }
     }
 }

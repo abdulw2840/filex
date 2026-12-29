@@ -2,6 +2,7 @@ package com.filex.app.ui.pdf.live
 
 import android.content.Context
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -32,14 +33,17 @@ import com.filex.app.core.pdf.LivePainter
 import com.filex.app.core.pdf.LivePicture
 import com.filex.app.core.pdf.LiveText
 import com.filex.app.core.pdf.LiveThing
+import com.filex.app.core.pdf.LiveTone
 import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
 import com.filex.app.core.pdf.PdfEdits
 import com.filex.app.core.pdf.PdfOpen
+import com.filex.app.core.pdf.PdfPhotos
 import com.filex.app.core.pdf.PdfSearch
 import com.filex.app.core.pdf.PdfShow
 import com.filex.app.core.pdf.PdfTextLayers
 import com.filex.app.core.pdf.PdfTools
+import com.filex.app.core.pdf.PhotoTones
 import com.filex.app.core.pdf.ShapeKind
 import com.filex.app.core.pdf.Tone
 import com.filex.app.core.pdf.SheetMap
@@ -54,6 +58,9 @@ import com.filex.app.core.pdf.withId
 import com.filex.app.ui.PageWork
 import com.filex.app.ui.Unfinished
 import com.filex.app.util.Intents
+import com.tom_roush.pdfbox.cos.COSBase
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +75,9 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
 
 /** The three ways to look at the PDF. */
@@ -126,7 +136,7 @@ internal class LiveSession(context: Context) : PageWork {
         android.util.Log.w("filex", "Live editing", e)
         say("Something went wrong: ${e.message ?: e.javaClass.simpleName}")
     })
-    val renderer = LiveRenderer().also { r -> r.where = { id -> source(id)?.let { it.still(it.view) to it.plain } } }
+    val renderer = LiveRenderer()
 
     /** Something of it comes from the vault. */
     val fromVault get() = sources.any { com.filex.app.core.vault.Vault.isCopy(app, it.file.path) }
@@ -254,12 +264,6 @@ internal class LiveSession(context: Context) : PageWork {
     var numberHere by mutableStateOf(false)
     var textColor by mutableIntStateOf(0xFF000000.toInt())
     var textFace by mutableStateOf(Face.SANS)
-
-    /** Opens "Enhance" for the page that's shown, brightened to begin with. */
-    fun startEnhance() {
-        start(LiveTool.ENHANCE)
-        page?.let { p -> if (p.tone == null && p.from !is PageFrom.Blank) edit { it.change(p.id) { x -> x.copy(tone = com.filex.app.core.pdf.LiveTone(Tone.BRIGHT)) } } }
-    }
 
     /**
      * Moves the page number by ([dx], [dy]) page widths from where [from] has it: on this page only ([numberHere]), or on
@@ -439,39 +443,65 @@ internal class LiveSession(context: Context) : PageWork {
     private val contents = mutableStateMapOf<Int, List<BookmarkEntry>>()
     private val redraw = HashMap<Int, Job>()
 
-    /** Reads what a page's picture doesn't show: form, bookmarks, comments. Editing doesn't wait for it. */
+    /**
+     * Reads what a page's picture doesn't show: form, bookmarks, comments, and where the photos are. Editing doesn't wait
+     * for it. A big file takes a while to read, so it's all done in one go.
+     */
     private fun prepare(s: LiveSource) {
         scope.launch {
-            // All of it in one go: a big file takes a while to read.
-            val read = withContext(Dispatchers.IO) {
-                runCatching {
+            var read = false
+            try {
+                withContext(Dispatchers.IO) {
                     PdfTools.load(s.still(s.plain)).use { d ->
                         val there = d.pages.asSequence().count()
                         if (there < s.pages) throw java.io.IOException("Only $there of ${s.pages} pages can be read")
-                        Triple(runCatching { PdfEdits.spotsOf(d) }.getOrDefault(emptyList()), runCatching { PdfEdits.bookmarksOf(d) }.getOrDefault(emptyList()), runCatching { PdfShow.needed(d) }.getOrDefault(false))
+                        val found = runCatching { PdfEdits.spotsOf(d) }.getOrDefault(emptyList())
+                        val marks = runCatching { PdfEdits.bookmarksOf(d) }.getOrDefault(emptyList())
+                        val look = runCatching { PdfShow.needed(d) }.getOrDefault(false)
+                        read = true
+                        val drawn: MutableSet<COSBase> = Collections.newSetFromMap(IdentityHashMap())
+                        withContext(Dispatchers.Main) {
+                            if (s !in sources) return@withContext
+                            found.groupBy { it.page }.forEach { (p, l) -> spots[PageFrom.Pdf(s.id, p)] = l }
+                            contents[s.id] = marks
+                            if (look) answers(s.id).let { now -> drawAnswers(s, now) { PdfShow.copy(d, now, s.plain, drawn) } }
+                        }
+                        findPhotos(s, d, drawn)
                     }
                 }
-            }
-            if (s !in sources) return@launch
-            // Android shows some damaged files that can't be written again. Better to know before the work than after it.
-            read.exceptionOrNull()?.let { e ->
-                say(when (e) {
+            } catch (e: CancellationException) { throw e } catch (e: Throwable) {
+                // Android shows some damaged files that can't be written again. Better to know before the work than after it.
+                if (!read && s in sources) say(when (e) {
                     is PdfTools.WrongPassword -> "Part of ${s.file.name} has a password of its own: you can read it here, but changes can't be saved"
                     is OutOfMemoryError -> "${s.file.name} is very big: this phone may not have the memory to save changes to it"
                     else -> "${s.file.name} is damaged inside: you can read it here, but changes can't be saved"
                 })
             }
-            val (found, marks, look) = read.getOrDefault(Triple(emptyList<PdfEdits.Spot>(), emptyList<BookmarkEntry>(), false))
-            found.groupBy { it.page }.forEach { (p, l) -> spots[PageFrom.Pdf(s.id, p)] = l }
-            contents[s.id] = marks
-            if (look) drawAnswers(s, answers(s.id))
         }
     }
 
-    /** Shows file [s] with [answers] and its comments drawn into the pages. */
-    private suspend fun drawAnswers(s: LiveSource, answers: Map<String, String>) {
+    /** Looks for the photos on the pages, beginning around the one that's shown. Those are what "Enhance" changes. [but]: what was drawn into the pages of [d]. */
+    private suspend fun findPhotos(s: LiveSource, d: PDDocument, but: Set<COSBase>) {
+        val pages = d.pages.toList()
+        val left = TreeSet((0 until minOf(pages.size, s.pages)).toList())
+        while (left.isNotEmpty() && s in sources) {
+            val here = withContext(Dispatchers.Main) { (page?.from as? PageFrom.Pdf)?.takeIf { it.source == s.id }?.index ?: 0 }
+            val some = HashMap<PageFrom.Pdf, List<PdfBox>>()
+            val end = SystemClock.elapsedRealtime() + 150
+            do {
+                val below = left.floor(here); val above = left.ceiling(here)
+                val i = if (below == null || above != null && above - here < here - below) above!! else below
+                left.remove(i)
+                some[PageFrom.Pdf(s.id, i)] = PdfPhotos.areas(PdfPhotos.on(pages[i], but))
+            } while (left.isNotEmpty() && SystemClock.elapsedRealtime() < end)
+            withContext(Dispatchers.Main) { renderer.found(some) }
+        }
+    }
+
+    /** Shows file [s] with [answers] and its comments drawn into the pages; [make] writes the copy that has them. */
+    private suspend fun drawAnswers(s: LiveSource, answers: Map<String, String>, make: () -> File? = { PdfShow.copy(s.still(s.plain), null, answers, near = s.plain) }) {
         // Finished even when it isn't wanted any more: nobody else would delete the copy then.
-        val copy = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { PdfShow.copy(s.still(s.plain), null, answers, near = s.plain)?.also(s::hold) }
+        val copy = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { make()?.also(s::hold) }
         if (copy == null) { s.drawn = answers; return }
         if (!kotlinx.coroutines.currentCoroutineContext().isActive || !renderer.swap(s.id, copy)) { s.letGo(copy); copy.delete(); return }
         val old = s.view
@@ -507,59 +537,8 @@ internal class LiveSession(context: Context) : PageWork {
             redraw[s.id] = scope.launch { delay(700); drawAnswers(s, answers(s.id)) }
         }
         if (doc.words != searched) findWords()
-        enhanceAhead()
         writeDraft()
     }
-
-    // ---- enhancing pages before they're looked at
-
-    private var ahead: Job? = null
-    private var moreAhead = false
-    private var lastIndex = -1
-    /** What was tried already: a page that can't be kept in memory isn't made over and over. */
-    private val tried = HashSet<Triple<PageFrom, com.filex.app.core.pdf.LiveTone, Boolean>>()
-
-    /**
-     * Enhances the pages that are to be, in the background and one after the other from the page that's shown outwards, so
-     * they're ready before one gets there. Called whenever something changed; it finds out itself what's left to do.
-     */
-    fun enhanceAhead() {
-        if (doc.pages.none { it.tone != null }) { tried.clear(); return }
-        // Those around the page that's shown now may have made room for others in the meantime.
-        if (index != lastIndex) { lastIndex = index; tried.removeAll { it.third } }
-        moreAhead = true
-        if (ahead?.isActive == true) return
-        ahead = scope.launch {
-            while (moreAhead) {
-                moreAhead = false
-                // The page itself first, and a slider that's still moving.
-                delay(150)
-                kotlinx.coroutines.coroutineScope { repeat(com.filex.app.core.pdf.Hands.few.coerceAtMost(3)) { launch { while (true) { val (from, tone, near) = nextToEnhance() ?: break; renderer.ahead(from, tone, near) } } } }
-            }
-        }
-    }
-
-    private fun nextToEnhance(): Triple<PageFrom, com.filex.app.core.pdf.LiveTone, Boolean>? {
-        // Saving needs all there is.
-        if (saveRun != null) return null
-        val here = index
-        var best: Triple<PageFrom, com.filex.app.core.pdf.LiveTone, Boolean>? = null
-        var far = Int.MAX_VALUE
-        doc.pages.forEachIndexed { i, p ->
-            val tone = p.tone ?: return@forEachIndexed
-            val d = kotlin.math.abs(i - here)
-            if (d >= far) return@forEachIndexed
-            val near = d <= 2
-            if (if (near) renderer.sharpEnough(p.from, renderer.wide, tone) else renderer.toneReady(p.from, tone)) return@forEachIndexed
-            val what = Triple(p.from, tone, near)
-            if (what in tried) return@forEachIndexed
-            best = what; far = d
-        }
-        return best?.also { tried += it }
-    }
-
-    /** How many of the pages that are enhanced are done, and how many there are. */
-    val enhancedSoFar: Pair<Int, Int> get() { val l = doc.pages.filter { it.tone != null }; return l.count { renderer.toneReady(it.from, it.tone!!) } to l.size }
 
     // ---- text of the pages, for selecting, searching and marking
 
@@ -694,8 +673,14 @@ internal class LiveSession(context: Context) : PageWork {
             val others = doc.pages.filter { it.id != here.id }
             others.forEach { renderer.measure(it.from) }
             val to = others.associate { it.id to map(it) }
-            edit { d -> d.copy(pages = d.pages.map { p -> to[p.id]?.let { p.copy(marks = p.marks + m.onPage(from, it).withId(id())) } ?: p }) }
-            say("Now on all ${doc.pages.size} pages", UNDO) { undo() }
+            val done = edit { d ->
+                d.copy(pages = d.pages.map { p ->
+                    val new = to[p.id]?.let { m.onPage(from, it) } ?: return@map p
+                    // Asked for once more, it isn't put there twice.
+                    if (p.marks.any { it == new.withId(it.id) }) p else p.copy(marks = p.marks + new.withId(id()))
+                })
+            }
+            if (done) say("Now on all ${doc.pages.size} pages", UNDO) { undo() } else say("It's on every page already")
         }
     }
 
@@ -765,7 +750,7 @@ internal class LiveSession(context: Context) : PageWork {
                 val f = withContext(Dispatchers.IO) {
                     runCatching {
                         val b = PdfTools.decodeSampled(File(plain), 2400) ?: throw java.io.IOException("unreadable")
-                        val new = try { com.filex.app.core.pdf.PhotoTones.apply(b, com.filex.app.core.pdf.LiveTone(tone)) } finally { b.recycle() }
+                        val new = try { PhotoTones.apply(b, LiveTone(tone)) } finally { b.recycle() }
                         // See-through parts stay see-through.
                         val clear = new.hasAlpha()
                         val f = File(assets, "p${System.nanoTime()}.${if (clear) "png" else "jpg"}")
@@ -804,7 +789,6 @@ internal class LiveSession(context: Context) : PageWork {
         untilSaved = { end(id) }
         scope.launch {
             val t = try { end(id) } finally { saveRun = null }
-            enhanceAhead()
             if (saveShown) { saveEnd = t; return@launch }
             val f = made.firstOrNull()
             val how = t?.status

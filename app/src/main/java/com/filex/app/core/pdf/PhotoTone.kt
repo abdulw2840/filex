@@ -1,6 +1,7 @@
 package com.filex.app.core.pdf
 
 import android.graphics.Bitmap
+import kotlin.math.ceil
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
@@ -25,6 +26,26 @@ class PhotoLight private constructor(
     /** Colour of the light: how much of red, green and blue white paper has here. */
     private val cast: FloatArray,
 ) {
+    /** The same light for a picture that's only a part of what was measured, lying in it as [lie] says: a scan in strips, or on its side. */
+    fun on(lie: Lie): PhotoLight {
+        if (lie.isWhole) return this
+        val n = 64
+        val grid = FloatArray(n * n) { k ->
+            val u = (k % n + 0.5f) / n; val v = (k / n + 0.5f) / n
+            paperAt(lie.x + lie.ux * u + lie.vx * v, lie.y + lie.uy * u + lie.vy * v)
+        }
+        return PhotoLight(low, high, gamma, n, n, grid, n.toFloat(), n.toFloat(), cast)
+    }
+
+    private fun paperAt(x: Float, y: Float): Float {
+        val gx = (x * across - 0.5f).coerceIn(0f, cols - 1f); val gy = (y * down - 0.5f).coerceIn(0f, rows - 1f)
+        val i = min(gx.toInt(), max(cols - 2, 0)); val j = min(gy.toInt(), max(rows - 2, 0))
+        val i1 = min(i + 1, cols - 1) - i; val below = (min(j + 1, rows - 1) - j) * cols
+        fun line(at: Int) = paper[at] + (paper[at + i1] - paper[at]) * (gx - i)
+        val a = line(j * cols + i)
+        return a + (line(j * cols + i + below) - a) * (gy - j)
+    }
+
     /** Changes rows of a photo. Each thread needs one of its own. */
     inner class Work(private val tone: LiveTone) {
         private val s = tone.strength.coerceIn(0f, 1f)
@@ -167,46 +188,67 @@ class PhotoLight private constructor(
 
 /** The same for Android's pictures. */
 internal object PhotoTones {
+    /** How many dots a side are enough to measure the light. */
+    const val LOOK = 288
+
+    /** Made small in steps, so each dot that's looked at is the average of what's there, however big [b] is. */
     fun light(b: Bitmap): PhotoLight {
-        val k = min(1f, 288f / max(b.width, b.height))
-        val w = max(1, (b.width * k).toInt()); val h = max(1, (b.height * k).toInt())
-        val small = Bitmap.createScaledBitmap(b, w, h, true)
+        var now = b
+        fun to(w: Int, h: Int) { val next = Bitmap.createScaledBitmap(now, max(w, 1), max(h, 1), true); if (now !== b && now !== next) now.recycle(); now = next }
+        while (max(now.width, now.height) >= 2 * LOOK) to(now.width / 2, now.height / 2)
+        val k = LOOK.toFloat() / max(now.width, now.height)
+        if (k < 1f) to((now.width * k).toInt(), (now.height * k).toInt())
+        val w = now.width; val h = now.height
         val px = IntArray(w * h)
-        small.getPixels(px, 0, w, 0, 0, w, h)
-        if (small !== b) small.recycle()
+        now.getPixels(px, 0, w, 0, 0, w, h)
+        if (now !== b) now.recycle()
         return PhotoLight.of(px, w, h)
     }
 
     /** A new picture: [b] in its new light. [b] stays as it is. [wide]: on several threads, for what somebody is waiting for. */
-    fun apply(b: Bitmap, tone: LiveTone, wide: Boolean = true): Bitmap {
+    fun apply(b: Bitmap, tone: LiveTone, wide: Boolean = true): Bitmap = copy(b) { paint(b, it, tone, light(b), wide) }
+
+    /** [b] in its new light. It isn't to be used after this. */
+    fun change(b: Bitmap, tone: LiveTone, light: PhotoLight, wide: Boolean): Bitmap = change(b) { from, to -> paint(from, to, tone, light, wide) }
+
+    /** What [paint] makes of [b], without needing the room for a second picture when it can be written to. */
+    fun change(b: Bitmap, paint: (Bitmap, Bitmap) -> Unit): Bitmap {
+        if (b.isMutable && b.config == Bitmap.Config.ARGB_8888) { paint(b, b); return b }
+        return try { copy(b) { paint(b, it) } } finally { b.recycle() }
+    }
+
+    private fun paint(from: Bitmap, to: Bitmap, tone: LiveTone, light: PhotoLight, wide: Boolean) {
+        val w = from.width; val h = from.height
+        rows(from, to, wide) { val work = light.Work(tone); { px, at, y -> work.row(px, w, 0.5f / w, 1f / w, (y + 0.5f) / h, at) } }
+    }
+
+    /** A picture as big as [b] that [fill] draws. */
+    fun copy(b: Bitmap, fill: (Bitmap) -> Unit): Bitmap {
         val out = Bitmap.createBitmap(b.width, b.height, Bitmap.Config.ARGB_8888)
         out.setHasAlpha(b.hasAlpha())
-        try { paint(b, out, tone, wide) } catch (e: Throwable) { out.recycle(); throw e }
+        try { fill(out) } catch (e: Throwable) { out.recycle(); throw e }
         return out
     }
 
-    /** [b] in its new light, without needing the room for a second picture when it can be written to. [b] isn't to be used after this. */
-    fun change(b: Bitmap, tone: LiveTone, wide: Boolean): Bitmap {
-        if (b.isMutable && b.config == Bitmap.Config.ARGB_8888) { paint(b, b, tone, wide); return b }
-        return try { apply(b, tone, wide) } finally { b.recycle() }
-    }
-
-    private fun paint(from: Bitmap, to: Bitmap, tone: LiveTone, wide: Boolean) {
-        val light = light(from)
+    /**
+     * Sends [from] through [work] row by row, into [to]: as big, or the very same picture. Each thread asks for a [work] of
+     * its own; it gets many dots, where the row starts among them, and which row it is.
+     */
+    fun rows(from: Bitmap, to: Bitmap, wide: Boolean, work: () -> (IntArray, Int, Int) -> Unit) {
         val w = from.width; val h = from.height
         // Many rows at a time: every trip to the picture's memory costs.
         val rows = (65_536 / w).coerceIn(1, 64)
         val stop = java.util.concurrent.atomic.AtomicBoolean(false)
         val me = Thread.currentThread()
         fun part(first: Int, end: Int) {
-            val work = light.Work(tone)
+            val row = work()
             val px = IntArray(w * rows)
             var y = first
             while (y < end && !stop.get()) {
                 if (me.isInterrupted) { stop.set(true); return }
                 val n = min(rows, end - y)
                 from.getPixels(px, 0, w, 0, y, w, n)
-                for (k in 0 until n) work.row(px, w, 0.5f / w, 1f / w, (y + k + 0.5f) / h, k * w)
+                for (k in 0 until n) row(px, k * w, y + k)
                 to.setPixels(px, 0, w, 0, y, w, n)
                 y += n
             }
@@ -214,5 +256,57 @@ internal object PhotoTones {
         val parts = if (wide && w.toLong() * h > 400_000) Hands.cores.coerceAtMost(6) else 1
         if (parts == 1) part(0, h) else java.util.stream.IntStream.range(0, parts).parallel().forEach { p -> part((h.toLong() * p / parts).toInt(), (h.toLong() * (p + 1) / parts).toInt()) }
         if (stop.get()) throw InterruptedException()
+    }
+}
+
+/**
+ * The light on a whole page: where its photos are ([areas], parts of the page as it's shown) and how each of them is lit.
+ * Only they change; what's printed next to them stays as it is. Black and white is for all of the page. This is what the
+ * screen shows; [PdfTone] and [PdfGray] do the same to the PDF itself.
+ */
+internal class PageLight private constructor(private val areas: List<PdfBox>, private val lights: List<PhotoLight>) {
+    /** Puts [from] into [to] (as big, or the very same) in this [tone]. [part]: the part of the page it shows. */
+    fun paint(from: Bitmap, to: Bitmap, tone: LiveTone, part: PdfBox = WHOLE, wide: Boolean = true) {
+        val n = from.width; val h = from.height
+        val dx = (part.right - part.left) / n; val dy = (part.bottom - part.top) / h
+        PhotoTones.rows(from, to, wide) {
+            val works = lights.map { it.Work(tone) }
+            val row = { px: IntArray, at: Int, line: Int ->
+                val y = part.top + (line + 0.5f) * dy
+                for (k in areas.indices) {
+                    val a = areas[k]
+                    if (y < a.top || y >= a.bottom) continue
+                    // The dots whose middle is in it.
+                    val first = ceil((a.left - part.left) / dx - 0.5f).toInt().coerceIn(0, n)
+                    val end = ceil((a.right - part.left) / dx - 0.5f).toInt().coerceIn(first, n)
+                    if (end == first) continue
+                    val w = a.right - a.left
+                    works[k].row(px, end - first, (part.left + (first + 0.5f) * dx - a.left) / w, dx / w, (y - a.top) / (a.bottom - a.top), at + first)
+                }
+                if (tone.kind == Tone.INK) Ink.row(px, at, at + n, tone.strength)
+            }
+            row
+        }
+    }
+
+    /** A new picture; [page] stays as it is. */
+    fun apply(page: Bitmap, tone: LiveTone): Bitmap = PhotoTones.copy(page) { paint(page, it, tone) }
+
+    /** [page] itself in this [tone]. It isn't to be used after this. */
+    fun change(page: Bitmap, tone: LiveTone, wide: Boolean): Bitmap = PhotoTones.change(page) { from, to -> paint(from, to, tone, WHOLE, wide) }
+
+    companion object {
+        val WHOLE = PdfBox(0f, 0f, 1f, 1f)
+
+        /** Whether a page with these photos looks any different in this [tone]. */
+        fun changes(tone: LiveTone, areas: List<PdfBox>) = tone.strength > 0f && (tone.kind == Tone.INK || areas.isNotEmpty())
+
+        /** Measured in [page], a picture of the whole page. */
+        fun of(page: Bitmap, areas: List<PdfBox>) = PageLight(areas, areas.map { a ->
+            val x = (a.left * page.width).toInt().coerceIn(0, page.width - 1); val y = (a.top * page.height).toInt().coerceIn(0, page.height - 1)
+            val w = ceil(a.right * page.width).toInt().coerceIn(x + 1, page.width) - x; val h = ceil(a.bottom * page.height).toInt().coerceIn(y + 1, page.height) - y
+            if (w == page.width && h == page.height) PhotoTones.light(page)
+            else Bitmap.createBitmap(page, x, y, w, h).let { b -> PhotoTones.light(b).also { b.recycle() } }
+        })
     }
 }

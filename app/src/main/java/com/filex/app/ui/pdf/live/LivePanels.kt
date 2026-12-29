@@ -418,13 +418,7 @@ private fun EnhancePanel(s: LiveSession) {
             s.say(if (!done) "It's like that on all pages already" else if (t == null) "All photos are as they were" else "${t.kind.label}: on the photos of all pages", null)
         }, icon = Icons.Rounded.LibraryAdd)
     }
-    val (ready, all) = s.enhancedSoFar
-    if (ready < all) Row(verticalAlignment = Alignment.CenterVertically) {
-        LoadingIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(8.dp))
-        Text(if (all == 1) "Enhancing…" else "$ready of $all pages done. You can go on working.", style = MaterialTheme.typography.bodySmall)
-    }
-    val why = s.renderer.whyPlain(p.from)
-    Hint(if (t != null && why != null) why else when (t?.kind) {
+    Hint(if (t?.kind != Tone.INK && s.renderer.photos(p.from)?.isEmpty() == true) "No photo or scan on this page: only Black & white changes it." else when (t?.kind) {
         null -> "Makes dim photos and scans easier to see. Text in the PDF stays as it is."
         Tone.BRIGHT -> "Lifts dark photos and keeps their colours."
         Tone.PAPER -> "For photographed pages: no shadows, white paper."
