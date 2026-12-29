@@ -74,7 +74,14 @@ class EnhanceSpeedTest {
         }
         save("enhanced", LiveOutput(), tone)
         // Every page's photo is bright now, and still there.
-        for (i in listOf(0, 7, 15)) assertTrue("page ${i + 1}", Samples.light(Samples.render(File(dir, "enhanced.pdf"), i, 400), 0.75f, 0.79f, 0.80f, 0.81f) > 200)
+        for (i in listOf(0, 7, 15)) {
+            val was = Samples.render(f, i, 400); val now = Samples.render(File(dir, "enhanced.pdf"), i, 400)
+            if (i == 0) Samples.keepBoth(was, now, "speed-saved")
+            // The margin right of the writing, and the writing itself.
+            assertTrue("dim before: ${Samples.light(was, 0.86f, 0.5f, 0.89f, 0.6f)}", Samples.light(was, 0.86f, 0.5f, 0.89f, 0.6f) < 110)
+            assertTrue("paper of page ${i + 1}: ${Samples.light(now, 0.86f, 0.5f, 0.89f, 0.6f)}", Samples.light(now, 0.86f, 0.5f, 0.89f, 0.6f) > 225)
+            assertTrue("writing of page ${i + 1}", Samples.dark(now, 0.2f, 0.3f, 0.8f, 0.7f, 110) > 3000)
+        }
         save("smaller", LiveOutput(shrink = CompressPreset.BALANCED), null)
         save("black and white", LiveOutput(gray = true), null)
         assertTrue("the photos got smaller", File(dir, "smaller.pdf").length() < f.length())
