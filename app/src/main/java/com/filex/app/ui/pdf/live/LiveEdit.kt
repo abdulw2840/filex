@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,8 +33,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +68,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -395,29 +398,44 @@ private fun LiftedPage(s: LiveSession, stage: LiveStage, held: Lifted) {
     }
 }
 
-/** Turn and remove, on top of the page they belong to, with its number in between. */
+/** A round button that lies on the table next to the paper: quiet, so the page is what's seen first. [above]: it can be over the paper too. */
+@Composable
+private fun TableButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, danger: Boolean = false, above: Boolean = false, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick, modifier.size(40.dp), shape = CircleShape, color = if (above) cs.surfaceContainerHigh else cs.surface, contentColor = if (danger) cs.error else cs.onSurface,
+        shadowElevation = if (above) 3.dp else 0.dp,
+    ) { Box(contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(20.dp)) } }
+}
+
+/** What's done to a page most, on top of it. Its number in between leads to all pages. */
 @Composable
 private fun PageButtons(s: LiveSession, stage: LiveStage, page: LivePage) {
+    // Out of the way while the page has the whole width.
+    val gone by remember(stage) { derivedStateOf { stage.wide.value >= 0.5f } }
+    if (gone) return
     val f = stage.fit(page)
-    val density = LocalDensity.current
-    val many = s.doc.pages.size
+    val cs = MaterialTheme.colorScheme
+    val width = with(LocalDensity.current) { maxOf(f.width.toDp(), 252.dp) }
+    val at = s.index + 1
     Row(
         Modifier.offset {
             val x = (stage.middleOf(s.index) ?: (stage.area.width / 2f)) - stage.area.width / 2f
-            IntOffset((stage.area.width / 2f - maxOf(f.width, 210.dp.toPx()) / 2 + x).roundToInt(), (f.top - 46.dp.toPx()).roundToInt())
-        }.width(with(density) { maxOf(f.width.toDp(), 210.dp) }).graphicsLayer { alpha = (1f - stage.wide.value * 2).coerceIn(0f, 1f) },
+            IntOffset((stage.area.width / 2f - width.toPx() / 2 + x).roundToInt(), (f.top - 46.dp.toPx()).roundToInt())
+        }.width(width).graphicsLayer { alpha = (1f - stage.wide.value * 2).coerceIn(0f, 1f) },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        val on = stage.wide.value < 0.5f
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalIconButton(onClick = { s.turnPages(setOf(page.id)) }, enabled = on, modifier = Modifier.size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.RotateRight, "Rotate page ${s.index + 1}", Modifier.size(20.dp)) }
-            FilledTonalIconButton(onClick = { s.start(LiveTool.ENHANCE) }, enabled = on, modifier = Modifier.size(40.dp)) { Icon(Icons.Rounded.AutoFixHigh, "Enhance page ${s.index + 1}", Modifier.size(20.dp)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TableButton(Icons.AutoMirrored.Rounded.RotateRight, "Rotate page $at") { s.turnPages(setOf(page.id)) }
+            TableButton(Icons.Rounded.AutoFixHigh, "Enhance page $at") { s.start(LiveTool.ENHANCE) }
         }
-        Text("${s.index + 1} of $many", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FilledTonalIconButton(
-            onClick = { s.removePages(setOf(page.id)) }, enabled = on, modifier = Modifier.size(40.dp),
-            colors = androidx.compose.material3.IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer),
-        ) { Icon(Icons.Rounded.DeleteOutline, "Remove page ${s.index + 1}", Modifier.size(20.dp)) }
+        Surface(onClick = { s.see(LiveView.PAGES) }, shape = CircleShape, color = cs.surface, contentColor = cs.onSurface) {
+            Row(Modifier.height(40.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.GridView, "Pages", Modifier.size(18.dp))
+                Text("$at of ${s.doc.pages.size}", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            }
+        }
+        TableButton(Icons.Rounded.DeleteOutline, "Remove page $at", danger = true) { s.removePages(setOf(page.id)) }
     }
 }
 
@@ -429,16 +447,8 @@ private fun PageArrows(s: LiveSession, stage: LiveStage) {
     AnimatedVisibility(show, Modifier.fillMaxSize(), enter = fadeIn(motionEffects()), exit = fadeOut(motionEffects())) {
         Box(Modifier.fillMaxSize().padding(horizontal = 6.dp)) {
             val i = s.index
-            if (i > 0) FilledTonalIconButton({ s.show(s.doc.pages[i - 1].id) }, Modifier.align(Alignment.CenterStart).size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous page") }
-            if (i < s.doc.pages.size - 1) FilledTonalIconButton({ s.show(s.doc.pages[i + 1].id) }, Modifier.align(Alignment.CenterEnd).size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next page") }
-            // Only for a moment: the top of the page is where a header goes, and it's to be seen.
-            var said by remember { mutableStateOf(true) }
-            LaunchedEffect(i) { said = true; delay(1_600); said = false }
-            AnimatedVisibility(said, Modifier.align(Alignment.TopCenter).padding(top = 6.dp), enter = fadeIn(motionEffects()), exit = fadeOut(motionEffects())) {
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)) {
-                    Text("${i + 1} of ${s.doc.pages.size}", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
-                }
-            }
+            if (i > 0) TableButton(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous page", Modifier.align(Alignment.CenterStart), above = true) { s.show(s.doc.pages[i - 1].id) }
+            if (i < s.doc.pages.size - 1) TableButton(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next page", Modifier.align(Alignment.CenterEnd), above = true) { s.show(s.doc.pages[i + 1].id) }
         }
     }
 }
@@ -456,6 +466,9 @@ private fun AddCell(low: Boolean, modifier: Modifier, onAdd: () -> Unit) {
         }
     }
 }
+
+private val GripInk = Color(0xFF2B2D36)
+private val GripBad = Color(0xFFBA1A1A)
 
 /** The frame around what's selected, with its buttons. Touches are handled by [LiveHands]. */
 @Composable
@@ -481,12 +494,13 @@ private fun SelectionFrame(s: LiveSession, stage: LiveStage, page: LivePage, tou
                 drawCircle(Color.White, 7.dp.toPx(), p); drawCircle(cs.primary, 7.dp.toPx(), p, style = Stroke(2.dp.toPx()))
                 continue
             }
-            val bad = grip == Grip.DELETE
-            drawCircle(Color.Black.copy(alpha = 0.15f), 14.5.dp.toPx(), p + Offset(0f, 1.dp.toPx()))
-            drawCircle(if (bad) cs.error else cs.primary, 13.5.dp.toPx(), p)
+            // White like the paper, in every theme: only the frame has a colour.
+            drawCircle(Color.Black.copy(alpha = 0.08f), 15.5.dp.toPx(), p + Offset(0f, 1.dp.toPx()))
+            drawCircle(Color.Black.copy(alpha = 0.16f), 14.dp.toPx(), p + Offset(0f, 0.5.dp.toPx()))
+            drawCircle(Color.White, 13.5.dp.toPx(), p)
             val icon = icons[grip] ?: continue
             val z = 16.dp.toPx()
-            translate(p.x - z / 2, p.y - z / 2) { with(icon) { draw(Size(z, z), colorFilter = ColorFilter.tint(if (bad) cs.onError else cs.onPrimary)) } }
+            translate(p.x - z / 2, p.y - z / 2) { with(icon) { draw(Size(z, z), colorFilter = ColorFilter.tint(if (grip == Grip.DELETE) GripBad else GripInk)) } }
         }
     }
 }

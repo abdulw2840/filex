@@ -59,7 +59,7 @@ class LiveMoreTest : LiveUi() {
         button("Rotate page 1")
         press("Save")
         shot("52-save-protected")
-        rule.onNodeWithText("The same as the original").assertExists()
+        rule.onNodeWithText("same password as the original", substring = true).assertExists()
         val made = save("locked_edited")
         assertTrue("it still asks for the password", runCatching { PDDocument.load(made).close() }.isFailure)
         PDDocument.load(made, "open sesame").use { assertEquals(4, it.numberOfPages); assertEquals(90, it.getPage(0).rotation) }
@@ -194,7 +194,7 @@ class LiveMoreTest : LiveUi() {
         undo()
         assertEquals(listOf(0, 1, 2, 3, 4), ids())
         // Only these two, as a PDF of their own; the document itself isn't saved by that.
-        press("Save as a new PDF")
+        press("Save as PDF")
         shot("57a-save-two")
         rule.onNodeWithText("Save 2 pages").assertExists()
         val two = save("grid_pages")
@@ -270,7 +270,8 @@ class LiveMoreTest : LiveUi() {
         show(listOf(Samples.report(File(dir, "show.pdf"), listOf("ALPHA", "BRAVO"), form = false)))
         button("Rotate page 1")
         press("Save")
-        press("Pictures (JPG)")
+        options()
+        press("JPG")
         rule.onNodeWithText("Black and white").performScrollTo().performClick(); settle(300)
         shot("63-save-pictures")
         val made = save("show_edited", "")
@@ -323,9 +324,10 @@ class LiveMoreTest : LiveUi() {
         shot("72-side-selected")
         done()
         tool("Highlight"); shot("73-side-highlight"); done()
-        button("Pages"); shot("74-side-pages")
+        tool("Numbers"); shot("73a-side-numbers"); done()
+        button("Pages"); shot("74-side-pages"); button("Back")
         button("Read"); settle(); shot("75-side-read")
-        press("Save"); shot("76-side-save")
+        press("Save"); shot("76-side-save"); options(); shot("76a-side-save-options")
     }
 
     @Test fun withLargeLetters() {
@@ -340,11 +342,12 @@ class LiveMoreTest : LiveUi() {
         done()
         shot("83-large-selected")
         done()
-        for ((name, n) in listOf("Highlight" to 84, "Redact" to 85, "Watermark" to 86, "Numbers" to 87, "Header" to 88)) { tool(name); shot("$n-large-${name.lowercase()}"); done() }
+        for ((name, n) in listOf("Highlight" to 84, "Redact" to 85, "Watermark" to 86, "Numbers" to 87, "Header" to 88, "Enhance" to 88)) { tool(name); shot("$n-large-${name.lowercase()}"); done() }
+        press("More"); shot("88a-large-more"); press("Shapes"); shot("88b-large-shapes"); done()
         tool("Add"); shot("89-large-add"); press("Empty page")
-        button("Pages"); button("Choose page 1"); shot("90-large-pages"); button("Choose page 1")
+        button("Pages"); button("Choose page 1"); shot("90-large-pages"); button("Back"); button("Back")
         button("Read"); settle(); button("Find in document"); settle(); shot("91-large-find")
-        press("Save"); shot("92-large-save")
+        press("Save"); shot("92-large-save"); options()
         rule.onNodeWithText("Protect with a password").performScrollTo().performClick(); settle(); shot("93-large-save-more")
     }
 }

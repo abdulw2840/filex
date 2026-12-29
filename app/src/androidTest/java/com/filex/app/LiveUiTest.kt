@@ -1,10 +1,13 @@
 package com.filex.app
 
+import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -25,6 +28,8 @@ import com.filex.app.core.pdf.LiveSign
 import com.filex.app.core.pdf.LiveText
 import com.filex.app.core.pdf.Tone
 import com.filex.app.core.pdf.inWidths
+import com.filex.app.ui.pdf.live.LiveView
+import com.tom_roush.pdfbox.pdmodel.PDDocument
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -92,8 +97,25 @@ class LiveUiTest : LiveUi() {
         assertEquals(5, s.doc.pages.size)
         // All pages.
         rule.onNodeWithContentDescription("Pages").performClick(); settle()
-        rule.onNodeWithContentDescription("Choose page 2").performClick(); rule.onNodeWithContentDescription("Choose page 4").performClick(); settle()
         shot("07-overview")
+        rule.onNodeWithContentDescription("Choose page 2").performClick(); rule.onNodeWithContentDescription("Choose page 4").performClick(); settle()
+        shot("07a-chosen")
+        rule.onNodeWithText("2 of 5 chosen").assertExists()
+        // The way back: first nothing is chosen any more, then it's the page again, not out of the document.
+        rule.onNodeWithContentDescription("Back").performClick(); settle()
+        assertEquals(LiveView.PAGES, s.view); assertTrue(s.chosen.isEmpty())
+        rule.onNodeWithContentDescription("Choose all pages").performClick(); settle(400)
+        assertEquals(5, s.chosen.size)
+        rule.onNodeWithContentDescription("Choose none").performClick(); settle(400)
+        rule.onNodeWithContentDescription("Back").performClick(); settle()
+        assertEquals(LiveView.EDIT, s.view); assertFalse(closed)
+        // The same from reading, however often one went to and fro.
+        repeat(2) { rule.onNodeWithContentDescription("Read").performClick(); settle(); rule.onNodeWithContentDescription("Edit").performClick(); settle() }
+        rule.onNodeWithContentDescription("Read").performClick(); settle()
+        rule.onNodeWithContentDescription("Back").performClick(); settle()
+        assertEquals(LiveView.EDIT, s.view)
+        rule.onNodeWithContentDescription("Back").performClick(); settle()
+        rule.onNodeWithText("Save your changes?").assertExists()
     }
 
     /** Holds the page in the middle and takes it along to [stops] (parts of the width), waiting [wait] at each of them. */
@@ -153,40 +175,74 @@ class LiveUiTest : LiveUi() {
     }
 
     @Test fun dimPhotosAndWatermarks() {
-        show(listOf(Samples.scans(File(dir, "scans.pdf"), Samples.dimSheet(File(dir, "dim.jpg")))))
-        shot("11-dim")
-        fun made() { rule.waitUntil(60_000) { s.renderer.sharpEnough(s.page!!.from, 1080, s.page!!.tone) || s.renderer.ready(s.page!!.from, 720, s.page!!.tone) != null }; settle(1500) }
-        rule.onNodeWithContentDescription("Enhance page 1").performClick(); settle(600); made(); shot("12-brighten")
-        assertEquals(Tone.BRIGHT, s.page!!.tone?.kind)
-        rule.onNodeWithText("Clean paper").performClick(); made(); shot("13-paper")
-        rule.onNodeWithText("Black & white").performClick(); made(); shot("14-ink")
-        rule.onNodeWithText("Use on all pages").performScrollTo().performClick(); settle()
-        assertTrue(s.doc.pages.all { it.tone?.kind == Tone.INK })
-        // Any of them is there at once, without waiting for each.
-        for (p in s.doc.pages) rule.runOnIdle { kotlinx.coroutines.runBlocking { org.junit.Assert.assertNotNull(s.renderer.picture(p.from, 720, p.tone)) } }
-        assertEquals("still on the first page", 0, s.index)
-        settle(); shot("14b-all-pages")
+        val dim = Samples.dimSheet(File(dir, "dim.jpg"))
+        val f = Samples.scans(File(dir, "scans.pdf"), dim)
+        // In front of the photos a cover without any.
+        PDDocument.load(f).use { d -> Samples.cover(d).let { p -> d.pages.remove(p); d.pages.insertBefore(p, d.getPage(0)) }; d.save(f) }
+        show(listOf(f))
+        fun looks() = s.doc.pages.map { it.tone?.kind }
+        /** The page as it's on the screen now, without the arrows at its sides. */
+        fun seen(): Bitmap { settle(700); return sheet().let { (at, top) -> shot().let { Bitmap.createBitmap(it, (at.left + at.width * 0.14f).toInt(), (at.top + top).toInt() + 4, (at.width * 0.72f).toInt(), at.height.toInt() - 8) } } }
+        rule.waitUntil(30_000) { s.doc.pages.all { s.renderer.photos(it.from) != null } }
+        shot("11-cover")
+        assertTrue("it has colours", Samples.color(seen()) > 150)
+        rule.onNodeWithContentDescription("Enhance page 1").performClick(); settle()
+        shot("11a-enhance-cover")
+        assertEquals("only opening it changes nothing", listOf(null, null, null, null), looks())
+        rule.onNodeWithText("Brighten").assertIsNotEnabled(); rule.onNodeWithText("Clean paper").assertIsNotEnabled()
+        rule.onNodeWithText("Black & white").performClick(); settle()
+        shot("11b-cover-black-and-white")
+        assertEquals(listOf(Tone.INK, null, null, null), looks())
+        seen().let { b -> assertTrue("colour left on the cover: ${Samples.color(b)}", Samples.color(b) <= 6); assertTrue("it's all still there", Samples.dark(b, 0f, 0f, 1f, 1f, 140) > 2000) }
+        // The slider brings some of the colours back.
+        rule.onNodeWithContentDescription("Strength").performTouchInput { click(Offset(width * 0.3f, height / 2f)) }; settle()
+        assertTrue("${s.page!!.tone}", s.page!!.tone!!.strength < 0.6f)
+        assertTrue(Samples.color(seen()) > 30)
+        // All pages at once, those that come later as well.
+        rule.onNodeWithText("Black & white").performClick(); settle(400)
+        rule.onNodeWithText("All pages").performClick(); settle()
+        assertEquals(List(4) { Tone.INK }, looks())
+        shot("14b-all-pages")
+        rule.onNodeWithContentDescription("Next page").performClick(); settle()
+        shot("14-ink")
+        seen().let { b -> assertTrue("colour left on the photo: ${Samples.color(b)}", Samples.color(b) <= 6) }
+        rule.onNodeWithText("Clean paper").performClick(); settle(); shot("13-paper")
+        assertEquals("still all of them", List(4) { Tone.PAPER }, looks())
+        // This page only.
+        rule.onNodeWithText("This page").performClick(); settle(400)
+        rule.onNodeWithText("Brighten").performClick(); settle(); shot("12-brighten")
+        assertEquals(listOf(Tone.PAPER, Tone.BRIGHT, Tone.PAPER, Tone.PAPER), looks())
+        rule.onNodeWithText("Original").performClick(); settle(); shot("12b-original")
+        assertEquals(listOf(Tone.PAPER, null, Tone.PAPER, Tone.PAPER), looks())
         done()
         undo()
-        assertEquals("only this page", listOf(Tone.INK, null, null), s.doc.pages.map { it.tone?.kind })
+        assertEquals("one step back", Tone.BRIGHT, looks()[1])
         // On one page only, then on the ones that are typed in.
-        tool("Watermark")
-        rule.onNodeWithText("This one").performScrollTo().performClick(); settle(); shot("15-watermark-one")
-        assertEquals("1", s.doc.watermark?.pages)
-        rule.onNodeWithText("Choose").performScrollTo().performClick(); settle(); shot("16-watermark-choose")
-        rule.onNodeWithText("All").performScrollTo().performClick(); settle()
+        tool("Watermark"); shot("15-watermark")
+        rule.onNodeWithText("Look").performClick(); settle(400); shot("15a-watermark-look")
+        rule.onNodeWithText("Pages").performClick(); settle(400)
+        rule.onNodeWithText("This one").performClick(); settle(); shot("15b-watermark-one")
+        assertEquals("2", s.doc.watermark?.pages)
+        rule.onNodeWithText("Choose").performClick(); settle(); shot("16-watermark-choose")
+        rule.onNodeWithText("All").performClick(); settle()
         assertEquals("", s.doc.watermark?.pages)
-        done()
+        // Taken off again, and brought back.
+        rule.onNodeWithContentDescription("Remove from all pages").performClick(); settle()
+        assertEquals(null, s.doc.watermark); assertEquals(null, s.tool)
+        shot("16a-watermark-removed")
+        undo()
+        assertEquals("CONFIDENTIAL", s.doc.watermark?.text)
         // As large as it gets.
         rule.runOnIdle { s.edit { it.copy(lines = com.filex.app.core.pdf.LiveLines("Invoice 2026", 1, "A footer that's far too long for one line in letters of this size", 1, 72f)) } }
-        tool("Header"); shot("17-large-header"); done()
+        tool("Header"); shot("17-large-header")
+        rule.onNodeWithText("Look").performClick(); settle(400); shot("17a-header-look"); done()
     }
 
     @Test fun pageNumbersGoWhereTheyShould() {
         show(listOf(Samples.many(File(dir, "four.pdf"), 4)))
         fun on(i: Int) = s.map(s.doc.pages[i]).let { com.filex.app.core.pdf.LiveLayers.number(s.doc, i, it.width, it.height)!! }
         tool("Numbers")
-        val stick = rule.onNodeWithContentDescription("Move the page number").performScrollTo()
+        val stick = rule.onNodeWithContentDescription("Move the page number")
         val first = on(0)
         // A tap on a side is one small step, on all pages.
         stick.performTouchInput { click(Offset(width * 0.88f, height / 2f)) }; settle()
@@ -206,7 +262,7 @@ class LiveUiTest : LiveUi() {
         assertEquals("straight up", s.doc.numbers!!.at!!.x, (first.cx + 0.004f), 0.003f)
         assertEquals(all.cy, on(2).cy, 0.001f)
         // This page only, by dragging the number itself.
-        rule.onNodeWithText("This page").performScrollTo().performClick(); settle(400)
+        rule.onNodeWithText("This page").performClick(); settle(400)
         drag(at(all.cx, all.cy), at(all.cx - 0.25f, all.cy + 0.2f)); settle()
         shot("19-number-of-its-own")
         assertTrue("moved: ${on(0).cx}", on(0).cx < all.cx - 0.2f)
@@ -214,14 +270,25 @@ class LiveUiTest : LiveUi() {
         // The next page is moved together with all others again; the one with its own place stays.
         val own = on(0)
         rule.onNodeWithContentDescription("Next page").performClick(); settle()
-        rule.onNodeWithContentDescription("Move the page number").performScrollTo().performTouchInput { click(Offset(width * 0.12f, height / 2f)) }; settle()
+        rule.onNodeWithContentDescription("Move the page number").performTouchInput { click(Offset(width * 0.12f, height / 2f)) }; settle()
         assertTrue(on(1).cx < all.cx && on(3).cx < all.cx); assertEquals(own, on(0))
         // Back with the others.
         rule.onNodeWithContentDescription("Previous page").performClick(); settle()
-        rule.onNodeWithText("All pages").performScrollTo().performClick(); settle()
+        rule.onNodeWithText("All pages").performClick(); settle()
         assertEquals(on(1).cx, on(0).cx, 0.001f)
         undo()
         assertEquals(own, on(0))
+        // To one of the usual places: this one alone, then all of them.
+        rule.onNodeWithContentDescription("Top right").performClick(); settle()
+        assertTrue("${on(0)}", on(0).cx > 0.8f && on(0).cy < 0.2f); assertTrue(on(2).cx < 0.6f)
+        shot("19b-number-top-right")
+        rule.onNodeWithText("All pages").performClick(); settle(400)
+        rule.onNodeWithContentDescription("Bottom left").performClick(); settle()
+        for (i in 0..3) assertTrue("${on(i)}", on(i).cx < 0.2f && on(i).cy > 1.2f)
+        rule.onNodeWithText("Style").performClick(); settle(400)
+        rule.onNodeWithText("Page 1 of 4").performClick(); settle(400)
+        assertEquals("Page {n} of {total}", s.doc.numbers!!.format)
+        shot("19c-number-style")
         done()
     }
 
@@ -288,7 +355,7 @@ class LiveUiTest : LiveUi() {
         assertTrue("within the page: $w", long.cx - w / 2 >= 0f && long.cx + w / 2 <= 1f)
         assertTrue("several lines", h > 2 * long.size)
         // Writing on keeps its first line and its left edge where they are.
-        rule.onNodeWithContentDescription("Change the text").performScrollTo().performClick(); settle()
+        rule.onNodeWithContentDescription("Change the text").performClick(); settle()
         rule.onNode(hasSetTextAction()).performTextInput(". And one more sentence, long enough for a line of its own.")
         settle()
         done()
@@ -367,9 +434,23 @@ class LiveUiTest : LiveUi() {
         shot("19a-cropped")
         rule.onNodeWithContentDescription("Undo").performClick(); settle(500)
         assertEquals(null, s.page!!.crop)
-        tool("Watermark"); shot("20-watermark")
-        rule.onNodeWithContentDescription("Done").performClick(); settle(500)
-        tool("Numbers"); shot("21-numbers")
+        // What there is besides its style: colours, and the same for everything on a page.
+        rule.runOnIdle { s.selected = s.page!!.marks.first { it is LiveText }.id }; settle()
+        shot("20-text-style")
+        rule.onNodeWithText("Colour").performClick(); settle(400)
+        rule.onNodeWithText("Background").performClick(); settle(400)
+        shot("20a-text-colours")
+        rule.onNodeWithText("More").performClick(); settle(400)
+        shot("20b-text-more")
+        val alone = s.doc.pages.map { it.marks.size }
+        rule.onNodeWithText("On every page").performClick(); settle()
+        assertEquals(alone.mapIndexed { i, n -> if (i == s.index) n else n + 1 }, s.doc.pages.map { it.marks.size })
+        undo(); done()
+        // All there is behind "More".
+        rule.onNodeWithText("More").performClick(); settle()
+        shot("21-more")
+        rule.onNodeWithText("Numbers").performClick(); settle()
+        shot("21a-numbers")
         rule.onNodeWithContentDescription("Done").performClick(); settle(500)
 
         tool("Sign")
@@ -384,6 +465,8 @@ class LiveUiTest : LiveUi() {
         // Save it, smaller and with a password.
         rule.onNodeWithText("Save").performClick(); settle()
         shot("24-save")
+        options()
+        shot("24a-save-options")
         rule.onNodeWithText("Smaller").performClick()
         rule.onNodeWithText("Protect with a password").performScrollTo().performClick(); settle(600)
         rule.onNode(hasSetTextAction() and hasText("Password")).performScrollTo().performTextInput("secret1")
@@ -403,7 +486,8 @@ class LiveUiTest : LiveUi() {
         rule.onNodeWithContentDescription("Read").performClick(); settle(1200)
         shot("30-read")
         // Hold a word: it's selected.
-        rule.onRoot().performTouchInput { down(Offset(width * 0.3f, height * 0.27f)) }
+        val word = rule.onNodeWithContentDescription("Page 1").fetchSemanticsNode().let { it.positionInRoot + Offset(it.size.width * 0.25f, it.size.width * 0.244f) }
+        rule.onRoot().performTouchInput { down(word) }
         settle(800)
         rule.onRoot().performTouchInput { moveBy(Offset(width * 0.2f, 0f), 50); up() }
         settle()
@@ -449,7 +533,9 @@ class LiveUiTest : LiveUi() {
         shot("36a-back-to-reading")
         // Only the text.
         rule.onNodeWithText("Save").performClick(); settle()
-        rule.onNodeWithText("Only the text").performClick(); settle(300)
+        options()
+        // Not the tool of that name below the page.
+        rule.onAllNodesWithText("Text").onLast().performClick(); settle(300)
         shot("37-save-text")
         val made = save("read_edited", "txt").readText()
         shot("38-text-saved")

@@ -41,12 +41,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,8 +55,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.filex.app.core.pdf.LivePage
-import com.filex.app.ui.common.BalancedGrid
-import com.filex.app.ui.common.GridAction
 import com.filex.app.ui.theme.motionEffects
 import com.filex.app.ui.theme.motionSpatial
 import sh.calvin.reorderable.ReorderableItem
@@ -67,28 +62,24 @@ import sh.calvin.reorderable.rememberReorderableLazyGridState
 
 /** All pages at once: hold one to move it far, tick several to turn, copy, remove or save them as a PDF of their own. */
 @Composable
-internal fun LiveGrid(s: LiveSession, side: Boolean, modifier: Modifier = Modifier, onSavePages: (Set<Long>) -> Unit) {
+internal fun LiveGrid(s: LiveSession, modifier: Modifier = Modifier, onSavePages: (Set<Long>) -> Unit) {
     val haptic = LocalHapticFeedback.current
     val cs = MaterialTheme.colorScheme
-    var ticked by remember { mutableStateOf(emptySet<Long>()) }
-    val picked = ticked.filterTo(LinkedHashSet()) { s.doc.indexOf(it) >= 0 }
+    val picked = s.chosen
+    fun tick(id: Long) = s.choose(if (id in picked) picked - id else picked + id)
     val state = rememberLazyGridState()
     val reorder = rememberReorderableLazyGridState(state) { from, to ->
         s.live { it.move(from.key as Long, to.index) }
         haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
     }
     LaunchedEffect(Unit) { state.scrollToItem((s.index - 3).coerceAtLeast(0)) }
-    BackHandler(enabled = picked.isNotEmpty()) { ticked = emptySet() }
+    BackHandler(enabled = picked.isNotEmpty()) { s.choose(emptySet()) }
     // Behind the last row, unless the buttons are there: the phone's own bar.
     val under = if (picked.isEmpty()) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
     Column(modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (picked.isEmpty()) "Hold a page to move it" else "${picked.size} of ${s.doc.pages.size} chosen", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-            TextButton(onClick = { ticked = if (picked.size == s.doc.pages.size) emptySet() else s.doc.pages.map { it.id }.toSet() }) { Text(if (picked.size == s.doc.pages.size) "None" else "All") }
-        }
         Box(Modifier.weight(1f)) {
             LazyVerticalGrid(
-                GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 12.dp + under),
+                GridCells.Adaptive(104.dp), Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 12.dp + under),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 itemsIndexed(s.doc.pages, key = { _, p -> p.id }) { i, p ->
@@ -104,13 +95,13 @@ internal fun LiveGrid(s: LiveSession, side: Boolean, modifier: Modifier = Modifi
                         ) {
                             Box {
                                 Surface(
-                                    onClick = { if (picked.isEmpty()) { s.show(p.id, soft = false); s.view = LiveView.EDIT } else ticked = if (on) picked - p.id else picked + p.id },
+                                    onClick = { if (picked.isEmpty()) { s.show(p.id, soft = false); s.see(LiveView.EDIT) } else tick(p.id) },
                                     shape = RoundedCornerShape(10.dp), color = if (on) cs.primaryContainer else cs.surfaceContainerHigh, shadowElevation = lift,
                                     modifier = Modifier.fillMaxWidth().aspectRatio(0.76f).then(if (on) Modifier.border(3.dp, cs.primary, RoundedCornerShape(10.dp)) else Modifier)
                                         .semantics { contentDescription = "Page ${i + 1}" + if (on) ", chosen" else "" },
                                 ) { SmallPage(s, p, i, Modifier.fillMaxSize().padding(8.dp)) }
                                 Box(
-                                    Modifier.align(Alignment.TopEnd).size(44.dp).clip(CircleShape).clickable { ticked = if (on) picked - p.id else picked + p.id }.semantics { contentDescription = "Choose page ${i + 1}" },
+                                    Modifier.align(Alignment.TopEnd).size(44.dp).clip(CircleShape).clickable { tick(p.id) }.semantics { contentDescription = "Choose page ${i + 1}" },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Box(Modifier.size(24.dp).clip(CircleShape).background(if (on) cs.primary else cs.surface.copy(alpha = 0.85f)).border(1.5.dp, if (on) cs.primary else cs.outline, CircleShape), contentAlignment = Alignment.Center) {
@@ -127,11 +118,11 @@ internal fun LiveGrid(s: LiveSession, side: Boolean, modifier: Modifier = Modifi
         }
         AnimatedVisibility(picked.isNotEmpty(), enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
             Surface(color = cs.surfaceContainer) {
-                BalancedGrid(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).navigationBarsPadding(), columns = if (side) 4 else 2) {
-                    GridAction("Rotate", { s.turnPages(picked) }, icon = Icons.AutoMirrored.Rounded.RotateRight)
-                    GridAction("Copy", { s.duplicatePages(picked) }, icon = Icons.Rounded.LibraryAdd)
-                    GridAction("Save as a new PDF", { onSavePages(picked) }, icon = Icons.Rounded.Save)
-                    GridAction("Remove", { if (s.removePages(picked)) ticked = emptySet() }, icon = Icons.Rounded.DeleteOutline)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).navigationBarsPadding()) {
+                    LabelIcon(Icons.AutoMirrored.Rounded.RotateRight, "Rotate", Modifier.weight(1f)) { s.turnPages(picked) }
+                    LabelIcon(Icons.Rounded.LibraryAdd, "Copy", Modifier.weight(1f)) { s.duplicatePages(picked) }
+                    LabelIcon(Icons.Rounded.Save, "Save as PDF", Modifier.weight(1f)) { onSavePages(picked) }
+                    LabelIcon(Icons.Rounded.DeleteOutline, "Remove", Modifier.weight(1f), danger = true) { if (s.removePages(picked)) s.choose(emptySet()) }
                 }
             }
         }

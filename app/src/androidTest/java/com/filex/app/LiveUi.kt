@@ -99,13 +99,18 @@ abstract class LiveUi {
         rule.waitForIdle()
     }
 
-    protected fun shot(name: String) {
-        rule.waitForIdle()
-        val b: Bitmap = ui.takeScreenshot() ?: return
-        Samples.keep(b, "ui-$name")
-    }
+    protected fun shot(): Bitmap { rule.waitForIdle(); return ui.takeScreenshot()!! }
+    protected fun shot(name: String) { rule.waitForIdle(); ui.takeScreenshot()?.let { Samples.keep(it, "ui-$name") } }
 
-    protected fun tool(name: String) { rule.onNodeWithText(name).performScrollTo().performClick(); settle(600) }
+    /** Opens a tool: right away, or by way of "More" where there's no room for all of them. */
+    protected fun tool(name: String) {
+        rule.waitForIdle()
+        if (rule.onAllNodesWithText(name).fetchSemanticsNodes().isEmpty()) { rule.onNodeWithText("More").performClick(); settle(700) }
+        rule.onNodeWithText(name).let { n -> runCatching { n.performScrollTo() }; n.performClick() }
+        settle()
+    }
+    /** What a PDF is saved as, how big, black and white, a password: folded away until it's wanted. */
+    protected fun options() { rule.onNodeWithText("Options").performClick(); settle(700) }
     protected fun done() { rule.onNodeWithContentDescription("Done").performClick(); settle(600) }
     protected fun undo() { rule.onNodeWithContentDescription("Undo").performClick(); settle() }
 

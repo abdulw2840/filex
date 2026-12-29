@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -15,6 +16,7 @@ import androidx.compose.ui.geometry.Offset
 import com.filex.app.FilexApp
 import com.filex.app.core.ops.TaskState
 import com.filex.app.core.ops.TaskStatus
+import com.filex.app.core.pdf.Anchor
 import com.filex.app.core.pdf.BandStyle
 import com.filex.app.core.pdf.BookmarkEntry
 import com.filex.app.core.pdf.Face
@@ -27,6 +29,7 @@ import com.filex.app.core.pdf.LiveFile
 import com.filex.app.core.pdf.LiveFonts
 import com.filex.app.core.pdf.LiveHistory
 import com.filex.app.core.pdf.LiveJson
+import com.filex.app.core.pdf.LiveLayers
 import com.filex.app.core.pdf.LiveMark
 import com.filex.app.core.pdf.LivePage
 import com.filex.app.core.pdf.LivePainter
@@ -34,6 +37,7 @@ import com.filex.app.core.pdf.LivePicture
 import com.filex.app.core.pdf.LiveText
 import com.filex.app.core.pdf.LiveThing
 import com.filex.app.core.pdf.LiveTone
+import com.filex.app.core.pdf.NumberAt
 import com.filex.app.core.pdf.PageFrom
 import com.filex.app.core.pdf.PdfBox
 import com.filex.app.core.pdf.PdfEdits
@@ -81,7 +85,7 @@ import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
 
 /** The three ways to look at the PDF. */
-enum class LiveView(val label: String) { READ("Read"), EDIT("Edit"), PAGES("Pages") }
+enum class LiveView { READ, EDIT, PAGES }
 
 /** Tools that take over the page while they're open; the others act at once. */
 enum class LiveTool(val title: String) {
@@ -206,6 +210,30 @@ internal class LiveSession(context: Context) : PageWork {
     // ------------------------------------------------------------------------------------------ what's shown
 
     var view by mutableStateOf(LiveView.EDIT)
+        private set
+    /** The views one came through: "Back" leads there. */
+    private val before = ArrayList<LiveView>()
+
+    /** Shows [v]. */
+    fun see(v: LiveView) {
+        if (v == view) return
+        finishTyping()
+        leaveTool(keep = true)
+        selected = null
+        ticked = emptySet()
+        // Been there already: that's going back, not further.
+        val at = before.indexOf(v)
+        if (at < 0) before += view else while (before.size > at) before.removeAt(before.size - 1)
+        view = v
+    }
+
+    /** To where one was before. False: this was the first view. */
+    fun back(): Boolean { see(before.lastOrNull() ?: return false); return true }
+
+    private var ticked by mutableStateOf(emptySet<Long>())
+    /** The pages that are chosen in the overview. */
+    val chosen: Set<Long> by derivedStateOf { if (ticked.isEmpty()) ticked else doc.pages.mapTo(HashSet()) { it.id }.let { there -> ticked.filterTo(LinkedHashSet()) { it in there } } }
+    fun choose(ids: Set<Long>) { ticked = ids }
     /** The page being looked at. */
     var current by mutableStateOf(0L)
     val index get() = doc.indexOf(current).coerceAtLeast(0)
@@ -272,11 +300,31 @@ internal class LiveSession(context: Context) : PageWork {
     fun moveNumber(dx: Float, dy: Float, from: LiveDoc = doc, snap: Boolean = false): Boolean {
         val p = page ?: return false
         val m = map(p)
-        var at = com.filex.app.core.pdf.LiveLayers.nudge(from, index, m.width, m.height, dx * m.width, dy * m.width) ?: return false
+        var at = LiveLayers.nudge(from, index, m.width, m.height, dx * m.width, dy * m.width) ?: return false
         val middle = snap && kotlin.math.abs(at.x - 0.5f) < 0.015f
         if (middle) at = at.copy(x = 0.5f)
         live { d -> if (numberHere) d.change(p.id) { it.copy(numberAt = at) } else d.copy(numbers = d.numbers?.copy(at = at)) }
         return middle
+    }
+
+    /** Which of the usual places the number on this page is at; null: it was moved by hand. */
+    val numberSpot: Anchor? get() {
+        val n = doc.numbers ?: return null
+        val own = page?.numberAt ?: return if (n.at == null) n.anchor else null
+        return Anchor.entries.firstOrNull { a -> spotOf(a)?.let { kotlin.math.abs(it.x - own.x) + kotlin.math.abs(it.y - own.y) < 0.004f } == true }
+    }
+
+    private fun spotOf(a: Anchor): NumberAt? {
+        val p = page ?: return null
+        val m = map(p)
+        return LiveLayers.nudge(doc.copy(numbers = doc.numbers?.copy(anchor = a, at = null)).change(p.id) { it.copy(numberAt = null) }, index, m.width, m.height, 0f, 0f)
+    }
+
+    /** Puts the number at one of the usual places: on this page only ([numberHere]) or on all of them. */
+    fun placeNumber(a: Anchor) {
+        val p = page ?: return
+        if (!numberHere) edit { d -> d.copy(numbers = d.numbers?.copy(anchor = a, at = null)) }
+        else spotOf(a)?.let { at -> edit { d -> d.change(p.id) { it.copy(numberAt = at) } } }
     }
 
     /** "All pages": this page's number goes back to where the others have theirs. */
@@ -289,6 +337,24 @@ internal class LiveSession(context: Context) : PageWork {
         toolDepth = history.depth
         eraser = false
         tool = t
+    }
+
+    /** What [tool] put on every page is there, and can be taken off again. */
+    val removable get() = when (tool) { LiveTool.WATERMARK -> doc.watermark != null; LiveTool.NUMBERS -> doc.numbers != null; LiveTool.LINES -> doc.lines != null; else -> false }
+
+    /** Takes it off all pages. */
+    fun removeFromAll() {
+        val what = tool ?: return
+        edit { d ->
+            when (what) {
+                LiveTool.WATERMARK -> d.copy(watermark = null)
+                LiveTool.NUMBERS -> d.copy(numbers = null, pages = d.pages.map { if (it.numberAt == null) it else it.copy(numberAt = null) })
+                LiveTool.LINES -> d.copy(lines = null)
+                else -> d
+            }
+        }
+        leaveTool(keep = true)
+        say("${what.title} removed", UNDO) { undo() }
     }
 
     /** [keep] false: whatever was done since the tool was opened is taken back. */

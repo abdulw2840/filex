@@ -1,6 +1,7 @@
 package com.filex.app.ui.pdf.live
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -8,12 +9,13 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,7 +35,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -41,18 +42,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.InsertPageBreak
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -101,7 +96,6 @@ import com.filex.app.core.pdf.inWidths
 import com.filex.app.ui.Screen
 import com.filex.app.ui.common.FilePickerDialog
 import com.filex.app.ui.common.FxCard
-import com.filex.app.ui.common.IconOption
 import com.filex.app.ui.pdf.PdfPasswordDialog
 import com.filex.app.ui.theme.motionEffects
 import com.filex.app.ui.theme.motionSpatial
@@ -139,6 +133,7 @@ private fun LiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: (
     }
     var pick by remember { mutableStateOf<Pick?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf<List<Tool>?>(null) }
     var info by remember { mutableStateOf(false) }
     var signing by remember { mutableStateOf(false) }
     var signPhoto by remember { mutableStateOf<File?>(null) }
@@ -150,9 +145,11 @@ private fun LiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: (
     LaunchedEffect(s) { s.begin(screen.paths, screen.page, screen.read) }
 
     fun leave() { if (s.saveRun != null) s.say("Still saving, one moment…") else if (s.changed) leaving = true else onClose() }
-    BackHandler(onBack = ::leave)
+    BackHandler { if (!s.back()) leave() }
+    // The arrow at the top does whatever the phone's own way back would do.
+    val way = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
 
-    // Wider than high: the tools go beside the pages instead of below them, and the three views into the bar.
+    // Wider than high: the tools go beside the pages instead of below them.
     val window = LocalWindowInfo.current.containerSize
     val side = with(LocalDensity.current) { window.width > window.height && window.width >= 600.dp.toPx() }
     // A keyboard on such a screen leaves room for little more than the line that's typed.
@@ -165,24 +162,26 @@ private fun LiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: (
         else Column(Modifier.fillMaxSize()) {
             val quiet = s.view == LiveView.READ && reading.alone || low && s.view == LiveView.EDIT && (s.typing != null || spot != null)
             AnimatedVisibility(!quiet, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
-                Column(Modifier.background(MaterialTheme.colorScheme.surface)) {
-                    Bar(s, reading, side, ::leave) { s.finishTyping(); s.leaveTool(keep = true); saving = true }
-                    AnimatedVisibility(!side && !s.focused, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) { Views(s, Modifier.fillMaxWidth().padding(bottom = 10.dp)) }
-                }
+                LiveBar(s, reading, onBack = { if (way != null) way.onBackPressed() else leave() }) { s.finishTyping(); s.leaveTool(keep = true); saving = true }
             }
             // Not under a camera or a bar at the side.
             val sides = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             val fade = motionEffects<Float>()
-            AnimatedContent(s.view, Modifier.weight(1f).fillMaxWidth().then(sides), transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) }, label = "view") { view ->
+            val move = motionSpatial<Float>()
+            AnimatedContent(s.view, Modifier.weight(1f).fillMaxWidth().then(sides), transitionSpec = {
+                // To the overview it's a step back from the page, and closer again from there.
+                val out = targetState == LiveView.PAGES; val near = initialState == LiveView.PAGES
+                (fadeIn(fade) + scaleIn(move, if (out) 1.12f else if (near) 0.88f else 1f)) togetherWith (fadeOut(fade) + scaleOut(move, if (out) 0.88f else if (near) 1.12f else 1f))
+            }, label = "view") { view ->
                 when (view) {
                     LiveView.READ -> LiveRead(s, reading, remember { LazyListState(s.index) })
-                    LiveView.PAGES -> LiveGrid(s, side) { savingPages = it }
+                    LiveView.PAGES -> LiveGrid(s) { savingPages = it }
                     LiveView.EDIT -> {
                         val stage = remember { LiveStage(s, LazyListState(s.index)) }
                         EditArea(
                             s, stage, side, low, spot, onSpot = { f, x -> spot = takeAnswer(s, f, x) }, onAnswered = { spot = null },
                             does = LiveActions(
-                                add = { adding = true }, picture = { pick = Pick.PICTURE }, sign = { signPhoto = null; signing = true }, info = { info = true },
+                                add = { adding = true }, picture = { pick = Pick.PICTURE }, sign = { signPhoto = null; signing = true }, info = { info = true }, more = { more = it },
                                 watermarkPicture = { pick = Pick.WATERMARK },
                                 startCrop = { s.page?.let { p -> stage.crop = p.crop?.afterTurn(p.turn) ?: Margins(0f, 0f, 0f, 0f); s.start(LiveTool.CROP) } },
                                 finishCrop = { keep -> if (keep) crop(s, stage.crop); s.leaveTool(keep = true) },
@@ -217,6 +216,7 @@ private fun LiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: (
     if (adding) AddSheet(
         "after page ${s.index + 1}", { adding = false }, onPdf = { adding = false; pick = Pick.ADD_PDF }, onPictures = { adding = false; pick = Pick.ADD_PICTURES }, onBlank = { adding = false; s.addBlank(1, s.current) },
     )
+    more?.let { MoreSheet(it) { more = null } }
     if (info) InfoDialog(s) { info = false }
     if (signing) SignSheet(s, signPhoto, onPhoto = { signing = false; pick = Pick.SIGN }, onDismiss = { signing = false })
     if (saving || savingPages != null) LiveSaveSheet(s, savingPages, onDismiss = { saving = false; savingPages = null }, onOpen = { saving = false; savingPages = null; onOpen(it) }, onLeave = { saving = false; savingPages = null; onClose() })
@@ -261,36 +261,6 @@ private fun crop(s: LiveSession, m: Margins) {
     s.edit { d ->
         if (s.cropAll) d.copy(pages = d.pages.map { it.copy(crop = if (any) m.beforeTurn(it.turn) else null) })
         else d.change(page.id) { it.copy(crop = if (any) m.beforeTurn(it.turn) else null) }
-    }
-}
-
-@Composable
-private fun Bar(s: LiveSession, r: LiveReading, side: Boolean, onBack: () -> Unit, onSave: () -> Unit) {
-    TopAppBar(
-        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-        title = {
-            Column {
-                Text(s.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleMedium)
-                Text(if (s.changed) "Not saved" else "${s.doc.pages.size} page${if (s.doc.pages.size == 1) "" else "s"}", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        actions = {
-            if (side) AnimatedVisibility(!s.focused, enter = expandHorizontally(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkHorizontally(motionSpatial()) + fadeOut(motionEffects())) { Views(s, Modifier.padding(horizontal = 12.dp)) }
-            if (s.view == LiveView.READ) IconButton(onClick = { r.finding = !r.finding; if (!r.finding) r.query = "" }) { Icon(Icons.Rounded.Search, "Find in document") }
-            IconButton(onClick = { s.undo() }, enabled = s.canUndo) { Icon(Icons.AutoMirrored.Rounded.Undo, "Undo") }
-            IconButton(onClick = { s.redo() }, enabled = s.canRedo) { Icon(Icons.AutoMirrored.Rounded.Redo, "Redo") }
-            Button(onClick = onSave, enabled = s.tool != LiveTool.CROP, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp), modifier = Modifier.padding(end = 8.dp)) { Text("Save") }
-        },
-    )
-}
-
-/** Read, edit, all pages. */
-@Composable
-private fun Views(s: LiveSession, modifier: Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-        LiveView.entries.forEach { v ->
-            IconOption(s.view == v, when (v) { LiveView.READ -> Icons.AutoMirrored.Rounded.MenuBook; LiveView.EDIT -> Icons.Rounded.Edit; LiveView.PAGES -> Icons.Rounded.GridView }, v.label, { s.finishTyping(); s.selected = null; s.view = v }, Modifier.widthIn(min = 64.dp))
-        }
     }
 }
 

@@ -1,12 +1,9 @@
 package com.filex.app.ui.pdf.live
 
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,20 +14,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -46,7 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,26 +70,26 @@ import com.filex.app.core.pdf.PdfJob
 import com.filex.app.core.pdf.PdfTools
 import com.filex.app.ui.common.BalancedGrid
 import com.filex.app.ui.common.FolderPickerDialog
-import com.filex.app.ui.common.FxLabel
 import com.filex.app.ui.common.FxSwitchRow
 import com.filex.app.ui.common.GridAction
 import com.filex.app.ui.common.LocalLocate
-import com.filex.app.ui.common.OptionGrid
 import com.filex.app.ui.common.sheetSides
 import com.filex.app.ui.pdf.PasswordField
-import com.filex.app.ui.theme.motionEffects
+import com.filex.app.ui.theme.Unfold
 import com.filex.app.ui.theme.motionSpatial
 import com.filex.app.util.Format
 import com.filex.app.util.Intents
 import com.filex.app.util.Outputs
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
-import java.io.File
 
 private enum class Size(val label: String) { SAME("As it is"), SMALLER("Smaller"), SMALLEST("Smallest") }
-private enum class Kind(val label: String, /** Of the one file it becomes; empty: a folder of them. */ val ext: String) { PDF("PDF", ".pdf"), JPG("Pictures (JPG)", ""), PNG("Pictures (PNG)", ""), TEXT("Only the text", ".txt") }
+private enum class Kind(val label: String, /** Of the one file it becomes; empty: a folder of them. */ val ext: String, val hint: String) {
+    PDF("PDF", ".pdf", ""), JPG("JPG", "", "A folder with a picture of every page"), PNG("PNG", "", "A folder with a picture of every page, without any loss"), TEXT("Text", ".txt", "Only the words, without pictures and layout")
+}
 
 /**
  * Saving: name and folder, how big it may be, a password, or as pictures or text. Runs as a filex task that goes on when this is
@@ -113,6 +116,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
     var copy by remember { mutableStateOf(true) }
     var change by remember { mutableStateOf(true) }
     var folders by remember { mutableStateOf(false) }
+    var options by remember { mutableStateOf(false) }
     val tasks by graph.operations.tasks.collectAsState()
     val run = s.saveRun
     val running = run?.let { id -> tasks.firstOrNull { it.id == id } }
@@ -182,27 +186,52 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
                 TextButton(onClick = { folders = true }) { Text("Change") }
             }
             if (s.fromVault) Hint("This comes from your vault. The saved file won't be in it: anyone who gets to that folder can open it" + (if (kind == Kind.PDF) ", unless you protect it with a password." else "."))
-            OptionGrid(Kind.entries.map { it to it.label }, kind) { kind = it }
-            if (kind == Kind.PDF) {
-                FxLabel("Size")
-                OptionGrid(Size.entries.map { it to it.label }, size, columns = 3) { size = it }
-                if (size != Size.SAME) Hint(if (size == Size.SMALLER) "The pictures inside get smaller. Text stays sharp and can be selected." else "Every page becomes a picture: smallest file, but the text can't be selected any more.")
-            }
-            if (kind != Kind.TEXT) FxSwitchRow("Black and white", if (gray && kind == Kind.PDF) "The pages become pictures" else null, gray) { gray = it }
-            if (kind == Kind.PDF) {
-                FxSwitchRow("Protect with a password", if (locked != null && lock) "The same as the original" else "Nobody opens it without", lock) { lock = it }
-                AnimatedVisibility(lock, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PasswordField(password, "Password", next = true) { password = it }
-                        PasswordField(again, "Repeat password") { again = it }
-                        if (again.isNotEmpty() && password != again) Text("The passwords don't match", color = cs.error, style = MaterialTheme.typography.bodySmall)
-                        FxSwitchRow("Allow printing", null, print) { print = it }
-                        FxSwitchRow("Allow copying text", null, copy) { copy = it }
-                        FxSwitchRow("Allow changes", null, change) { change = it }
+            // What it'll be, in a few words; the choices only for those who want something else.
+            val turn by animateFloatAsState(if (options) 180f else 0f, motionSpatial(), label = "turn")
+            Surface(shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerHigh) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { options = !options }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Tune, null, tint = cs.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Options", style = MaterialTheme.typography.titleSmall)
+                            val pdf = kind == Kind.PDF
+                            Text(
+                                lockError?.takeIf { !options } ?: listOfNotNull(
+                                    if (pdf) "PDF" else if (kind == Kind.TEXT) "Text" else "${kind.label} pictures", if (pdf) size.label.lowercase() else null, if (gray && kind != Kind.TEXT) "black and white" else null,
+                                    if (!pdf || !lock) null else if (locked != null && password == locked.password) "same password as the original" else "with a password",
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall, color = if (lockError != null && !options) cs.error else cs.onSurfaceVariant,
+                            )
+                        }
+                        Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = turn })
+                    }
+                    Unfold(options) {
+                        Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Segments(Kind.entries.map { Part(it, it.label) }, kind) { kind = it }
+                            if (kind == Kind.PDF) {
+                                Segments(Size.entries.map { Part(it, it.label) }, size) { size = it }
+                                if (size != Size.SAME) Hint(if (size == Size.SMALLER) "The pictures inside get smaller. Text stays sharp and can be selected." else "Every page becomes a picture: smallest file, but the text can't be selected any more.")
+                            } else Hint(kind.hint)
+                            if (kind != Kind.TEXT) FxSwitchRow("Black and white", null, gray) { gray = it }
+                            if (kind == Kind.PDF) {
+                                FxSwitchRow("Protect with a password", if (locked != null && lock) "The same as the original" else "Nobody opens it without", lock) { lock = it }
+                                Unfold(lock) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        PasswordField(password, "Password", next = true) { password = it }
+                                        PasswordField(again, "Repeat password") { again = it }
+                                        if (again.isNotEmpty() && password != again) Text("The passwords don't match", color = cs.error, style = MaterialTheme.typography.bodySmall)
+                                        FxSwitchRow("Allow printing", null, print) { print = it }
+                                        FxSwitchRow("Allow copying text", null, copy) { copy = it }
+                                        FxSwitchRow("Allow changes", null, change) { change = it }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                if (locked != null && !lock) Hint("The original has a password. This copy opens without one.")
             }
+            if (kind == Kind.PDF && locked != null && !lock) Hint("The original has a password. This copy opens without one.")
             if (doc.hides) Hint(if (kind == Kind.TEXT) "Pages with something blacked out are left out: they become pictures." else "What you blacked out is removed for good. Those pages become pictures.")
             Button(onClick = ::save, enabled = nameError == null && lockError == null, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Save") }
         }
