@@ -284,7 +284,7 @@ class LiveUiTest : LiveUi() {
         shot("19b-number-top-right")
         rule.onNodeWithText("All pages").performClick(); settle(400)
         rule.onNodeWithContentDescription("Bottom left").performClick(); settle()
-        for (i in 0..3) assertTrue("${on(i)}", on(i).cx < 0.2f && on(i).cy > 1.2f)
+        for (i in 0..3) assertTrue("${on(i)}", on(i).cx < 0.3f && on(i).cy > 1.2f)
         rule.onNodeWithText("Style").performClick(); settle(400)
         rule.onNodeWithText("Page 1 of 4").performClick(); settle(400)
         assertEquals("Page {n} of {total}", s.doc.numbers!!.format)

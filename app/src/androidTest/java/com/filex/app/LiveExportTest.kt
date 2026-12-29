@@ -343,7 +343,9 @@ class LiveExportTest {
             // The same picture without its colours, not a white page.
             assertTrue("page ${i + 1} looks different: ${unlike(was, now)}", unlike(was, now) < 0.02f)
         }
-        texts(gray).let { t -> assertTrue("$t", "COVER PAGE" in t[0] && "Mine" in t[0] && "COVER PAGE" in t[1]) }
+        texts(gray).let { t -> assertTrue("$t", "COVER PAGE" in t[0] && "Mine" in t[0])
+            // The second one is turned: what's read there is in pieces, with its colours too.
+            assertEquals(texts(plain)[1].filterNot { it.isWhitespace() }, t[1].filterNot { it.isWhitespace() }) }
         assertEquals("", texts(both)[0])
         assertTrue("${plain.length()} → ${gray.length()}", gray.length() < plain.length() * 1.3 + 5000)
     }
