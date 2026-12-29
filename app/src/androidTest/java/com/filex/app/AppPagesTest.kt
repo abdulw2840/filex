@@ -96,13 +96,13 @@ class AppPagesTest {
         val s = page.session as LiveSession
         rule.runOnUiThread { s.turnPages(setOf(s.doc.pages[0].id)) }
         settle()
-        rule.onNodeWithText("Not saved").assertExists()
+        until("the bar says so") { rule.onAllNodesWithText("Not saved").fetchSemanticsNodes().isNotEmpty() }
         anew()
         shot("1-new-window")
         assertSame("the page", page, vm.stack.single())
         assertSame("its work", s, page.session)
         assertTrue(s.changed)
-        rule.onNodeWithText("Not saved").assertExists()
+        until("the bar says so") { rule.onAllNodesWithText("Not saved").fetchSemanticsNodes().isNotEmpty() }
         // Not just there: one can go on.
         rule.onNodeWithContentDescription("Undo").performClick()
         settle()
@@ -115,7 +115,7 @@ class AppPagesTest {
         assertEquals(2, vm.stack.size)
         back()
         assertSame(s, page.session)
-        rule.onNodeWithText("Not saved").assertExists()
+        until("the bar says so") { rule.onAllNodesWithText("Not saved").fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun editor(): CodeEditor? {
@@ -233,7 +233,7 @@ class AppPagesTest {
         until("saved") { a.readText() == "typed first line\n" && !notes.unsaved }
         back()
         assertSame(live, vm.stack.single()); assertSame("with all that was done", s, live.session); assertTrue(s.changed)
-        rule.onNodeWithText("Not saved").assertExists()
+        until("the bar says so") { rule.onAllNodesWithText("Not saved").fetchSemanticsNodes().isNotEmpty() }
     }
 
     /** The same file once more from another app, with nothing unsaved: what's typed then belongs to the page that's open. */
@@ -290,7 +290,7 @@ class AppPagesTest {
         shot("7-offered-again")
         rule.onNodeWithText("Go on").performClick()
         until("with what was done to it") { (fresh.session as? LiveSession)?.let { it.loaded && it.busy == null && it.changed && it.doc.pages[0].turn == 90 } == true }
-        rule.onNodeWithText("Not saved").assertExists()
+        until("the bar says so") { rule.onAllNodesWithText("Not saved").fetchSemanticsNodes().isNotEmpty() }
     }
 
     /** filex's own theme decides about the clock and the icons next to it, whatever the phone's theme is. */
