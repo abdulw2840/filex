@@ -38,6 +38,12 @@ internal object PdfPictures {
      */
     fun read(img: PDImageXObject, side: Int = Int.MAX_VALUE): Bitmap? = runCatching { read(img.cosObject, side, mask = false) }.getOrNull()
 
+    /**
+     * [read] in two steps: this one takes what it needs out of the PDF, the one it gives back does the unpacking and can
+     * run on any thread, while the PDF is used for something else. What it makes can be written to.
+     */
+    fun prepare(img: PDImageXObject, side: Int = Int.MAX_VALUE): (() -> Bitmap?)? = runCatching { prepare(img.cosObject, side, mask = false) }.getOrNull()
+
     /** [img] as it's meant to be seen, see-through parts included: for saving it as a file of its own. */
     fun whole(img: PDImageXObject): Bitmap? = runCatching {
         val d = img.cosObject
@@ -97,7 +103,9 @@ internal object PdfPictures {
     fun profile(img: PDImageXObject): COSBase? =
         img.cosObject.getItem(COSName.COLORSPACE)?.takeIf { img.cosObject.getDictionaryObject(COSName.COLORSPACE) is COSArray && colors(img.cosObject.getDictionaryObject(COSName.COLORSPACE), 0) == Rgb }
 
-    private fun read(d: COSStream, side: Int, mask: Boolean): Bitmap? {
+    private fun read(d: COSStream, side: Int, mask: Boolean): Bitmap? = prepare(d, side, mask)?.invoke()
+
+    private fun prepare(d: COSStream, side: Int, mask: Boolean): (() -> Bitmap?)? {
         val w = d.getInt(COSName.WIDTH, 0); val h = d.getInt(COSName.HEIGHT, 0)
         val stencil = d.getBoolean(COSName.IMAGE_MASK, false)
         if (w <= 0 || h <= 0 || (stencil && !mask)) return null
@@ -109,12 +117,16 @@ internal object PdfPictures {
         while (maxOf(w, h) / (sub * 2) >= side) sub *= 2
         if (stream.filters.orEmpty().any { it == COSName.DCT_DECODE || it == COSName.DCT_DECODE_ABBREVIATION }) {
             if (flip || colors is Palette || rawColors(d)) return null
-            return stream.createInputStream(listOf(COSName.DCT_DECODE.name, COSName.DCT_DECODE_ABBREVIATION.name)).use {
-                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sub })
-            }
+            val bytes = stream.createInputStream(listOf(COSName.DCT_DECODE.name, COSName.DCT_DECODE_ABBREVIATION.name)).use { it.readBytes() }
+            // Known now rather than later: what Android can't read is tried in another way.
+            val look = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, look)
+            if (look.outWidth <= 0) return null
+            return { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sub; inMutable = true }) }
         }
         if (bits !in setOf(1, 2, 4, 8, 16)) return null
-        return stream.createInputStream().use { dots(it, w, h, bits, colors, flip, sub) }
+        val b = stream.createInputStream().use { dots(it, w, h, bits, colors, flip, sub) } ?: return null
+        return { b }
     }
 
     /** Dots row by row, [sub] × [sub] of them averaged into one. Null when there are fewer than there should be. */

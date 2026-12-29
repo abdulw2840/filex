@@ -25,53 +25,85 @@ class PhotoLight private constructor(
     /** Colour of the light: how much of red, green and blue white paper has here. */
     private val cast: FloatArray,
 ) {
-    /** Changes rows of a photo. Not for several threads at once. */
+    /** Changes rows of a photo. Each thread needs one of its own. */
     inner class Work(private val tone: LiveTone) {
         private val s = tone.strength.coerceIn(0f, 1f)
-        /** Brightness → how many times as bright. */
-        private val lift = FloatArray(256) { l ->
-            if (l == 0) 1f else {
+        /** Brightness → how many times as bright, in 65536ths. */
+        private val lift = IntArray(256) { l ->
+            if (l == 0) 65536 else {
                 val v = ((l - low) / (high - low)).coerceIn(0f, 1f)
                 val new = v.pow(gamma) * 255f
-                (1f + (new / l - 1f) * s).coerceIn(0f, 6f)
+                ((1f + (new / l - 1f) * s).coerceIn(0f, 6f) * 65536f + 0.5f).toInt()
             }
         }
+        // Paper becomes white, letters get darker: (v / paper - 0.28) / 0.62, for each colour.
+        private val red = 255f / (0.62f * cast[0]); private val green = 255f / (0.62f * cast[1]); private val blue = 255f / (0.62f * cast[2])
+        private val off = 0.28f / 0.62f * 255f
 
-        /** [n] dots of [px] from the left; the first one is at ([x], [y]), the next ones [dx] further each (fractions of the photo). */
-        fun row(px: IntArray, n: Int, x: Float, dx: Float, y: Float) {
-            if (tone.kind == Tone.BRIGHT) { for (i in 0 until n) px[i] = bright(px[i]); return }
-            val gy = (y * down - 0.5f).coerceIn(0f, rows - 1f)
-            val j = min(gy.toInt(), max(rows - 2, 0)); val fy = gy - j; val j1 = min(j + 1, rows - 1)
+        /** The paper along one row, and for each dot which two cells it's between and how far: the same for all rows. */
+        private val line = FloatArray(cols)
+        private var cell = IntArray(0); private var part = FloatArray(0)
+        private var x0 = Float.NaN; private var step = Float.NaN
+
+        private fun columns(n: Int, x: Float, dx: Float) {
+            if (cell.size == n && x0 == x && step == dx) return
+            cell = IntArray(n); part = FloatArray(n); x0 = x; step = dx
             for (i in 0 until n) {
                 val gx = ((x + dx * i) * across - 0.5f).coerceIn(0f, cols - 1f)
-                val k = min(gx.toInt(), max(cols - 2, 0)); val fx = gx - k; val k1 = min(k + 1, cols - 1)
-                val a = paper[j * cols + k] * (1 - fx) + paper[j * cols + k1] * fx
-                val b = paper[j1 * cols + k] * (1 - fx) + paper[j1 * cols + k1] * fx
-                px[i] = clean(px[i], a * (1 - fy) + b * fy)
+                val k = min(gx.toInt(), max(cols - 2, 0))
+                cell[i] = k; part[i] = gx - k
             }
         }
 
-        private fun bright(c: Int): Int {
-            val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
-            val k = lift[luma(r, g, b)]
-            return (c and OPAQUE) or (whole(r * k) shl 16) or (whole(g * k) shl 8) or whole(b * k)
+        /** [n] dots of [px] from [at] on; the first one is at ([x], [y]), the next ones [dx] further each (fractions of the photo). */
+        fun row(px: IntArray, n: Int, x: Float, dx: Float, y: Float, at: Int = 0) {
+            if (tone.kind == Tone.BRIGHT) { bright(px, at, at + n); return }
+            columns(n, x, dx)
+            val gy = (y * down - 0.5f).coerceIn(0f, rows - 1f)
+            val j = min(gy.toInt(), max(rows - 2, 0)); val fy = gy - j; val j1 = min(j + 1, rows - 1)
+            for (k in 0 until cols) { val a = paper[j * cols + k]; line[k] = a + (paper[j1 * cols + k] - a) * fy }
+            if (tone.kind == Tone.INK) ink(px, n, at) else paper(px, n, at)
         }
 
-        private fun clean(c: Int, light: Float): Int {
-            val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
-            val nr: Float; val ng: Float; val nb: Float
-            if (tone.kind == Tone.INK) {
-                val t = ((luma(r, g, b) / light - 0.42f) / 0.40f).coerceIn(0f, 1f)
-                nr = t * t * (3 - 2 * t) * 255f; ng = nr; nb = nr
-            } else {
-                nr = curve(r / (light * cast[0])); ng = curve(g / (light * cast[1])); nb = curve(b / (light * cast[2]))
+        private fun bright(px: IntArray, from: Int, to: Int) {
+            val lift = lift
+            for (i in from until to) {
+                val c = px[i]
+                val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
+                val k = lift[(77 * r + 150 * g + 29 * b) shr 8]
+                val nr = (r * k + 32768) shr 16; val ng = (g * k + 32768) shr 16; val nb = (b * k + 32768) shr 16
+                px[i] = (c and OPAQUE) or ((if (nr > 255) 255 else nr) shl 16) or ((if (ng > 255) 255 else ng) shl 8) or (if (nb > 255) 255 else nb)
             }
-            return (c and OPAQUE) or (whole(r + (nr - r) * s) shl 16) or (whole(g + (ng - g) * s) shl 8) or whole(b + (nb - b) * s)
         }
 
-        /** Paper becomes white, letters get darker. */
-        private fun curve(v: Float) = ((v - 0.28f) / 0.62f).coerceIn(0f, 1f) * 255f
-        private fun whole(v: Float) = (v + 0.5f).toInt().coerceIn(0, 255)
+        /** One over the brightness of the paper at dot [i]. */
+        private fun light(i: Int): Float { val k = cell[i]; val a = line[k]; return 1f / (a + (line[if (k + 1 < cols) k + 1 else k] - a) * part[i]) }
+
+        private fun paper(px: IntArray, n: Int, at: Int) {
+            for (i in 0 until n) {
+                val c = px[at + i]
+                val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
+                val l = light(i)
+                px[at + i] = (c and OPAQUE) or (mix(r, r * red * l - off) shl 16) or (mix(g, g * green * l - off) shl 8) or mix(b, b * blue * l - off)
+            }
+        }
+
+        private fun ink(px: IntArray, n: Int, at: Int) {
+            for (i in 0 until n) {
+                val c = px[at + i]
+                val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
+                var t = (((77 * r + 150 * g + 29 * b) shr 8) * light(i) - 0.42f) * 2.5f
+                t = if (t < 0f) 0f else if (t > 1f) 1f else t
+                val v = t * t * (3 - 2 * t) * 255f
+                px[at + i] = (c and OPAQUE) or (mix(r, v) shl 16) or (mix(g, v) shl 8) or mix(b, v)
+            }
+        }
+
+        /** From [old] towards [new] (kept within 0 to 255), as far as the strength says. */
+        private fun mix(old: Int, new: Float): Int {
+            val n = if (new < 0f) 0f else if (new > 255f) 255f else new
+            return (old + (n - old) * s + 0.5f).toInt()
+        }
     }
 
     companion object {
@@ -145,19 +177,42 @@ internal object PhotoTones {
         return PhotoLight.of(px, w, h)
     }
 
-    /** A new picture: [b] in its new light. [b] stays as it is. */
-    fun apply(b: Bitmap, tone: LiveTone, light: PhotoLight = light(b)): Bitmap {
-        val w = b.width; val h = b.height
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    /** A new picture: [b] in its new light. [b] stays as it is. [wide]: on several threads, for what somebody is waiting for. */
+    fun apply(b: Bitmap, tone: LiveTone, wide: Boolean = true): Bitmap {
+        val out = Bitmap.createBitmap(b.width, b.height, Bitmap.Config.ARGB_8888)
         out.setHasAlpha(b.hasAlpha())
-        val work = light.Work(tone)
-        val row = IntArray(w)
-        for (y in 0 until h) {
-            if (Thread.currentThread().isInterrupted) { out.recycle(); throw InterruptedException() }
-            b.getPixels(row, 0, w, 0, y, w, 1)
-            work.row(row, w, 0.5f / w, 1f / w, (y + 0.5f) / h)
-            out.setPixels(row, 0, w, 0, y, w, 1)
-        }
+        try { paint(b, out, tone, wide) } catch (e: Throwable) { out.recycle(); throw e }
         return out
+    }
+
+    /** [b] in its new light, without needing the room for a second picture when it can be written to. [b] isn't to be used after this. */
+    fun change(b: Bitmap, tone: LiveTone, wide: Boolean): Bitmap {
+        if (b.isMutable && b.config == Bitmap.Config.ARGB_8888) { paint(b, b, tone, wide); return b }
+        return try { apply(b, tone, wide) } finally { b.recycle() }
+    }
+
+    private fun paint(from: Bitmap, to: Bitmap, tone: LiveTone, wide: Boolean) {
+        val light = light(from)
+        val w = from.width; val h = from.height
+        // Many rows at a time: every trip to the picture's memory costs.
+        val rows = (65_536 / w).coerceIn(1, 64)
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val me = Thread.currentThread()
+        fun part(first: Int, end: Int) {
+            val work = light.Work(tone)
+            val px = IntArray(w * rows)
+            var y = first
+            while (y < end && !stop.get()) {
+                if (me.isInterrupted) { stop.set(true); return }
+                val n = min(rows, end - y)
+                from.getPixels(px, 0, w, 0, y, w, n)
+                for (k in 0 until n) work.row(px, w, 0.5f / w, 1f / w, (y + k + 0.5f) / h, k * w)
+                to.setPixels(px, 0, w, 0, y, w, n)
+                y += n
+            }
+        }
+        val parts = if (wide && w.toLong() * h > 400_000) Hands.cores.coerceAtMost(6) else 1
+        if (parts == 1) part(0, h) else java.util.stream.IntStream.range(0, parts).parallel().forEach { p -> part((h.toLong() * p / parts).toInt(), (h.toLong() * (p + 1) / parts).toInt()) }
+        if (stop.get()) throw InterruptedException()
     }
 }

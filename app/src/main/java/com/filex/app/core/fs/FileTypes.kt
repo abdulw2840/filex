@@ -27,9 +27,18 @@ object FileTypes {
             ?: if (ext in text || ext in code) "text/plain" else "*/*"
     }
 
+    /** Ending → kind: asked for every file of every folder, and by the cleaner for all there are. */
+    private val kinds = java.util.concurrent.ConcurrentHashMap<String, FileKind>()
+
     fun kindOf(item: FileItem): FileKind {
         if (item.isDirectory) return FileKind.FOLDER
         val e = item.extension
+        kinds[e]?.let { return it }
+        // Names can end in anything: only so many are remembered.
+        return kindOf(e).also { if (kinds.size < 2000) kinds[e] = it }
+    }
+
+    private fun kindOf(e: String): FileKind {
         val mime = mimeOf(e)
         return when {
             e == "apk" -> FileKind.APK

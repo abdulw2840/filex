@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ internal fun Affine.android() = Matrix().apply { setValues(floatArrayOf(a, c, e,
 internal fun pagePicture(s: LiveSession, page: LivePage, width: Int): State<Bitmap?> {
     val look = s.renderer.look
     val tone = page.tone
+    if (width > 400) SideEffect { s.renderer.wide = width }
     return produceState(s.renderer.ready(page.from, width, tone) ?: s.renderer.ready(page.from, width), page.from, width, look, tone) {
         // While its photos are being enhanced the page stays as it was a moment ago.
         value = s.renderer.ready(page.from, width, tone) ?: value ?: s.renderer.ready(page.from, width)
@@ -39,7 +41,8 @@ internal fun pagePicture(s: LiveSession, page: LivePage, width: Int): State<Bitm
         if (width > 0 && !s.renderer.sharpEnough(page.from, width, tone)) {
             // First something quickly, then sharp: a long scroll doesn't draw every page it passes in full.
             if (value == null && width > 400) value = s.renderer.picture(page.from, 200)
-            delay(if (tone != null && page.from is PageFrom.Pdf) 160 else 30)
+            // One that still has to be enhanced waits a moment longer: the slider may be moving.
+            if (tone == null) delay(30) else if (!s.renderer.toneReady(page.from, tone)) delay(110)
             s.renderer.picture(page.from, width, tone)?.let { value = it }
         }
     }

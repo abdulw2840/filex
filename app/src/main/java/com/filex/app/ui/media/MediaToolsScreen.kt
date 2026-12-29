@@ -410,10 +410,10 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                 val saved = java.util.concurrent.atomic.AtomicInteger(0)
                 val id = app.graph.operations.custom(OpKind.MEDIA, "${list.size} image${if (list.size == 1) "" else "s"}", dir, origin = "media") {
                     setTotals(list.size, list.sumOf { File(it).length() })
-                    // Two images at a time: about twice as fast, without holding many big photos in memory.
+                    // A few at a time, as many as this phone has room for (very big ones still go one by one).
                     val queue = java.util.concurrent.ConcurrentLinkedQueue(list)
                     val lock = kotlinx.coroutines.sync.Mutex()
-                    kotlinx.coroutines.coroutineScope { repeat(minOf(2, list.size)) { launch {
+                    kotlinx.coroutines.coroutineScope { repeat(minOf(com.filex.app.core.pdf.Hands.few.coerceAtLeast(2), list.size)) { launch {
                     while (true) {
                         val p = queue.poll() ?: break
                         currentCoroutineContext().ensureActive()

@@ -162,6 +162,10 @@ class LiveUiTest : LiveUi() {
         rule.onNodeWithText("Black & white").performClick(); made(); shot("14-ink")
         rule.onNodeWithText("Use on all pages").performScrollTo().performClick(); settle()
         assertTrue(s.doc.pages.all { it.tone?.kind == Tone.INK })
+        // All of them get done without going there.
+        rule.waitUntil(60_000) { s.enhancedSoFar == 3 to 3 }
+        assertEquals("still on the first page", 0, s.index)
+        settle(); shot("14b-all-pages")
         done()
         undo()
         assertEquals("only this page", listOf(Tone.INK, null, null), s.doc.pages.map { it.tone?.kind })

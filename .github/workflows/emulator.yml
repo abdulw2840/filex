@@ -73,7 +73,7 @@ jobs:
         api: ["34", "37.0"]
         tests:
           - com.filex.app.PdfFactsTest,com.filex.app.PdfPicturesTest,com.filex.app.PdfWordsTest,com.filex.app.AppPagesTest,com.filex.app.AppListTest
-          - com.filex.app.LiveExportTest,com.filex.app.LiveDraftTest
+          - com.filex.app.LiveExportTest,com.filex.app.LiveDraftTest,com.filex.app.EnhanceSpeedTest
           - com.filex.app.LiveUiTest
           - com.filex.app.LiveMoreTest
     steps:

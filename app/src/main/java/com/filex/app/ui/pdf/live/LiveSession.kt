@@ -507,8 +507,59 @@ internal class LiveSession(context: Context) : PageWork {
             redraw[s.id] = scope.launch { delay(700); drawAnswers(s, answers(s.id)) }
         }
         if (doc.words != searched) findWords()
+        enhanceAhead()
         writeDraft()
     }
+
+    // ---- enhancing pages before they're looked at
+
+    private var ahead: Job? = null
+    private var again = false
+    private var lastIndex = -1
+    /** What was tried already: a page that can't be kept in memory isn't made over and over. */
+    private val tried = HashSet<Triple<PageFrom, com.filex.app.core.pdf.LiveTone, Boolean>>()
+
+    /**
+     * Enhances the pages that are to be, in the background and one after the other from the page that's shown outwards, so
+     * they're ready before one gets there. Called whenever something changed; it finds out itself what's left to do.
+     */
+    fun enhanceAhead() {
+        if (doc.pages.none { it.tone != null }) { tried.clear(); return }
+        // Those around the page that's shown now may have made room for others in the meantime.
+        if (index != lastIndex) { lastIndex = index; tried.removeAll { it.third } }
+        again = true
+        if (ahead?.isActive == true) return
+        ahead = scope.launch {
+            while (again) {
+                again = false
+                // The page itself first, and a slider that's still moving.
+                delay(150)
+                kotlinx.coroutines.coroutineScope { repeat(com.filex.app.core.pdf.Hands.few.coerceAtMost(3)) { launch { while (true) { val (from, tone, near) = nextToEnhance() ?: break; renderer.ahead(from, tone, near) } } } }
+            }
+        }
+    }
+
+    private fun nextToEnhance(): Triple<PageFrom, com.filex.app.core.pdf.LiveTone, Boolean>? {
+        // Saving needs all there is.
+        if (saveRun != null) return null
+        val here = index
+        var best: Triple<PageFrom, com.filex.app.core.pdf.LiveTone, Boolean>? = null
+        var far = Int.MAX_VALUE
+        doc.pages.forEachIndexed { i, p ->
+            val tone = p.tone ?: return@forEachIndexed
+            val d = kotlin.math.abs(i - here)
+            if (d >= far) return@forEachIndexed
+            val near = d <= 2
+            if (if (near) renderer.sharpEnough(p.from, renderer.wide, tone) else renderer.toneReady(p.from, tone)) return@forEachIndexed
+            val what = Triple(p.from, tone, near)
+            if (what in tried) return@forEachIndexed
+            best = what; far = d
+        }
+        return best?.also { tried += it }
+    }
+
+    /** How many of the pages that are enhanced are done, and how many there are. */
+    val enhancedSoFar: Pair<Int, Int> get() { val l = doc.pages.filter { it.tone != null }; return l.count { renderer.toneReady(it.from, it.tone!!) } to l.size }
 
     // ---- text of the pages, for selecting, searching and marking
 
@@ -753,6 +804,7 @@ internal class LiveSession(context: Context) : PageWork {
         untilSaved = { end(id) }
         scope.launch {
             val t = try { end(id) } finally { saveRun = null }
+            enhanceAhead()
             if (saveShown) { saveEnd = t; return@launch }
             val f = made.firstOrNull()
             val how = t?.status

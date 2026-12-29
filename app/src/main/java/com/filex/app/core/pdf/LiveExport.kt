@@ -56,7 +56,8 @@ internal object LiveExport {
         val task = Steps(outer)
         val picture = j.output.flatten || j.output.gray
         val every = j.doc.watermark != null || j.doc.numbers != null || j.doc.lines?.empty == false
-        val steps = 1 + listOf(j.doc.hides, every, picture || j.output.shrink != null).count { it }
+        val enhanced = pages.any { it.tone != null && it.from is PageFrom.Pdf }
+        val steps = 1 + listOf(enhanced, j.doc.hides, every, picture || j.output.shrink != null).count { it }
         outer.setTotals(pages.size * steps, 0)
 
         val temps = ArrayList<File>()
@@ -77,17 +78,29 @@ internal object LiveExport {
             }
             val made = collect(j, doc, first, sources, task)
 
+            // Before anything is put on the pages: only their own photos. Several at a time, each page's in its turn.
+            if (enhanced) {
+                outer.status("Enhancing the photos…")
+                val tones = PdfTone(doc)
+                Hands.inOrder(
+                    pages.indices, bytes = { i -> if (pages[i].tone != null) 60L shl 20 else 0L },
+                    start = { i -> val t = pages[i].tone?.takeIf { pages[i].from is PageFrom.Pdf }?.let { tones.begin(made[i], it) }; { t?.work(wide = false); t } },
+                    take = { i, t ->
+                        if (t != null && t.finish().failed > 0) outer.warn("Page ${i + 1}: a photo couldn't be enhanced and stays as it was")
+                        tick(task, i)
+                    },
+                )
+                outer.status("Putting the pages together…")
+            }
+
             // Marks under a blacked-out area have to be on the page before it's covered; the ones over it come afterwards.
             val writer = LiveWriter(doc)
-            val tones = PdfTone(doc)
             val boxes = HashMap<Int, List<PdfBox>>()
             // By area, not by where it is: the same place on two pages can have two colours.
             val colors = IdentityHashMap<PdfBox, Int>()
             val later = HashMap<Int, Pair<List<LiveMark>, SheetMap>>()
             pages.forEachIndexed { i, lp ->
                 val p = made[i]
-                // Before anything is put on it: only the page's own photos.
-                if (lp.tone != null && lp.from is PageFrom.Pdf && tones.apply(p, lp.tone).failed > 0) outer.warn("Page ${i + 1}: a photo couldn't be enhanced and stays as it was")
                 val g = PageGeometry(p)
                 val map = SheetMap(g.shownW, g.shownH, lp.turn, lp.crop)
                 // Areas on a part that's cropped off hide nothing.
@@ -196,6 +209,12 @@ internal object LiveExport {
             val at = pages.indices.filter { (pages[it].from as? PageFrom.Pdf)?.source == id }
             PdfPages.bring(doc, d, at.map { (pages[it].from as PageFrom.Pdf).index }).forEachIndexed { k, p -> made[at[k]] = p }
         }
+        // Photos that are pages themselves: read and packed side by side.
+        Hands.inOrder(
+            pages.indices.filter { pages[it].from is PageFrom.Picture }, bytes = { 40L shl 20 },
+            start = { i -> val f = pages[i].from as PageFrom.Picture; { packed(f, pages[i].tone) } },
+            take = { i, jpeg -> made[i] = picturePage(doc, pages[i].from as PageFrom.Picture, jpeg) },
+        )
         val used = Collections.newSetFromMap(IdentityHashMap<COSDictionary, Boolean>())
         pages.forEachIndexed { i, lp ->
             when (val f = lp.from) {
@@ -204,7 +223,7 @@ internal object LiveExport {
                     made[i] = if (used.add(p.cosObject)) p else PdfPages.twin(doc, p)
                 }
                 is PageFrom.Blank -> made[i] = PDPage(PDRectangle(f.width, f.height))
-                is PageFrom.Picture -> made[i] = picturePage(doc, f, lp.tone)
+                is PageFrom.Picture -> Unit
             }
         }
         return made.map { it ?: throw IllegalStateException("A page is missing") }
@@ -213,7 +232,8 @@ internal object LiveExport {
     /** How high a picture is for its width, the right way up. */
     private fun ratioOf(path: String): Float? = PdfTools.decodeSampled(File(path), 200)?.let { b -> (b.height.toFloat() / b.width).also { b.recycle() } }
 
-    private fun picturePage(doc: PDDocument, f: PageFrom.Picture, tone: LiveTone?): PDPage {
+    /** The photo of a page as it goes into the PDF; needs nothing of it. */
+    private fun packed(f: PageFrom.Picture, tone: LiveTone?): Jpeg {
         val read = PdfTools.decodeSampled(File(f.path), 3000) ?: throw IllegalArgumentException("One of the pictures can't be read any more")
         // Whatever is see-through shows the paper.
         val flat = if (solid(read)) read else Bitmap.createBitmap(read.width, read.height, Bitmap.Config.ARGB_8888).also { o ->
@@ -221,15 +241,14 @@ internal object LiveExport {
             o.setHasAlpha(false)
             read.recycle()
         }
-        val bmp = if (tone == null) flat else try { PhotoTones.apply(flat, tone) } finally { flat.recycle() }
-        try {
-            val page = PDPage(PDRectangle(f.width, f.height))
-            val img = JPEGFactory.createFromImage(doc, bmp, 0.92f)
-            PDPageContentStream(doc, page, PDPageContentStream.AppendMode.OVERWRITE, true).use { it.drawImage(img, 0f, 0f, f.width, f.height) }
-            return page
-        } finally {
-            bmp.recycle()
-        }
+        return Jpeg.of(if (tone == null) flat else PhotoTones.change(flat, tone, wide = false), 92)
+    }
+
+    private fun picturePage(doc: PDDocument, f: PageFrom.Picture, jpeg: Jpeg): PDPage {
+        val page = PDPage(PDRectangle(f.width, f.height))
+        val img = jpeg.into(doc)
+        PDPageContentStream(doc, page, PDPageContentStream.AppendMode.OVERWRITE, true).use { it.drawImage(img, 0f, 0f, f.width, f.height) }
+        return page
     }
 }
 

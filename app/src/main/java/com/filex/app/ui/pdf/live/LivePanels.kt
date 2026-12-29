@@ -418,7 +418,11 @@ private fun EnhancePanel(s: LiveSession) {
             s.say(if (!done) "It's like that on all pages already" else if (t == null) "All photos are as they were" else "${t.kind.label}: on the photos of all pages", null)
         }, icon = Icons.Rounded.LibraryAdd)
     }
-    if (s.renderer.busy > 0) Row(verticalAlignment = Alignment.CenterVertically) { LoadingIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(8.dp)); Text("Enhancing…", style = MaterialTheme.typography.bodySmall) }
+    val (ready, all) = s.enhancedSoFar
+    if (ready < all) Row(verticalAlignment = Alignment.CenterVertically) {
+        LoadingIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(8.dp))
+        Text(if (all == 1) "Enhancing…" else "$ready of $all pages done. You can go on working.", style = MaterialTheme.typography.bodySmall)
+    }
     val why = s.renderer.whyPlain(p.from)
     Hint(if (t != null && why != null) why else when (t?.kind) {
         null -> "Makes dim photos and scans easier to see. Text in the PDF stays as it is."

@@ -501,22 +501,30 @@ object PdfTools {
                     val r = open.pdf
                     task.setTotals(r.pageCount, 0)
                     val scale = j.preset.dpi / 72f
-                    for (i in 0 until r.pageCount) {
-                        r.openPage(i).use { p ->
-                            // A page the size of a stamp is still looked at as big as the screen.
-                            val bmp = pageBitmap(p.width, p.height, maxOf(scale, 600f / maxOf(p.width, p.height, 1)))
-                            bmp.eraseColor(android.graphics.Color.WHITE)
-                            p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                            val fin = if (j.grayscale) grayscale(bmp).also { bmp.recycle() } else bmp
-                            val img = JPEGFactory.createFromImage(dst, fin, j.preset.quality / 100f)
-                            fin.recycle()
-                            val rect = PDRectangle(p.width.toFloat(), p.height.toFloat())
+                    // Android draws one page at a time; packing them runs beside that.
+                    Hands.inOrder(
+                        0 until r.pageCount, bytes = { 48L shl 20 },
+                        start = { i ->
+                            r.openPage(i).use { p ->
+                                // A page the size of a stamp is still looked at as big as the screen.
+                                val bmp = pageBitmap(p.width, p.height, maxOf(scale, 600f / maxOf(p.width, p.height, 1)))
+                                bmp.eraseColor(android.graphics.Color.WHITE)
+                                p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                val rect = PDRectangle(p.width.toFloat(), p.height.toFloat());
+                                {
+                                    val fin = if (j.grayscale) grayscale(bmp).also { bmp.recycle() } else bmp
+                                    fin.setHasAlpha(false)
+                                    Jpeg.of(fin, j.preset.quality) to rect
+                                }
+                            }
+                        },
+                        take = { i, (jpeg, rect) ->
                             val page = PDPage(rect)
                             dst.addPage(page)
-                            PDPageContentStream(dst, page).use { it.drawImage(img, 0f, 0f, rect.width, rect.height) }
-                        }
-                        task.tick("Page ${i + 1}")
-                    }
+                            PDPageContentStream(dst, page).use { it.drawImage(jpeg.into(dst), 0f, 0f, rect.width, rect.height) }
+                            task.tick("Page ${i + 1}")
+                        },
+                    )
                 }
                 dst.save(j.out)
             }
@@ -553,30 +561,41 @@ object PdfTools {
 
     /** Makes the pictures in [doc] smaller where that's worth it; returns how many. */
     internal fun shrinkPictures(doc: PDDocument, preset: CompressPreset, each: (Int) -> Unit): Int {
-        var shrunk = 0
-        // A picture used on many pages (a logo, a background) is shrunk once and shared again.
-        val seen = java.util.IdentityHashMap<Any, PDImageXObject?>()
+        class Place(val res: com.tom_roush.pdfbox.pdmodel.PDResources, val name: com.tom_roush.pdfbox.cos.COSName)
+        /** A picture and everywhere it's shown (one used on many pages is shrunk once and shared again), or the end of page [page]. */
+        class Item(val img: PDImageXObject?, val box: PDRectangle?, val page: Int) { val places = ArrayList<Place>() }
+        val items = ArrayList<Item>()
+        val seen = java.util.IdentityHashMap<Any, Item>()
         // Groups can contain each other: each is looked into once, or a few of them could take hours.
         val groups = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
-        fun walk(res: com.tom_roush.pdfbox.pdmodel.PDResources?, box: PDRectangle, depth: Int) {
+        fun walk(res: com.tom_roush.pdfbox.pdmodel.PDResources?, box: PDRectangle, page: Int, depth: Int) {
             if (res == null || depth > 8) return
             for (name in res.xObjectNames.toList()) {
-                val x = runCatching { res.getXObject(name) }.getOrNull() ?: continue
-                when (x) {
-                    is com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject -> if (groups.add(x.cosObject)) walk(x.resources, box, depth + 1)
-                    is PDImageXObject -> {
-                        val key = x.cosObject
-                        val smaller = if (seen.containsKey(key)) seen[key] else smallerImage(doc, x, box, preset).also { seen[key] = it }
-                        if (smaller != null) { res.put(name, smaller); shrunk++ }
-                    }
+                when (val x = runCatching { res.getXObject(name) }.getOrNull()) {
+                    is com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject -> if (groups.add(x.cosObject)) walk(x.resources, box, page, depth + 1)
+                    is PDImageXObject -> seen.getOrPut(x.cosObject) { Item(x, box, page).also { items += it } }.places += Place(res, name)
                 }
             }
         }
-        doc.pages.forEachIndexed { i, page -> walk(page.resources, page.sheet, 0); each(i) }
+        doc.pages.forEachIndexed { i, page -> walk(page.resources, page.sheet, i, 0); items += Item(null, null, i) }
+        var shrunk = 0
+        Hands.inOrder(
+            items, bytes = { it.img?.let { x -> minOf(x.width.toLong() * x.height, 40_000_000L) * 4 } ?: 0L },
+            start = { it.img?.let { x -> smaller(x, it.box!!, preset) } ?: { null } },
+            take = { x, jpeg ->
+                if (x.img == null) each(x.page)
+                else if (jpeg != null) {
+                    val new = jpeg.into(doc)
+                    PdfPictures.profile(x.img)?.let { c -> new.cosObject.setItem(com.tom_roush.pdfbox.cos.COSName.COLORSPACE, c) }
+                    for (p in x.places) { p.res.put(p.name, new); shrunk++ }
+                }
+            },
+        )
         return shrunk
     }
 
-    private fun smallerImage(doc: PDDocument, img: PDImageXObject, box: PDRectangle, preset: CompressPreset): PDImageXObject? = runCatching {
+    /** What makes [img] smaller, to be run on any thread (null comes of it when it isn't worth it); null: it stays as it is. */
+    private fun smaller(img: PDImageXObject, box: PDRectangle, preset: CompressPreset): (() -> Jpeg?)? = runCatching {
         val cos = img.cosObject
         val n = com.tom_roush.pdfbox.cos.COSName.getPDFName("SMask"); val m = com.tom_roush.pdfbox.cos.COSName.getPDFName("Mask")
         if (img.isStencil || img.bitsPerComponent == 1 || cos.getDictionaryObject(n) != null || cos.getDictionaryObject(m) != null) return null
@@ -587,7 +606,17 @@ object PdfTools {
         val maxSide = (maxOf(box.width, box.height) / 72f * preset.dpi).toInt().coerceAtLeast(400)
         if (maxOf(w, h) <= maxSide && img.suffix == "jpg" && preset.quality >= 80) return null
         // Null: a kind of picture that can't be read for sure (printing colours, say). It stays as it is.
-        val raw = PdfPictures.read(img, maxSide) ?: return null
+        val read = PdfPictures.prepare(img, maxSide) ?: return null
+        val before = cos.length
+        return {
+            // Not even memory for it: the picture stays as it is.
+            try { read()?.let { pack(it, maxSide, preset.quality) }?.takeIf { it.bytes.size < before * 0.9 } }
+            catch (e: InterruptedException) { throw e } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
+        }
+    }.getOrNull()
+
+    /** [raw], its longer side at most [maxSide], as a JPEG. */
+    private fun pack(raw: Bitmap, maxSide: Int, quality: Int): Jpeg {
         val scale = minOf(1f, maxSide / maxOf(raw.width, raw.height).toFloat())
         val sized = if (scale < 0.98f) Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt().coerceAtLeast(1), (raw.height * scale).toInt().coerceAtLeast(1), true)
             .also { if (it !== raw) raw.recycle() } else raw
@@ -595,11 +624,8 @@ object PdfTools {
         val flat = if (sized.hasAlpha()) Bitmap.createBitmap(sized.width, sized.height, Bitmap.Config.ARGB_8888).also { o ->
             Canvas(o).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(sized, 0f, 0f, null) }; sized.recycle()
         } else sized
-        val jpg = try { JPEGFactory.createFromImage(doc, flat, preset.quality / 100f) } finally { flat.recycle() }
-        PdfPictures.profile(img)?.let { jpg.cosObject.setItem(com.tom_roush.pdfbox.cos.COSName.COLORSPACE, it) }
-        // Only worth it when clearly smaller.
-        if (jpg.cosObject.length >= cos.length * 0.9) null else jpg
-    }.getOrNull()
+        return Jpeg.of(flat, quality)
+    }
 
     /**
      * Saves every picture inside the PDF once (a logo on every page is one file). JPEG pictures are copied byte for
@@ -879,7 +905,7 @@ object PdfTools {
         if (o.outWidth <= 0) return null
         var s = 1
         while (o.outWidth / s > maxSide || o.outHeight / s > maxSide) s *= 2
-        val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s }) ?: return null
+        val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s; inMutable = true }) ?: return null
         val orientation = runCatching {
             androidx.exifinterface.media.ExifInterface(f.path).getAttributeInt(
                 androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION, androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL)
