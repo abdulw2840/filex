@@ -514,7 +514,7 @@ internal class LiveSession(context: Context) : PageWork {
     // ---- enhancing pages before they're looked at
 
     private var ahead: Job? = null
-    private var again = false
+    private var moreAhead = false
     private var lastIndex = -1
     /** What was tried already: a page that can't be kept in memory isn't made over and over. */
     private val tried = HashSet<Triple<PageFrom, com.filex.app.core.pdf.LiveTone, Boolean>>()
@@ -527,11 +527,11 @@ internal class LiveSession(context: Context) : PageWork {
         if (doc.pages.none { it.tone != null }) { tried.clear(); return }
         // Those around the page that's shown now may have made room for others in the meantime.
         if (index != lastIndex) { lastIndex = index; tried.removeAll { it.third } }
-        again = true
+        moreAhead = true
         if (ahead?.isActive == true) return
         ahead = scope.launch {
-            while (again) {
-                again = false
+            while (moreAhead) {
+                moreAhead = false
                 // The page itself first, and a slider that's still moving.
                 delay(150)
                 kotlinx.coroutines.coroutineScope { repeat(com.filex.app.core.pdf.Hands.few.coerceAtMost(3)) { launch { while (true) { val (from, tone, near) = nextToEnhance() ?: break; renderer.ahead(from, tone, near) } } } }
