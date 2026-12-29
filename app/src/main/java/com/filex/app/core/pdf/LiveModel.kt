@@ -438,14 +438,21 @@ sealed interface PageFrom {
 
 /**
  * One page. [turn]: turned clockwise by the user. [crop]: cut off its edges, as fractions of the page as its file shows it.
- * [tone]: its photos are enhanced.
+ * [tone]: its photos are enhanced. [numberAt]: its number has a place of its own, whatever the others do.
  */
-data class LivePage(val id: Long, val from: PageFrom, val turn: Int = 0, val crop: Margins? = null, val marks: List<LiveMark> = emptyList(), val tone: LiveTone? = null)
+data class LivePage(val id: Long, val from: PageFrom, val turn: Int = 0, val crop: Margins? = null, val marks: List<LiveMark> = emptyList(), val tone: LiveTone? = null, val numberAt: NumberAt? = null)
 
 /** An answer in a form: which file it's in, and the field's full name there. */
 data class FieldKey(val source: Int, val name: String)
 
-data class LiveNumbers(val format: String = "{n} / {total}", val anchor: Anchor = Anchor.BOTTOM_CENTER, val size: Float = 11f, val skipFirst: Boolean = false)
+/** A place for a page number: its middle and the line it stands on, as parts of the page the way it's shown. The same on paper of any size. */
+data class NumberAt(val x: Float, val y: Float)
+
+/** [at]: moved by hand to there, instead of to its [anchor]. */
+data class LiveNumbers(
+    val format: String = "{n} / {total}", val anchor: Anchor = Anchor.BOTTOM_CENTER, val size: Float = 11f, val skipFirst: Boolean = false,
+    val at: NumberAt? = null,
+)
 
 data class LiveLines(
     val header: String = "", val headerAlign: Int = 1, val footer: String = "", val footerAlign: Int = 1,

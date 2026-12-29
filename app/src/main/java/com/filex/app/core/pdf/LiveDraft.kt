@@ -57,7 +57,7 @@ object LiveJson {
             put("watermark", JSONObject().put("text", w.text).put("image", w.image?.path ?: "").put("x", w.nx).put("y", w.ny).put("scale", w.scale)
                 .put("turn", w.rotation).put("alpha", w.opacity).put("color", w.color).put("tiled", w.tiled).put("pages", w.pages))
         }
-        doc.numbers?.let { n -> put("numbers", JSONObject().put("format", n.format).put("anchor", n.anchor.name).put("size", n.size).put("skip", n.skipFirst)) }
+        doc.numbers?.let { n -> put("numbers", JSONObject().put("format", n.format).put("anchor", n.anchor.name).put("size", n.size).put("skip", n.skipFirst).apply { n.at?.let { put("x", it.x).put("y", it.y) } }) }
         doc.lines?.let { l ->
             put("lines", JSONObject().put("header", l.header).put("headerAlign", l.headerAlign).put("footer", l.footer).put("footerAlign", l.footerAlign)
                 .put("size", l.size).put("skip", l.skipFirst))
@@ -78,7 +78,7 @@ object LiveJson {
                 WatermarkSpec(w.getString("text"), w.getString("image").ifEmpty { null }?.let(::File), w.f("x"), w.f("y"), w.f("scale"), w.f("turn"), w.f("alpha"),
                     w.getInt("color"), w.getBoolean("tiled"), w.getString("pages"))
             },
-            numbers = o.optJSONObject("numbers")?.let { n -> LiveNumbers(n.getString("format"), Anchor.valueOf(n.getString("anchor")), n.f("size"), n.getBoolean("skip")) },
+            numbers = o.optJSONObject("numbers")?.let { n -> LiveNumbers(n.getString("format"), Anchor.valueOf(n.getString("anchor")), n.f("size"), n.getBoolean("skip"), if (n.has("x")) NumberAt(n.f("x"), n.f("y")) else null) },
             lines = o.optJSONObject("lines")?.let { l ->
                 LiveLines(l.getString("header"), l.getInt("headerAlign"), l.getString("footer"), l.getInt("footerAlign"), l.f("size"), l.getBoolean("skip"))
             },
@@ -101,6 +101,7 @@ object LiveJson {
             is PageFrom.Blank -> { put("kind", "blank"); put("w", f.width); put("h", f.height) }
             is PageFrom.Picture -> { put("kind", "picture"); put("path", f.path); put("w", f.width); put("h", f.height) }
         }
+        p.numberAt?.let { put("numberX", it.x); put("numberY", it.y) }
         p.tone?.let { t -> put("tone", t.kind.name); put("strength", t.strength) }
         p.crop?.let { c -> put("crop", numbers(floatArrayOf(c.top, c.bottom, c.left, c.right))) }
         put("marks", JSONArray().apply { p.marks.forEach { put(mark(it)) } })
@@ -118,6 +119,7 @@ object LiveJson {
         o.optJSONArray("crop")?.let { c -> Margins(c.getDouble(0).toFloat(), c.getDouble(1).toFloat(), c.getDouble(2).toFloat(), c.getDouble(3).toFloat()) },
         o.getJSONArray("marks").objects().map(::readMark),
         if (o.has("tone")) LiveTone(Tone.valueOf(o.getString("tone")), o.f("strength")) else null,
+        if (o.has("numberX")) NumberAt(o.f("numberX"), o.f("numberY")) else null,
     )
 
     private fun numbers(a: FloatArray) = JSONArray().apply { for (x in a) put(x) }

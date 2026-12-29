@@ -324,9 +324,9 @@ class LiveModelTest {
             LiveBand(18, listOf(PdfBox(0f, 0.1f, 0.9f, 0.12f), PdfBox(0f, 0.13f, 0.2f, 0.15f)), 3, BandStyle.STRIKE), LiveHide(19, PdfBox(0.1f, 0.1f, 0.2f, 0.2f), -1),
         )
         val doc = LiveDoc(
-            listOf(LivePage(1, PageFrom.Pdf(0, 4), 270, Margins(0.1f, 0f, 0.05f, 0.2f), marks), LivePage(2, PageFrom.Blank(595f, 842.5f)), LivePage(3, PageFrom.Picture("/a/b.jpg", 300f, 200f), tone = LiveTone(Tone.INK, 0.35f))),
+            listOf(LivePage(1, PageFrom.Pdf(0, 4), 270, Margins(0.1f, 0f, 0.05f, 0.2f), marks), LivePage(2, PageFrom.Blank(595f, 842.5f)), LivePage(3, PageFrom.Picture("/a/b.jpg", 300f, 200f), tone = LiveTone(Tone.INK, 0.35f), numberAt = com.filex.app.core.pdf.NumberAt(0.1f, 0.95f))),
             words = listOf("secret", "naïve \"one\""), watermark = WatermarkSpec("DRAFT", File("/w.png"), 0.4f, 0.6f, 1.5f, -30f, 0.2f, 0x112233, true, "1, 3-"),
-            numbers = LiveNumbers("- {n} -", Anchor.TOP_RIGHT, 14f, true), lines = LiveLines("a", 0, "b {date}", 2, 9f, true),
+            numbers = LiveNumbers("- {n} -", Anchor.TOP_RIGHT, 14f, true, com.filex.app.core.pdf.NumberAt(0.25f, 0.75f)), lines = LiveLines("a", 0, "b {date}", 2, 9f, true),
             form = mapOf(FieldKey(0, "a.b") to "x\ny", FieldKey(1, "c") to "true"), bookmarks = listOf(LiveBookmark("One", 1), LiveBookmark("Two", 3, 1)), info = LiveInfo("t", "a", "", "k"),
         )
         val d = LiveDraft(doc, listOf(LiveFile(0, "/p/q.pdf", FileLook(1234567890123, 99, 4_000_000_000))), "report", 1_700_000_000_000)

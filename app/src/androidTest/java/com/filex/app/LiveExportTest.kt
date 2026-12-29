@@ -164,7 +164,8 @@ class LiveExportTest {
         pages += LivePage(id(), PageFrom.Pdf(0, 1), 270, Margins(0f, 0.2f, 0f, 0f), marks().take(6))
         // And with something blacked out, which takes the page through a picture on its way.
         pages += LivePage(id(), PageFrom.Pdf(0, 0), 90, Margins(0.05f, 0f, 0f, 0f), marks().take(5) + LiveHide(id(), PdfBox(0.1f, 0.22f, 0.5f, 0.3f), 0xFF000000.toInt()) + text("Over it", 0.3f, 0.26f, -90f, 0.04f, 0xFFFFFFFF.toInt()) + marks().drop(9))
-        val doc = LiveDoc(pages, numbers = LiveNumbers(), lines = LiveLines(header = "The header", headerAlign = 0, footer = "{file}", footerAlign = 2), watermark = WatermarkSpec("COPY", nx = 0.5f, ny = 0.45f))
+        pages[1] = pages[1].copy(numberAt = com.filex.app.core.pdf.NumberAt(0.2f, 0.4f)); pages[4] = pages[4].copy(numberAt = com.filex.app.core.pdf.NumberAt(1f, 1f))
+        val doc = LiveDoc(pages, numbers = LiveNumbers(at = com.filex.app.core.pdf.NumberAt(0.62f, 0.9f)), lines = LiveLines(header = "The header", headerAlign = 0, footer = "{file}", footerAlign = 2), watermark = WatermarkSpec("COPY", nx = 0.5f, ny = 0.45f))
         val out = save(doc, mapOf(0 to a), "wysiwyg")
 
         // The same pages, painted by the very code that paints the screen.

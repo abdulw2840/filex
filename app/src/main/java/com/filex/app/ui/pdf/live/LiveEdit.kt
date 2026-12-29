@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -400,12 +401,15 @@ private fun PageButtons(s: LiveSession, stage: LiveStage, page: LivePage) {
     Row(
         Modifier.offset {
             val x = (stage.middleOf(s.index) ?: (stage.area.width / 2f)) - stage.area.width / 2f
-            IntOffset((stage.area.width / 2f - maxOf(f.width, 170.dp.toPx()) / 2 + x).roundToInt(), (f.top - 46.dp.toPx()).roundToInt())
-        }.width(with(density) { maxOf(f.width.toDp(), 170.dp) }).graphicsLayer { alpha = (1f - stage.wide.value * 2).coerceIn(0f, 1f) },
+            IntOffset((stage.area.width / 2f - maxOf(f.width, 210.dp.toPx()) / 2 + x).roundToInt(), (f.top - 46.dp.toPx()).roundToInt())
+        }.width(with(density) { maxOf(f.width.toDp(), 210.dp) }).graphicsLayer { alpha = (1f - stage.wide.value * 2).coerceIn(0f, 1f) },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         val on = stage.wide.value < 0.5f
-        FilledTonalIconButton(onClick = { s.turnPages(setOf(page.id)) }, enabled = on, modifier = Modifier.size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.RotateRight, "Rotate page ${s.index + 1}", Modifier.size(20.dp)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalIconButton(onClick = { s.turnPages(setOf(page.id)) }, enabled = on, modifier = Modifier.size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.RotateRight, "Rotate page ${s.index + 1}", Modifier.size(20.dp)) }
+            FilledTonalIconButton(onClick = { s.startEnhance() }, enabled = on, modifier = Modifier.size(40.dp)) { Icon(Icons.Rounded.AutoFixHigh, "Enhance page ${s.index + 1}", Modifier.size(20.dp)) }
+        }
         Text("${s.index + 1} of $many", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FilledTonalIconButton(
             onClick = { s.removePages(setOf(page.id)) }, enabled = on, modifier = Modifier.size(40.dp),

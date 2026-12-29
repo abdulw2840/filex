@@ -250,8 +250,33 @@ internal class LiveSession(context: Context) : PageWork {
     var hideColor by mutableIntStateOf(0xFF000000.toInt())
     var hideWords by mutableStateOf(false)
     var cropAll by mutableStateOf(false)
+    /** The joystick, or a finger on the number, moves this page's only. */
+    var numberHere by mutableStateOf(false)
     var textColor by mutableIntStateOf(0xFF000000.toInt())
     var textFace by mutableStateOf(Face.SANS)
+
+    /** Opens "Enhance" for the page that's shown, brightened to begin with. */
+    fun startEnhance() {
+        start(LiveTool.ENHANCE)
+        page?.let { p -> if (p.tone == null && p.from !is PageFrom.Blank) edit { it.change(p.id) { x -> x.copy(tone = com.filex.app.core.pdf.LiveTone(Tone.BRIGHT)) } } }
+    }
+
+    /**
+     * Moves the page number by ([dx], [dy]) page widths from where [from] has it: on this page only ([numberHere]), or on
+     * all that don't have a place of their own. With [snap] it keeps to the middle when it comes near; true: it does so now.
+     */
+    fun moveNumber(dx: Float, dy: Float, from: LiveDoc = doc, snap: Boolean = false): Boolean {
+        val p = page ?: return false
+        val m = map(p)
+        var at = com.filex.app.core.pdf.LiveLayers.nudge(from, index, m.width, m.height, dx * m.width, dy * m.width) ?: return false
+        val middle = snap && kotlin.math.abs(at.x - 0.5f) < 0.015f
+        if (middle) at = at.copy(x = 0.5f)
+        live { d -> if (numberHere) d.change(p.id) { it.copy(numberAt = at) } else d.copy(numbers = d.numbers?.copy(at = at)) }
+        return middle
+    }
+
+    /** "All pages": this page's number goes back to where the others have theirs. */
+    fun numberWithOthers() { numberHere = false; page?.let { p -> edit { it.change(p.id) { x -> x.copy(numberAt = null) } } } }
 
     fun start(t: LiveTool) {
         finishTyping()

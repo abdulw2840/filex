@@ -142,6 +142,7 @@ internal class LiveHands(
             LiveTool.HIDE -> if (on && !s.hideWords) Hide(at, p) else null
             LiveTool.CROP -> Crop(at, p)
             LiveTool.WATERMARK -> if (on && s.doc.watermark?.tiled == false) Water(at, p) else null
+            LiveTool.NUMBERS -> numberAt(at)?.takeIf { (l, r) -> p.x in l.x - touch.near..r.x + touch.near && p.y in l.y - touch.near..r.y + touch.near }?.let { Num(at, p) }
             // What's on the page comes along right away, without being selected first.
             null -> markAt(page, at, p, touch) { it is LiveThing || it is LiveHide || (it is LiveInk && !it.marker) }?.takeIf { !large(it, at) }?.let { Take(it, at, p) }
             else -> null
@@ -455,6 +456,26 @@ internal class LiveHands(
             val mid = Offset(at.left + at.width / 2, at.top + at.height / 2)
             stage.guides = listOfNotNull(if (sx) Offset(mid.x, at.top) to Offset(mid.x, at.top + at.height) else null, if (sy) Offset(at.left, mid.y) to Offset(at.left + at.width, mid.y) else null)
             s.live { d -> d.copy(watermark = d.watermark?.copy(nx = if (sx) 0.5f else x, ny = if (sy) 0.5f else y)) }
+        }
+        override fun end() { stage.guides = emptyList(); s.settle() }
+        override fun cancel() { stage.guides = emptyList(); s.giveUp() }
+    }
+
+    /** The corners of the page number on the screen. */
+    private fun numberAt(at: Placed): Pair<Offset, Offset>? {
+        val n = com.filex.app.core.pdf.LiveLayers.number(s.doc, s.index, at.map.width, at.map.height) ?: return null
+        val (w, h) = textSize(n)
+        val mid = Offset(at.left + n.cx * at.width, at.top + n.cy * at.width)
+        val half = Offset(w * at.width / 2, h * at.width / 2)
+        return mid - half to mid + half
+    }
+
+    private inner class Num(val at: Placed, val start: Offset) : Grab() {
+        private val before = s.doc
+        override fun move(p: Offset, older: List<Offset>) {
+            val x = at.left + at.width / 2
+            val middle = s.moveNumber((p.x - start.x) / at.width, (p.y - start.y) / at.width, before, snap = true)
+            stage.guides = if (middle) listOf(Offset(x, at.top) to Offset(x, at.top + at.height)) else emptyList()
         }
         override fun end() { stage.guides = emptyList(); s.settle() }
         override fun cancel() { stage.guides = emptyList(); s.giveUp() }

@@ -183,14 +183,7 @@ object LiveLayers {
     fun of(doc: LiveDoc, page: Int, w: Float, h: Float, file: String, ratio: (String) -> Float?): List<LiveMark> {
         val out = ArrayList<LiveMark>()
         doc.watermark?.let { watermark(it, page, w, h, ratio, out) }
-        doc.numbers?.takeIf { !(it.skipFirst && page == 0) }?.let { n ->
-            val t = n.format.replace("{n}", "${page + 1}").replace("{total}", "${doc.pages.size}")
-            val wide = LiveFonts.width(t, Face.SANS)
-            val size = fit(n.size, wide, w - 36f)
-            val tw = wide * size
-            fun clamp(v: Float, lo: Float, hi: Float) = if (hi < lo) lo else v.coerceIn(lo, hi)
-            out += line(t, clamp(w * n.anchor.nx - tw / 2, 18f, w - tw - 18f), clamp(h * n.anchor.ny, size + 12f, h - 18f), tw, size, w)
-        }
+        number(doc, page, w, h)?.let { out += it }
         doc.lines?.takeIf { !it.empty && !(it.skipFirst && page == 0) }?.let { l ->
             for ((text, align, top) in listOf(Triple(l.header, l.headerAlign, true), Triple(l.footer, l.footerAlign, false))) {
                 if (text.isBlank()) continue
@@ -202,6 +195,31 @@ object LiveLayers {
             }
         }
         return out
+    }
+
+    /** A page number, ready to be put down: its width and size, and where it starts and stands, in points. */
+    private class Number(val text: String, val width: Float, val size: Float, val x: Float, val y: Float)
+
+    private fun lay(doc: LiveDoc, page: Int, w: Float, h: Float): Number? {
+        val n = doc.numbers?.takeIf { !(it.skipFirst && page == 0) } ?: return null
+        val t = n.format.replace("{n}", "${page + 1}").replace("{total}", "${doc.pages.size}")
+        val wide = LiveFonts.width(t, Face.SANS)
+        val size = fit(n.size, wide, w - 36f)
+        val tw = wide * size
+        val at = doc.pages.getOrNull(page)?.numberAt ?: n.at
+        // By hand it can go closer to the edge, but never off the page.
+        val side = if (at == null) 18f else 6f
+        return Number(t, tw, size, clamp(w * (at?.x ?: n.anchor.nx) - tw / 2, side, w - tw - side), clamp(h * (at?.y ?: n.anchor.ny), size + if (at == null) 12f else 2f, h - if (at == null) 18f else 6f))
+    }
+
+    private fun clamp(v: Float, lo: Float, hi: Float) = if (hi < lo) lo else v.coerceIn(lo, hi)
+
+    /** The number on page [page], or null when it has none; measured like everything in [of]. */
+    fun number(doc: LiveDoc, page: Int, w: Float, h: Float): LiveText? = lay(doc, page, w, h)?.let { line(it.text, it.x, it.y, it.width, it.size, w) }
+
+    /** Where page [page]'s number ends up when it's moved by ([dx], [dy]) points from where it's seen now. */
+    fun nudge(doc: LiveDoc, page: Int, w: Float, h: Float, dx: Float, dy: Float): NumberAt? = lay(doc, page, w, h)?.let { n ->
+        NumberAt((clamp(n.x + dx, 6f, w - n.width - 6f) + n.width / 2) / w, clamp(n.y + dy, n.size + 2f, h - 6f) / h)
     }
 
     /** One line of text that starts at [x] and stands on [y], in points from the top left. */

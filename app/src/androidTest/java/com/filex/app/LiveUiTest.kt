@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -155,7 +156,7 @@ class LiveUiTest : LiveUi() {
         show(listOf(Samples.scans(File(dir, "scans.pdf"), Samples.dimSheet(File(dir, "dim.jpg")))))
         shot("11-dim")
         fun made() { rule.waitUntil(60_000) { s.renderer.sharpEnough(s.page!!.from, 1080, s.page!!.tone) || s.renderer.ready(s.page!!.from, 720, s.page!!.tone) != null }; settle(1500) }
-        tool("Enhance"); made(); shot("12-brighten")
+        rule.onNodeWithContentDescription("Enhance page 1").performClick(); settle(600); made(); shot("12-brighten")
         assertEquals(Tone.BRIGHT, s.page!!.tone?.kind)
         rule.onNodeWithText("Clean paper").performClick(); made(); shot("13-paper")
         rule.onNodeWithText("Black & white").performClick(); made(); shot("14-ink")
@@ -175,6 +176,49 @@ class LiveUiTest : LiveUi() {
         // As large as it gets.
         rule.runOnIdle { s.edit { it.copy(lines = com.filex.app.core.pdf.LiveLines("Invoice 2026", 1, "A footer that's far too long for one line in letters of this size", 1, 72f)) } }
         tool("Header"); shot("17-large-header"); done()
+    }
+
+    @Test fun pageNumbersGoWhereTheyShould() {
+        show(listOf(Samples.many(File(dir, "four.pdf"), 4)))
+        fun on(i: Int) = s.map(s.doc.pages[i]).let { com.filex.app.core.pdf.LiveLayers.number(s.doc, i, it.width, it.height)!! }
+        tool("Numbers")
+        val stick = rule.onNodeWithContentDescription("Move the page number").performScrollTo()
+        val first = on(0)
+        // A tap on a side is one small step, on all pages.
+        stick.performTouchInput { click(Offset(width * 0.88f, height / 2f)) }; settle()
+        assertTrue("a step to the right", on(0).cx > first.cx && on(0).cx < first.cx + 0.02f)
+        assertEquals("on every page", on(0).cx, on(3).cx, 0.001f); assertEquals(first.cy, on(0).cy, 0.001f)
+        // Pushed up and held: it runs.
+        rule.mainClock.autoAdvance = false
+        stick.performTouchInput { down(center); moveTo(Offset(width / 2f, height * 0.1f)) }
+        settle(1000)
+        stick.performTouchInput { up() }
+        settle(600)
+        rule.mainClock.autoAdvance = true
+        settle(300)
+        shot("18-numbers-moved")
+        val all = on(0)
+        assertTrue("well up the page: ${first.cy} to ${all.cy}", all.cy < first.cy - 0.1f)
+        assertEquals("straight up", s.doc.numbers!!.at!!.x, (first.cx + 0.004f), 0.003f)
+        assertEquals(all.cy, on(2).cy, 0.001f)
+        // This page only, by dragging the number itself.
+        rule.onNodeWithText("This page").performScrollTo().performClick(); settle(400)
+        drag(at(all.cx, all.cy), at(all.cx - 0.25f, all.cy + 0.2f)); settle()
+        shot("19-number-of-its-own")
+        assertTrue("moved: ${on(0).cx}", on(0).cx < all.cx - 0.2f)
+        assertEquals("the others stay", all.cx, on(1).cx, 0.001f); assertEquals(all.cy, on(1).cy, 0.001f)
+        // The next page is moved together with all others again; the one with its own place stays.
+        val own = on(0)
+        rule.onNodeWithContentDescription("Next page").performClick(); settle()
+        rule.onNodeWithContentDescription("Move the page number").performScrollTo().performTouchInput { click(Offset(width * 0.12f, height / 2f)) }; settle()
+        assertTrue(on(1).cx < all.cx && on(3).cx < all.cx); assertEquals(own, on(0))
+        // Back with the others.
+        rule.onNodeWithContentDescription("Previous page").performClick(); settle()
+        rule.onNodeWithText("All pages").performScrollTo().performClick(); settle()
+        assertEquals(on(1).cx, on(0).cx, 0.001f)
+        undo()
+        assertEquals(own, on(0))
+        done()
     }
 
     @Test fun everyToolLeavesItsMark() {

@@ -41,7 +41,6 @@ import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.Brush
@@ -81,6 +80,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -185,10 +185,6 @@ private fun tools(s: LiveSession, does: LiveActions): List<Tool> = listOfNotNull
     Tool(Icons.Rounded.TextFields, "Text") { s.addText() },
     Tool(Icons.Rounded.Draw, "Sign") { does.sign() },
     Tool(Icons.Rounded.BrandingWatermark, "Watermark") { s.start(LiveTool.WATERMARK); if (s.doc.watermark == null) s.edit { it.copy(watermark = WatermarkSpec()) } },
-    Tool(Icons.Rounded.AutoFixHigh, "Enhance") {
-        s.start(LiveTool.ENHANCE)
-        s.page?.let { p -> if (p.tone == null && p.from !is PageFrom.Blank) s.edit { it.change(p.id) { x -> x.copy(tone = LiveTone(Tone.BRIGHT)) } } }
-    },
     Tool(Icons.Rounded.Brush, "Draw") { s.start(LiveTool.DRAW) },
     Tool(Icons.Rounded.BorderColor, "Highlight") { s.start(LiveTool.MARK) },
     Tool(Icons.Rounded.AddPhotoAlternate, "Picture") { does.picture() },
@@ -482,12 +478,37 @@ private fun NumbersPanel(s: LiveSession) {
     val total = s.doc.pages.size
     OptionGrid(listOf("{n}", "{n} / {total}", "Page {n} of {total}", "- {n} -").map { it to it.replace("{n}", "${s.index + 1}").replace("{total}", "$total") }, n.format) { f -> now { it.copy(format = f) } }
     OptionGrid(
-        listOf(Anchor.TOP_LEFT, Anchor.TOP_CENTER, Anchor.TOP_RIGHT, Anchor.BOTTOM_LEFT, Anchor.BOTTOM_CENTER, Anchor.BOTTOM_RIGHT).map { it to it.label },
-        n.anchor, columns = 3,
-    ) { a -> now { it.copy(anchor = a) } }
+        listOf(Anchor.TOP_LEFT, Anchor.TOP_CENTER, Anchor.TOP_RIGHT, Anchor.BOTTOM_LEFT, Anchor.BOTTOM_CENTER, Anchor.BOTTOM_RIGHT).map<Anchor, Pair<Anchor?, String>> { it to it.label },
+        // Moved by hand, it's at none of them.
+        if (n.at == null) n.anchor else null, columns = 3,
+    ) { a -> now { it.copy(anchor = a ?: it.anchor, at = null) } }
+    NumberPlace(s, n)
     Slide("Size ${n.size.roundToInt()}", n.size, 7f..LiveLayers.LARGEST, s::settle) { v -> s.live { d -> d.copy(numbers = d.numbers?.copy(size = v)) } }
     FxSwitchRow("Not on the first page", null, n.skipFirst) { on -> now { it.copy(skipFirst = on) } }
-    BalancedGrid { GridAction("Remove numbers", { s.edit { it.copy(numbers = null) } }, icon = Icons.Rounded.DeleteOutline) }
+    BalancedGrid { GridAction("Remove numbers", { s.edit { d -> d.copy(numbers = null, pages = d.pages.map { if (it.numberAt == null) it else it.copy(numberAt = null) }) } }, icon = Icons.Rounded.DeleteOutline) }
+}
+
+/** Where exactly the numbers go: all of them together, or the one on this page where it's in the way of something. */
+@Composable
+private fun NumberPlace(s: LiveSession, n: LiveNumbers) {
+    val page = s.page ?: return
+    val many = s.doc.pages.size > 1
+    val own = page.numberAt != null
+    // A page with a place of its own is moved by itself; going on to another page starts with all of them again.
+    LaunchedEffect(page.id, own) { s.numberHere = own }
+    if (n.skipFirst && s.index == 0) { Hint("No number on this page. Go to another one to move them."); return }
+    FxLabel("Move it")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Joystick("Move the page number", onMove = { x, y -> s.moveNumber(x, y) }, onEnd = s::settle)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (many) OptionGrid(listOf(false to "All pages", true to "This page"), s.numberHere, columns = 1) { here -> if (here) s.numberHere = true else s.numberWithOthers() }
+            Hint(
+                if (own) "This page has its own place. \"All pages\" puts it back with the others."
+                else if (s.numberHere) "Moves only the number on this page."
+                else "Push to move, tap for a small step. Or drag the number.",
+            )
+        }
+    }
 }
 
 @Composable
