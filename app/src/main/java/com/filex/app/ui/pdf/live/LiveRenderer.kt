@@ -171,8 +171,8 @@ class LiveRenderer {
             val plain = picture(from, width) ?: return null
             // Better the page as it is than none.
             val new = withContext(Dispatchers.Default) { runCatching { light(from, plain).apply(plain, now) }.getOrNull() } ?: return plain
-            // A slider leaves many behind: only the last one counts.
-            kept.snapshot().keys.forEach { if (it.tone != null && it != key && it.from == from && it.width == key.width) kept.remove(it) }
+            // A slider leaves many behind: only the last one of each look counts.
+            kept.snapshot().keys.forEach { if (it.tone?.kind == now.kind && it != key && it.from == from && it.width == key.width) kept.remove(it) }
             kept.put(key, new)
             return new
         }

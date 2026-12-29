@@ -6,6 +6,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,7 +43,6 @@ import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -190,7 +190,7 @@ private fun EnhancePanel(s: LiveSession, head: Head, body: Body) {
         Looks(t?.kind, if (none && !all) photos else emptySet(), { k -> s.edit { it.with(k?.let { LiveTone(it) }, all) } }) { look, m ->
             SmallPage(s, p.copy(tone = look?.let { LiveTone(it) }), s.index, m)
         }
-        if (t == null || none && t.kind in photos) Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+        if (t == null || none && t.kind in photos) Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
             PanelHint(if (t != null) "No photo on this page, so it stays as it is" else if (none) "No photo on this page: only Black & white changes it" else "Makes dim photos and scans easier to read")
         } else SlideRow("Strength", percent(t.strength), t.strength, 0.2f..1f, s::settle) { v ->
             val step = (v * 20).roundToInt() / 20f
@@ -464,8 +464,10 @@ private fun Line(label: String, text: String, side: Int, onText: (String) -> Uni
     OutlinedTextField(typed, { typed = it; if (it.text != text) onText(it.text) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(label) }, shape = MaterialTheme.shapes.large)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Segments(sides, side, Modifier.width(132.dp), onSide)
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((name, what) in listOf("Page" to "{n}", "Pages" to "{total}", "Date" to "{date}", "File" to "{file}")) AssistChip(onClick = { insert(what) }, label = { Text(name, maxLines = 1) }, shape = CircleShape)
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for ((name, what) in listOf("Page" to "{n}", "Pages" to "{total}", "Date" to "{date}", "File" to "{file}")) Surface(
+                onClick = { insert(what) }, modifier = Modifier.weight(1f).height(40.dp), shape = CircleShape, color = Color.Transparent, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) { Box(Modifier.padding(horizontal = 6.dp), contentAlignment = Alignment.Center) { OneLine(name, MaterialTheme.colorScheme.onSurface, size = 13.sp) } }
         }
     }
 }

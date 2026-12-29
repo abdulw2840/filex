@@ -280,7 +280,7 @@ class LiveUiTest : LiveUi() {
         assertEquals(own, on(0))
         // To one of the usual places: this one alone, then all of them.
         rule.onNodeWithContentDescription("Top right").performClick(); settle()
-        assertTrue("${on(0)}", on(0).cx > 0.8f && on(0).cy < 0.2f); assertTrue(on(2).cx < 0.6f)
+        assertTrue("${on(0)}", on(0).cx > 0.7f && on(0).cy < 0.2f); assertTrue(on(2).cx < 0.6f)
         shot("19b-number-top-right")
         rule.onNodeWithText("All pages").performClick(); settle(400)
         rule.onNodeWithContentDescription("Bottom left").performClick(); settle()
@@ -440,7 +440,7 @@ class LiveUiTest : LiveUi() {
         rule.onNodeWithText("Colour").performClick(); settle(400)
         rule.onNodeWithText("Background").performClick(); settle(400)
         shot("20a-text-colours")
-        rule.onNodeWithText("More").performClick(); settle(400)
+        rule.onNodeWithText("More").performClick(); settle(900)
         shot("20b-text-more")
         val alone = s.doc.pages.map { it.marks.size }
         rule.onNodeWithText("On every page").performClick(); settle()

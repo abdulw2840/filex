@@ -236,7 +236,8 @@ object Samples {
      * How much of [a] looks different in [b]: dots whose surroundings (3 dots each way) don't have the same brightness.
      * Edges may be a dot apart, which is only how the two are smoothed.
      */
-    fun unlike(a: Bitmap, b: Bitmap): Float {
+    /** [near]: so many dots higher, lower or to the side don't count; pictures made smaller in two ways often end up one apart. */
+    fun unlike(a: Bitmap, b: Bitmap, near: Int = 0): Float {
         val w = minOf(a.width, b.width); val h = minOf(a.height, b.height)
         /** Sums of the brightness above and left of each dot: any square is four look-ups. */
         fun sums(x: Bitmap): LongArray {
@@ -251,7 +252,13 @@ object Samples {
             val l = maxOf(0, x - 2); val r = minOf(w, x + 3); val t = maxOf(0, y - 2) * (w + 1); val m = minOf(h, y + 3) * (w + 1)
             val n = (r - l) * ((m - t) / (w + 1))
             val d = (p[m + r] - p[t + r] - p[m + l] + p[t + l]) - (q[m + r] - q[t + r] - q[m + l] + q[t + l])
-            if (kotlin.math.abs(d) > 3800L * n) bad++
+            if (kotlin.math.abs(d) <= 3800L * n) continue
+            fun moved(dx: Int, dy: Int): Boolean {
+                val o = dy * (w + 1) + dx
+                if (l + dx < 0 || r + dx > w || t + dy * (w + 1) < 0 || m + dy * (w + 1) > h * (w + 1)) return false
+                return kotlin.math.abs((p[m + r] - p[t + r] - p[m + l] + p[t + l]) - (q[m + r + o] - q[t + r + o] - q[m + l + o] + q[t + l + o])) <= 3800L * n
+            }
+            if ((-near..near).none { dy -> (-near..near).any { dx -> moved(dx, dy) } }) bad++
         }
         return bad.toFloat() / (w * h)
     }

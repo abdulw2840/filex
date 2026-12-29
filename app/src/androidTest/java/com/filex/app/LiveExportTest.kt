@@ -267,7 +267,7 @@ class LiveExportTest {
             assertEquals(1, s.renderer.photos(pages[2].from)!!.size)
         }
         assertTrue("colour left on the screen: ${Samples.color(seen[0])}", Samples.color(seen[0]) <= 4)
-        val off = seen.mapIndexed { i, b -> keepBoth(b, r[i], "bw-${i + 1}"); unlike(b, r[i]) }
+        val off = seen.mapIndexed { i, b -> keepBoth(b, r[i], "bw-${i + 1}"); unlike(b, r[i], near = 1) }
         assertTrue("the saved pages look different from the screen: $off", off.all { it < 0.02f })
     }
 
@@ -300,7 +300,7 @@ class LiveExportTest {
             for (i in 0..2) assertEquals("page ${i + 1}", 1, s.renderer.photos(pages[i].from)!!.size)
             s.renderer.photos(pages[3].from)!!.single().let { b -> assertEquals(100 / 600f, b.left, 0.01f); assertEquals(0.25f, b.top, 0.01f); assertEquals(500 / 600f, b.right, 0.01f); assertEquals(0.75f, b.bottom, 0.01f) }
         }
-        val off = seen.mapIndexed { i, b -> keepBoth(b, r[i], "strips-${i + 1}"); unlike(b, r[i]) }
+        val off = seen.mapIndexed { i, b -> keepBoth(b, r[i], "strips-${i + 1}"); unlike(b, r[i], near = 1) }
         assertTrue("the saved pages look different from the screen: $off", off.all { it < 0.02f })
     }
 
@@ -332,8 +332,10 @@ class LiveExportTest {
         Samples.addHighlight(f)
         val doc = LiveDoc(listOf(page(0, 0, 0, null, text("Mine", 0.5f, 0.9f, color = 0xFFD32F2F.toInt())), page(0, 1, 90)))
         val plain = save(doc, mapOf(0 to f), "colour"); val gray = save(doc, mapOf(0 to f), "no-colour", LiveOutput(gray = true)); val both = save(doc, mapOf(0 to f), "no-colour-small", LiveOutput(gray = true, shrink = CompressPreset.SMALL, flatten = true))
+        // Android's own renderer leaves highlights out; in black and white they're part of the page.
+        val whole = com.filex.app.core.pdf.PdfShow.copy(plain)!!
         for (i in 0..1) {
-            val was = render(plain, i, 500); val now = render(gray, i, 500)
+            val was = render(whole, i, 500); val now = render(gray, i, 500)
             keepBoth(was, now, "grey-${i + 1}")
             assertTrue(Samples.color(was) > 150)
             assertTrue("colour left on page ${i + 1}: ${Samples.color(now)}", Samples.color(now) <= 4)

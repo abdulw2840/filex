@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -21,7 +20,9 @@ import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -96,9 +97,12 @@ internal fun ThingPanel(s: LiveSession, m: LiveMark, side: Boolean) {
 
 @Composable
 private fun ColumnScope.TextStyle(s: LiveSession, m: LiveText) {
+    val cs = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilledTonalIconButton(onClick = { s.typing = m.id }, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Edit, "Change the text") }
-        FilledTonalIconToggleButton(m.bold, { s.replace(m.copy(bold = it)) }, Modifier.size(48.dp)) { Icon(Icons.Rounded.FormatBold, "Bold") }
+        FilledTonalIconToggleButton(m.bold, { s.replace(m.copy(bold = it)) }, Modifier.size(48.dp),
+            // Filled only when it's on, like the choices next to it.
+            colors = IconButtonDefaults.filledTonalIconToggleButtonColors(cs.surfaceContainerLowest, cs.onSurfaceVariant, checkedContainerColor = cs.secondaryContainer, checkedContentColor = cs.onSecondaryContainer)) { Icon(Icons.Rounded.FormatBold, "Bold") }
         Segments(sides, m.align, Modifier.weight(1f)) { s.replace(m.copy(align = it)) }
     }
     if (LiveFonts.available.size > 1) Segments(LiveFonts.available.map { Part(it, it.label) }, m.face) { s.textFace = it; s.replace(m.copy(face = it)) }
@@ -135,7 +139,7 @@ private fun PictureLooks(s: LiveSession, m: LivePicture) {
 @Composable
 private fun Always(s: LiveSession, m: LiveMark) {
     val several = (s.page?.marks?.size ?: 0) > 1
-    Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         LabelIcon(Icons.Rounded.LibraryAdd, "On every page", Modifier.weight(1f), tile = true, enabled = m is LiveThing && s.doc.pages.size > 1) { s.onEveryPage(m.id) }
         LabelIcon(Icons.Rounded.ContentCopy, "Copy", Modifier.weight(1f), tile = true, enabled = m !is LiveBand) { s.duplicateMark(m.id) }
         LabelIcon(Icons.Rounded.FlipToFront, "To the front", Modifier.weight(1f), tile = true, enabled = several) { s.edit { it.reorder(s.current, m.id, front = true) } }
