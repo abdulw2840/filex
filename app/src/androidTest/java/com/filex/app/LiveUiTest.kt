@@ -286,7 +286,7 @@ class LiveUiTest : LiveUi() {
         rule.onNodeWithContentDescription("Bottom left").performClick(); settle()
         for (i in 0..3) assertTrue("${on(i)}", on(i).cx < 0.3f && on(i).cy > 1.2f)
         rule.onNodeWithText("Style").performClick(); settle(400)
-        rule.onNodeWithText("Page 1 of 4").performClick(); settle(400)
+        rule.onNode(androidx.compose.ui.test.hasText("Page 1 of 4") and androidx.compose.ui.test.hasClickAction()).performClick(); settle(400)
         assertEquals("Page {n} of {total}", s.doc.numbers!!.format)
         shot("19c-number-style")
         done()
