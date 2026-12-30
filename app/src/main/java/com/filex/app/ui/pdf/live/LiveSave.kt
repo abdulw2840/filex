@@ -154,7 +154,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
                 s.made = result
                 if (only == null && what == Kind.PDF) s.saved(saving)
             }
-            result.filter { it.isFile }.forEach { RecentEdits.add(context, it.path, "pdf") }
+            if (!s.fromVault) result.filter { it.isFile }.forEach { RecentEdits.add(context, it.path, "pdf") }
             touched(into.path)
         }
         s.saving(id, graph.operations::awaitEnd, locate)

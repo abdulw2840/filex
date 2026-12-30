@@ -176,10 +176,12 @@ private fun EnhancePanel(s: LiveSession, head: Head, body: Body) {
     val same = pages.all { it.tone == t }
     // Asked for, and still so: after "Undo", or on a page that looks different, it's about one page again.
     var asked by remember { mutableStateOf(same && t != null) }
-    val all = asked && same
+    // Asked for on a page without a look: the others keep theirs until one is chosen here.
+    var waiting by remember(p.id, t) { mutableStateOf(false) }
+    val all = asked && (same || waiting)
     fun LiveDoc.with(look: LiveTone?, everywhere: Boolean) = change(if (everywhere) pages.map { it.id }.toSet() else setOf(p.id)) { it.copy(tone = look) }
     head {
-        if (pages.size > 1 && p.from !is PageFrom.Blank) Segments(scopes, all) { on -> asked = on; if (on) s.edit { it.with(t, true) } }
+        if (pages.size > 1 && p.from !is PageFrom.Blank) Segments(scopes, all) { on -> asked = on; waiting = on && t == null; if (on && t != null) s.edit { it.with(t, true) } }
         else PanelHint(if (p.from is PageFrom.Blank) "This page is empty" else "Choose a look")
     }
     if (p.from is PageFrom.Blank) return
@@ -190,8 +192,8 @@ private fun EnhancePanel(s: LiveSession, head: Head, body: Body) {
         Looks(t?.kind, if (none && !all) photos else emptySet(), { k -> s.edit { it.with(k?.let { LiveTone(it) }, all) } }) { look, m ->
             SmallPage(s, p.copy(tone = look?.let { LiveTone(it) }), s.index, m)
         }
-        if (t == null || none && t.kind in photos) Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-            PanelHint(if (t != null) "No photo on this page, so it stays as it is" else if (none) "No photo on this page: only Black & white changes it" else "Makes dim photos and scans easier to read")
+        if (t == null || none && !all && t.kind in photos) Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+            PanelHint(if (t != null) "No photo on this page, so it stays as it is" else if (all) "Choose a look for all pages" else if (none) "No photo on this page: only Black & white changes it" else "Makes dim photos and scans easier to read")
         } else SlideRow("Strength", percent(t.strength), t.strength, 0.2f..1f, s::settle) { v ->
             val step = (v * 20).roundToInt() / 20f
             s.live { it.with(t.copy(strength = step), all) }
@@ -233,7 +235,7 @@ private fun MarkPanel(s: LiveSession, head: Head, body: Body) {
             s.markColor = c
             if (band != null) s.replace(band.copy(color = c)) else if (free != null) s.replace(free.copy(color = c))
         }
-        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Toggle("Freehand", s.freehand) { s.freehand = it }
             Hint(if (s.freehand) "Goes exactly where your finger goes" else "Follows the words of the text", Modifier.weight(1f).padding(start = 8.dp))
         }
@@ -279,7 +281,7 @@ private fun HidePanel(s: LiveSession, head: Head, body: Body) {
             var word by remember { mutableStateOf("") }
             val clean = word.trim()
             val short = clean.isNotEmpty() && PdfSearch.squash(clean).length < 2
-            fun add() { if (clean.isNotEmpty() && !short && clean !in s.doc.words) { s.edit { it.copy(words = it.words + clean) }; word = "" } }
+            fun add() { if (clean.isNotEmpty() && !short && s.doc.words.none { PdfSearch.squash(it) == PdfSearch.squash(clean) }) { s.edit { it.copy(words = it.words + clean) }; word = "" } }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     word, { word = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Word or phrase") }, isError = short,
@@ -300,7 +302,7 @@ private fun HidePanel(s: LiveSession, head: Head, body: Body) {
                 }
             }
             s.searching?.let { Row(verticalAlignment = Alignment.CenterVertically) { LoadingIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(8.dp)); Text(it, style = MaterialTheme.typography.bodySmall) } }
-            Hint("Found everywhere: in the text, comments, answers and bookmarks. Capitals and accents don't matter.")
+            Hint("Saving also takes them out of comments, answers and bookmarks. Capitals and accents don't matter. Words in scans and photos aren't found: cover those with an area.")
         }
         Hint("Saving removes it for good, and those pages become pictures.")
     }
@@ -311,7 +313,7 @@ private fun CropPanel(s: LiveSession, stage: LiveStage, head: Head, body: Body) 
     val m = stage.crop
     head { if (s.doc.pages.size > 1) Segments(scopes, s.cropAll) { s.cropAll = it } else PanelHint("Drag the edges") }
     body {
-        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Hint("Drag the edges. What's outside is hidden, not deleted.", Modifier.weight(1f))
             FilledTonalButton(onClick = { stage.crop = Margins(0f, 0f, 0f, 0f) }, enabled = m.top + m.bottom + m.left + m.right > 0.001f) { Text("Whole page", maxLines = 1) }
         }
@@ -328,9 +330,11 @@ private fun WatermarkPanel(s: LiveSession, does: LiveActions, head: Head, body: 
     fun now(how: (WatermarkSpec) -> WatermarkSpec) { s.edit { d -> d.copy(watermark = d.watermark?.let(how)) } }
     val n = s.doc.pages.size
     var tab by remember { mutableIntStateOf(0) }
-    head { Segments(listOfNotNull(Part(0, if (w.image == null) "Text" else "Picture"), Part(1, "Look"), if (n > 1) Part(2, "Pages") else null), tab) { tab = it } }
+    // Pages can go while it's open ("Undo").
+    val shown = if (n > 1) tab else tab.coerceAtMost(1)
+    head { Segments(listOfNotNull(Part(0, if (w.image == null) "Text" else "Picture"), Part(1, "Look"), if (n > 1) Part(2, "Pages") else null), shown) { s.settle(); tab = it } }
     body {
-        when (tab) {
+        when (shown) {
             0 -> if (w.image == null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(w.text, { t -> set { it.copy(text = t) } }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Your text") }, shape = MaterialTheme.shapes.large)
@@ -367,7 +371,7 @@ private fun WatermarkPages(s: LiveSession, w: WatermarkSpec, n: Int) {
         s.edit { d -> d.copy(watermark = d.watermark?.copy(pages = when (k) { 0 -> ""; 1 -> here; else -> w.pages.ifBlank { here } })) }
     }
     if (how == 2) {
-        val wrong = runCatching { PdfTools.parsePages(w.pages, n) }.exceptionOrNull()?.message
+        val wrong = if (w.pages.split(',').any { it.trim() == "-" }) "Write a page before or after the \"-\"" else runCatching { PdfTools.parsePages(w.pages, n) }.exceptionOrNull()?.message
         OutlinedTextField(
             w.pages, { t -> s.live { d -> d.copy(watermark = d.watermark?.copy(pages = t)) } }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Pages, like 1, 3-5") }, isError = wrong != null,
             supportingText = { Text(wrong ?: if (w.pages.isBlank()) "Empty: all pages" else "Of $n pages") }, shape = MaterialTheme.shapes.large,
@@ -400,7 +404,7 @@ private fun NumberPlace(s: LiveSession, n: LiveNumbers) {
     val page = s.page ?: return
     val own = page.numberAt != null
     // A page with a place of its own is moved by itself; going on to another page starts with all of them again.
-    LaunchedEffect(page.id, own) { s.numberHere = own }
+    LaunchedEffect(page.id, own) { if (own || s.numberPage != page.id) s.numberHere = own; s.numberPage = page.id }
     if (n.skipFirst && s.index == 0) { Box(Modifier.fillMaxWidth().height(132.dp), contentAlignment = Alignment.Center) { PanelHint("No number on this page. Go to another one to move them.") }; return }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Joystick("Move the page number", onMove = { x, y -> s.moveNumber(x, y) }, onEnd = s::settle)
@@ -434,7 +438,7 @@ private fun LinesPanel(s: LiveSession, head: Head, body: Body) {
     val l = s.doc.lines ?: LiveLines()
     fun set(new: LiveLines) = s.live { it.copy(lines = new.takeIf { x -> !x.empty }) }
     var tab by remember { mutableIntStateOf(0) }
-    head { Segments(listOf(Part(0, "Top"), Part(1, "Bottom"), Part(2, "Look")), tab) { tab = it } }
+    head { Segments(listOf(Part(0, "Top"), Part(1, "Bottom"), Part(2, "Look")), tab) { s.settle(); tab = it } }
     body {
         when (tab) {
             0 -> Line("At the top", l.header, l.headerAlign, onText = { set(l.copy(header = it)) }) { set(l.copy(headerAlign = it)); s.settle() }

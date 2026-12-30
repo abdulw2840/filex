@@ -628,8 +628,8 @@ object PdfTools {
     }
 
     /**
-     * Saves every picture inside the PDF once (a logo on every page is one file). JPEG pictures are copied byte for
-     * byte, so nothing is lost; others become PNG. Pictures nothing on this phone can read are counted and named.
+     * Saves every picture inside the PDF once (a logo on every page is one file). Plain JPEG pictures are copied byte
+     * for byte, so nothing is lost; others become PNG. Pictures nothing on this phone can read are counted and named.
      */
     private fun extractImages(j: PdfJob.ExtractImages, task: TaskContext): List<File> = load(j.input, j.password).use { doc ->
         val folder = unique(j.outDir, j.baseName)
@@ -642,17 +642,18 @@ object PdfTools {
             val name = "${j.baseName}_p${(page + 1).toString().padStart(3, '0')}_${(saved + 1).toString().padStart(3, '0')}"
             val room = com.filex.app.core.fs.SpaceGuard { folder.usableSpace }
             room.wrote(com.filex.app.core.fs.SpaceGuard.STEP)
+            fun asIs() = img.createInputStream(listOf(com.tom_roush.pdfbox.cos.COSName.DCT_DECODE.name)).use { i -> File(folder, "$name.jpg").outputStream().use { i.copyTo(it) } }
             val ok = runCatching {
-                if (img.suffix == "jpg") {
-                    val f = File(folder, "$name.jpg")
-                    img.createInputStream(listOf(com.tom_roush.pdfbox.cos.COSName.DCT_DECODE.name)).use { i -> f.outputStream().use { i.copyTo(it) } }
-                } else {
+                if (PdfPictures.plainJpeg(img)) asIs()
+                else {
                     // About 160 MB unpacked: more than filex may use at once on many phones.
-                    if (img.width.toLong() * img.height > 40_000_000) error("too big")
-                    val bmp = PdfPictures.whole(img) ?: PdfPictures.drawn(img) ?: error("unreadable")
-                    try { File(folder, "$name.png").outputStream().use { check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) } } finally { bmp.recycle() }
+                    val big = img.width.toLong() * img.height > 40_000_000
+                    val bmp = if (big) null else PdfPictures.whole(img) ?: PdfPictures.drawn(img)
+                    if (bmp != null) try { File(folder, "$name.png").outputStream().use { check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) } } finally { bmp.recycle() }
+                    else if (img.suffix == "jpg") asIs()
+                    else error(if (big) "too big" else "unreadable")
                 }
-            }.isSuccess
+            }.onFailure { if (it is InterruptedException || Thread.currentThread().isInterrupted) throw InterruptedException() }.isSuccess
             if (ok) saved++ else { skipped++; File(folder, "$name.jpg").delete(); File(folder, "$name.png").delete() }
         }
         val groups = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
@@ -751,13 +752,16 @@ object PdfTools {
 
     /** [doc] is encrypted (AES-256) when it's saved next. */
     internal fun lock(doc: PDDocument, l: LiveLock, owner: String = "") {
+        // Whoever has the owner password may do everything. The same one for both would make the limits count for nothing.
+        val limits = !(l.print && l.copy && l.edit)
+        val top = owner.ifEmpty { if (limits) java.math.BigInteger(130, java.security.SecureRandom()).toString(32) else l.password }
         doc.isAllSecurityToBeRemoved = true
         val perms = AccessPermission().apply {
             setCanPrint(l.print); setCanPrintFaithful(l.print)
             setCanExtractContent(l.copy)
             setCanModify(l.edit); setCanModifyAnnotations(l.edit); setCanFillInForm(l.edit); setCanAssembleDocument(l.edit)
         }
-        doc.protect(StandardProtectionPolicy(owner.ifEmpty { l.password }, l.password, perms).apply { encryptionKeyLength = 256 })
+        doc.protect(StandardProtectionPolicy(top, l.password, perms).apply { encryptionKeyLength = 256 })
     }
 
     private fun simpleResave(input: File, password: String?, out: File, task: TaskContext, edit: (PDDocument) -> Unit): File =
@@ -880,7 +884,7 @@ object PdfTools {
     /** Where a readable copy of [file] may lie while it's looked at. What's from the vault stays in the folder that's wiped when the vault locks. */
     internal fun placeFor(file: File): File {
         val cache = File(System.getProperty("java.io.tmpdir") ?: throw java.io.IOException("No temporary folder"))
-        return file.parentFile?.takeIf { it.startsWith(File(cache, com.filex.app.core.vault.Vault.VIEW)) }?.apply { mkdirs() } ?: cache
+        return file.parentFile?.takeIf { it.startsWith(File(cache, com.filex.app.core.vault.Vault.VIEW)) && it.isDirectory } ?: cache
     }
 
     /** A page bitmap at [scale], capped at about 24 megapixels so huge pages (posters, plans) can't run out of memory. */

@@ -127,11 +127,18 @@ class PdfWorkspace(val tool: PdfTool, initial: List<File>, private val fallbackD
                 info = null; infoError = null; return@LaunchedEffect
             }
             loading = true
-            val res = withContext(Dispatchers.IO) {
-                runCatching {
-                    val i = PdfTools.inspect(f, password.ifEmpty { null })
-                    i to if (i.encrypted) PdfTools.decryptedCopy(f, password.ifEmpty { null }) else f
+            var made: File? = null
+            val res = try {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val i = PdfTools.inspect(f, password.ifEmpty { null })
+                        i to (if (i.encrypted) PdfTools.decryptedCopy(f, password.ifEmpty { null }) else f).also { if (it != f) made = it }
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Closed, or another PDF was chosen meanwhile: nobody else knows about the readable copy.
+                made?.delete()
+                throw e
             }
             loading = false
             res.onSuccess { (i, p) -> info = i; infoError = null; show(p, p.takeIf { it != f }) }

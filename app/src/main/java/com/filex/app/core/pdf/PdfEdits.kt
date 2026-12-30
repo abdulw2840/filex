@@ -608,6 +608,7 @@ internal object PdfEdits {
         val terms = j.terms.map { it.trim() }.filter { PdfSearch.squash(it).length >= 2 }
         if (terms.isEmpty() && j.terms.any { it.isNotBlank() }) throw IllegalArgumentException("Each word to black out needs at least 2 letters")
         j.terms.map { it.trim() }.filter { it.isNotEmpty() && PdfSearch.squash(it).length < 2 }.takeIf { it.isNotEmpty() }?.let { task.warn("Too short to look for: ${it.joinToString(", ")}. Mark them by hand.") }
+        val unread = ArrayList<Int>()
         val plain = PdfTools.decryptedCopy(j.input, j.password)
         // What the pictures are made from: with the comments and answers that Android's renderer leaves out.
         val look = PdfShow.copy(plain)
@@ -624,7 +625,6 @@ internal object PdfEdits {
                 val withFields = (0 until n).filter { scrub.hasFields(doc.getPage(it)) }
                 // A form that can't be made part of the page: its pages are saved as pictures too.
                 if (!scrub.flattenForm()) withFields.forEach { boxes.getOrPut(it) { ArrayList() } }
-                val unread = ArrayList<Int>()
                 if (terms.isNotEmpty()) for (p in 0 until n) {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                     val page = doc.getPage(p)
@@ -632,6 +632,8 @@ internal object PdfEdits {
                     if (text == null || !text.readable && !(text.none && blank(page))) unread += p
                     val found = text?.let { t -> terms.flatMap { t.find(it) } }.orEmpty()
                     if (found.isNotEmpty()) boxes.getOrPut(p) { ArrayList() } += found
+                    // Said only where nobody sees it: as a picture the page has no such place.
+                    else if (scrub.whispers(page)) boxes.getOrPut(p) { ArrayList() }
                 }
                 val unreadText = if (unread.isEmpty()) null else "Page${if (unread.size == 1) "" else "s"} ${ranges(unread.map { it + 1 })}: " +
                     "a picture or unreadable text, so the words can't be looked for there. Check ${if (unread.size == 1) "it" else "them"} and mark areas by hand."
@@ -647,10 +649,19 @@ internal object PdfEdits {
                         task.tick("Page ${i + 1}")
                     }
                     // Pages that stay may list pictures of the replaced ones. When it can't be told which, they become pictures too.
-                    for (i in 0 until n) if (i !in boxes) {
-                        runCatching { scrub.dropUnused(doc.getPage(i)) }.onFailure { r.openPage(i).use { p -> blackOut(doc, scrub, doc.getPage(i), p, emptyList(), emptyMap()) } }
-                        task.tick("Page ${i + 1}")
+                    val left = (0 until n).filterTo(LinkedHashSet()) { it !in boxes }
+                    var again = left.isNotEmpty()
+                    while (again) {
+                        again = false
+                        for (i in left.toList()) if (runCatching { scrub.dropUnused(doc.getPage(i)) }.isFailure) {
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                            r.openPage(i).use { p -> blackOut(doc, scrub, doc.getPage(i), p, emptyList(), emptyMap()) }
+                            left -= i
+                            // The pages before it may list something of this one, too.
+                            again = true
+                        }
                     }
+                    for (i in 0 until n) if (i !in boxes) task.tick("Page ${i + 1}")
                 }
                 val files = (0 until n).sumOf { scrub.dropAttachments(doc.getPage(it)) }
                 if (files > 0) task.warn("$files attachment${if (files == 1) "" else "s"} removed: filex can't look inside them for the words")
@@ -661,7 +672,11 @@ internal object PdfEdits {
             }
             task.status("Checking the result…")
             PdfTools.load(j.out, null).use { doc ->
-                val left = if (terms.isEmpty()) emptyList<Int>() else (0 until doc.numberOfPages).filter { p -> pageText(doc.getPage(p))?.let { t -> terms.any(t::says) } == true }
+                val left = if (terms.isEmpty()) emptyList<Int>() else (0 until doc.numberOfPages).filter { p ->
+                    val t = pageText(doc.getPage(p))
+                    if (t == null && p !in unread) throw IllegalStateException("Page ${p + 1} couldn't be checked afterwards, so nothing was saved")
+                    t != null && terms.any(t::says)
+                }
                 if (left.isNotEmpty()) throw IllegalStateException("A word was still readable on page ${ranges(left.map { it + 1 })} afterwards, so nothing was saved. Mark it by hand and try again.")
             }
         } finally {

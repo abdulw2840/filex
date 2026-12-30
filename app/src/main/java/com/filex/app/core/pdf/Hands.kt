@@ -41,6 +41,12 @@ internal object Hands {
                 waiting.addLast(Waiting(x, size, pool.submit(Callable { work() })))
             }
             while (waiting.isNotEmpty()) next()
-        } finally { pool.shutdownNow() }
+        } finally {
+            pool.shutdownNow()
+            // Whoever comes next may close the PDF or delete files: what still runs is waited for, a cancelled one too.
+            val stopped = Thread.interrupted()
+            try { pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            if (stopped) Thread.currentThread().interrupt()
+        }
     }
 }

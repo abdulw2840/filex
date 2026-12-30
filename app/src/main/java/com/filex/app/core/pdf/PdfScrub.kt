@@ -40,7 +40,7 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
             is COSName -> hit(v.name)
             is COSArray -> v.any { saysIt(it, seen, depth + 1) }
             is COSDictionary -> {
-                if (v is COSStream && (v.getNameAsString(COSName.SUBTYPE) ?: "") !in setOf("Image", "Form") && v.length < 1_000_000 &&
+                if (v is COSStream && (v.getNameAsString(COSName.SUBTYPE) ?: "") !in setOf("Image", "Form") && v.length < 8_000_000 &&
                     hit(runCatching { v.toTextString() }.getOrNull())) return true
                 v.keySet().any { k ->
                     val x = v.getItem(k)
@@ -65,7 +65,6 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
         val annots = page.cosObject.array("Annots") ?: return emptyList()
         val found = ArrayList<PdfBox>()
         val keep = COSArray()
-        val gone = identitySet()
         for (i in 0 until annots.size()) {
             val a = annots.getObject(i) as? COSDictionary ?: continue
             val owner = a.dict("Parent")?.takeIf { it.containsKey(n("T")) }
@@ -74,26 +73,68 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
             }
             if (!says) { keep.add(annots.get(i)); continue }
             val r = a.array("Rect")?.takeIf { it.size() >= 4 }?.let { PDRectangle(it) }
-            if (a.getNameAsString(COSName.SUBTYPE) == "Link" || r == null || r.width < 0.5f || r.height < 0.5f) { gone.add(a); continue }
+            if (a.getNameAsString(COSName.SUBTYPE) == "Link" || r == null || r.width < 0.5f || r.height < 0.5f) { lost.add(a); continue }
             val c = page.seen
             found += PdfSearch.shown(page, (r.lowerLeftX - c.lowerLeftX) / c.width, (r.lowerLeftY - c.lowerLeftY) / c.height,
                 (r.upperRightX - c.lowerLeftX) / c.width, (r.upperRightY - c.lowerLeftY) / c.height)
             keep.add(annots.get(i))
         }
-        // Nothing that stays may lead to one that went: it would be saved along with it.
-        if (gone.isNotEmpty()) for (i in 0 until keep.size()) (keep.getObject(i) as? COSDictionary)?.let { a ->
-            for (k in listOf("IRT", "Popup", "Parent")) if (a.dict(k)?.let { it in gone } == true) a.removeItem(n(k))
-        }
         page.cosObject.setItem(n("Annots"), keep)
         return found
     }
 
-    /** One of the words is in how comment [a] looks: a stamp's text, for example, is nowhere else. */
+    /** Comments and links that were taken off a page. */
+    private val lost = identitySet()
+
+    /** Nothing that stays may lead to one that went, on whichever page: it would be saved along with it. */
+    private fun forgetLost() {
+        if (lost.isNotEmpty()) for (page in doc.pages) page.cosObject.array("Annots")?.let { l ->
+            for (i in 0 until l.size()) (l.getObject(i) as? COSDictionary)?.let { a ->
+                for (k in listOf("IRT", "Popup", "Parent")) if (a.dict(k)?.let { it in lost } == true) a.removeItem(n(k))
+            }
+        }
+    }
+
+    /**
+     * One of the words is on page [page] only for those who copy it or have it read out: next to letters or a picture that
+     * show something else.
+     */
+    fun whispers(page: PDPage): Boolean {
+        if (terms.isEmpty()) return false
+        val seen = identitySet()
+        fun tags(s: COSStream): Boolean {
+            val bytes = s.createInputStream().use { it.readBytes() }
+            if (String(bytes, Charsets.ISO_8859_1).let { "ActualText" !in it && "/Alt" !in it }) return false
+            val p = PDFStreamParser(bytes)
+            while (true) { val t = p.parseNextToken() ?: return false; if (t is COSDictionary && saysIt(t)) return true }
+        }
+        fun lists(res: COSDictionary?): Boolean {
+            if (res == null || !seen.add(res)) return false
+            res.dict("Properties")?.let { l ->
+                if (l.keySet().any { k -> (l.getDictionaryObject(k) as? COSDictionary)?.let { it.getNameAsString(COSName.TYPE) !in setOf("OCG", "OCMD") && saysIt(it) } == true }) return true
+            }
+            return drawn.any { kind ->
+                res.dict(kind)?.let { l ->
+                    l.keySet().any { k ->
+                        val x = l.getDictionaryObject(k) as? COSStream
+                        x != null && x.getNameAsString(COSName.SUBTYPE) != "Image" && seen.add(x) && (tags(x) || lists(x.dict("Resources")))
+                    }
+                } == true
+            }
+        }
+        // What can't be read may say it.
+        return runCatching { page.contentStreams.asSequence().any { tags(it.cosObject) } || lists(page.resources?.cosObject) }.getOrDefault(true)
+    }
+
+    /** One of the words is in how comment [a] looks (also when it's touched or pressed): a stamp's text, for example, is nowhere else. */
     private fun shows(a: COSDictionary): Boolean {
-        val looks = when (val x = a.dict("AP")?.getDictionaryObject(n("N"))) {
-            is COSStream -> listOf(x)
-            is COSDictionary -> x.keySet().mapNotNull { x.getDictionaryObject(it) as? COSStream }
-            else -> return false
+        val ap = a.dict("AP") ?: return false
+        val looks = listOf("N", "R", "D").flatMap { k ->
+            when (val x = ap.getDictionaryObject(n(k))) {
+                is COSStream -> listOf(x)
+                is COSDictionary -> x.keySet().mapNotNull { x.getDictionaryObject(it) as? COSStream }
+                else -> emptyList()
+            }
         }
         return looks.any { look ->
             runCatching {
@@ -140,7 +181,7 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
 
     /** Page [page] as an empty sheet of [width] × [height] points, ready for its picture. Links to it keep working. */
     fun empty(page: PDPage, width: Float, height: Float) {
-        note(page.cosObject.dict("Resources"), 0)
+        note(page.cosObject.dict("Resources"))
         val d = page.cosObject
         for (k in d.keySet().toList()) if (k != COSName.TYPE && k != COSName.PARENT) d.removeItem(k)
         val r = PDRectangle(width, height)
@@ -151,12 +192,22 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
         page.resources = PDResources()
     }
 
-    private fun note(res: COSDictionary?, depth: Int) {
-        if (res == null || depth > 12) return
-        for (kind in drawn) res.dict(kind)?.let { l ->
-            for (k in l.keySet()) {
-                val x = l.getDictionaryObject(k) as? COSDictionary ?: continue
-                if (removed.add(x)) note(x.dict("Resources"), depth + 1)
+    /** All of it, however deep: soft masks, and letters that are little drawings, too. */
+    private fun note(from: COSDictionary?) {
+        val seen = identitySet()
+        val todo = ArrayDeque<COSDictionary>()
+        fun more(d: COSDictionary?) { if (d != null && seen.add(d)) todo.add(d) }
+        more(from)
+        while (todo.isNotEmpty()) {
+            val res = todo.removeFirst()
+            elsewhere(res).forEach(::more)
+            for (kind in drawn) res.dict(kind)?.let { l ->
+                for (k in l.keySet()) {
+                    val x = l.getDictionaryObject(k) as? COSDictionary ?: continue
+                    if (!removed.add(x)) continue
+                    for (m in listOf("SMask", "Mask")) (x.getDictionaryObject(n(m)) as? COSStream)?.let(removed::add)
+                    more(x.dict("Resources"))
+                }
             }
         }
     }
@@ -267,15 +318,19 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
     }
 
     fun rest() {
+        forgetLost()
         val root = doc.documentCatalog.cosObject
         val names = root.dict("Names")
         for (k in listOf("StructTreeRoot", "MarkInfo", "Metadata", "PieceInfo", "AF", "Threads", "AA", "Collection", "SpiderInfo", "Legal", "Perms", "Names", "AcroForm")) root.removeItem(n(k))
         // Named places in the text (for links) stay, unless their names give something away.
         names?.getItem(n("Dests"))?.takeIf { !saysIt(tree(names.dict("Dests"))) }?.let { d -> root.setItem(n("Names"), COSDictionary().apply { setItem(n("Dests"), d) }) }
-        for (k in listOf("Dests", "PageLabels", "OpenAction", "URI", "ViewerPreferences")) if (saysIt(root.getItem(n(k)))) root.removeItem(n(k))
+        for (k in listOf("Dests", "PageLabels", "OpenAction", "URI", "ViewerPreferences", "OutputIntents")) if (saysIt(root.getItem(n(k)))) root.removeItem(n(k))
         root.dict("OpenAction")?.takeIf { it.getNameAsString(n("S")) == "JavaScript" }?.let { root.removeItem(n("OpenAction")) }
         root.dict("OCProperties")?.array("OCGs")?.let { l ->
-            for (i in 0 until l.size()) (l.getObject(i) as? COSDictionary)?.takeIf { saysIt(it) }?.setString(COSName.NAME, "•••")
+            for (i in 0 until l.size()) (l.getObject(i) as? COSDictionary)?.takeIf { saysIt(it) }?.let { g ->
+                g.setString(COSName.NAME, "•••")
+                for (k in listOf("Usage", "Intent", "Metadata", "PieceInfo")) if (saysIt(g.getItem(n(k)))) g.removeItem(n(k))
+            }
         }
         // Their order and presets can have names of their own.
         root.dict("OCProperties")?.let { oc ->

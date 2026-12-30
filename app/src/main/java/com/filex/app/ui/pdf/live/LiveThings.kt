@@ -25,6 +25,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -67,7 +68,8 @@ internal fun ThingPanel(s: LiveSession, m: LiveMark, side: Boolean) {
     val tabs = when (m) { is LiveText -> listOf("Style", "Colour", "More"); is LivePicture -> listOf("Look", "Enhance", "More"); else -> listOf("Style", "More") }
     Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
         PanelHead(nameOf(m), onDelete = { s.removeMark(m.id) }, onDone = { s.finishTyping(); s.settle(); s.selected = null }) { Segments(tabs.mapIndexed { i, t -> Part(i, t) }, tab) { tab = it } }
-        PanelBody(side) {
+        // As high as this thing needs, not the one before it.
+        key(m.id) { PanelBody(side) {
             if (tab >= tabs.size - 1) Always(s, m)
             else when (m) {
                 is LiveText -> if (tab == 0) TextStyle(s, m) else TextColours(s, m)
@@ -91,7 +93,7 @@ internal fun ThingPanel(s: LiveSession, m: LiveMark, side: Boolean) {
                 }
                 is LiveHide -> Dots(covers, m.color) { s.replace(m.copy(color = it)) }
             }
-        }
+        } }
     }
 }
 
@@ -106,8 +108,9 @@ private fun ColumnScope.TextStyle(s: LiveSession, m: LiveText) {
         Segments(sides, m.align, Modifier.weight(1f)) { s.replace(m.copy(align = it)) }
     }
     if (LiveFonts.available.size > 1) Segments(LiveFonts.available.map { Part(it, it.label) }, m.face) { s.textFace = it; s.replace(m.copy(face = it)) }
-    val size = kotlin.math.sqrt((m.size / 0.2f).coerceIn(0f, 1f))
-    SlideRow("Size", percent(size), size, 0.2f..1f, s::settle) { v -> val z = v * v * 0.2f; s.liveReplace(m.copy(size = z, wrap = m.wrap * (z / m.size))) }
+    // As large as two fingers can make it.
+    val size = kotlin.math.sqrt((m.size / 0.6f).coerceIn(0f, 1f))
+    SlideRow("Size", percent(size), size, 0.115f..1f, s::settle) { v -> val z = v * v * 0.6f; s.liveReplace(m.copy(size = z, wrap = m.wrap * (z / m.size))) }
 }
 
 @Composable
@@ -130,7 +133,7 @@ private fun PictureLooks(s: LiveSession, m: LivePicture) {
     Looks(m.tone, emptySet(), { s.settle(); s.enhance(m, it) }) { look, mod ->
         Box(mod, contentAlignment = Alignment.Center) {
             small[look]?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-            if (s.enhancing && look != m.tone && look != null) LoadingIndicator(Modifier.size(32.dp))
+            if (look != null && look == s.enhancing) LoadingIndicator(Modifier.size(32.dp))
         }
     }
 }

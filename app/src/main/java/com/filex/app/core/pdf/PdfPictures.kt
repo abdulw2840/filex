@@ -27,6 +27,9 @@ import java.io.InputStream
  * gives null, and is better left as it is.
  */
 internal object PdfPictures {
+    /** More dots than this aren't kept in memory at once: it's about 100 MB. */
+    const val MOST = 25_000_000L
+
     private sealed interface Colors
     private data object Gray : Colors
     private data object Rgb : Colors
@@ -91,9 +94,16 @@ internal object PdfPictures {
      * [img] the way Android's own PDF renderer draws it, dot for dot on white: for the kinds that aren't read here, like
      * printing colours, JPEG 2000 and JBIG2. Its longer side has at most [side] dots. Null when Android can't draw it either.
      */
-    fun drawn(img: PDImageXObject, side: Int = Int.MAX_VALUE): Bitmap? = drawn(img.cosObject, side)
+    fun drawn(img: PDImageXObject, side: Int = Int.MAX_VALUE): Bitmap? = drawn(img.cosObject, side, bare = false)
 
-    fun drawn(img: COSStream, side: Int = Int.MAX_VALUE): Bitmap? = runCatching {
+    /** [bare]: without its mask, for a picture that gets the same mask again. */
+    fun drawn(img: COSStream, side: Int = Int.MAX_VALUE, bare: Boolean = false): Bitmap? = runCatching {
+        val masks = if (bare) listOf(COSName.SMASK, COSName.MASK).mapNotNull { k -> img.getItem(k)?.let { k to it } } else emptyList()
+        masks.forEach { (k, _) -> img.removeItem(k) }
+        try { draw(img, side) } finally { masks.forEach { (k, v) -> img.setItem(k, v) } }
+    }.getOrNull()
+
+    private fun draw(img: COSStream, side: Int): Bitmap? = runCatching {
         val w = img.getInt(COSName.WIDTH, 0); val h = img.getInt(COSName.HEIGHT, 0)
         if (w <= 0 || h <= 0) return null
         val f = File(System.getProperty("java.io.tmpdir") ?: return null, "filex_live_${System.nanoTime()}.pdf")
@@ -114,7 +124,7 @@ internal object PdfPictures {
                 p.render(probe, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 val px = IntArray(48 * 48).also { probe.getPixels(it, 0, 48, 0, 0, 48, 48); probe.recycle() }
                 if (px.all { it ushr 24 == 0 }) return null
-                val z = minOf(1f, side.toFloat() / maxOf(w, h))
+                val z = minOf(1f, side.toFloat() / maxOf(w, h), kotlin.math.sqrt((if (side == Int.MAX_VALUE) WHOLE else MOST).toFloat() / (w.toFloat() * h)))
                 Bitmap.createBitmap((w * z).toInt().coerceAtLeast(1), (h * z).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).apply {
                     eraseColor(Color.WHITE)
                     p.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -140,20 +150,40 @@ internal object PdfPictures {
         val bits = if (stencil) 1 else d.getInt(COSName.BITS_PER_COMPONENT, 8)
         val flip = flipped(d, colors, bits) ?: return null
         val stream = PDStream(d)
-        var sub = 1
-        while (maxOf(w, h) / (sub * 2) >= side) sub *= 2
+        var sub = smaller(w, h, side) ?: return null
         if (stream.filters.orEmpty().any { it == COSName.DCT_DECODE || it == COSName.DCT_DECODE_ABBREVIATION }) {
             if (flip || colors is Palette || rawColors(d)) return null
             val bytes = stream.createInputStream(listOf(COSName.DCT_DECODE.name, COSName.DCT_DECODE_ABBREVIATION.name)).use { it.readBytes() }
             // Known now rather than later: what Android can't read is tried in another way.
             val look = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, look)
-            if (look.outWidth <= 0) return null
-            return Taken(w, h, sub) { k -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = k; inMutable = true }) }
+            if (look.outWidth <= 0 || look.outHeight <= 0) return null
+            // Its real size, whatever the PDF says about it.
+            sub = smaller(look.outWidth, look.outHeight, side) ?: return null
+            return Taken(look.outWidth, look.outHeight, sub) { k -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = k; inMutable = true }) }
         }
         if (bits !in setOf(1, 2, 4, 8, 16)) return null
         return stream.createInputStream().use { dots(it, w, h, bits, colors, flip, sub) }?.let { Taken(it) }
     }
+
+    /** All of a picture is wanted: up to so many dots, about 160 MB. */
+    private const val WHOLE = 40_000_000L
+
+    /** How many times smaller [w] × [h] dots are read when its longer side has to keep [side] of them; null: too big for all of it. */
+    private fun smaller(w: Int, h: Int, side: Int): Int? {
+        if (side == Int.MAX_VALUE) return if (w.toLong() * h > WHOLE) null else 1
+        var sub = 1
+        while (maxOf(w, h) / (sub * 2) >= side || (w / sub).toLong() * (h / sub) > MOST) sub *= 2
+        return sub
+    }
+
+    /** [img] is a JPEG that every app shows the way the PDF does: plain colours, nothing see-through. */
+    fun plainJpeg(img: PDImageXObject): Boolean = runCatching {
+        val d = img.cosObject
+        val c = colors(d.getDictionaryObject(COSName.COLORSPACE), 0)
+        img.suffix == "jpg" && (c == Gray || c == Rgb) && flipped(d, c, 8) == false && !rawColors(d) &&
+            d.getDictionaryObject(COSName.SMASK) == null && d.getDictionaryObject(COSName.MASK) == null
+    }.getOrDefault(false)
 
     /** Dots row by row, [sub] × [sub] of them averaged into one. Null when there are fewer than there should be. */
     private fun dots(input: InputStream, w: Int, h: Int, bits: Int, colors: Colors, flip: Boolean, sub: Int): Bitmap? {

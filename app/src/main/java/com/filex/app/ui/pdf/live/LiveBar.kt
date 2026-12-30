@@ -99,7 +99,7 @@ private fun SaveButton(changed: Boolean, onSave: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val back by animateColorAsState(if (changed) cs.primary else cs.secondaryContainer, motionEffects(), label = "back")
     val ink by animateColorAsState(if (changed) cs.onPrimary else cs.onSecondaryContainer, motionEffects(), label = "ink")
-    Button(onSave, Modifier.padding(start = 4.dp, end = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = back, contentColor = ink), contentPadding = PaddingValues(horizontal = 18.dp)) { Text("Save") }
+    Button(onSave, Modifier.padding(start = 4.dp, end = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = back, contentColor = ink), contentPadding = PaddingValues(horizontal = 16.dp)) { Text("Save", maxLines = 1, softWrap = false) }
 }
 
 /** Slides in when it's needed and out again. */

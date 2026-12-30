@@ -41,7 +41,8 @@ internal class PdfGray(private val doc: PDDocument) {
         }
         // Mixed as light, not as printing ink.
         val d = page.cosObject
-        if (d.getDictionaryObject(COSName.GROUP) == null) d.setItem(COSName.GROUP, COSDictionary().apply {
+        val had = d.getDictionaryObject(COSName.GROUP) as? COSDictionary
+        d.setItem(COSName.GROUP, (if (had == null) COSDictionary() else COSDictionary(had)).apply {
             setItem(COSName.TYPE, COSName.GROUP); setItem(COSName.S, COSName.TRANSPARENCY); setItem(COSName.CS, COSName.DEVICERGB)
         })
         if (doc.version < 1.4f) doc.version = 1.4f

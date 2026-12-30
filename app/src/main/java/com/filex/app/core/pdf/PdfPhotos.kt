@@ -71,17 +71,26 @@ internal object PdfPhotos {
     private fun kind(d: COSStream) = d.getNameAsString(COSName.SUBTYPE)
 
     /** Quick: without looking at what's done with them. */
-    private fun mayHave(things: COSDictionary?, seen: MutableSet<COSBase>): Boolean {
-        if (things == null || !seen.add(things)) return false
+    private fun mayHave(things: COSDictionary?, seen: MutableSet<COSBase>, depth: Int = 0): Boolean {
+        if (things == null || depth > 12 || !seen.add(things)) return false
         return things.keySet().any { k ->
             val x = things.getDictionaryObject(k) as? COSStream
             when (x?.let(::kind)) {
                 "Image" -> photo(x)
-                "Form" -> mayHave((x.getDictionaryObject(COSName.RESOURCES) as? COSDictionary)?.getDictionaryObject(COSName.XOBJECT) as? COSDictionary, seen)
+                "Form" -> mayHave((x.getDictionaryObject(COSName.RESOURCES) as? COSDictionary)?.getDictionaryObject(COSName.XOBJECT) as? COSDictionary, seen, depth + 1)
                 else -> false
             }
         }
     }
+
+    /** About how much memory the biggest photo on [page] takes while it's worked on. */
+    fun weight(page: PDPage): Long = runCatching {
+        val l = things(page.resources) ?: return@runCatching 0L
+        l.keySet().maxOfOrNull { k ->
+            val x = l.getDictionaryObject(k) as? COSStream
+            if (x == null || kind(x) != "Image") 0L else minOf(x.getInt(COSName.WIDTH, 0).toLong() * x.getInt(COSName.HEIGHT, 0), PdfPictures.MOST) * 4
+        } ?: 0L
+    }.getOrDefault(0L).coerceAtLeast(24L shl 20)
 
     /** [but]: things that were drawn into the page only to show it. */
     fun on(page: PDPage, but: Set<COSBase> = emptySet()): List<PhotoPlace> {
@@ -92,7 +101,8 @@ internal object PdfPhotos {
             fun u(x: Float) = (x - c.lowerLeftX) / c.width
             fun v(y: Float) = (y - c.lowerLeftY) / c.height
             Walk(but) { d, m, cut ->
-                if (!photo(d)) return@Walk
+                // Cut down to nothing: it isn't seen.
+                if (!photo(d) || cut != null && (cut[2] <= cut[0] || cut[3] <= cut[1])) return@Walk
                 // A picture fills the square from (0, 0) to (1, 1), its first row at the top.
                 fun at(a: Float, b: Float) = PdfSearch.shown(page, u(m.scaleX * a + m.shearX * b + m.translateX), v(m.shearY * a + m.scaleY * b + m.translateY))
                 val (ox, oy) = at(0f, 1f); val (rx, ry) = at(1f, 1f); val (dx, dy) = at(0f, 0f)
@@ -113,16 +123,22 @@ internal object PdfPhotos {
     fun areas(places: List<PhotoPlace>): List<PdfBox> = join(places.map { it.box }).filter { (it.right - it.left) * (it.bottom - it.top) >= 0.01f }
 
     internal fun join(boxes: List<PdfBox>): List<PdfBox> {
-        val left = ArrayList(boxes)
+        // Those in here never touch each other.
+        val out = ArrayList<PdfBox>()
         val near = 0.003f
-        var i = 0
-        while (i < left.size) {
-            val a = left[i]
-            val k = (i + 1 until left.size).firstOrNull { left[it].let { b -> b.left <= a.right + near && b.right >= a.left - near && b.top <= a.bottom + near && b.bottom >= a.top - near } }
-            // Grown: it may touch others now, also ones that were looked at before.
-            if (k != null) { left[i] = a.union(left.removeAt(k)); i = 0 } else i++
+        for (box in boxes) {
+            var a = box
+            var at = out.size
+            while (true) {
+                val k = out.indexOfFirst { b -> b.left <= a.right + near && b.right >= a.left - near && b.top <= a.bottom + near && b.bottom >= a.top - near }
+                if (k < 0) break
+                // Grown: it may touch others now.
+                a = out.removeAt(k).union(a)
+                at = minOf(at, k)
+            }
+            out.add(minOf(at, out.size), a)
         }
-        return left
+        return out
     }
 
     /**

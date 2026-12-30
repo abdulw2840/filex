@@ -111,6 +111,7 @@ class LiveSource(val id: Int, val file: File, val plain: File, val pages: Int, v
      * [f], [plain] or [view], is kept open: the work isn't lost over a look at another app.
      */
     fun hold(f: File) { if (passing) runCatching { ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()?.let { held.put(f, it)?.close() } }
+    fun holds(f: File) = held.containsKey(f)
     /** Where [f] can be read. */
     fun still(f: File): File = if (f.isFile) f else held[f]?.let { File("/proc/self/fd/${it.fd}") } ?: f
     fun letGo(f: File) { runCatching { held.remove(f)?.close() } }
@@ -290,6 +291,8 @@ internal class LiveSession(context: Context) : PageWork {
     var cropAll by mutableStateOf(false)
     /** The joystick, or a finger on the number, moves this page's only. */
     var numberHere by mutableStateOf(false)
+    /** The page that was last said for. */
+    var numberPage: Long? = null
     var textColor by mutableIntStateOf(0xFF000000.toInt())
     var textFace by mutableStateOf(Face.SANS)
 
@@ -336,6 +339,7 @@ internal class LiveSession(context: Context) : PageWork {
         selected = null
         toolDepth = history.depth
         eraser = false
+        numberPage = null
         tool = t
     }
 
@@ -456,7 +460,9 @@ internal class LiveSession(context: Context) : PageWork {
         var password: String? = null
         var wrong = false
         while (true) {
-            val r = withContext(Dispatchers.IO) { runCatching { PdfTools.decryptedCopy(f, password) } }
+            // To the end, also when it isn't wanted any more: nobody else would delete the copy then.
+            val r = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { PdfTools.decryptedCopy(f, password) } }
+            if (!kotlinx.coroutines.currentCoroutineContext().isActive) { r.getOrNull()?.let { if (it != f) it.delete() }; throw CancellationException() }
             val e = r.exceptionOrNull()
             if (e is PdfTools.WrongPassword) {
                 val a = PasswordAsk(f.name, wrong)
@@ -469,11 +475,12 @@ internal class LiveSession(context: Context) : PageWork {
             val plain = r.getOrThrow()
             // Never a number that was used before: pictures of pages are kept under it.
             val id = ++lastSource
-            val n = try { renderer.open(id, plain) } catch (e: Throwable) { if (plain != f) plain.delete(); throw java.io.IOException(PdfOpen.reason(e, "this PDF can't be shown on Android"), e) }
+            val n = try { renderer.open(id, plain) } catch (e: Throwable) { if (plain != f) plain.delete(); if (e is CancellationException) throw e; throw java.io.IOException(PdfOpen.reason(e, "this PDF can't be shown on Android"), e) }
             if (n == 0) { renderer.drop(id); if (plain != f) plain.delete(); throw java.io.IOException("it has no pages") }
             val s = withContext(Dispatchers.IO) { LiveSource(id, f, plain, n, password, passing(f), look).apply { hold(plain) } }
             sources += s
             prepare(s)
+            if (doc.words.isNotEmpty()) findWords()
             return List(n) { LivePage(id(), PageFrom.Pdf(id, it)) }
         }
     }
@@ -568,13 +575,18 @@ internal class LiveSession(context: Context) : PageWork {
     private suspend fun drawAnswers(s: LiveSource, answers: Map<String, String>, make: () -> File? = { PdfShow.copy(s.still(s.plain), null, answers, near = s.plain) }) {
         // Finished even when it isn't wanted any more: nobody else would delete the copy then.
         val copy = withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { make()?.also(s::hold) }
-        if (copy == null) { s.drawn = answers; return }
+        // Not drawn after all (a huge file, say): then the screen goes on drawing them over the page.
+        if (copy == null) { if (answers.isEmpty()) s.drawn = answers; return }
         if (!kotlinx.coroutines.currentCoroutineContext().isActive || !renderer.swap(s.id, copy)) { s.letGo(copy); copy.delete(); return }
         val old = s.view
         s.view = copy
         s.drawn = answers
         texts.remove(s.id)?.close()
         if (old != s.plain) { s.letGo(old); old.delete() }
+        // The vault was locked meanwhile: nothing readable of it stays in a folder. What's open can still be read.
+        if (s.passing && !s.file.isFile && s.holds(copy)) copy.delete()
+        // Typed while this was being drawn.
+        if (this.answers(s.id) != answers && redraw[s.id]?.let { it.isActive && it != kotlinx.coroutines.currentCoroutineContext()[Job] } != true) redrawSoon(s)
         // A word to black out may be in an answer now.
         if (doc.words.isNotEmpty()) findWords()
     }
@@ -592,6 +604,11 @@ internal class LiveSession(context: Context) : PageWork {
         return now != (this.source(source)?.drawn?.get(spot.field.name) ?: spot.field.value)
     }
 
+    private fun redrawSoon(s: LiveSource) {
+        redraw.remove(s.id)?.cancel()
+        redraw[s.id] = scope.launch { delay(700); drawAnswers(s, answers(s.id)) }
+    }
+
     private fun afterChange() {
         // "Undo" under what was said last is about that step, not about this newer one.
         if (notice?.action == UNDO) notice = null
@@ -599,8 +616,7 @@ internal class LiveSession(context: Context) : PageWork {
         for (s in sources) {
             val now = answers(s.id)
             if (now == s.drawn || (now.isEmpty() && s.drawn.isEmpty())) continue
-            redraw.remove(s.id)?.cancel()
-            redraw[s.id] = scope.launch { delay(700); drawAnswers(s, answers(s.id)) }
+            redrawSoon(s)
         }
         if (doc.words != searched) findWords()
         writeDraft()
@@ -798,19 +814,19 @@ internal class LiveSession(context: Context) : PageWork {
 
     /** Pictures that were enhanced: which one, and how → the copy. */
     private val enhanced = HashMap<Pair<String, Tone>, String>()
-    /** One is being made right now. */
-    var enhancing by mutableStateOf(false)
+    /** The look that's being made right now. */
+    var enhancing by mutableStateOf<Tone?>(null)
         private set
 
     /** The picture [m] enhanced, or (null) as it was. */
     fun enhance(m: LivePicture, tone: Tone?) {
         val on = current
         val plain = m.plain ?: m.path
-        if (tone == m.tone || enhancing) return
+        if (tone == m.tone || enhancing != null) return
         fun use(path: String) = edit { d -> (d.mark(on, m.id) as? LivePicture)?.let { d.replace(on, it.copy(path = path, tone = tone, plain = if (tone == null) null else plain)) } ?: d }
         if (tone == null) { use(plain); return }
         enhanced[plain to tone]?.let { use(it); return }
-        enhancing = true
+        enhancing = tone
         scope.launch {
             try {
                 val f = withContext(Dispatchers.IO) {
@@ -827,7 +843,7 @@ internal class LiveSession(context: Context) : PageWork {
                     }.getOrNull()
                 }
                 if (f == null) say("This picture can't be enhanced") else { enhanced[plain to tone] = f; use(f) }
-            } finally { enhancing = false }
+            } finally { enhancing = null }
         }
     }
 
@@ -903,21 +919,26 @@ internal class LiveSession(context: Context) : PageWork {
     private fun writeDraft() {
         writing?.cancel()
         if (!keepsDraft) return
-        if (!changed || !loaded) { writing = scope.launch(Dispatchers.IO) { draftFile.delete() }; return }
+        if (!changed || !loaded) { forgetDraft(); return }
+        val no = drafts.get()
         writing = scope.launch {
             delay(800)
             val d = asDraft()
-            withContext(Dispatchers.IO) { keep(d) }
+            withContext(Dispatchers.IO) { keep(d, no) }
         }
     }
 
     private fun asDraft() = LiveDraft(doc, sources.map { LiveFile(it.id, it.file.path, it.look) }, name, System.currentTimeMillis())
 
-    private fun keep(d: LiveDraft) {
+    /** Goes up when the draft isn't wanted any more: one that's still on its way then comes too late. */
+    private val drafts = java.util.concurrent.atomic.AtomicInteger()
+
+    private fun keep(d: LiveDraft, no: Int) {
         runCatching {
-            home.mkdirs()
             // One at a time, and on the disk before it takes the place of the last one.
-            synchronized(this) {
+            synchronized(drafts) {
+                if (drafts.get() != no) return
+                home.mkdirs()
                 val tmp = File(home, "draft.new")
                 java.io.FileOutputStream(tmp).use { it.write(LiveJson.write(d).toByteArray()); it.fd.sync() }
                 tmp.renameTo(draftFile)
@@ -966,7 +987,11 @@ internal class LiveSession(context: Context) : PageWork {
         return true
     }
 
-    fun forgetDraft() { writing?.cancel(); scope.launch(Dispatchers.IO) { draftFile.delete() } }
+    fun forgetDraft() {
+        writing?.cancel()
+        val no = drafts.incrementAndGet()
+        scope.launch(Dispatchers.IO) { synchronized(drafts) { if (drafts.get() == no) draftFile.delete() } }
+    }
 
     /** [d] is saved (or not wanted any more): what's changed counts from there. */
     fun saved(d: LiveDoc = doc) { clean = d; changed = doc != d; if (changed) writeDraft() else forgetDraft() }
@@ -981,6 +1006,7 @@ internal class LiveSession(context: Context) : PageWork {
         over = true
         // The last changes may not be written down yet.
         val last = if (keepDraft && changed && loaded && keepsDraft) asDraft() else null
+        val no = drafts.incrementAndGet()
         val saving = if (saveRun != null) untilSaved else null
         scope.cancel()
         texts.values.forEach { it.close() }
@@ -990,11 +1016,11 @@ internal class LiveSession(context: Context) : PageWork {
         val end = kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
             renderer.close()
             // Written down first; a save that's still running needs the files, and may make the draft superfluous.
-            if (last != null) keep(last)
+            if (last != null) keep(last, no)
             saving?.invoke()
             mine.forEach { it.delete() }
             opened.forEach { it.letGo() }
-            if (last == null || last.doc == clean) home.deleteRecursively()
+            synchronized(drafts) { if (last == null || last.doc == clean) home.deleteRecursively() }
             inUse -= home.name
         }
         // A save can take long, and what comes of it is only known then.

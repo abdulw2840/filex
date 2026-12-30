@@ -106,8 +106,8 @@ internal class PdfTone(private val doc: PDDocument, private val side: Int = SIDE
             return j.into(doc).also { new ->
                 val d = new.cosObject
                 if (plain) PdfPictures.profile(from)?.let { d.setItem(COSName.COLORSPACE, it) }
-                val soft = from.getItem(COSName.SMASK)
-                if (soft != null) d.setItem(COSName.SMASK, soft) else from.getItem(COSName.MASK)?.let { d.setItem(COSName.MASK, it) }
+                if (from.getDictionaryObject(COSName.SMASK) != null) d.setItem(COSName.SMASK, from.getItem(COSName.SMASK))
+                else if (from.getDictionaryObject(COSName.MASK) != null) d.setItem(COSName.MASK, from.getItem(COSName.MASK))
                 // The layer it's on: a hidden one stays hidden.
                 from.getItem(COSName.OC)?.let { d.setItem(COSName.OC, it) }
                 image = new
@@ -182,7 +182,7 @@ internal class PdfTone(private val doc: PDDocument, private val side: Int = SIDE
                 val enough = (side * (max(pw, ph) / dots)).roundToInt().coerceIn(1, side)
                 val read = PdfPictures.taken(d, enough)
                 // Kinds only Android's own PDF renderer can draw.
-                val taken = read ?: PdfPictures.drawn(d, enough)?.let { PdfPictures.Taken(it) }
+                val taken = read ?: PdfPictures.drawn(d, enough, bare = true)?.let { PdfPictures.Taken(it) }
                 if (taken != null) new += taken to l
                 Photo(d, tone, quality, taken, read != null, sheet(), l).also { made.getOrPut(d) { HashMap() }[key] = it }
             }
@@ -207,10 +207,10 @@ internal class PdfTone(private val doc: PDDocument, private val side: Int = SIDE
         }
     }
 
-    private fun holds(form: COSStream, todo: Map<COSBase, Photo>, seen: MutableSet<COSBase>): Boolean {
+    private fun holds(form: COSStream, todo: Map<COSBase, Photo>, seen: MutableSet<COSBase>, depth: Int = 0): Boolean {
         val things = (form.getDictionaryObject(COSName.RESOURCES) as? COSDictionary)?.getDictionaryObject(COSName.XOBJECT) as? COSDictionary ?: return false
-        if (!seen.add(things)) return false
-        return things.keySet().any { k -> val x = things.getDictionaryObject(k) as? COSStream; x != null && (todo.containsKey(x) || x.getNameAsString(COSName.SUBTYPE) == "Form" && holds(x, todo, seen)) }
+        if (depth > 12 || !seen.add(things)) return false
+        return things.keySet().any { k -> val x = things.getDictionaryObject(k) as? COSStream; x != null && (todo.containsKey(x) || x.getNameAsString(COSName.SUBTYPE) == "Form" && holds(x, todo, seen, depth + 1)) }
     }
 
     private fun twin(s: COSStream): COSStream {

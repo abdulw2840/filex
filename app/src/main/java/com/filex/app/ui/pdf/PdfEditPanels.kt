@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -290,7 +291,7 @@ fun ComparePanel(ws: PdfWorkspace, onPick: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (b == null) OutlinedButton(onClick = onPick) { Text(if (a == null) "Choose PDFs" else "Choose PDF B") }
             else {
-                OutlinedButton(onClick = { ws.inputs = listOf(b, a!!) }) { Text("Swap") }
+                OutlinedButton(onClick = { ws.inputs = listOf(b, a!!); ws.password = "" }) { Text("Swap") }
                 TextButton(onClick = { ws.inputs = listOf(a!!); onPick() }) { Text("Change B") }
             }
         }
@@ -449,8 +450,18 @@ private fun PageCanvas(ws: PdfWorkspace, page: Int, onPage: (Int) -> Unit, overl
     }
 }
 
-/** Every touch is taken at once (no slop), so drawing never scrolls the screen; [onUp] gets the points (0..1). [on]: what's drawn on; another PDF starts anew. */
-private fun Modifier.drawGesture(on: Any?, onMove: (List<Offset>) -> Unit, onUp: (List<Offset>) -> Unit) = pointerInput(on) {
+/**
+ * Every touch is taken at once (no slop), so drawing never scrolls the screen; [onUp] gets the points (0..1). [on]: the PDF
+ * and the page that's drawn on. Another one starts anew; the same one always goes by the newest [onMove] and [onUp].
+ */
+@Composable
+private fun Modifier.drawGesture(on: Any?, onMove: (List<Offset>) -> Unit, onUp: (List<Offset>) -> Unit): Modifier {
+    val move by rememberUpdatedState(onMove)
+    val up by rememberUpdatedState(onUp)
+    return pointerInput(on) { draw({ move(it) }, { up(it) }) }
+}
+
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.draw(onMove: (List<Offset>) -> Unit, onUp: (List<Offset>) -> Unit) {
     awaitEachGesture {
         val down = awaitFirstDown()
         down.consume()
@@ -477,7 +488,7 @@ fun RedactPanel(ws: PdfWorkspace) {
     // Another PDF starts clean: areas marked on the last one would land in the wrong places.
     var page by remember(ws.primary) { mutableIntStateOf(0) }
     val boxes = remember(ws.primary) { mutableStateMapOf<Int, List<PdfBox>>() }
-    var drag by remember { mutableStateOf<PdfBox?>(null) }
+    var drag by remember(ws.primary, page) { mutableStateOf<PdfBox?>(null) }
     SectionCard("Words to black out") {
         OutlinedTextField(terms, { terms = it }, label = { Text("Words or phrases, separated by commas") }, modifier = Modifier.fillMaxWidth())
         Hint("Every place they appear is blacked out: in the text, comments, form answers and bookmarks. Capitals, accents, spaces and hyphens don't matter.")
@@ -485,7 +496,7 @@ fun RedactPanel(ws: PdfWorkspace) {
     SectionCard("Areas to black out") {
         Hint("Drag on the page to cover a picture, a signature or anything else.")
         PageCanvas(ws, page, { page = it }) {
-            Canvas(Modifier.fillMaxSize().drawGesture(boxes,
+            Canvas(Modifier.fillMaxSize().drawGesture(ws.primary to page,
                 onMove = { pts -> drag = box(pts.first(), pts.last()) },
                 onUp = { pts ->
                     val b = box(pts.first(), pts.last())
@@ -536,8 +547,8 @@ fun AnnotatePanel(ws: PdfWorkspace) {
     var textSize by remember { mutableFloatStateOf(0.03f) }
     var page by remember(ws.primary) { mutableIntStateOf(0) }
     val marks = remember(ws.primary) { mutableStateMapOf<Int, List<PdfMark>>() }
-    var stroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
-    var noteAt by remember { mutableStateOf<Offset?>(null) }
+    var stroke by remember(ws.primary, page) { mutableStateOf<List<Offset>>(emptyList()) }
+    var noteAt by remember(ws.primary, page) { mutableStateOf<Offset?>(null) }
     val palette = if (tool == Pen.MARKER) listOf(0xFFFFEB3B, 0xFF76FF03, 0xFF40C4FF, 0xFFFF80AB, 0xFFFFAB40) else listOf(0xFF000000, 0xFF1565C0, 0xFFD32F2F, 0xFF2E7D32, 0xFF6A1B9A)
     SectionCard("Tool") {
         com.filex.app.ui.common.OptionGrid(Pen.entries.map { it to it.label }, tool) {
@@ -567,7 +578,7 @@ fun AnnotatePanel(ws: PdfWorkspace) {
                     val down = awaitFirstDown(); down.consume()
                     noteAt = Offset(down.position.x / size.width, down.position.y / size.height)
                 }
-            } else Modifier.drawGesture(marks,
+            } else Modifier.drawGesture(ws.primary to page,
                 onMove = { stroke = it },
                 onUp = { pts ->
                     stroke = emptyList()

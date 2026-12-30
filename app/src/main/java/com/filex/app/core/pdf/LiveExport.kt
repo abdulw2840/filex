@@ -87,7 +87,7 @@ internal object LiveExport {
                 val colorless = PdfGray(doc)
                 fun tone(i: Int) = pages[i].tone?.takeIf { it.strength > 0f && pages[i].from is PageFrom.Pdf }
                 Hands.inOrder(
-                    pages.indices, bytes = { i -> if (tone(i) != null) 60L shl 20 else 0L },
+                    pages.indices, bytes = { i -> if (tone(i) != null) PdfPhotos.weight(made[i]) else 0L },
                     start = { i ->
                         val t = tone(i)
                         val p = t?.let { tones.begin(made[i], it) }
@@ -111,6 +111,9 @@ internal object LiveExport {
             // By area, not by where it is: the same place on two pages can have two colours.
             val colors = IdentityHashMap<PdfBox, Int>()
             val later = HashMap<Int, Pair<List<LiveMark>, SheetMap>>()
+            val words = j.doc.words.filter { PdfSearch.squash(it).length >= 2 }
+            fun says(text: String) = words.any { PdfSearch.hasLoose(text, it) }
+            fun says(m: LiveMark) = m is LiveText && says(m.text)
             pages.forEachIndexed { i, lp ->
                 val p = made[i]
                 val g = PageGeometry(p)
@@ -119,11 +122,18 @@ internal object LiveExport {
                 val areas = lp.marks.filterIsInstance<LiveHide>().mapNotNull { h -> map.shownBox(h.box)?.also { colors[it] = h.color } }
                 val last = if (areas.isEmpty()) -1 else lp.marks.indexOfLast { it is LiveHide }
                 if (lp.from is PageFrom.Pdf && lp.marks.isNotEmpty()) PdfShow.bakeUnder(doc, p) { b -> b.inWidths(g.shownH / g.shownW).let { on -> lp.marks.any { covers(it, on, LiveFonts.size) } } }
-                writer.draw(p, (if (last < 0) lp.marks else lp.marks.subList(0, last)).filter { it !is LiveHide }, g.upright(), g.shownW, g.shownH)
-                if (last >= 0) {
-                    boxes[i] = areas
-                    lp.marks.drop(last + 1).takeIf { it.isNotEmpty() }?.let { later[i] = it to map }
+                val hide = ArrayList(areas)
+                // A word that's to go has to be there when it's looked for, also in a text that lies over a blacked-out area.
+                val (now, over) = lp.marks.withIndex().filter { it.value !is LiveHide }.partition { (k, m) -> last < 0 || k < last || says(m) }
+                val under = now.map { it.value }.filter { m ->
+                    if (m !is LiveText || !says(m) || !writer.asPicture(m)) return@filter true
+                    // Added as a picture, nobody can find the word in it: all of the text goes.
+                    val b = boxAround(m, LiveFonts.size); val more = m.size * 0.4f
+                    map.shownBox(PdfBox(b.left - more, b.top - more, b.right + more, b.bottom + more))?.let { hide += it } != null
                 }
+                writer.draw(p, under, g.upright(), g.shownW, g.shownH)
+                if (hide.isNotEmpty()) boxes[i] = hide
+                if (over.isNotEmpty()) later[i] = over.map { it.value } to map
                 lp.crop?.let { PdfEdits.crop(p, it) }
                 if (lp.turn != 0) p.rotation = quarter(p.rotation + lp.turn)
                 tick(task, i)
@@ -161,16 +171,19 @@ internal object LiveExport {
                 doc.pages.forEachIndexed { i, p ->
                     val g = PageGeometry(p)
                     val marks = LiveLayers.of(j.doc, i, g.shownW, g.shownH, j.name) { path -> ratios.getOrPut(path) { ratioOf(path) } }
-                    j.doc.words.filter { w -> w !in told && marks.any { it is LiveText && PdfSearch.hasLoose(it.text, w) } }.takeIf { it.isNotEmpty() }?.let {
+                    // What's blacked out doesn't come back with them.
+                    words.filter { w -> w !in told && marks.any { it is LiveText && PdfSearch.hasLoose(it.text, w) } }.takeIf { it.isNotEmpty() }?.let {
                         told += it
-                        outer.warn("The watermark, header or footer says ${it.joinToString(", ") { w -> "\"$w\"" }}, which you had blacked out")
+                        outer.warn("A watermark, header, footer or page number says ${it.joinToString(", ") { w -> "\"$w\"" }}, which you blacked out, so it was left out")
                     }
-                    stamps.draw(p, marks, g.upright(), g.shownW, g.shownH)
+                    stamps.draw(p, marks.filterNot(::says), g.upright(), g.shownW, g.shownH)
                     tick(task, i)
                 }
                 stamps.tell(outer)
             }
             val info = j.doc.info ?: doc.documentInformation.let { LiveInfo(it.title.orEmpty(), it.author.orEmpty(), it.subject.orEmpty(), it.keywords.orEmpty()) }
+            if (listOf(info.title, info.author, info.subject, info.keywords).any(::says)) outer.warn("The document info says a word you blacked out, so that part of it was left out")
+            var shrunk = 0
             if (picture) {
                 outer.status(if (j.output.gray) "Making it smaller, in black and white…" else "Making it smaller…")
                 val before = reload(doc)
@@ -186,7 +199,8 @@ internal object LiveExport {
             } else {
                 j.output.shrink?.let { s ->
                     outer.status("Making it smaller…")
-                    if (PdfTools.shrinkPictures(doc, s) { tick(task, it) } == 0) outer.warn("There are no pictures inside that could get smaller, so the size stays about the same.")
+                    shrunk = PdfTools.shrinkPictures(doc, s) { tick(task, it) }
+                    if (shrunk == 0) outer.warn("There are no pictures inside that could get smaller, so the size stays about the same.")
                 }
                 if (gray) {
                     outer.status("Making it black and white…")
@@ -196,12 +210,17 @@ internal object LiveExport {
                 }
             }
             if (picture || j.doc.info != null) doc.documentInformation = doc.documentInformation.apply {
-                title = info.title.ifBlank { null }; author = info.author.ifBlank { null }; subject = info.subject.ifBlank { null }; keywords = info.keywords.ifBlank { null }
+                fun fit(s: String) = s.takeIf { it.isNotBlank() && !says(it) }
+                title = fit(info.title); author = fit(info.author); subject = fit(info.subject); keywords = fit(info.keywords)
             }
+            // The same facts are kept there a second time, and many apps show those.
+            if (j.doc.info != null) doc.documentCatalog.cosObject.removeItem(COSName.METADATA)
             j.output.lock?.let { PdfTools.lock(doc, it) }
             outer.status("Saving…")
             doc.save(j.out)
             open.forEach { runCatching { it.close() } }; open.clear()
+            val before = sources.keys.sumOf { j.files[it]?.length() ?: 0L }
+            if (shrunk > 0 && before > 0 && j.out.length() >= before) outer.warn("It didn't get smaller (${Format.size(before)} → ${Format.size(j.out.length())}): what was added takes more room than was saved.")
 
             outer.status("Checking the result…")
             val there = PdfTools.load(j.out, j.output.lock?.password).use { it.numberOfPages }
@@ -292,6 +311,9 @@ internal class LiveWriter(private val doc: PDDocument) {
     private var drawn = false
 
     private fun font(face: Face) = fonts.getOrPut(face) { PdfFont(doc, listOfNotNull(LiveFonts.file(face)) + Face.SANS.files.map { File("/system/fonts", it) }) }
+
+    /** [t] has letters the PDF font doesn't, so it goes in as a picture. */
+    fun asPicture(t: LiveText): Boolean = LiveFonts.block(t).lines.any { !font(t.face).has(it) }
 
     fun tell(task: TaskContext) { if (drawn) task.warn("Text the PDF font has no letters for was added as a picture: it looks right, but can't be selected.") }
 

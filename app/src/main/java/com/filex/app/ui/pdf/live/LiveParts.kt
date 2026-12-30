@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -66,6 +67,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.filex.app.core.pdf.Tone
@@ -158,13 +160,13 @@ internal fun Dots(colors: List<Int>, value: Int, onPick: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
         for (c in colors) {
             val on = c == value
-            Box(Modifier.weight(1f).height(44.dp).clip(CircleShape).selectable(on, role = Role.RadioButton) { onPick(c) }.semantics { contentDescription = "Colour ${name(c)}" }, contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f).height(48.dp).clip(CircleShape).selectable(on, role = Role.RadioButton) { onPick(c) }.semantics { contentDescription = "Colour ${name(c)}" }, contentAlignment = Alignment.Center) {
                 Box(Modifier.size(if (on) 34.dp else 28.dp).clip(CircleShape).background(Color(c)).border(if (on) 3.dp else 1.dp, if (on) cs.primary else cs.outlineVariant, CircleShape))
             }
         }
         // A colour from the wheel is shown in its middle.
         Box(
-            Modifier.weight(1f).height(44.dp).clip(CircleShape).selectable(other, role = Role.RadioButton) { wheel = true }
+            Modifier.weight(1f).height(48.dp).clip(CircleShape).selectable(other, role = Role.RadioButton) { wheel = true }
                 .semantics { contentDescription = "Another colour" + if (other) ", ${name(value)}" else "" }, contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -210,7 +212,7 @@ internal fun PanelHead(title: String, onCancel: () -> Unit = {}, onDelete: (() -
         if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Rounded.DeleteOutline, "Delete $title", tint = MaterialTheme.colorScheme.error) }
         else IconButton(onClick = onCancel) { Icon(Icons.Rounded.Close, "Cancel $title") }
         Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) { middle() }
-        FilledIconButton(onClick = onDone, modifier = Modifier.size(44.dp)) { Icon(Icons.Rounded.Check, "Done") }
+        FilledIconButton(onClick = onDone, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Check, "Done") }
     }
 }
 
@@ -227,7 +229,7 @@ internal fun ColumnScope.PanelBody(side: Boolean, content: @Composable ColumnSco
     // It never gets lower while it's open: otherwise the page would jump with every change between two groups of options.
     var tall by remember { mutableIntStateOf(0) }
     // The page has to stay in view, above the keyboard too.
-    val high = if (side) Modifier.weight(1f) else Modifier.heightIn(max = if (keyboard) 168.dp else 300.dp)
+    val high = if (side) Modifier.weight(1f) else Modifier.heightIn(max = if (keyboard) 168.dp else (LocalConfiguration.current.screenHeightDp * 0.42f).dp.coerceIn(120.dp, 300.dp))
     Column(high.fillMaxWidth().verticalScroll(rememberScrollState())) {
         Column(
             Modifier.fillMaxWidth().heightIn(min = with(density) { tall.toDp() }).onSizeChanged { if (it.height > tall) tall = it.height }.padding(horizontal = 4.dp, vertical = 6.dp),
