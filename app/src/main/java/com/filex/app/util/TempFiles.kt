@@ -30,6 +30,7 @@ object TempFiles {
         File(ctx.filesDir, "live").listFiles()?.filter { !File(it, "draft.json").exists() && now - it.lastModified() > DAY }?.forEach { FileTrees.delete(it) }
         trim(File(ctx.cacheDir, "teledrive-open"), 300 * MB)
         trim(File(ctx.cacheDir, "docs"), 500 * MB)
+        trim(File(ctx.cacheDir, com.filex.app.ui.common.KEPT), 60 * MB)
     }
 
     /** Deletes the oldest entries of [dir] until it holds at most [maxBytes]; never [keep]. */

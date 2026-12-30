@@ -201,7 +201,8 @@ fun FileIcon(item: FileItem, size: Dp, thumbnails: Boolean) {
             // Built once per file (and rebuilt when the file changes, so edited pictures refresh).
             val request = androidx.compose.runtime.remember(item.path, item.lastModified, item.size) {
                 // Files only root / Shizuku can read (Android/data, /data…) get previews through them, like MT Manager.
-                val model: Any = if (zipPicture || com.filex.app.ui.common.needsHelper(item.path)) com.filex.app.ui.common.FsImage(item.path, item.lastModified, item.size) else File(item.path)
+                // A video's preview is kept once it's made; see there.
+                val model: Any = if (zipPicture || kind == FileKind.VIDEO || com.filex.app.ui.common.needsHelper(item.path)) com.filex.app.ui.common.FsImage(item.path, item.lastModified, item.size) else File(item.path)
                 ImageRequest.Builder(ctx).data(model).size(160)
                     .memoryCacheKey("thumb:${item.path}:${item.lastModified}:${item.size}").build()
             }

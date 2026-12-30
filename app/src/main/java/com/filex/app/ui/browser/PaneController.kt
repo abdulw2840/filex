@@ -311,15 +311,20 @@ class PaneController(
                 val queue = ArrayDeque<String>().apply { add(root) }
                 // Bind mounts and links can make the same folder show up under several paths: each real folder is walked once.
                 val visited = HashSet<String>()
+                val together = if (RemotePaths.isInside(root)) 1 else 4
                 while (queue.isNotEmpty() && found.size < 5000) {
                     currentCoroutineContext().ensureActive()
-                    val dir = queue.removeFirst()
-                    // Same device + inode = same folder (catches bind mounts); else the resolved path.
-                    val key = runCatching {
-                        java.nio.file.Files.readAttributes(java.io.File(dir).toPath(), java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS).fileKey()?.toString()
-                    }.getOrNull() ?: runCatching { java.io.File(dir).canonicalPath }.getOrDefault(dir)
-                    if (!visited.add(key)) continue
-                    val children = try { fs.list(dir) } catch (e: Exception) { continue }
+                    // Several folders are read side by side; what's in them is looked at one after the other.
+                    val some = List(minOf(together, queue.size)) { queue.removeFirst() }
+                    val children = some.map { dir ->
+                        async {
+                            // Same device + inode = same folder (catches bind mounts); else the resolved path.
+                            val key = runCatching {
+                                java.nio.file.Files.readAttributes(java.io.File(dir).toPath(), java.nio.file.attribute.BasicFileAttributes::class.java, java.nio.file.LinkOption.NOFOLLOW_LINKS).fileKey()?.toString()
+                            }.getOrNull() ?: runCatching { java.io.File(dir).canonicalPath }.getOrDefault(dir)
+                            if (!synchronized(visited) { visited.add(key) }) emptyList() else runCatching { fs.list(dir) }.getOrDefault(emptyList())
+                        }
+                    }.awaitAll().flatten()
                     for (c in children) {
                         if (found.size >= 5000) break
                         if (!showHidden && c.isHidden) continue

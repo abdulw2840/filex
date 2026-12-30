@@ -1401,11 +1401,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val dir = File(paths.first()).parentFile ?: return
         val title = (if (decrypt) "Decrypt " else "Encrypt ") + if (paths.size == 1) File(paths.first()).name else "${paths.size} files"
         toolTask(title, dir.path) {
+            val each = if (paths.size == 1) this else com.filex.app.core.tools.FileTools.OneOfMany(this)
+            if (paths.size > 1) setTotals(paths.size, paths.sumOf { File(it).length() })
             paths.forEach { p ->
                 val f = File(p)
                 runCatching {
-                    if (decrypt) com.filex.app.core.tools.FileTools.decrypt(f, password, f.parentFile!!, this)
-                    else com.filex.app.core.tools.FileTools.encrypt(f, password, f.parentFile!!, this)
+                    if (decrypt) com.filex.app.core.tools.FileTools.decrypt(f, password, f.parentFile!!, each)
+                    else com.filex.app.core.tools.FileTools.encrypt(f, password, f.parentFile!!, each)
                 }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e; if (paths.size == 1) throw e else warn("${f.name}: ${e.message}") }
             }
         }

@@ -34,6 +34,9 @@ import java.io.FileInputStream
  */
 data class FsImage(val path: String, val modified: Long, val size: Long)
 
+/** Folder in the cache with previews of videos. */
+const val KEPT = "video-previews"
+
 private val appFolderRx = Regex("/Android/(data|obb)(/|$)")
 
 /**
@@ -66,11 +69,40 @@ class FsImageFetcherFactory(private val fs: () -> FileSystem) : Fetcher.Factory<
     private companion object {
         /** Root runs one command at a time: a screenful of previews mustn't queue up in front of everything else. */
         val gate = Semaphore(2)
+        /** Videos filex can read by itself. */
+        val videos = Semaphore(3)
 
-        suspend fun load(d: FsImage, options: Options, fs: FileSystem): FetchResult? = gate.withPermit {
+        suspend fun load(d: FsImage, options: Options, fs: FileSystem): FetchResult? = (if (isVideo(d) && File(d.path).canRead()) videos else gate).withPermit {
             withContext(Dispatchers.IO) {
                 val name = d.path.substringAfterLast('/')
-                if (FileTypes.kindOf(FileItem(d.path, name, false, d.size, 0)) == FileKind.VIDEO) video(d, options, fs) else image(d, name, fs)
+                if (!isVideo(d)) return@withContext image(d, name, fs)
+                val kept = keptAt(d, options)
+                val bmp = kept?.takeIf { it.isFile }?.let { android.graphics.BitmapFactory.decodeFile(it.path) } ?: video(d, options, fs)?.also { keep(it, kept) }
+                bmp?.let { ImageFetchResult(it.asImage(), isSampled = true, dataSource = DataSource.DISK) }
+            }
+        }
+
+        fun isVideo(d: FsImage) = FileTypes.kindOf(FileItem(d.path, d.path.substringAfterLast('/'), false, d.size, 0)) == FileKind.VIDEO
+
+        fun side(options: Options) = ((options.size.width as? Dimension.Pixels)?.px ?: 160).coerceIn(64, 512) * 2
+
+        /**
+         * Where the preview of a video is kept: finding a picture in a film takes long, and folders are opened again and again.
+         * Null for what's from the vault: nothing of it stays.
+         */
+        fun keptAt(d: FsImage, options: Options): File? {
+            if (com.filex.app.core.vault.Vault.isCopy(options.context, d.path)) return null
+            val key = java.security.MessageDigest.getInstance("SHA-1").digest("${d.path}|${d.modified}|${d.size}|${side(options)}".toByteArray()).joinToString("") { "%02x".format(it) }
+            return File(options.context.cacheDir, "$KEPT/$key.jpg")
+        }
+
+        fun keep(b: Bitmap, to: File?) {
+            if (to == null) return
+            runCatching {
+                to.parentFile?.mkdirs()
+                val part = File(to.parentFile, "${to.name}.${System.nanoTime()}.part")
+                val ok = runCatching { part.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 82, it) } }.getOrDefault(false)
+                if (!ok || !part.renameTo(to)) part.delete()
             }
         }
 
@@ -101,24 +133,23 @@ class FsImageFetcherFactory(private val fs: () -> FileSystem) : Fetcher.Factory<
         }
 
         /** First picture of the video; a big file is never copied: only the pieces the decoder asks for are read. */
-        fun video(d: FsImage, options: Options, fs: FileSystem): FetchResult? {
+        fun video(d: FsImage, options: Options, fs: FileSystem): Bitmap? {
             val r = MediaMetadataRetriever()
             var ranged: RangeSource? = null
             return try {
                 val f = File(d.path)
                 if (f.canRead()) r.setDataSource(f.path) else r.setDataSource(RangeSource(d.path, d.size, fs).also { ranged = it })
-                val max = ((options.size.width as? Dimension.Pixels)?.px ?: 160).coerceIn(64, 512) * 2
+                val max = side(options)
                 val frame = (if (android.os.Build.VERSION.SDK_INT >= 27) {
                     r.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, max, max)
                 } else {
                     r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 }) ?: return null
                 val scale = minOf(1f, max.toFloat() / maxOf(frame.width, frame.height))
-                val bmp = if (scale < 1f) {
+                if (scale < 1f) {
                     Bitmap.createScaledBitmap(frame, (frame.width * scale).toInt().coerceAtLeast(1), (frame.height * scale).toInt().coerceAtLeast(1), true)
                         .also { if (it !== frame) frame.recycle() }
                 } else frame
-                ImageFetchResult(bmp.asImage(), isSampled = true, dataSource = DataSource.DISK)
             } catch (e: Exception) {
                 null
             } finally {

@@ -179,12 +179,23 @@ object Trackers {
     fun count(context: Context, pkg: String, rec: Rec?): Count {
         val names = HashSet<String>()
         val blocked = HashSet<String>()
-        for ((ci, _) in components(context.packageManager, pkg)) {
-            val s = match(ci.name) ?: continue
-            names += s.name
-            if (rec != null && (ci.name in rec.ifw || ci.name in rec.pm)) blocked += s.name
+        for ((cls, tracker) in inside(context.packageManager, pkg)) {
+            names += tracker
+            if (rec != null && (cls in rec.ifw || cls in rec.pm)) blocked += tracker
         }
         return Count(names.size, blocked.size)
+    }
+
+    /** What's in an app only changes when it's updated: looked at once per version, not every time the list is opened. */
+    private val known = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Pair<String, String>>>>()
+
+    /** Class name to tracker name, for every tracker part in [pkg]. */
+    private fun inside(pm: PackageManager, pkg: String): List<Pair<String, String>> {
+        val version = runCatching { pm.getPackageInfo(pkg, 0).lastUpdateTime }.getOrNull()
+        known[pkg]?.takeIf { it.first == version }?.let { return it.second }
+        val found = components(pm, pkg).mapNotNull { (ci, _) -> match(ci.name)?.let { ci.name to it.name } }
+        if (version != null) known[pkg] = version to found
+        return found
     }
 
     /** Full report for one app, with what's blocked right now (read from the real rule file when root allows). */

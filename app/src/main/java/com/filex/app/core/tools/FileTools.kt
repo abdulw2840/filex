@@ -19,6 +19,9 @@ import javax.crypto.spec.PBEKeySpec
 object FileTools {
     private const val BUF = 256 * 1024
 
+    /** For one file of several: how many there are, and how big, is known already. */
+    class OneOfMany(task: TaskContext) : TaskContext by task { override fun setTotals(items: Int, bytes: Long) {} }
+
     private suspend fun pump(input: InputStream, out: OutputStream, ctx: TaskContext, limit: Long = Long.MAX_VALUE): Long {
         val buf = ByteArray(BUF)
         var total = 0L

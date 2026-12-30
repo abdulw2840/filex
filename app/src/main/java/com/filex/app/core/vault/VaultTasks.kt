@@ -64,6 +64,8 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
             paths.map(::File).filter { it.isDirectory }.forEach { d ->
                 com.filex.app.util.FileTrees.walk(d).asReversed().forEach { if (it.isDirectory && it.list()?.isEmpty() == true) it.delete() }
             }
+            // Nothing of what's hidden now may be seen elsewhere: previews of videos go, the others are made again.
+            if (files.isNotEmpty()) com.filex.app.util.FileTrees.delete(File(app.cacheDir, com.filex.app.ui.common.KEPT))
             MediaScannerConnection.scanFile(app, files.map { it.path }.toTypedArray(), null, null)
         }
     }
@@ -78,7 +80,11 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
             setTotals(items.size, items.sumOf { it.size })
             val written = ArrayList<String>()
             vault.working {
-                for (item in items) {
+                // Back on the storage for certain. They leave the vault a few at a time: its list is written anew each time.
+                val back = ArrayList<String>()
+                var since = System.currentTimeMillis()
+                fun commit() { if (back.isNotEmpty()) vault.remove(back.toList()); back.clear(); since = System.currentTimeMillis() }
+                try { for (item in items) {
                     currentCoroutineContext().ensureActive()
                     status(item.name)
                     val dir = toDir?.let(::File) ?: restoreDir(item.origin)
@@ -90,13 +96,13 @@ class VaultTasks(private val app: Context, private val vault: Vault, private val
                         runInterruptible { vault.extract(item, dest, forGood = !keep) { progressBytes(it) } }
                         written += dest.path
                         touched(dir.path)
-                        if (!keep) vault.remove(listOf(item.id))
+                        if (!keep) { back += item.id; if (back.size >= 40 || System.currentTimeMillis() - since > 3000) commit() }
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
                         warn("${item.name}: ${e.message}")
                     }
                     step(item.name)
-                }
+                } } finally { commit() }
             }
             MediaScannerConnection.scanFile(app, written.toTypedArray(), null, null)
         }
