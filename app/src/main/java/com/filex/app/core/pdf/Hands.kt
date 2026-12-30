@@ -45,7 +45,7 @@ internal object Hands {
             pool.shutdownNow()
             // Whoever comes next may close the PDF or delete files: what still runs is waited for, a cancelled one too.
             val stopped = Thread.interrupted()
-            try { pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            try { pool.awaitTermination(60, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
             if (stopped) Thread.currentThread().interrupt()
         }
     }

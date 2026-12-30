@@ -291,16 +291,19 @@ fun ComparePanel(ws: PdfWorkspace, onPick: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (b == null) OutlinedButton(onClick = onPick) { Text(if (a == null) "Choose PDFs" else "Choose PDF B") }
             else {
-                OutlinedButton(onClick = { ws.inputs = listOf(b, a!!); ws.password = "" }) { Text("Swap") }
-                TextButton(onClick = { ws.inputs = listOf(a!!); onPick() }) { Text("Change B") }
+                OutlinedButton(onClick = { val pa = ws.password; ws.inputs = listOf(b, a!!); ws.password = ws.passwordB; ws.passwordB = pa }) { Text("Swap") }
+                TextButton(onClick = { ws.replaceB = true; onPick() }) { Text("Change B") }
             }
         }
+        val lockedB by produceState(false, b) { value = b != null && withContext(Dispatchers.IO) { runCatching { com.filex.app.core.pdf.PdfOpen.open(b).close() }.exceptionOrNull() is SecurityException } }
+        if (ws.needsPassword || ws.info?.encrypted == true) PasswordField(ws.password, "Password of A") { ws.password = it }
+        if (lockedB) PasswordField(ws.passwordB, "Password of B") { ws.passwordB = it }
         Hint("The report (a text file) lists, page by page, the lines that are only in A (−) or only in B (+).")
     }
     SideEffect {
         ws.factory = { o, _, _ ->
             val first = req(ws)
-            CompareJob(first, ws.inputs.getOrNull(1) ?: need("Choose a second PDF to compare with"), o, ws.password.ifEmpty { null })
+            CompareJob(first, ws.inputs.getOrNull(1) ?: need("Choose a second PDF to compare with"), o, ws.password.ifEmpty { null }, ws.passwordB.ifEmpty { null })
         }
     }
 }
@@ -333,8 +336,8 @@ fun BookmarksPanel(ws: PdfWorkspace) {
                 OutlinedTextField(e.title, { items[i] = e.copy(title = it) }, singleLine = true, label = { Text("Title") }, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(6.dp))
                 // Its own text, so the box can be emptied while a new number is typed.
-                var pageText by remember(i, e.page) { mutableStateOf("${e.page + 1}") }
-                pageField(pageText, { v -> pageText = v; v.toIntOrNull()?.takeIf { it >= 1 }?.let { items[i] = e.copy(page = it - 1) } }, "Page", count, Modifier.width(76.dp))
+                var pageText by remember(i, e.page) { mutableStateOf(if (e.page < 0) "" else "${e.page + 1}") }
+                pageField(pageText, { v -> pageText = v; items[i] = e.copy(page = (v.toIntOrNull() ?: 0) - 1) }, "Page", count, Modifier.width(76.dp))
             }
             Row {
                 Spacer(Modifier.weight(1f))
@@ -353,7 +356,7 @@ fun BookmarksPanel(ws: PdfWorkspace) {
                 }) { Icon(Icons.Rounded.Delete, "Remove") }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 val page = ((items.lastOrNull()?.page ?: -1) + 1).coerceAtMost((count - 1).coerceAtLeast(0))
                 items.add(BookmarkEntry("Page ${page + 1}", page, 0))
@@ -367,7 +370,8 @@ fun BookmarksPanel(ws: PdfWorkspace) {
             val f = req(ws)
             unread?.let { need(it) }
             if (!loaded) need("Still reading the bookmarks…")
-            BookmarksJob(f, items.map { it.copy(page = it.page.coerceIn(0, (count - 1).coerceAtLeast(0))) }, o, ws.password.ifEmpty { null })
+            items.firstOrNull { it.page !in 0 until count }?.let { need("\"${it.title}\" needs a page between 1 and $count") }
+            BookmarksJob(f, items.toList(), o, ws.password.ifEmpty { null })
         }
     }
 }
@@ -555,14 +559,15 @@ fun AnnotatePanel(ws: PdfWorkspace) {
             tool = it
             color = (if (it == Pen.MARKER) 0xFFFFEB3B else 0xFF1565C0).toInt()
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             palette.forEach { c ->
                 val ci = c.toInt()
-                Box(
-                    Modifier.size(32.dp).clip(CircleShape).background(Color(ci))
-                        .border(if (ci == color) 3.dp else 1.dp, if (ci == color) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                        .clickable { color = ci },
-                )
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable { color = ci }, contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape).background(Color(ci))
+                            .border(if (ci == color) 3.dp else 1.dp, if (ci == color) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                    )
+                }
             }
         }
         if (tool == Pen.TEXT) {
@@ -573,7 +578,7 @@ fun AnnotatePanel(ws: PdfWorkspace) {
     }
     SectionCard("Page") {
         PageCanvas(ws, page, { page = it }) {
-            val mod = if (tool == Pen.TEXT) Modifier.pointerInput(page) {
+            val mod = if (tool == Pen.TEXT) Modifier.pointerInput(ws.primary to page) {
                 awaitEachGesture {
                     val down = awaitFirstDown(); down.consume()
                     noteAt = Offset(down.position.x / size.width, down.position.y / size.height)

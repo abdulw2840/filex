@@ -16,6 +16,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -99,44 +101,47 @@ private class PdfDoc(file: File) : AutoCloseable {
     /** Held while a page is open: closing waits for it, instead of pulling the file away from under it (that crashes Android's renderer). */
     private val lock = Any()
     private var closed = false
-    private val cache = LruCache<Int, ImageBitmap>(8)
+    /** By page and width: the same page is drawn anew when the phone is turned. */
+    private val cache = LruCache<Pair<Int, Int>, ImageBitmap>(8)
     private inline fun <R> whileOpen(block: () -> R): R = synchronized(lock) {
         if (closed) throw kotlinx.coroutines.CancellationException("closed")
         block()
     }
     val count = renderer.pageCount
+    /** Some files say a page has no size at all. */
+    private fun shape(w: Int, h: Int) = (w.coerceAtLeast(1).toFloat() / h.coerceAtLeast(1)).coerceIn(0.01f, 100f)
     /**
      * width/height per page. Only the first page is read up front (big PDFs used to open every page
      * before showing anything); the rest assume the same shape until measured in the background.
      */
     val ratios = androidx.compose.runtime.mutableStateListOf<Float>().apply {
         // A first page that can't be drawn doesn't keep the others from being shown.
-        val first = if (count > 0) runCatching { renderer.openPage(0).use { it.width.toFloat() / it.height.coerceAtLeast(1) } }.getOrDefault(0.7f) else 0.7f
+        val first = if (count > 0) runCatching { renderer.openPage(0).use { shape(it.width, it.height) } }.getOrDefault(0.7f) else 0.7f
         repeat(count) { add(first) }
     }
 
     /** Measures the remaining pages a few at a time, letting page renders go first. */
     suspend fun measureAll() {
         for (i in 1 until count) {
-            val r = withContext(Dispatchers.IO) { whileOpen { runCatching { renderer.openPage(i).use { it.width.toFloat() / it.height.coerceAtLeast(1) } }.getOrNull() } }
+            val r = withContext(Dispatchers.IO) { whileOpen { runCatching { renderer.openPage(i).use { shape(it.width, it.height) } }.getOrNull() } }
             if (r != null && r != ratios[i]) ratios[i] = r
             kotlinx.coroutines.yield()
         }
     }
 
     suspend fun render(index: Int, widthPx: Int): ImageBitmap {
-        cache.get(index)?.let { return it }
+        cache.get(index to widthPx)?.let { return it }
         val (bmp, ratio) = withContext(Dispatchers.IO) {
             whileOpen {
                 renderer.openPage(index).use { page ->
                     val (w, h) = com.filex.app.core.pdf.PdfRender.fit(page.width, page.height, widthPx.coerceIn(200, 2400))
                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(AColor.WHITE) }
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    bmp.asImageBitmap() to page.width.toFloat() / page.height.coerceAtLeast(1)
+                    bmp.asImageBitmap() to shape(page.width, page.height)
                 }
             }
         }
-        cache.put(index, bmp)
+        cache.put(index to widthPx, bmp)
         if (ratios[index] != ratio) ratios[index] = ratio
         return bmp
     }
@@ -166,8 +171,13 @@ private fun openCopy(pdf: File, password: String?): Pair<File?, PdfDoc> {
     }
 }
 
+/** Another PDF starts anew: nothing of the last one stays. */
 @Composable
-fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Unit = {}, onTools: () -> Unit) {
+fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Unit = {}, onTools: () -> Unit) =
+    androidx.compose.runtime.key(path) { Viewer(path, onClose, onLive, onTools) }
+
+@Composable
+private fun Viewer(path: String, onClose: () -> Unit, onLive: (page: Int) -> Unit, onTools: () -> Unit) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     var doc by remember { mutableStateOf<PdfDoc?>(null) }
@@ -210,6 +220,8 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Un
     DisposableEffect(layers) { onDispose { layers?.close() } }
     var selection by remember { mutableStateOf<TextSelection?>(null) }
     BackHandler(enabled = selection != null) { selection = null }
+    // The copy with comments on it counts its letters in its own way.
+    LaunchedEffect(layers) { selection = null }
     fun unlock(pw: String) {
         checking = true; pwError = null
         scope.launch {
@@ -233,6 +245,13 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Un
     var hits by remember { mutableStateOf<List<com.filex.app.core.pdf.PdfHit>>(emptyList()) }
     var current by remember { mutableIntStateOf(0) }
     var searching by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = finding && selection == null) { finding = false; query = "" }
+    /** To the page, and down to where on it the words are. */
+    suspend fun showHit(h: com.filex.app.core.pdf.PdfHit) {
+        val view = list.layoutInfo.viewportSize
+        val tall = view.width / (doc?.ratios?.getOrNull(h.page) ?: 0.7f)
+        list.animateScrollToItem(h.page, if (tall <= view.height) 0 else (tall * h.top - view.height * 0.35f).roundToInt().coerceAtLeast(0))
+    }
     LaunchedEffect(query, doc) {
         hits = emptyList(); current = 0
         if (query.trim().length < 2 || doc == null) { searching = null; return@LaunchedEffect }
@@ -245,7 +264,7 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Un
             }
         }.getOrDefault(emptyList())
         searching = null
-        hits.firstOrNull()?.let { list.animateScrollToItem(it.page) }
+        hits.firstOrNull()?.let { showHit(it) }
     }
     /** A tapped link: web links open in the browser, links inside the document jump to their page. */
     fun openLink(t: PdfLinkTarget) {
@@ -276,7 +295,8 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Un
     fun go(delta: Int) {
         if (hits.isEmpty()) return
         current = (current + delta + hits.size) % hits.size
-        scope.launch { list.animateScrollToItem(hits[current].page) }
+        val h = hits[current]
+        scope.launch { showHit(h) }
     }
 
     Scaffold(
@@ -286,7 +306,7 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Un
                 title = {
                     Column {
                         Text(PathUtils.name(path), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleMedium)
-                        doc?.let { Text("Page $page of ${it.count}", style = MaterialTheme.typography.labelSmall) }
+                        doc?.takeIf { it.count > 0 }?.let { Text("Page $page of ${it.count}", style = MaterialTheme.typography.labelSmall) }
                     }
                 },
                 actions = {
@@ -306,6 +326,9 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Un
             androidx.compose.material3.OutlinedTextField(
                 query, { query = it }, singleLine = true, placeholder = { Text("Find in document") },
                 shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.weight(1f),
+                trailingIcon = if (query.isEmpty()) null else ({ IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear") } }),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { go(1) }),
                 supportingText = {
                     Text(searching ?: if (query.trim().length < 2) "Type at least 2 letters" else if (hits.isEmpty()) "No matches" else "${current + 1} of ${hits.size} · page ${hits[current].page + 1}")
                 },
@@ -318,6 +341,7 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Un
             when {
                 error != null -> Text(error!!, Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.error)
                 d == null -> LoadingIndicator(Modifier.align(Alignment.Center))
+                d.count == 0 -> Text("This PDF has no pages", Modifier.align(Alignment.Center).padding(24.dp))
                 else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     LaunchedEffect(d) { d.measureAll() }
                     val widthPx = with(LocalDensity.current) { maxWidth.toPx() * 1.5f }.toInt()
@@ -330,7 +354,7 @@ fun PdfViewerScreen(path: String, onClose: () -> Unit, onLive: (page: Int) -> Un
                     ) {
                         items(d.count) { i ->
                             var broken by remember(d, i) { mutableStateOf(false) }
-                            val bmp by produceState<ImageBitmap?>(null, d, i) {
+                            val bmp by produceState<ImageBitmap?>(null, d, i, widthPx) {
                                 try { value = d.render(i, widthPx) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { broken = true }
                             }
                             Box(Modifier.fillMaxWidth().aspectRatio(d.ratios[i]).background(Color.White)) {
@@ -473,12 +497,11 @@ private fun PageText(
             val wPx = constraints.maxWidth.toFloat()
             val hPx = constraints.maxHeight.toFloat()
             if (first != null && last != null) {
-                SelectionHandle(Offset(first.left * wPx, first.bottom * hPx), tint) { p ->
-                    l.charAt(p.x / wPx, p.y / hPx)?.let { j -> onSelect(TextSelection(index, j, sel.range.last)) }
-                }
-                SelectionHandle(Offset(last.right * wPx, last.bottom * hPx), tint) { p ->
-                    l.charAt(p.x / wPx, p.y / hPx)?.let { j -> onSelect(TextSelection(index, sel.range.first, j)) }
-                }
+                // The end that isn't held stays where it is, also when the finger goes past it.
+                var fixed by remember { mutableIntStateOf(0) }
+                fun to(p: Offset) { l.charAt(p.x / wPx, p.y / hPx)?.let { j -> onSelect(TextSelection(index, fixed, j)) } }
+                SelectionHandle(Offset(first.left * wPx, first.bottom * hPx), tint, onStart = { fixed = sel.range.last }, onDrag = ::to)
+                SelectionHandle(Offset(last.right * wPx, last.bottom * hPx), tint, onStart = { fixed = sel.range.first }, onDrag = ::to)
             }
         }
     }
@@ -486,25 +509,27 @@ private fun PageText(
 
 /** A round drag handle hanging below [at] (a corner of the selection); [onDrag] gets the line the finger points at. */
 @Composable
-internal fun SelectionHandle(at: Offset, color: Color, onDrag: (Offset) -> Unit) {
+internal fun SelectionHandle(at: Offset, color: Color, onStart: () -> Unit, onDrag: (Offset) -> Unit) {
     val density = LocalDensity.current
-    val half = with(density) { 18.dp.toPx() }
+    val half = with(density) { 24.dp.toPx() }
+    val above = with(density) { 25.dp.toPx() }
     val origin by rememberUpdatedState(Offset(at.x - half, at.y))
     val drag by rememberUpdatedState(onDrag)
+    val start by rememberUpdatedState(onStart)
     Box(
-        Modifier.offset { IntOffset(origin.x.roundToInt(), origin.y.roundToInt()) }.size(36.dp)
+        Modifier.offset { IntOffset(origin.x.roundToInt(), origin.y.roundToInt()) }.size(48.dp)
             .pointerInput(Unit) {
-                detectDragGestures { change, _ ->
+                detectDragGestures(onDragStart = { start() }) { change, _ ->
                     change.consume()
                     // The finger is below the text it's moving: aim a little above it.
                     val p = origin + change.position
-                    drag(Offset(p.x, p.y - half * 1.4f))
+                    drag(Offset(p.x, p.y - above))
                 }
             },
     ) {
         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            drawLine(color, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height * 0.35f), strokeWidth = 2.dp.toPx())
-            drawCircle(color, radius = size.width * 0.26f, center = Offset(size.width / 2, size.height * 0.55f))
+            drawLine(color, Offset(size.width / 2, 0f), Offset(size.width / 2, 12.6.dp.toPx()), strokeWidth = 2.dp.toPx())
+            drawCircle(color, radius = 9.4.dp.toPx(), center = Offset(size.width / 2, 19.8.dp.toPx()))
         }
     }
 }
@@ -513,20 +538,23 @@ internal fun SelectionHandle(at: Offset, color: Color, onDrag: (Offset) -> Unit)
 internal fun PdfPasswordDialog(name: String, error: String?, checking: Boolean, onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
     var pw by remember { mutableStateOf("") }
     var show by remember { mutableStateOf(false) }
+    // What was wrong with the last one says nothing about what's typed now.
+    var typed by remember(error, checking) { mutableStateOf(false) }
+    val wrong = error.takeIf { !typed }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(androidx.compose.material.icons.Icons.Rounded.Lock, null) },
         title = { Text("Password required") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("\"$name\" is protected. Enter its password to open it.", style = MaterialTheme.typography.bodyMedium)
                 androidx.compose.material3.OutlinedTextField(
-                    pw, { pw = it }, singleLine = true, label = { Text("Password") }, isError = error != null,
-                    supportingText = error?.let { { Text(it) } },
+                    pw, { pw = it; typed = true }, singleLine = true, label = { Text("Password") }, isError = wrong != null,
+                    supportingText = wrong?.let { { Text(it) } },
                     visualTransformation = if (show) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     trailingIcon = { androidx.compose.material3.TextButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Show") } },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (pw.isNotEmpty()) onSubmit(pw) }),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (pw.isNotEmpty() && !checking) onSubmit(pw) }),
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 )
             }

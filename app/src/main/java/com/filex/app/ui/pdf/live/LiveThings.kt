@@ -133,7 +133,7 @@ private fun PictureLooks(s: LiveSession, m: LivePicture) {
     Looks(m.tone, emptySet(), { s.settle(); s.enhance(m, it) }) { look, mod ->
         Box(mod, contentAlignment = Alignment.Center) {
             small[look]?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-            if (look != null && look == s.enhancing) LoadingIndicator(Modifier.size(32.dp))
+            if (look != null && s.enhancing == m.id to look) LoadingIndicator(Modifier.size(32.dp))
         }
     }
 }

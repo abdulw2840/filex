@@ -87,6 +87,11 @@ class PdfWorkspace(val tool: PdfTool, initial: List<File>, private val fallbackD
     var outName by mutableStateOf(defaultName())
     /** True when the tool writes several files (split every N, PDF → images): name is a base name. */
     var folderMode by mutableStateOf(tool.folderOutput)
+    /** What the one file it makes ends with; empty: a folder. */
+    var ext by mutableStateOf(tool.outputExt)
+    /** Comparing: the password of the second PDF, and that another one is being chosen in its place. */
+    var passwordB by mutableStateOf("")
+    var replaceB = false
     /** Set by the tool panel: builds the job, or throws IllegalArgumentException with a message for the user. */
     var factory: ((outFile: File, outDir: File, baseName: String) -> PdfJob)? = null
 
@@ -106,10 +111,12 @@ class PdfWorkspace(val tool: PdfTool, initial: List<File>, private val fallbackD
 
     /** Final output file (never overwrites: adds " (1)" etc. when the name exists). */
     fun outFile(): File {
-        val ext = tool.outputExt
-        val name = outName.trim().removeSuffix(".$ext").ifEmpty { defaultName() }
+        val name = baseName().ifEmpty { defaultName() }
         return PdfTools.unique(File(outDir), if (ext.isEmpty()) name else "$name.$ext")
     }
+
+    /** What was typed, without the ending filex adds. */
+    fun baseName(): String = outName.trim().let { if (ext.isNotEmpty() && it.endsWith(".$ext", ignoreCase = true)) it.dropLast(ext.length + 1) else it }
 
     fun nameError(): String? = PathUtils.validateName(outName.trim())
 
@@ -216,7 +223,7 @@ fun PasswordField(value: String, label: String, next: Boolean = false, onChange:
 @Composable
 fun OutputFields(ws: PdfWorkspace, onBrowse: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        val ext = ws.tool.outputExt
+        val ext = ws.ext
         val err = ws.nameError()
         OutlinedTextField(
             ws.outName, { ws.outName = it }, singleLine = true,

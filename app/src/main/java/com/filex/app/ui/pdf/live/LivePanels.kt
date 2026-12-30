@@ -281,15 +281,16 @@ private fun HidePanel(s: LiveSession, head: Head, body: Body) {
             var word by remember { mutableStateOf("") }
             val clean = word.trim()
             val short = clean.isNotEmpty() && PdfSearch.squash(clean).length < 2
-            fun add() { if (clean.isNotEmpty() && !short && s.doc.words.none { PdfSearch.squash(it) == PdfSearch.squash(clean) }) { s.edit { it.copy(words = it.words + clean) }; word = "" } }
+            val there = !short && clean.isNotEmpty() && s.doc.words.any { PdfSearch.squash(it) == PdfSearch.squash(clean) }
+            fun add() { if (clean.isNotEmpty() && !short && !there) { s.edit { it.copy(words = it.words + clean) }; word = "" } }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     word, { word = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Word or phrase") }, isError = short,
-                    supportingText = if (short) ({ Text("At least 2 letters") }) else null, shape = MaterialTheme.shapes.large,
+                    supportingText = if (short) ({ Text("At least 2 letters") }) else if (there) ({ Text("Already in the list") }) else null, shape = MaterialTheme.shapes.large,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }),
                 )
                 Spacer(Modifier.width(8.dp))
-                FilledTonalIconButton(onClick = ::add, enabled = clean.isNotEmpty() && !short, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Add, "Black out this word") }
+                FilledTonalIconButton(onClick = ::add, enabled = clean.isNotEmpty() && !short && !there, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Add, "Black out this word") }
             }
             if (s.doc.words.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 s.doc.words.forEach { w ->
@@ -343,8 +344,8 @@ private fun WatermarkPanel(s: LiveSession, does: LiveActions, head: Head, body: 
                 }
                 Dots(inks, w.color) { c -> now { it.copy(color = c) } }
             } else Row(Modifier.fillMaxWidth().height(100.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = does.watermarkPicture, modifier = Modifier.weight(1f)) { Text("Another picture", maxLines = 1) }
-                FilledTonalButton(onClick = { now { it.copy(image = null) } }, modifier = Modifier.weight(1f)) { Text("Text instead", maxLines = 1) }
+                FilledTonalButton(onClick = does.watermarkPicture, modifier = Modifier.weight(1f)) { Text("Another picture", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                FilledTonalButton(onClick = { now { it.copy(image = null) } }, modifier = Modifier.weight(1f)) { Text("Text instead", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
             }
             1 -> {
                 SlideRow("Visible", percent(w.opacity), w.opacity, 0.05f..1f, s::settle) { v -> set { it.copy(opacity = v) } }
@@ -424,7 +425,7 @@ private fun Spots(number: String, value: Anchor?, onPick: (Anchor) -> Unit) {
             for (a in row) {
                 val on = a == value
                 Box(
-                    Modifier.weight(1f).height(35.dp).clip(RoundedCornerShape(13.dp)).background(if (on) cs.secondaryContainer else Color.Transparent)
+                    Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(13.dp)).background(if (on) cs.secondaryContainer else Color.Transparent)
                         .selectable(on, role = Role.RadioButton) { onPick(a) }.semantics { contentDescription = a.label }.padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center,
                 ) { OneLine(number, if (on) cs.onSecondaryContainer else cs.onSurfaceVariant, size = 13.sp, strong = on) }
@@ -470,7 +471,7 @@ private fun Line(label: String, text: String, side: Int, onText: (String) -> Uni
         Segments(sides, side, Modifier.width(132.dp), onSide)
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for ((name, what) in listOf("Page" to "{n}", "Pages" to "{total}", "Date" to "{date}", "File" to "{file}")) Surface(
-                onClick = { insert(what) }, modifier = Modifier.weight(1f).height(40.dp), shape = CircleShape, color = Color.Transparent, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                onClick = { insert(what) }, modifier = Modifier.weight(1f).height(48.dp), shape = CircleShape, color = Color.Transparent, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) { Box(Modifier.padding(horizontal = 6.dp), contentAlignment = Alignment.Center) { OneLine(name, MaterialTheme.colorScheme.onSurface, size = 13.sp) } }
         }
     }

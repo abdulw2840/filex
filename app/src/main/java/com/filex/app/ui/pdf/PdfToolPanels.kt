@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -102,7 +103,7 @@ fun ToolPanel(ws: PdfWorkspace, onPickMore: () -> Unit) {
         PdfTool.PDF_TO_TEXT -> SimplePanel(ws, "Extracts the text layer. Scanned PDFs (photos of pages) have no text to extract.") { o, _, _ ->
             PdfJob.ToText(req(ws), o, ws.password.ifEmpty { null })
         }
-        PdfTool.EXTRACT_IMAGES -> SimplePanel(ws, "Saves every picture inside the PDF into a new folder, once each. Photos come out exactly as stored; other pictures as PNG.") { _, dir, base ->
+        PdfTool.EXTRACT_IMAGES -> SimplePanel(ws, "Saves every picture inside the PDF into a new folder, once each. Photos come out exactly as stored; see-through pictures and those in printing colours as PNG.") { _, dir, base ->
             PdfJob.ExtractImages(req(ws), dir, base, ws.password.ifEmpty { null })
         }
         PdfTool.PAGES_PER_SHEET -> PagesPerSheetPanel(ws)
@@ -167,7 +168,7 @@ private fun FileListCard(ws: PdfWorkspace, title: String, images: Boolean, onAdd
                     Surface(shape = RoundedCornerShape(14.dp), shadowElevation = elevation,
                         color = if (dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
                         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.DragIndicator, "Drag to reorder", Modifier.draggableHandle().padding(4.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(Icons.Rounded.DragIndicator, "Drag to reorder", Modifier.draggableHandle().size(48.dp).padding(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("${i + 1}", Modifier.width(22.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                             if (images) AsyncImage(f, null, Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                             else Icon(Icons.Rounded.PictureAsPdf, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.error)
@@ -280,7 +281,7 @@ private fun OrganizePanel(ws: PdfWorkspace) {
                         color = if (dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                         modifier = Modifier.longPressDraggableHandle(onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }),
                     ) {
-                        Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Box {
                                 Thumb(ws.preview, orig, 92.dp, 124.dp, rot[orig] ?: 0)
                                 Text("${pos + 1}", Modifier.align(Alignment.TopStart).padding(3.dp).clip(RoundedCornerShape(6.dp))
@@ -342,16 +343,16 @@ private fun RasterizePanel(ws: PdfWorkspace, grayscale: Boolean) {
     }
     if (!grayscale) SectionCard("Method") {
         listOf(true to "Keep text (recommended)", false to "Flatten pages (smallest)").forEach { (v, label) ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.RadioButton(keepText == v, { keepText = v })
+            Row(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).selectable(keepText == v, role = androidx.compose.ui.semantics.Role.RadioButton) { keepText = v }, verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.RadioButton(keepText == v, null, Modifier.padding(horizontal = 12.dp))
                 Text(label, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
     SectionCard(if (grayscale) "Quality" else "Compression") {
         CompressPreset.entries.forEach { p ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.RadioButton(preset == p, { preset = p })
+            Row(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).selectable(preset == p, role = androidx.compose.ui.semantics.Role.RadioButton) { preset = p }, verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.RadioButton(preset == p, null, Modifier.padding(horizontal = 12.dp))
                 Text(p.label, style = MaterialTheme.typography.bodyMedium)
             }
         }
@@ -450,7 +451,7 @@ private fun ToImagesPanel(ws: PdfWorkspace) {
         Text("Format", style = MaterialTheme.typography.labelMedium)
         com.filex.app.ui.common.OptionGrid(listOf(false to "PNG (sharpest)", true to "JPG (smaller)"), jpeg) { jpeg = it }
         Text("Save as", style = MaterialTheme.typography.labelMedium)
-        com.filex.app.ui.common.OptionGrid(listOf(false to "Folder of images", true to "One ZIP file"), zip) { zip = it }
+        com.filex.app.ui.common.OptionGrid(listOf(false to "Folder of images", true to "One ZIP file"), zip) { zip = it; ws.folderMode = !it; ws.ext = if (it) "zip" else "" }
         val count = ws.info?.pages
         val err = if (count != null && pages.isNotBlank()) runCatching { PdfTools.parsePages(pages, count); null }.getOrElse { it.message } else null
         OutlinedTextField(pages, { pages = it }, singleLine = true, label = { Text("Pages (empty = all)") }, isError = err != null,

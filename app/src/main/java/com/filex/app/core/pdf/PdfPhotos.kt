@@ -85,11 +85,16 @@ internal object PdfPhotos {
 
     /** About how much memory the biggest photo on [page] takes while it's worked on. */
     fun weight(page: PDPage): Long = runCatching {
-        val l = things(page.resources) ?: return@runCatching 0L
-        l.keySet().maxOfOrNull { k ->
+        val seen = Collections.newSetFromMap(IdentityHashMap<COSBase, Boolean>())
+        fun most(l: COSDictionary?, depth: Int): Long = if (l == null || depth > 12 || !seen.add(l)) 0L else l.keySet().maxOfOrNull { k ->
             val x = l.getDictionaryObject(k) as? COSStream
-            if (x == null || kind(x) != "Image") 0L else minOf(x.getInt(COSName.WIDTH, 0).toLong() * x.getInt(COSName.HEIGHT, 0), PdfPictures.MOST) * 4
+            when (x?.let(::kind)) {
+                "Image" -> minOf(x.getInt(COSName.WIDTH, 0).toLong() * x.getInt(COSName.HEIGHT, 0), PdfPictures.MOST) * 4
+                "Form" -> most((x.getDictionaryObject(COSName.RESOURCES) as? COSDictionary)?.getDictionaryObject(COSName.XOBJECT) as? COSDictionary, depth + 1)
+                else -> 0L
+            }
         } ?: 0L
+        most(things(page.resources), 0)
     }.getOrDefault(0L).coerceAtLeast(24L shl 20)
 
     /** [but]: things that were drawn into the page only to show it. */

@@ -10,7 +10,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -241,7 +243,8 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
         AnimatedVisibility(r.finding && !r.alone, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
                 OutlinedTextField(
-                    r.query, { r.query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Find in document") }, shape = MaterialTheme.shapes.extraLarge,
+                    r.query, { r.query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Find in document") },
+                    trailingIcon = if (r.query.isEmpty()) null else ({ IconButton(onClick = { r.query = "" }) { Icon(Icons.Rounded.Close, "Clear") } }), shape = MaterialTheme.shapes.extraLarge,
                     supportingText = { Text(r.searching ?: if (r.query.trim().length < 2) "Type at least 2 letters" else if (r.found.isEmpty()) "No matches" else "${r.at + 1} of ${r.found.size} · page ${s.doc.indexOf(r.found[r.at].page) + 1}") },
                 )
                 // Beside the field, not beside the line under it.
@@ -263,7 +266,7 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
             if (r.chosen != null) Surface(
                 shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh, shadowElevation = 6.dp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
             ) {
-                Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { withText { Intents.copyText(context, "PDF text", it, secret = s.fromVault); r.chosen = null } }) { Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Copy") }
                     TextButton(onClick = {
                         val c = r.chosen ?: return@TextButton
@@ -406,8 +409,11 @@ private fun ReadPage(s: LiveSession, r: LiveReading, p: LivePage, index: Int, ro
             val lines = l.highlight(c.range).map { it.inWidths(at.map.ratio) }
             val first = lines.firstOrNull(); val last = lines.lastOrNull()
             if (first != null && last != null) {
-                ReadHandle(at.toScreen(first.left, first.bottom), cs.primary) { q -> at.toPage(q).let { l.charAt(it.x, it.y / at.map.ratio) }?.let { r.chosen = c.copy(anchor = it, focus = c.range.last) } }
-                ReadHandle(at.toScreen(last.right, last.bottom), cs.primary) { q -> at.toPage(q).let { l.charAt(it.x, it.y / at.map.ratio) }?.let { r.chosen = c.copy(anchor = c.range.first, focus = it) } }
+                // The end that isn't held stays where it is, also when the finger goes past it.
+                var fixed by remember { mutableIntStateOf(0) }
+                fun to(q: Offset) { at.toPage(q).let { l.charAt(it.x, it.y / at.map.ratio) }?.let { r.chosen = c.copy(anchor = fixed, focus = it) } }
+                com.filex.app.ui.pdf.SelectionHandle(at.toScreen(first.left, first.bottom), cs.primary, onStart = { fixed = c.range.last }, onDrag = ::to)
+                com.filex.app.ui.pdf.SelectionHandle(at.toScreen(last.right, last.bottom), cs.primary, onStart = { fixed = c.range.first }, onDrag = ::to)
             }
         }
     }
@@ -415,10 +421,7 @@ private fun ReadPage(s: LiveSession, r: LiveReading, p: LivePage, index: Int, ro
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.mark(b: PdfBox, c: Color) = drawRect(c, Offset(b.left, b.top), Size(b.right - b.left, b.bottom - b.top))
 
-@Composable
-private fun ReadHandle(at: Offset, color: Color, onDrag: (Offset) -> Unit) = com.filex.app.ui.pdf.SelectionHandle(at, color, onDrag)
-
-/** Bookmarks: jump to one, add the page that's open, rename or remove them. */
+/** Bookmarks: jump to one, add the page that's open or remove them. */
 @Composable
 private fun ContentsSheet(s: LiveSession, onDismiss: () -> Unit) {
     var adding by remember { mutableStateOf(false) }

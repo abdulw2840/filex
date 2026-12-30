@@ -587,6 +587,8 @@ object PdfTools {
                 else if (jpeg != null) {
                     val new = jpeg.into(doc)
                     PdfPictures.profile(x.img)?.let { c -> new.cosObject.setItem(com.tom_roush.pdfbox.cos.COSName.COLORSPACE, c) }
+                    // The layer it's on: a hidden one stays hidden.
+                    x.img.cosObject.getItem(com.tom_roush.pdfbox.cos.COSName.OC)?.let { c -> new.cosObject.setItem(com.tom_roush.pdfbox.cos.COSName.OC, c) }
                     for (p in x.places) { p.res.put(p.name, new); shrunk++ }
                 }
             },
@@ -638,6 +640,7 @@ object PdfTools {
         val seen = java.util.IdentityHashMap<Any, Boolean>()
         var saved = 0
         var skipped = 0
+        var raw = 0
         fun save(img: PDImageXObject, page: Int) {
             val name = "${j.baseName}_p${(page + 1).toString().padStart(3, '0')}_${(saved + 1).toString().padStart(3, '0')}"
             val room = com.filex.app.core.fs.SpaceGuard { folder.usableSpace }
@@ -650,7 +653,7 @@ object PdfTools {
                     val big = img.width.toLong() * img.height > 40_000_000
                     val bmp = if (big) null else PdfPictures.whole(img) ?: PdfPictures.drawn(img)
                     if (bmp != null) try { File(folder, "$name.png").outputStream().use { check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) } } finally { bmp.recycle() }
-                    else if (img.suffix == "jpg") asIs()
+                    else if (img.suffix == "jpg") { asIs(); raw++ }
                     else error(if (big) "too big" else "unreadable")
                 }
             }.onFailure { if (it is InterruptedException || Thread.currentThread().isInterrupted) throw InterruptedException() }.isSuccess
@@ -672,6 +675,7 @@ object PdfTools {
             folder.deleteRecursively()
             throw IllegalStateException(if (skipped > 0) "The pictures in this PDF are in a format this phone can't read" else "This PDF has no pictures inside")
         }
+        if (raw > 0) task.warn("$raw picture${if (raw == 1) " was" else "s were"} saved just as stored: colours or see-through parts may look different from the PDF")
         if (skipped > 0) task.warn("$skipped picture${if (skipped == 1) "" else "s"} couldn't be read (or ${if (skipped == 1) "is" else "are"} too big) and ${if (skipped == 1) "was" else "were"} left out")
         listOf(folder)
     }
@@ -884,7 +888,10 @@ object PdfTools {
     /** Where a readable copy of [file] may lie while it's looked at. What's from the vault stays in the folder that's wiped when the vault locks. */
     internal fun placeFor(file: File): File {
         val cache = File(System.getProperty("java.io.tmpdir") ?: throw java.io.IOException("No temporary folder"))
-        return file.parentFile?.takeIf { it.startsWith(File(cache, com.filex.app.core.vault.Vault.VIEW)) && it.isDirectory } ?: cache
+        val vault = file.parentFile?.takeIf { it.startsWith(File(cache, com.filex.app.core.vault.Vault.VIEW)) } ?: return cache
+        // Locked meanwhile: then there's no place for it at all.
+        if (!vault.isDirectory) throw java.io.IOException("The vault was locked")
+        return vault
     }
 
     /** A page bitmap at [scale], capped at about 24 megapixels so huge pages (posters, plans) can't run out of memory. */

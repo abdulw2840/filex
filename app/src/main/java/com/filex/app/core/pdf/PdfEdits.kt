@@ -59,7 +59,7 @@ data class HeaderFooterJob(
     val fontSize: Float, val skipFirst: Boolean, val out: File, override val password: String?,
 ) : PdfJob
 data class TextToPdfJob(val input: File, val paper: String, val fontSize: Float, val out: File, override val password: String? = null) : PdfJob
-data class CompareJob(val a: File, val b: File, val out: File, override val password: String?) : PdfJob
+data class CompareJob(val a: File, val b: File, val out: File, override val password: String?, val passwordB: String? = null) : PdfJob
 data class BookmarksJob(val input: File, val items: List<BookmarkEntry>, val out: File, override val password: String?) : PdfJob
 data class FillFormJob(val input: File, val values: Map<String, String>, val flatten: Boolean, val out: File, override val password: String?) : PdfJob
 /** [mustFind]: an error when there's nothing to black out. [colors]: areas covered in another colour than black. */
@@ -362,7 +362,7 @@ internal object PdfEdits {
     private fun compare(j: CompareJob, task: TaskContext): File {
         val a = PdfTools.load(j.a, j.password)
         val b = try {
-            runCatching { PdfTools.load(j.b, j.password) }.getOrElse { PdfTools.load(j.b, null) }
+            runCatching { PdfTools.load(j.b, j.passwordB ?: j.password) }.getOrElse { PdfTools.load(j.b, null) }
         } catch (e: Throwable) {
             a.close(); throw IllegalArgumentException("Can't read ${j.b.name}: ${e.message}")
         }

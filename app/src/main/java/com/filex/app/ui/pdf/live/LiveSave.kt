@@ -129,7 +129,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
     fun save() {
         // As chosen now: this can be closed and opened again while it's still saving.
         val what = kind; val into = File(dir)
-        val base = name.trim().removeSuffix(".pdf").removeSuffix(what.ext).ifEmpty { "document" }
+        val base = name.trim().without(".pdf").without(what.ext).ifEmpty { "document" }
         val out = PdfTools.unique(into, base + what.ext)
         val saving = s.doc
         val files = s.sources.associate { it.id to it.still(it.plain) }
@@ -220,7 +220,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         PasswordField(password, "Password", next = true) { password = it }
                                         PasswordField(again, "Repeat password") { again = it }
-                                        if (again.isNotEmpty() && password != again) Text("The passwords don't match", color = cs.error, style = MaterialTheme.typography.bodySmall)
+                                        lockError?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
                                         FxSwitchRow("Allow printing", null, print) { print = it }
                                         FxSwitchRow("Allow copying text", null, copy) { copy = it }
                                         FxSwitchRow("Allow changes", null, change) { change = it }
@@ -238,6 +238,8 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
     }
     if (folders) FolderPickerDialog(graph.fs, dir, onDismiss = { folders = false }, memoryKey = "pdf.live") { dir = it; folders = false }
 }
+
+private fun String.without(end: String) = if (end.isNotEmpty() && endsWith(end, ignoreCase = true)) dropLast(end.length) else this
 
 /** Android 8 gives the first field of a new sheet the keyboard by itself, and that would cover the choices below it. */
 @Composable

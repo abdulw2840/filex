@@ -40,8 +40,7 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
             is COSName -> hit(v.name)
             is COSArray -> v.any { saysIt(it, seen, depth + 1) }
             is COSDictionary -> {
-                if (v is COSStream && (v.getNameAsString(COSName.SUBTYPE) ?: "") !in setOf("Image", "Form") && v.length < 8_000_000 &&
-                    hit(runCatching { v.toTextString() }.getOrNull())) return true
+                if (v is COSStream && (v.getNameAsString(COSName.SUBTYPE) ?: "") !in setOf("Image", "Form") && written(v)) return true
                 v.keySet().any { k ->
                     val x = v.getItem(k)
                     // A place in the text by its name, and what an action does next. The rest of these lead to other pages.
@@ -52,6 +51,17 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
             else -> false
         }
     }
+
+    /** One of the words is in what's written in [s]. More than can be looked through counts as if it were. */
+    private fun written(s: COSStream): Boolean = runCatching {
+        val out = java.io.ByteArrayOutputStream()
+        val some = ByteArray(16_384)
+        s.createInputStream().use { i -> while (true) { val r = i.read(some); if (r < 0) break; out.write(some, 0, r); if (out.size() > MOST) return true } }
+        hit(COSString(out.toByteArray()).string)
+    }.getOrDefault(false)
+
+    private companion object { /** Unpacked: a small stream can hold any amount. */ const val MOST = 4 shl 20 }
+
     private val links = setOf("P", "Parent", "Popup", "IRT", "Next", "Prev", "First", "Last", "Kids", "Dest", "D", "Pg", "Font", "Resources")
 
     // ------------------------------------------------------------ what's on the page but isn't its text
@@ -91,6 +101,10 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
         if (lost.isNotEmpty()) for (page in doc.pages) page.cosObject.array("Annots")?.let { l ->
             for (i in 0 until l.size()) (l.getObject(i) as? COSDictionary)?.let { a ->
                 for (k in listOf("IRT", "Popup", "Parent")) if (a.dict(k)?.let { it in lost } == true) a.removeItem(n(k))
+                // What it belongs to lists all that belong to it.
+                generateSequence(a.dict("Parent")) { it.dict("Parent") }.take(20).forEach { f ->
+                    f.array("Kids")?.let { kids -> for (k in kids.size() - 1 downTo 0) if ((kids.getObject(k) as? COSDictionary)?.let { it in lost } == true) kids.remove(k) }
+                }
             }
         }
     }
@@ -104,7 +118,7 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
         val seen = identitySet()
         fun tags(s: COSStream): Boolean {
             val bytes = s.createInputStream().use { it.readBytes() }
-            if (String(bytes, Charsets.ISO_8859_1).let { "ActualText" !in it && "/Alt" !in it }) return false
+            if (String(bytes, Charsets.ISO_8859_1).let { "ActualText" !in it && "/Alt" !in it && "/E" !in it && "#" !in it }) return false
             val p = PDFStreamParser(bytes)
             while (true) { val t = p.parseNextToken() ?: return false; if (t is COSDictionary && saysIt(t)) return true }
         }

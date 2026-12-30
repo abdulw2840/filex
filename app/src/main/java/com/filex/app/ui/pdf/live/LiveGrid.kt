@@ -101,7 +101,7 @@ internal fun LiveGrid(s: LiveSession, modifier: Modifier = Modifier, onSavePages
                                         .semantics { contentDescription = "Page ${i + 1}" + if (on) ", chosen" else "" },
                                 ) { SmallPage(s, p, i, Modifier.fillMaxSize().padding(8.dp)) }
                                 Box(
-                                    Modifier.align(Alignment.TopEnd).size(44.dp).clip(CircleShape).clickable { tick(p.id) }.semantics { contentDescription = "Choose page ${i + 1}" },
+                                    Modifier.align(Alignment.TopEnd).size(48.dp).clip(CircleShape).clickable { tick(p.id) }.semantics { contentDescription = "Choose page ${i + 1}" },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Box(Modifier.size(24.dp).clip(CircleShape).background(if (on) cs.primary else cs.surface.copy(alpha = 0.85f)).border(1.5.dp, if (on) cs.primary else cs.outline, CircleShape), contentAlignment = Alignment.Center) {

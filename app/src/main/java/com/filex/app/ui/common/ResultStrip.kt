@@ -67,7 +67,7 @@ fun ResultStrip(result: ToolResult?, onDismiss: () -> Unit, actions: @Composable
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(r.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-                        r.detail?.let { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                        r.detail?.let { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 8, overflow = TextOverflow.Ellipsis) }
                     }
                     IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close") }
                 }

@@ -814,8 +814,8 @@ internal class LiveSession(context: Context) : PageWork {
 
     /** Pictures that were enhanced: which one, and how → the copy. */
     private val enhanced = HashMap<Pair<String, Tone>, String>()
-    /** The look that's being made right now. */
-    var enhancing by mutableStateOf<Tone?>(null)
+    /** The picture and the look that are being made right now. */
+    var enhancing by mutableStateOf<Pair<Long, Tone>?>(null)
         private set
 
     /** The picture [m] enhanced, or (null) as it was. */
@@ -826,7 +826,7 @@ internal class LiveSession(context: Context) : PageWork {
         fun use(path: String) = edit { d -> (d.mark(on, m.id) as? LivePicture)?.let { d.replace(on, it.copy(path = path, tone = tone, plain = if (tone == null) null else plain)) } ?: d }
         if (tone == null) { use(plain); return }
         enhanced[plain to tone]?.let { use(it); return }
-        enhancing = tone
+        enhancing = m.id to tone
         scope.launch {
             try {
                 val f = withContext(Dispatchers.IO) {

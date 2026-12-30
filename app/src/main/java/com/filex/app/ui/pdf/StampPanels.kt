@@ -194,7 +194,7 @@ private fun CenteredAt(x: Float, y: Float, content: @Composable () -> Unit) {
 fun SignPanel(ws: PdfWorkspace) {
     val strokes = remember { mutableStateListOf<List<Offset>>() }
     var current by remember { mutableStateOf<List<Offset>>(emptyList()) }
-    var pageText by remember { mutableStateOf("1") }
+    var pageText by remember(ws.primary) { mutableStateOf("1") }
     var anchor by remember { mutableStateOf(Anchor.BOTTOM_RIGHT) }
     var scale by remember { mutableFloatStateOf(1f) }
     val count = ws.info?.pages ?: 0
@@ -236,12 +236,12 @@ fun SignPanel(ws: PdfWorkspace) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { strokes.clear(); current = emptyList() }) { Text("Clear") }
             TextButton(enabled = strokes.isNotEmpty(), onClick = { strokes.removeAt(strokes.lastIndex) }) { Text("Undo") }
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
             val pageNum = pageText.toIntOrNull()
             OutlinedTextField(pageText, { pageText = it.filter(Char::isDigit).take(5) }, singleLine = true,
                 isError = pageNum == null || pageNum < 1 || (count > 0 && pageNum > count),
                 label = { Text(if (count > 0) "Page (1-$count)" else "Page") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.width(130.dp))
+                modifier = Modifier.weight(1f))
         }
         Text("Position", style = MaterialTheme.typography.labelMedium)
         AnchorPicker(anchor) { anchor = it }

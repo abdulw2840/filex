@@ -268,7 +268,7 @@ fun PdfToolsScreen(
             w.nameError()?.let { throw IllegalArgumentException(it) }
             val dir = File(w.outDir)
             if (!dir.isDirectory) throw IllegalArgumentException("Save folder doesn't exist")
-            val base = w.outName.trim().removeSuffix(".${w.tool.outputExt}")
+            val base = w.baseName().ifEmpty { w.defaultName() }
             val job = (w.factory ?: throw IllegalArgumentException("Not ready")).invoke(w.outFile(), dir, base)
             results = emptyList()
             askSave = false
@@ -289,16 +289,19 @@ fun PdfToolsScreen(
         Pick.PRIMARY, Pick.MORE -> if (w != null) FilePickerDialog(
             fs = graph.fs, start = w.primary?.parent ?: startDir,
             extensions = if (w.tool.imageInput) imageExt else if (w.tool.textInput) textExt else setOf("pdf"),
-            multiple = w.tool.multiInput,
+            multiple = w.tool.multiInput && !w.replaceB,
             title = when {
                 w.tool.imageInput -> "Choose images (tap in order)"; w.tool.textInput -> "Choose a text or Markdown file"
-                w.tool == PdfTool.COMPARE -> "Choose the PDFs to compare"; w.tool.multiInput -> "Choose PDFs (tap in order)"; else -> "Choose a PDF"
+                w.tool == PdfTool.COMPARE -> if (w.replaceB) "Choose another PDF B" else "Choose the PDFs to compare"; w.tool.multiInput -> "Choose PDFs (tap in order)"; else -> "Choose a PDF"
             },
-            onDismiss = { pick = null; if (w.inputs.isEmpty()) ws = null },
+            onDismiss = { pick = null; w.replaceB = false; if (w.inputs.isEmpty()) ws = null },
             memoryKey = if (w.tool.imageInput) "pdf.images" else if (w.tool.textInput) "pdf.text" else "pdf.input",
         ) { paths ->
             val files = paths.map(::File)
-            if (w.tool.multiInput) w.inputsChanged((w.inputs + files).distinct()) else w.inputsChanged(files.take(1))
+            if (w.replaceB) {
+                files.firstOrNull()?.let { w.inputs = w.inputs.take(1) + it; w.passwordB = "" }
+                w.replaceB = false
+            } else if (w.tool.multiInput) w.inputsChanged((w.inputs + files).distinct()) else w.inputsChanged(files.take(1))
             pick = null
         }
         Pick.STAMP -> if (w != null) FilePickerDialog(graph.fs, w.primary?.parent ?: startDir, imageExt, false, "Choose stamp image", onDismiss = { pick = null }, memoryKey = "pdf.stamp") {
@@ -369,7 +372,7 @@ private fun PdfResult(
                 com.filex.app.ui.common.ToolResult(
                     t.id, true,
                     if (results.size == 1) "Saved ${results[0].name}" else "Saved ${files.size.takeIf { it > 0 } ?: results.size} files",
-                    listOfNotNull(size, where, t.errors.firstOrNull()).joinToString(" · ").ifEmpty { null },
+                    (listOf(listOfNotNull(size, where).joinToString(" · ")) + t.errors.distinct()).filter { it.isNotEmpty() }.joinToString("\n").ifEmpty { null },
                 )
             }
             else -> com.filex.app.ui.common.ToolResult(t.id, false, "Cancelled", "Nothing was saved")
@@ -404,7 +407,7 @@ private fun SaveAsDialog(ws: PdfWorkspace, onBrowse: () -> Unit, onDismiss: () -
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Save as") },
-        text = { OutputFields(ws, onBrowse) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { OutputFields(ws, onBrowse) } },
         confirmButton = { TextButton(enabled = ws.nameError() == null, onClick = onSave) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
