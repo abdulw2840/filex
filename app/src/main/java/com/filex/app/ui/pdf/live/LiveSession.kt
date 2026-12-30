@@ -990,7 +990,9 @@ internal class LiveSession(context: Context) : PageWork {
     fun forgetDraft() {
         writing?.cancel()
         val no = drafts.incrementAndGet()
-        scope.launch(Dispatchers.IO) { synchronized(drafts) { if (drafts.get() == no) draftFile.delete() } }
+        // This one, also when the document goes on in another folder a moment later.
+        val f = draftFile
+        scope.launch(Dispatchers.IO) { synchronized(drafts) { if (drafts.get() == no) f.delete() } }
     }
 
     /** [d] is saved (or not wanted any more): what's changed counts from there. */

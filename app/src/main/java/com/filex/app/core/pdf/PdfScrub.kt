@@ -77,6 +77,8 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
         val keep = COSArray()
         for (i in 0 until annots.size()) {
             val a = annots.getObject(i) as? COSDictionary ?: continue
+            // Gone later on, whatever they say, and never seen on the page.
+            if (a.getNameAsString(COSName.SUBTYPE) in files) { keep.add(annots.get(i)); continue }
             val owner = a.dict("Parent")?.takeIf { it.containsKey(n("T")) }
             val says = saysIt(a) || shows(a) || generateSequence(owner) { it.dict("Parent") }.take(20).any { f ->
                 listOf("V", "DV", "TU", "T", "RV", "Opt").any { saysIt(f.getItem(n(it))) }
@@ -259,7 +261,6 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
     /** [res] with only the pictures and patterns the drawing commands in [body] really name, and the same inside them. */
     private fun used(body: List<COSStream>, res: COSDictionary, depth: Int): COSDictionary {
         if (depth > 12) throw IllegalStateException("too deep")
-        if (elsewhere(res).any { lists(it, 0, identitySet()) }) throw IllegalStateException("can't be told apart")
         val names = HashSet<String>()
         // One page's parts are one text: a command may be split between them, so each part's names simply add up.
         body.forEach { names += namesIn(it) }
@@ -287,6 +288,18 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
             }
         }
         val out = COSDictionary(res)
+        // Soft masks and letters that are little drawings: those that aren't used here go when they lead to a replaced page.
+        for (kind in listOf("ExtGState", "Font")) {
+            val l = res.dict(kind) ?: continue
+            val kept = COSDictionary(l)
+            for (k in l.keySet().toList()) {
+                val one = COSDictionary().apply { setItem(n(kind), COSDictionary().apply { setItem(k, l.getItem(k)) }) }
+                if (elsewhere(one).none { lists(it, 0, identitySet()) }) continue
+                if (k.name in names) throw IllegalStateException("can't be told apart")
+                kept.removeItem(k)
+            }
+            out.setItem(n(kind), kept)
+        }
         for (kind in drawn) {
             val l = res.dict(kind) ?: continue
             val kept = COSDictionary()
@@ -315,6 +328,8 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
 
     // ------------------------------------------------------------ the rest of the file
 
+    private val files = setOf("FileAttachment", "Sound", "Movie", "Screen", "RichMedia", "3D")
+
     /** Attachments, sounds and videos on pages that stay: nobody can look inside them here, so they go. Returns how many. */
     fun dropAttachments(page: PDPage): Int {
         val annots = page.cosObject.array("Annots") ?: return 0
@@ -322,7 +337,7 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
         var gone = 0
         for (i in 0 until annots.size()) {
             val a = annots.getObject(i) as? COSDictionary
-            if (a?.getNameAsString(COSName.SUBTYPE) in setOf("FileAttachment", "Sound", "Movie", "Screen", "RichMedia", "3D")) { gone++; continue }
+            if (a != null && a.getNameAsString(COSName.SUBTYPE) in files) { lost.add(a); gone++; continue }
             a?.removeItem(n("StructParent"))
             a?.removeItem(n("AF"))
             keep.add(annots.get(i))
