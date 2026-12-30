@@ -1,5 +1,6 @@
 package com.filex.app.ui.viewer
 
+import com.filex.app.ui.common.scrolls
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -377,7 +378,7 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
         icon = { Icon(Icons.Rounded.TextFields, null) },
         title = { Text("Reading") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Text size · $zoom%", style = MaterialTheme.typography.labelLarge)
                 Slider(
                     value = zoom.toFloat(), valueRange = 70f..200f, steps = 12,

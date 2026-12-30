@@ -470,7 +470,7 @@ internal object PdfEdits {
     fun bookmarksOf(doc: PDDocument): List<BookmarkEntry> {
         val out = ArrayList<BookmarkEntry>()
         fun walk(node: PDOutlineNode, level: Int) {
-            if (level > 12 || out.size > 2000) return
+            if (level > 12 || out.size > 20_000) return
             for (item in node.children()) {
                 val page = runCatching { item.findDestinationPage(doc)?.let { doc.pages.indexOf(it) } }.getOrNull()?.takeIf { it >= 0 } ?: 0
                 out += BookmarkEntry(item.title ?: "", page, level)

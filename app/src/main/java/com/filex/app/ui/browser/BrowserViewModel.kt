@@ -131,7 +131,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     is TaskStatus.Failed -> say("${task.kind.verb} failed: ${st.message}")
                     is TaskStatus.Cancelled -> say("${task.kind.verb} cancelled")
                     is TaskStatus.Done -> if (task.errors.isNotEmpty()) {
-                        say("${task.kind.verb} finished with ${task.errors.size} problem(s) — see Tasks")
+                        say("${task.kind.verb} finished with ${com.filex.app.util.Format.count(task.errors.size, "problem")} — see Tasks")
                     } else {
                         // "Save as APK" from the installer: its window is long gone, so this is the only word that it's done.
                         if (task.kind == com.filex.app.core.ops.OpKind.CONVERT) task.destination?.let { _savedFile.tryEmit(it) }
@@ -1318,7 +1318,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if ((cut && readOnlyGuard(*paths.toTypedArray())) || serverListGuard(null, paths)) return
         _clip.value = Clip(paths, cut)
         activePane.clearSelection()
-        say("${paths.size} item(s) ${if (cut) "cut" else "copied"} — open a folder and tap Paste")
+        say("${com.filex.app.util.Format.count(paths.size, "item")} ${if (cut) "cut" else "copied"} — open a folder and tap Paste")
     }
 
     fun clearClip() { _clip.value = null }

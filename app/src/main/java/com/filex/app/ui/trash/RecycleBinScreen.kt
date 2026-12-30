@@ -71,7 +71,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
                 t == null || (t.errors.isEmpty() && t.status is TaskStatus.Done) -> msg
                 t.status is TaskStatus.Failed -> "Failed: ${(t.status as TaskStatus.Failed).message}"
                 t.status is TaskStatus.Cancelled -> "Cancelled"
-                else -> "Finished with ${t.errors.size} problem(s): ${t.errors.first()}"
+                else -> "Finished with ${Format.count(t.errors.size, "problem")}: ${t.errors.first()}"
             }
             snackbar.showSnackbar(result)
         }
@@ -111,7 +111,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
                     OutlinedButton(onClick = { confirm = sel }, enabled = !running, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.DeleteForever, null); Spacer(Modifier.width(6.dp)); Text("Delete")
                     }
-                    Button(onClick = { run(OpKind.RESTORE, sel, "Restored ${sel.size} item(s)") { bin.restore(sel, this) } }, enabled = !running, modifier = Modifier.weight(1f)) {
+                    Button(onClick = { run(OpKind.RESTORE, sel, "Restored ${Format.count(sel.size, "item")}") { bin.restore(sel, this) } }, enabled = !running, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Rounded.Restore, null); Spacer(Modifier.width(6.dp)); Text("Restore")
                     }
                 }
@@ -183,7 +183,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     confirm = null
-                    run(OpKind.DELETE, c, "Deleted ${c.size} item(s) for good") { bin.deleteForever(c, this) }
+                    run(OpKind.DELETE, c, "Deleted ${Format.count(c.size, "item")} for good") { bin.deleteForever(c, this) }
                 }) { Text("Delete", color = cs.error) }
             },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
@@ -197,6 +197,6 @@ private fun ago(t: Long): String {
         m < 1 -> "just now"
         m < 60 -> "$m min ago"
         m < 1440 -> "${m / 60} h ago"
-        else -> "${m / 1440} days ago"
+        else -> "${Format.count((m / 1440).toInt(), "day")} ago"
     }
 }

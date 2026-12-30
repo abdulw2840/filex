@@ -1,5 +1,6 @@
 package com.filex.app.ui.settings
 
+import com.filex.app.ui.common.scrolls
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.rounded.Close
@@ -212,7 +213,7 @@ private fun VaultSettings() {
             icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Lock, null) },
             title = { Text(if (on) "Lock the vault to this phone?" else "Remove the phone lock?") },
             text = {
-                Column {
+                Column(Modifier.scrolls()) {
                 Text(
                     if (on) "The vault's keys get a second lock that lives in this phone's security chip and can't be copied. " +
                         "Copied vault files become useless elsewhere.\n\nImportant: uninstalling filex, clearing its data or resetting the phone " +

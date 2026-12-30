@@ -2,6 +2,7 @@
 
 package com.filex.app.ui.apps
 
+import com.filex.app.ui.common.scrolls
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -423,7 +424,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                 icon = { Icon(Icons.Rounded.Delete, null, tint = cs.error) },
                 title = { Text("Uninstall ${names(c.apps)}?", maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (c.apps.any { it.system }) Text("System apps are removed for your user only — restore them any time from \"Hidden\".")
                         if (!ui.root) Text("Without root or Shizuku, Android asks to confirm each app.")
                         if (!ui.root && c.apps.any { it.system }) Text(

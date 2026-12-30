@@ -1,5 +1,6 @@
 package com.filex.app.ui.terminal
 
+import com.filex.app.ui.common.scrolls
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -153,7 +154,7 @@ fun rememberTermuxLauncher(): (dir: String, script: String?, root: Boolean) -> U
             onDismissRequest = { setup = false },
             title = { Text("One-time setup in Termux") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("If nothing happened in Termux, it doesn't accept commands from other apps yet. Run this once in Termux:")
                     Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.medium) {
                         SelectionContainer { Text(cmd, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp)) }

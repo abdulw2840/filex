@@ -178,7 +178,7 @@ fun PdfToolsScreen(
                     Column {
                         Text(ws?.tool?.title ?: if (homeTab == 1) "Recent" else "PDF tools", maxLines = 1)
                         Text(
-                            ws?.tool?.subtitle ?: if (preselected.isNotEmpty()) "${preselected.size} file(s) selected" else "Offline, nothing leaves your phone",
+                            ws?.tool?.subtitle ?: if (preselected.isNotEmpty()) "${com.filex.app.util.Format.count(preselected.size, "file")} selected" else "Offline, nothing leaves your phone",
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                         )
                     }

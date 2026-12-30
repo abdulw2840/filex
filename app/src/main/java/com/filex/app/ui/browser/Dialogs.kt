@@ -1,5 +1,6 @@
 package com.filex.app.ui.browser
 
+import com.filex.app.ui.common.scrolls
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -100,7 +101,7 @@ fun NewItemDialog(onDismiss: () -> Unit, onFolder: (String) -> Unit, onFile: (St
         },
         title = { Text(if (folder) "New folder" else "New file") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 com.filex.app.ui.common.OptionGrid(listOf(true to "Folder", false to "File"), folder) { folder = it }
                 OutlinedTextField(
                     value = value,
@@ -163,7 +164,7 @@ fun DeleteDialog(items: List<FileItem>, toBin: Boolean, canBin: (String) -> Bool
         onDismissRequest = onDismiss,
         title = { Text("Delete ${if (items.size == 1) "\"${items[0].name}\"" else "${items.size} items"}?", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     when {
                         allPermanent -> "Deleted for good, including everything inside folders. This can't be undone." +
@@ -195,9 +196,9 @@ fun TransferDialog(
     val verb = if (d.move) "Move" else "Copy"
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("$verb ${d.count} item(s)?") },
+        title = { Text("$verb ${com.filex.app.util.Format.count(d.count, "item")}?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("To the other pane:")
                 Text(d.dest, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
             }
@@ -392,7 +393,7 @@ fun PasswordDialog(archive: String, error: String?, checking: Boolean, onDismiss
         onDismissRequest = onDismiss,
         title = { Text("Password required") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(PathUtils.name(archive), style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(
                     value = password, onValueChange = { password = it }, singleLine = true,

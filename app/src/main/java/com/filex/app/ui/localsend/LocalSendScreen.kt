@@ -1,5 +1,6 @@
 package com.filex.app.ui.localsend
 
+import com.filex.app.ui.common.scrolls
 import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableIntStateOf
@@ -522,7 +523,7 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
         icon = { Icon(Icons.Rounded.Download, null) },
         title = { Text("${o.sender.alias} wants to send you ${o.files.size} file${if (o.files.size == 1) "" else "s"}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (o.doubtful) Doubt()
                 Text("${Format.size(o.files.sumOf { it.size })} · ${o.sender.model ?: o.sender.ip}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 o.files.take(8).forEach { Text("• ${com.filex.app.util.PlainText.line(it.name, 200)} (${Format.size(it.size)})", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }

@@ -1,5 +1,6 @@
 package com.filex.app.ui.net
 
+import com.filex.app.ui.common.scrolls
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -123,7 +124,7 @@ private fun PasswordDialog(a: RemotePrompt.Ask.Password) {
         icon = { Icon(Icons.Rounded.Password, null) },
         title = { Text(a.serverName) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (a.user.isNotEmpty()) "Password for ${a.user}" else "Password", style = MaterialTheme.typography.bodyMedium)
                 if (a.wrong) Text("Wrong user name or password. Try again.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(
@@ -154,7 +155,7 @@ private fun QuestionDialog(a: RemotePrompt.Ask.Question) {
         icon = { Icon(Icons.Rounded.Key, null) },
         title = { Text(a.serverName) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(a.prompt.trim().ifEmpty { "The server asks for more information" }, style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(
                     text, { text = it }, singleLine = true,

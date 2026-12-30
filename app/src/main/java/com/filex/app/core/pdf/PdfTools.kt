@@ -172,6 +172,12 @@ object PdfTools {
         val finalOut = outputOf(job)
         val tmp = finalOut?.let { File(it.absoluteFile.parentFile, com.filex.app.util.FileNames.temp(it.name, "filex_tmp")) }
         val effective = if (finalOut != null && tmp != null) withOut(job, tmp) else job
+        // These come out about as big as all that goes in: said now, not after minutes of work.
+        val much = when (job) { is LiveJob -> if (job.output.shrink == null) job.files.values.sumOf { it.length() } else 0L; is PdfJob.Merge -> job.inputs.sumOf { it.length() }; else -> 0L }
+        val free = finalOut?.absoluteFile?.parentFile?.usableSpace ?: 0L
+        if (much > 0 && free > 0 && much > free - com.filex.app.core.fs.SpaceGuard.RESERVE) {
+            throw com.filex.app.core.fs.FsException("Not enough space: this needs about ${com.filex.app.util.Format.size(much)} and only ${com.filex.app.util.Format.size(free)} is free. Free some space and try again.")
+        }
         return try {
             val res = runJob(effective, task)
             if (res.isEmpty()) throw IllegalStateException("Nothing was made from this PDF")

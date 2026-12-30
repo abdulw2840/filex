@@ -1,5 +1,6 @@
 package com.filex.app.ui.editor
 
+import com.filex.app.ui.common.scrolls
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarDuration
 import android.graphics.Typeface
@@ -331,7 +332,14 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
                 onPrev = { runCatching { editor.searcher.gotoPrevious() } },
                 onNext = { runCatching { editor.searcher.gotoNext() } },
                 onReplace = { runCatching { editor.searcher.replaceCurrentMatch(replacement) } },
-                onReplaceAll = { runCatching { editor.searcher.replaceAll(replacement) } },
+                onReplaceAll = {
+                    fun say(what: String) { scope.launch { snackbar.showSnackbar(what) } }
+                    runCatching {
+                        val n = if (query.isEmpty()) 0 else editor.searcher.matchedPositionCount
+                        if (n == 0) say("Nothing to replace")
+                        else editor.searcher.replaceAll(replacement) { say("Replaced ${com.filex.app.util.Format.count(n, "place")}") }
+                    }.onFailure { say("Couldn't replace: ${it.message}") }
+                },
                 onClose = { searching = false; runCatching { editor.searcher.stopSearch() } },
             )
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -384,7 +392,11 @@ private fun SearchBar(
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(query, onQuery, Modifier.weight(1f), singleLine = true, placeholder = { Text("Find") })
+                OutlinedTextField(
+                    query, onQuery, Modifier.weight(1f), singleLine = true, placeholder = { Text("Find") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onNext() }),
+                )
                 IconButton(onClick = onPrev) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous") }
                 IconButton(onClick = onNext) { Icon(Icons.Rounded.KeyboardArrowDown, "Next") }
                 IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Close") }
@@ -410,7 +422,7 @@ private fun SaveAsDialog(fs: FileSystem, initialName: String, initialDir: String
         onDismissRequest = onDismiss,
         title = { Text("Save as") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     name, { name = it; existsWarned = null }, singleLine = true,
                     label = { Text("File name (any extension)") },

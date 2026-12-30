@@ -1,5 +1,6 @@
 package com.filex.app.ui.vault
 
+import com.filex.app.ui.common.scrolls
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -198,7 +199,7 @@ private fun RecoverDialog(question: String, onDismiss: () -> Unit) {
         icon = { Icon(Icons.Rounded.Key, null) },
         title = { Text("Reset your PIN") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(question, style = MaterialTheme.typography.titleSmall)
                 OutlinedTextField(answer, { answer = it }, label = { Text("Your answer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 PinField(pin, "New PIN (6–12 digits)") { pin = it }
@@ -206,6 +207,7 @@ private fun RecoverDialog(question: String, onDismiss: () -> Unit) {
                 when {
                     wait > 0 -> Text("Too many wrong tries. Wait ${(wait + 999) / 1000} s.", color = MaterialTheme.colorScheme.error)
                     error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
+                    again.isNotEmpty() && pin != again -> Text("The new PINs don't match", color = MaterialTheme.colorScheme.error)
                 }
                 if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
             }
@@ -265,7 +267,7 @@ private fun RecoverySetupDialog(current: String?, onDismiss: () -> Unit, onDone:
         icon = { Icon(Icons.Rounded.Key, null) },
         title = { Text("Recovery question") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     "If you forget your PIN, answering this resets it. Pick something only you know — anyone who can answer it can open the vault.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -401,7 +403,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
         if (importPaths.isNotEmpty() && !page.done) {
             page.done = true
             tasks.moveIn(importPaths)
-            snackbar.showSnackbar("Moving ${importPaths.size} item(s) into the vault…")
+            snackbar.showSnackbar("Moving ${com.filex.app.util.Format.count(importPaths.size, "item")} into the vault…")
         }
     }
 
@@ -537,7 +539,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
             onDismiss = { dialog = null }, memoryKey = "vault-add",
         ) { paths ->
             dialog = null
-            if (paths.isNotEmpty()) { tasks.moveIn(paths); scope.launch { snackbar.showSnackbar("Moving ${paths.size} item(s) into the vault…") } }
+            if (paths.isNotEmpty()) { tasks.moveIn(paths); scope.launch { snackbar.showSnackbar("Moving ${com.filex.app.util.Format.count(paths.size, "item")} into the vault…") } }
         }
         VaultDialog.Export -> FolderPickerDialog(graph.fs, StorageRoots.internal, { dialog = null }, memoryKey = "vault-export") { dir ->
             dialog = null; tasks.takeOut(selItems, dir, keep = true); selected = emptySet()
@@ -647,11 +649,11 @@ private fun ChangePinDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("Change PIN") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 field(old, "Current PIN") { old = it }
                 field(new, "New PIN (6–12 digits)") { new = it }
                 field(again, "New PIN again") { again = it }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                (error ?: "The new PINs don't match".takeIf { again.isNotEmpty() && new != again })?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
             }
         },
@@ -685,7 +687,7 @@ private fun SecurityChoiceDialog(default: Boolean, onPick: (Boolean) -> Unit) {
         icon = { Icon(Icons.Rounded.Shield, null) },
         title = { Text("Vault security") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(
                     Triple(false, "Standard", "Encrypted with your PIN. Can be opened again after reinstalling filex."),
                     Triple(true, "Hardened", "Also locked to this phone's security chip. Copied vault files are useless on any other device."),

@@ -1,5 +1,6 @@
 package com.filex.app.ui.browser
 
+import com.filex.app.ui.common.scrolls
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.rounded.Check
@@ -628,7 +629,7 @@ fun ScriptPrompt(vm: BrowserViewModel) {
             icon = { Icon(Icons.Rounded.Terminal, null) },
             title = { Text(com.filex.app.core.fs.PathUtils.name(path), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Run this script in the terminal, or open it in the editor.")
                     Row(
                         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(enabled = rootOk) { asRoot = !asRoot },
@@ -853,7 +854,7 @@ private fun PasteBar(clip: Clip, onCancel: () -> Unit, onPaste: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "${clip.paths.size} item(s) to ${if (clip.cut) "move" else "copy"}",
+                "${com.filex.app.util.Format.count(clip.paths.size, "item")} to ${if (clip.cut) "move" else "copy"}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                 modifier = Modifier.weight(1f),

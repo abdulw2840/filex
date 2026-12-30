@@ -1,5 +1,6 @@
 package com.filex.app.ui.browser
 
+import com.filex.app.ui.common.scrolls
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.verticalScroll
@@ -60,7 +61,7 @@ fun TaskDialog(t: TaskState, onBackground: () -> Unit, onCancel: () -> Unit) {
         onDismissRequest = onBackground,
         title = { Text("${t.kind.ing} ${t.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 t.destination?.let {
                     Text("to $it", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 }
@@ -150,7 +151,7 @@ fun TasksSheet(
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("${t.kind.verb} ${t.title}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         when (val s = t.status) {
-                            is TaskStatus.Done -> Text(if (t.errors.isEmpty()) "Done" else "Done with ${t.errors.size} problem(s)")
+                            is TaskStatus.Done -> Text(if (t.errors.isEmpty()) "Done" else "Done with ${com.filex.app.util.Format.count(t.errors.size, "problem")}")
                             is TaskStatus.Failed -> Text("Failed: ${s.message}", color = MaterialTheme.colorScheme.error)
                             is TaskStatus.Cancelled -> Text("Cancelled")
                             else -> TaskProgress(t)

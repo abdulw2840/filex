@@ -185,7 +185,7 @@ private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String
         t == null || (t.errors.isEmpty() && t.status is com.filex.app.core.ops.TaskStatus.Done) -> ok()
         t.status is com.filex.app.core.ops.TaskStatus.Failed -> "Failed: ${(t.status as com.filex.app.core.ops.TaskStatus.Failed).message}"
         t.status is com.filex.app.core.ops.TaskStatus.Cancelled -> "Cancelled"
-        else -> "Finished with ${t.errors.size} problem(s): ${t.errors.first()}"
+        else -> "Finished with ${Format.count(t.errors.size, "problem")}: ${t.errors.first()}"
     }
     // Done only when that's what happened: a task that's gone from the list counts by its file, and "0 of 5 saved" is no success.
     val done = when {
@@ -201,7 +201,7 @@ private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String
     }
     val detail = when {
         !done -> t?.errors?.firstOrNull()
-        !t?.errors.isNullOrEmpty() -> "${t?.errors?.size} problem(s): ${t?.errors?.first()}"
+        !t?.errors.isNullOrEmpty() -> "${Format.count(t?.errors.orEmpty().size, "problem")}: ${t?.errors?.first()}"
         else -> folder?.removePrefix(StorageRoots.internal)?.ifEmpty { "Internal storage" }
     }
     // Shown in the bottom bar right above the button that started the job (see ActionBar).
@@ -503,6 +503,8 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     val scope = rememberCoroutineScope()
     var file by rememberSaveable { mutableStateOf(initial) }
     var info by remember { mutableStateOf<VideoInfo?>(null) }
+    /** Damaged, or a kind Android doesn't know: said, instead of a button that just stays grey. */
+    var unread by remember { mutableStateOf(false) }
     var thumb by remember { mutableStateOf<ImageBitmap?>(null) }
     var action by rememberSaveable { mutableStateOf(VideoAction.COMPRESS) }
     var range by rememberSaveable(
@@ -538,6 +540,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         info = null; thumb = null
         val f = file?.let(::File) ?: return@LaunchedEffect
         info = withContext(Dispatchers.IO) { VideoTools.info(f) }
+        unread = info == null
         thumb = withContext(Dispatchers.IO) {
             runCatching {
                 val r = android.media.MediaMetadataRetriever()
@@ -570,6 +573,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(File(f).name, maxLines = 2, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)
+                    if (unread) Text("This file can't be read: it may be damaged, or a kind this phone doesn't know", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                     info?.let { Text("${time(it.durationMs)} · ${it.width}×${it.height} · ${Format.size(fileSize)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
@@ -837,6 +841,8 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     val scope = rememberCoroutineScope()
     var file by rememberSaveable { mutableStateOf(initial) }
     var info by remember { mutableStateOf<VideoInfo?>(null) }
+    /** Damaged, or a kind Android doesn't know: said, instead of a button that just stays grey. */
+    var unread by remember { mutableStateOf(false) }
     var action by rememberSaveable { mutableStateOf(AudioAction.CONVERT) }
     var range by rememberSaveable(
         stateSaver = androidx.compose.runtime.saveable.listSaver(
@@ -863,7 +869,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
     val fileSize by produceState(0L, file) { value = file?.let { withContext(Dispatchers.IO) { File(it).length() } } ?: 0L }
     LaunchedEffect(file) {
         if (rangeFor != file) { range = 0f..1f; rangeFor = file }
-        info = null; file?.let { info = withContext(Dispatchers.IO) { VideoTools.info(File(it)) } }
+        info = null; unread = false; file?.let { info = withContext(Dispatchers.IO) { VideoTools.info(File(it)) }; unread = info == null }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -883,6 +889,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(File(f).name, maxLines = 2, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)
+                    if (unread) Text("This file can't be read: it may be damaged, or a kind this phone doesn't know", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                     info?.let { Text("${time(it.durationMs)} · ${Format.size(fileSize)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }

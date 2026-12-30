@@ -94,9 +94,15 @@ object MediaEdits {
         val bmp = if (image != null) {
             val src = decode(image, 2048)
             val target = (maxOf(w, h) * size).toInt().coerceAtLeast(16)
-            val s = target.toFloat() / src.width
-            Bitmap.createScaledBitmap(src, target, (src.height * s).toInt().coerceAtLeast(1), true).also { if (it !== src) src.recycle() }
-        } else textBitmap(text, (minOf(w, h) * size).coerceAtLeast(12f))
+            // A tall picture is held to the height of the video as well.
+            val s = minOf(target.toFloat() / src.width, h * 0.9f / src.height)
+            Bitmap.createScaledBitmap(src, (src.width * s).toInt().coerceAtLeast(1), (src.height * s).toInt().coerceAtLeast(1), true).also { if (it !== src) src.recycle() }
+        } else {
+            // A long text gets smaller letters rather than running off the picture.
+            val px = (minOf(w, h) * size).coerceAtLeast(12f)
+            val wide = Paint().apply { textSize = px; typeface = android.graphics.Typeface.DEFAULT_BOLD }.measureText(text) + px
+            textBitmap(text, if (w > 0 && wide > w * 0.92f) (px * w * 0.92f / wide).coerceAtLeast(6f) else px)
+        }
         // Kept a little in from the edge.
         val inset = 0.04f
         val settings = StaticOverlaySettings.Builder()

@@ -1,5 +1,6 @@
 package com.filex.app.ui.download
 
+import com.filex.app.ui.common.scrolls
 import kotlinx.coroutines.launch
 import com.filex.app.ui.common.wallpaper
 import android.content.ClipboardManager
@@ -141,7 +142,7 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(d.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                            Text(d.error ?: "Failed", style = MaterialTheme.typography.labelSmall, color = cs.error, maxLines = 2)
+                            Text(d.error ?: "Failed", style = MaterialTheme.typography.labelSmall, color = cs.error, maxLines = 5, overflow = TextOverflow.Ellipsis)
                         }
                         TextButton(onClick = { dl.resume(d.id) }) { Text("Retry") }
                         // Expired link or a new mirror: keep what's downloaded, continue from the new link.
@@ -209,7 +210,7 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
             onDismissRequest = { relinking = null },
             title = { Text("New link") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Paste a fresh link to the same file (get it again from the website). What's already downloaded is kept.",
                         style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(link, { link = it; err = null }, singleLine = true, label = { Text("Link") }, modifier = Modifier.fillMaxWidth())

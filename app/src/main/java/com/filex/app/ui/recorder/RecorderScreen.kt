@@ -97,7 +97,15 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
     }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) start()
+        else msgScope.launch {
+            // Refused twice, Android doesn't ask any more: only its settings help then.
+            val r = snackbar.showSnackbar("Recording needs the microphone", actionLabel = "Settings", duration = androidx.compose.material3.SnackbarDuration.Long)
+            if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) Intents.start(
+                context, android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${context.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
+    var discarding by remember { mutableStateOf(false) }
     val micScope = androidx.compose.runtime.rememberCoroutineScope()
     // A quick double tap on Record would start the service twice.
     var lastRecordTap by remember { mutableStateOf(0L) }
@@ -172,7 +180,7 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         if (state.recording) {
-                            FilledTonalIconButton(onClick = { RecorderService.send(context, RecorderService.ACTION_DISCARD) }, modifier = Modifier.size(56.dp)) {
+                            FilledTonalIconButton(onClick = { discarding = true }, modifier = Modifier.size(56.dp)) {
                                 Icon(Icons.Rounded.Close, "Discard")
                             }
                         }
@@ -255,15 +263,26 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
 
     renaming?.let { f ->
         NameDialog("Rename", f.nameWithoutExtension, "Rename", { renaming = null }) { name ->
-            val dest = File(f.parentFile, if (name.contains('.')) name else "$name.${f.extension}")
+            // It stays the kind of file it is, also when the name has a dot in it ("Meeting 12.5").
+            val dest = File(f.parentFile, if (name.endsWith(".${f.extension}", ignoreCase = true)) name else "$name.${f.extension}")
+            // Only small and capital letters differ: Android says such a name exists already.
+            val other = !dest.absolutePath.equals(f.absolutePath, ignoreCase = true)
             val why = PathUtils.validateName(dest.name)
-                ?: if (dest.exists() && dest.absolutePath != f.absolutePath) "A recording named \"${dest.name}\" already exists"
+                ?: if (dest.exists() && other) "A recording named \"${dest.name}\" already exists"
                 else if (dest.absolutePath != f.absolutePath && !f.renameTo(dest)) "Couldn't rename it"
                 else null
             if (why == null) reload++ else msgScope.launch { snackbar.showSnackbar(why) }
             renaming = null
         }
     }
+    if (discarding && state.recording) AlertDialog(
+        onDismissRequest = { discarding = false },
+        icon = { Icon(Icons.Rounded.DeleteForever, null) },
+        title = { Text("Discard this recording?") },
+        text = { Text("What was recorded so far is deleted for good.") },
+        confirmButton = { TextButton(onClick = { discarding = false; RecorderService.send(context, RecorderService.ACTION_DISCARD) }) { Text("Discard", color = cs.error) } },
+        dismissButton = { TextButton(onClick = { discarding = false }) { Text("Keep recording") } },
+    )
     deleting?.let { list ->
         AlertDialog(
             onDismissRequest = { deleting = null },

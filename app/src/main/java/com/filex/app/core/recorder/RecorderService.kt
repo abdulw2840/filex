@@ -139,7 +139,7 @@ class RecorderService : Service() {
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "filex:recorder").apply { setReferenceCounted(false); acquire(12 * 60 * 60 * 1000L) }
         accumulated = 0
-        startedAt = System.currentTimeMillis()
+        startedAt = android.os.SystemClock.elapsedRealtime()
         _state.value = RecorderState(recording = true, file = target?.path)
         notifyNow()
         tickJob?.cancel(); notifJob?.cancel()
@@ -149,7 +149,7 @@ class RecorderService : Service() {
                 if (s.recording && !s.paused) {
                     val raw = if (format == RecordFormat.M4A) runCatching { media?.maxAmplitude ?: 0 }.getOrDefault(0) else mp3Level.also { mp3Level = 0 }
                     val level = (raw / 32767f).coerceIn(0f, 1f).let { kotlin.math.sqrt(it) }
-                    _state.value = s.copy(elapsedMs = accumulated + System.currentTimeMillis() - startedAt, levels = (s.levels + level).takeLast(MAX_LEVELS))
+                    _state.value = s.copy(elapsedMs = accumulated + android.os.SystemClock.elapsedRealtime() - startedAt, levels = (s.levels + level).takeLast(MAX_LEVELS))
                 }
                 delay(80)
             }
@@ -233,7 +233,7 @@ class RecorderService : Service() {
         val s = _state.value
         if (!s.recording || s.paused) return
         if (format == RecordFormat.MP3) mp3Paused = true else runCatching { media?.pause() }
-        accumulated += System.currentTimeMillis() - startedAt
+        accumulated += android.os.SystemClock.elapsedRealtime() - startedAt
         _state.value = s.copy(paused = true, elapsedMs = accumulated)
         notifyNow()
     }
@@ -242,7 +242,7 @@ class RecorderService : Service() {
         val s = _state.value
         if (!s.recording || !s.paused) return
         if (format == RecordFormat.MP3) mp3Paused = false else runCatching { media?.resume() }
-        startedAt = System.currentTimeMillis()
+        startedAt = android.os.SystemClock.elapsedRealtime()
         _state.value = s.copy(paused = false)
         notifyNow()
     }

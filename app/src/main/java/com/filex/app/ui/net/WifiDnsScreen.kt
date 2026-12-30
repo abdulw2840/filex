@@ -1,5 +1,6 @@
 package com.filex.app.ui.net
 
+import com.filex.app.ui.common.scrolls
 import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.CloudOff
@@ -236,7 +237,7 @@ fun WifiDnsScreen(onClose: () -> Unit) {
             onDismissRequest = { qrFor = null },
             title = { Text(w.ssid, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().scrolls()) {
                     bmp?.let { Image(it, "Wi-Fi QR code", Modifier.size(260.dp)) }
                     Text("Scan with another phone's camera to join.", style = MaterialTheme.typography.bodySmall)
                 }

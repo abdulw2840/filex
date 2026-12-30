@@ -1,5 +1,6 @@
 package com.filex.app.ui.teledrive
 
+import com.filex.app.ui.common.scrolls
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import com.filex.app.ui.common.wallpaper
@@ -510,8 +511,8 @@ private fun DriveBrowser(
         ) { paths ->
             dialog = null
             if (paths.isNotEmpty()) {
-                afterUpload = { say("Uploading ${paths.size} item(s)…") }
-                uploadChecked(paths) { say("Uploading ${paths.size} item(s)…") }
+                afterUpload = { say("Uploading ${com.filex.app.util.Format.count(paths.size, "item")}…") }
+                uploadChecked(paths) { say("Uploading ${com.filex.app.util.Format.count(paths.size, "item")}…") }
             }
         }
         DriveDialog.Download -> FolderPickerDialog(
@@ -521,12 +522,12 @@ private fun DriveBrowser(
             val n = selectedFiles.size + selectedFolders.size
             tasks.download(selectedFiles, selectedFolders, dest) { saved ->
                 scope.launch {
-                    val r = snackbar.showSnackbar("Saved ${saved.size} file(s) to ${File(dest).name}", actionLabel = if (onShowLocal != null) "Show" else null, duration = SnackbarDuration.Long)
+                    val r = snackbar.showSnackbar("Saved ${com.filex.app.util.Format.count(saved.size, "file")} to ${File(dest).name}", actionLabel = if (onShowLocal != null) "Show" else null, duration = SnackbarDuration.Long)
                     if (r == SnackbarResult.ActionPerformed) onShowLocal?.invoke(saved.singleOrNull() ?: dest)
                 }
             }
             clearSel()
-            say("Downloading $n item(s)…")
+            say("Downloading ${com.filex.app.util.Format.count(n, "item")}…")
         }
         DriveDialog.Move -> DriveFolderPicker(idx, folder, "Move here", { dialog = null }) { target ->
             dialog = null
@@ -549,7 +550,7 @@ private fun DriveBrowser(
                 title = { Text("Delete from Telegram?") },
                 text = {
                     Text(
-                        "${selectedFiles.size + inside} file(s)" + (if (selectedFolders.isNotEmpty()) " in ${selectedFolders.size} folder(s)" else "") +
+                        "${com.filex.app.util.Format.count(selectedFiles.size + inside, "file")}" + (if (selectedFolders.isNotEmpty()) " in ${com.filex.app.util.Format.count(selectedFolders.size, "folder")}" else "") +
                             " will be deleted from your Telegram storage. This can't be undone.",
                     )
                 },
@@ -570,7 +571,7 @@ private fun DriveBrowser(
                 icon = { Icon(Icons.Rounded.Warning, null) },
                 title = { Text("Too large for Telegram") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Telegram stores files up to $limitGb GB each${if (me.premium) "" else " (4 GB with Premium)"}. These will be skipped:")
                         d.big.forEach { (n, size) -> Text("• $n — ${Format.size(size)}", style = MaterialTheme.typography.bodySmall) }
                         Text(

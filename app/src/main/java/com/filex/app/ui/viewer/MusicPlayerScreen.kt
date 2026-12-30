@@ -1,5 +1,6 @@
 package com.filex.app.ui.viewer
 
+import com.filex.app.ui.common.scrolls
 import android.content.ComponentName
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -50,7 +51,6 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
@@ -142,7 +142,7 @@ fun MusicPlayerScreen(page: com.filex.app.ui.Screen.Music, onClose: () -> Unit) 
     if (c == null) {
         Box(Modifier.fillMaxSize().background(cs.surface), contentAlignment = Alignment.Center) {
             if (failed != null) Text(failed!!, color = cs.error, modifier = Modifier.padding(24.dp))
-            else CircularProgressIndicator()
+            else androidx.compose.material3.LoadingIndicator()
         }
         return
     }
@@ -298,7 +298,7 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { c.shuffleModeEnabled = !c.shuffleModeEnabled }) {
-                    Icon(Icons.Rounded.Shuffle, "Shuffle", tint = if (c.shuffleModeEnabled) cs.primary else cs.onSurfaceVariant)
+                    Icon(Icons.Rounded.Shuffle, if (c.shuffleModeEnabled) "Shuffle on" else "Shuffle off", tint = if (c.shuffleModeEnabled) cs.primary else cs.onSurfaceVariant)
                 }
                 IconButton(onClick = { c.seekToPrevious() }, modifier = Modifier.size(56.dp)) {
                     Icon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(36.dp))
@@ -322,7 +322,8 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
                     }
                 }) {
                     Icon(
-                        if (c.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Repeat",
+                        if (c.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        when (c.repeatMode) { Player.REPEAT_MODE_ONE -> "Repeats this track"; Player.REPEAT_MODE_ALL -> "Repeats the queue"; else -> "Repeat off" },
                         tint = if (c.repeatMode != Player.REPEAT_MODE_OFF) cs.primary else cs.onSurfaceVariant,
                     )
                 }
@@ -415,7 +416,7 @@ private fun SleepDialog(sleepAt: Long?, stopAfterTrack: Boolean, onDismiss: () -
         icon = { Icon(Icons.Rounded.Bedtime, null) },
         title = { Text("Sleep timer") },
         text = {
-            Column {
+            Column(Modifier.scrolls()) {
                 if (sleepAt != null) Text(
                     "Pauses in ${time((sleepAt - System.currentTimeMillis()).coerceAtLeast(0))}",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
