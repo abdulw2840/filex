@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -124,11 +126,13 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
             )
         },
     ) { pad ->
+        // Spread over tall screens; on short ones (or with big text) it scrolls, so no key is ever cut off.
+        BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) {
         Column(
-            Modifier.padding(pad).fillMaxSize().padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly,
         ) {
-            Spacer(Modifier.weight(0.6f))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 Modifier.size(88.dp).clip(RoundedCornerShape(30.dp)).background(cs.primaryContainer),
                 contentAlignment = Alignment.Center,
@@ -156,7 +160,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
                 color = if (error != null || waitMs > 0) cs.error else cs.onSurfaceVariant,
             )
             Spacer(Modifier.height(24.dp))
-            Row(Modifier.graphicsLayer { translationX = shake.value }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.graphicsLayer { translationX = shake.value }, horizontalArrangement = Arrangement.spacedBy(if (pin.length > 9) 8.dp else 12.dp)) {
                 val shown = maxOf(minLength, pin.length)
                 repeat(shown) { i ->
                     val filled = i < pin.length
@@ -170,7 +174,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.width(140.dp)) else Spacer(Modifier.height(4.dp))
             if (!create && question != null) TextButton(onClick = { recovering = true }) { Text("Forgot PIN?") }
-            Spacer(Modifier.weight(0.4f))
+            }
             PinPad(
                 enabled = !busy && waitMs == 0L,
                 canSubmit = pin.length >= minLength,
@@ -178,7 +182,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
                 onBack = { pin = pin.dropLast(1) },
                 onSubmit = ::submit,
             )
-            Spacer(Modifier.height(24.dp))
+        }
         }
     }
 }
@@ -542,14 +546,22 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
             if (paths.isNotEmpty()) { tasks.moveIn(paths); scope.launch { snackbar.showSnackbar("Moving ${com.filex.app.util.Format.count(paths.size, "item")} into the vault…") } }
         }
         VaultDialog.Export -> FolderPickerDialog(graph.fs, StorageRoots.internal, { dialog = null }, memoryKey = "vault-export") { dir ->
-            dialog = null; tasks.takeOut(selItems, dir, keep = true); selected = emptySet()
+            dialog = null
+            val n = selItems.size
+            tasks.takeOut(selItems, dir, keep = true); selected = emptySet()
+            scope.launch { snackbar.showSnackbar("Exporting ${Format.count(n, "item")} to ${java.io.File(dir).name}…") }
         }
         VaultDialog.Restore -> AlertDialog(
             onDismissRequest = { dialog = null },
             icon = { Icon(Icons.Rounded.Restore, null) },
             title = { Text("Restore ${selItems.size} item${if (selItems.size == 1) "" else "s"}?") },
             text = { Text("They're decrypted back to the folders they came from and leave the vault.") },
-            confirmButton = { TextButton(onClick = { dialog = null; tasks.takeOut(selItems, null, keep = false); selected = emptySet() }) { Text("Restore") } },
+            confirmButton = { TextButton(onClick = {
+                dialog = null
+                val n = selItems.size
+                tasks.takeOut(selItems, null, keep = false); selected = emptySet()
+                scope.launch { snackbar.showSnackbar("Restoring ${Format.count(n, "item")}…") }
+            }) { Text("Restore") } },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
         )
         VaultDialog.Delete -> AlertDialog(
@@ -566,6 +578,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
                         try {
                             // working{} keeps the keys alive even if the vault is locked while this runs.
                             withContext(Dispatchers.IO) { vault.working { vault.remove(ids) } }
+                            snackbar.showSnackbar("Deleted ${Format.count(ids.size, "item")}")
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
                             snackbar.showSnackbar("Couldn't delete: ${e.message ?: "the vault was locked"}")

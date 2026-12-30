@@ -101,7 +101,7 @@ fun TrackersDialog(pkg: String, label: String, onDismiss: () -> Unit, onChanged:
                     )
                     else -> {
                         Text(
-                            "${r.trackerCount} tracker${if (r.trackerCount == 1) "" else "s"} in ${r.hits.size} parts · ${r.blockedCount} blocked",
+                            "${r.trackerCount} tracker${if (r.trackerCount == 1) "" else "s"} in ${com.filex.app.util.Format.count(r.hits.size, "part")} · ${r.blockedCount} blocked",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         // Shrinks on short / landscape screens so the buttons below stay on screen.

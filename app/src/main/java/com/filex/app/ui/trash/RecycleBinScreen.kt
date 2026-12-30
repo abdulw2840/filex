@@ -90,7 +90,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
                         Text("Recycle bin")
                         Text(
                             "${list.size} item${if (list.size == 1) "" else "s"} · ${Format.size(list.sumOf { it.size })}" +
-                                (if (bin.retentionDays > 0) " · kept ${bin.retentionDays} days" else ""),
+                                (if (bin.retentionDays > 0) " · kept ${Format.count(bin.retentionDays, "day")}" else ""),
                             style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                         )
                     }

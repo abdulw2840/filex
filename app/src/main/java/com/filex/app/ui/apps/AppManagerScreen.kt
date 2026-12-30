@@ -977,7 +977,7 @@ private fun TrackersHeader(ui: AppListUi, busy: Boolean, onBlockSafe: () -> Unit
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(if (!ui.trackersScanned) "Looking…" else "$total trackers", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("in $apps apps · $blocked blocked", style = MaterialTheme.typography.labelLarge, color = cs.onTertiaryContainer.copy(alpha = 0.8f))
+                    Text("in ${Format.count(apps, "app")} · $blocked blocked", style = MaterialTheme.typography.labelLarge, color = cs.onTertiaryContainer.copy(alpha = 0.8f))
                 }
             }
             // How much is blocked so far.

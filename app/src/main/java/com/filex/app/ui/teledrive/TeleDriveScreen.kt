@@ -290,10 +290,13 @@ private fun DriveBrowser(
     // Forget selected items that a refresh removed.
     LaunchedEffect(index) {
         val cur = index ?: return@LaunchedEffect
+        // The open folder is gone (deleted or renamed elsewhere): show the nearest one that's still there.
+        while (folder != "/" && folder !in cur.folders) folder = DrivePaths.parent(folder) ?: "/"
         if (selFiles.any { it !in cur.files }) selFiles = selFiles.filter { it in cur.files }.toSet()
         if (selFolders.any { it !in cur.folders }) selFolders = selFolders.filter { it in cur.folders }.toSet()
     }
-    val selectedFiles = files.filter { it.messageId in selFiles }
+    // From the whole folder: a search typed while files are selected must not drop some of them without a word.
+    val selectedFiles = remember(idx, selFiles) { selFiles.mapNotNull { idx.files[it] } }
     val selectedFolders = selFolders.toList()
 
     val goBack: () -> Unit = {
@@ -409,7 +412,7 @@ private fun DriveBrowser(
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            DriveCrumbs(folder) { folder = it; clearSel() }
+            DriveCrumbs(folder) { folder = it; filter = null; clearSel() }
             filter?.let { q ->
                 OutlinedTextField(
                     q, { filter = it }, singleLine = true, placeholder = { Text("Search this folder") },
@@ -436,7 +439,7 @@ private fun DriveBrowser(
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
                     if (folder != "/") item(key = "..") {
                         Row(
-                            Modifier.fillMaxWidth().clickable { folder = DrivePaths.parent(folder) ?: "/"; clearSel() }.padding(horizontal = 14.dp, vertical = 12.dp),
+                            Modifier.fillMaxWidth().clickable { folder = DrivePaths.parent(folder) ?: "/"; filter = null; clearSel() }.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(Icons.Rounded.ArrowUpward, "Up", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -680,6 +683,7 @@ private fun DriveFolderPicker(idx: DriveIndex, start: String, confirm: String, o
     val drive = (LocalContext.current.applicationContext as FilexApp).graph.teleDrive
     val scope = rememberCoroutineScope()
     var naming by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf<String?>(null) }
     val subs = remember(idx, at) { idx.list(at).first }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -700,6 +704,7 @@ private fun DriveFolderPicker(idx: DriveIndex, start: String, confirm: String, o
                 if (subs.isEmpty()) item { Text("No folders here", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 10.dp)) }
                 item {
                     TextButton(onClick = { naming = true }) { Icon(Icons.Rounded.CreateNewFolder, null); Spacer(Modifier.width(8.dp)); Text("New folder") }
+                    failed?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 }
             }
         },
@@ -707,8 +712,8 @@ private fun DriveFolderPicker(idx: DriveIndex, start: String, confirm: String, o
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
     if (naming) NameDialog("New folder", "", "Create", { naming = false }) { name ->
-        naming = false
-        scope.launch { runCatching { drive.createFolder(at, name) }.onSuccess { at = it } }
+        naming = false; failed = null
+        scope.launch { runCatching { drive.createFolder(at, name) }.onSuccess { at = it }.onFailure { failed = it.message ?: "Couldn't create the folder" } }
     }
 }
 

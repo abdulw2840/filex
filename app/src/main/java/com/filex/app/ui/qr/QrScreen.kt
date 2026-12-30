@@ -309,7 +309,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                     style.ecc,
                 ) { style = style.copy(ecc = it) }
                 Label("Border around the code: ${style.quiet}")
-                Slider(style.quiet.toFloat(), { style = style.copy(quiet = it.toInt()) }, valueRange = 0f..6f, steps = 5)
+                Slider(style.quiet.toFloat(), { style = style.copy(quiet = kotlin.math.round(it).toInt()) }, valueRange = 0f..6f, steps = 5)
             }
             Card("Logo & caption") {
                 Row(verticalAlignment = Alignment.CenterVertically) {

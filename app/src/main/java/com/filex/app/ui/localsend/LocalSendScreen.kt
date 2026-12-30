@@ -445,7 +445,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
         )
     }
     if (manualIp) {
-        var addr by remember { mutableStateOf(ls.localIp()?.substringBeforeLast('.')?.plus(".") ?: "") }
+        var addr by remember { mutableStateOf(if ('.' in ip) ip.substringBeforeLast('.') + "." else "") }
         var busy by remember { mutableStateOf(false) }
         var err by remember { mutableStateOf<String?>(null) }
         AlertDialog(

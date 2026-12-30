@@ -225,7 +225,7 @@ private fun SplitPanel(ws: PdfWorkspace) {
         if (ranges) {
             val err = if (count != null && spec.isNotBlank()) runCatching { PdfTools.parsePages(spec, count); null }.getOrElse { it.message } else null
             OutlinedTextField(spec, { spec = it }, singleLine = true, label = { Text("Pages, e.g. 1-3, 5, 8-") }, isError = err != null,
-                supportingText = { Text(err ?: count?.let { "Document has $it pages" } ?: "") }, modifier = Modifier.fillMaxWidth())
+                supportingText = { Text(err ?: count?.let { "Document has ${com.filex.app.util.Format.count(it, "page")}" } ?: "") }, modifier = Modifier.fillMaxWidth())
         } else {
             OutlinedTextField(every, { every = it.filter(Char::isDigit).take(4) }, singleLine = true, label = { Text("Pages per file") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -381,7 +381,7 @@ private fun PagesPerSheetPanel(ws: PdfWorkspace) {
         val pages = ws.info?.pages
         Text(
             (if (per == 2) "Two pages side by side on a turned sheet." else "Four pages in a grid.") +
-                (pages?.let { "\n$it pages → ${(it + per - 1) / per} sheets" } ?: "") + "\nText stays selectable.",
+                (pages?.let { "\n${com.filex.app.util.Format.count(it, "page")} → ${com.filex.app.util.Format.count((it + per - 1) / per, "sheet")}" } ?: "") + "\nText stays selectable.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -455,7 +455,7 @@ private fun ToImagesPanel(ws: PdfWorkspace) {
         val count = ws.info?.pages
         val err = if (count != null && pages.isNotBlank()) runCatching { PdfTools.parsePages(pages, count); null }.getOrElse { it.message } else null
         OutlinedTextField(pages, { pages = it }, singleLine = true, label = { Text("Pages (empty = all)") }, isError = err != null,
-            supportingText = { Text(err ?: count?.let { "Document has $it pages" } ?: "") }, modifier = Modifier.fillMaxWidth())
+            supportingText = { Text(err ?: count?.let { "Document has ${com.filex.app.util.Format.count(it, "page")}" } ?: "") }, modifier = Modifier.fillMaxWidth())
     }
     SideEffect { ws.factory = { _, dir, base -> PdfJob.ToImages(req(ws), dpi, jpeg, zip, pages, dir, base, ws.password.ifEmpty { null }) } }
 }

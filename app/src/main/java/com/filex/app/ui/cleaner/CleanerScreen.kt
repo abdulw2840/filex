@@ -122,6 +122,8 @@ data class CleanerUi(
     val total: Long = 0,
     /** Cleaning task running. */
     val cleaning: Boolean = false,
+    /** The running clean's task (its progress, and stopping it); -1 = none. */
+    val task: Long = -1,
     /** Shown after cleaning finishes. */
     val done: CleanResult? = null,
     /** The last scan or clean stopped with this error. */
@@ -139,6 +141,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = (app as FilexApp).graph
     private val _ui = MutableStateFlow(CleanerUi())
     val ui = _ui.asStateFlow()
+    val tasks = graph.operations.tasks
     private var job: Job? = null
     /** A failure nobody caught ends the scan or clean with a message, instead of a spinner forever (or a crash). */
     private val failed = kotlinx.coroutines.CoroutineExceptionHandler { _, e ->
@@ -155,6 +158,9 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
         val root = withContext(Dispatchers.IO) { RootShell.privileged() }
         _ui.value = _ui.value.copy(free = f.usableSpace, total = f.totalSpace, root = root)
     }
+
+    /** What is already gone stays gone; the rest is left alone. */
+    fun stopCleaning() { val id = _ui.value.task; if (id >= 0) graph.operations.cancel(id) }
 
     fun dismissDone() { _ui.value = _ui.value.copy(done = null) }
 
@@ -204,7 +210,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
         // stays, only its contents go) and root-only folders (filex can't see them) wrong.
         val gone = java.util.Collections.synchronizedList(ArrayList<CleanItem>())
         val binned = java.util.concurrent.atomic.AtomicInteger(0)
-        val id = graph.operations.custom(OpKind.CLEAN, "${items.size} items", null, origin = "analyzer") {
+        val id = graph.operations.custom(OpKind.CLEAN, Format.count(items.size, "item"), null, origin = "analyzer") {
             // Checked again right before deleting: the scan may be minutes old.
             val (toClean, kept) = Cleaner.keepLastCopies(items, allDupes) { c ->
                 val file = File(c.path)
@@ -221,13 +227,13 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
             val installed = { p: String -> p in listed || runCatching { pm.getPackageInfo(p, android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES) }.isSuccess }
             Cleaner.clean(toClean, this, graph.recycleBin, installed) { item, toBin -> if (toBin) binned.incrementAndGet() else gone += item }
         }
-        _ui.value = _ui.value.copy(results = null, selected = emptySet(), cleaning = true, done = null)
+        _ui.value = _ui.value.copy(results = null, selected = emptySet(), cleaning = true, task = id, done = null)
         viewModelScope.launch(failed) {
             graph.operations.tasks.first { list -> list.none { it.id == id && it.isActive } }
             updateSpace()
             val u = _ui.value
             _ui.value = u.copy(
-                cleaning = false,
+                cleaning = false, task = -1,
                 done = CleanResult(
                     synchronized(gone) { gone.sumOf { it.size } }, gone.size, usedBefore, (u.total - u.free).coerceAtMost(usedBefore), u.total, binned.get(),
                     synchronized(keptBack) { keptBack.toList() },
@@ -288,13 +294,18 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
                 Modifier.padding(padding).fillMaxSize().padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             ) {
+                val tasks by vm.tasks.collectAsState()
+                val t = tasks.firstOrNull { it.id == ui.task }
                 LoadingIndicator(Modifier.size(96.dp))
                 Text("Cleaning…", style = MaterialTheme.typography.titleMedium)
+                if (t != null && t.totalItems > 0) {
+                    LinearProgressIndicator(progress = { (t.doneItems.toFloat() / t.totalItems).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    Text("${t.doneItems} of ${t.totalItems}", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                }
+                OutlinedButton(onClick = vm::stopCleaning) { Text("Stop") }
             }
             ui.done != null -> CleanDone(ui.done!!, Modifier.padding(padding), onScan = backToOverview, onClose = backToOverview)
             else -> Column(Modifier.padding(padding).fillMaxSize()) {
-                val dupes = res?.get(CleanCategory.DUPLICATES).orEmpty()
-                val dupeSets = dupes.groupBy { it.group }.size
                 PrimaryTabRow(selectedTabIndex = tab) {
                     Tab(tab == 0, { tab = 0 }, text = { Text("Overview") })
                     Tab(tab == 1, { tab = 1 }, text = { Text("Clean up") })
@@ -327,7 +338,7 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
         val items = vm.selectedItems()
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("Delete ${items.size} items?") },
+            title = { Text("Delete ${Format.count(items.size, "item")}?") },
             text = {
                 val bin = vm.willGoToBin()
                 val toBin = items.filter { bin(it) }
@@ -527,8 +538,9 @@ private fun CleanDone(r: CleanResult, modifier: Modifier, onScan: () -> Unit, on
             style = MaterialTheme.typography.titleMedium,
         )
         if (r.binned > 0) Text(
-            "${r.binned} item${if (r.binned == 1) "" else "s"} moved to the recycle bin. Empty it to free the space.",
+            "${Format.count(r.binned, "item")} moved to the recycle bin. Empty it to free the space.",
             style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         if (r.kept.isNotEmpty()) Text(
             "Kept ${r.kept.size} duplicate${if (r.kept.size == 1) "" else "s"} (${r.kept.take(3).joinToString()}${if (r.kept.size > 3) "…" else ""}): " +
@@ -554,65 +566,77 @@ private fun CleanUpList(
     val cs = MaterialTheme.colorScheme
     var expanded by remember(expanded) { mutableStateOf(expanded) }
     androidx.compose.runtime.SideEffect { setExpanded(expanded) }
-    LazyColumn(
-        modifier.fillMaxSize(),
-        contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        val total = res.values.flatten().sumOf { it.size }
-        item { Text("Found ${Format.size(total)} in ${res.values.sumOf { it.size }} items", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp)) }
+    // Every row is its own list item, so a category with thousands of files opens at once and all of them can be seen.
+    // Duplicates: each set of identical files together, under a line saying how many (a String row).
+    val rows = remember(res) {
+        res.mapValues { (cat, list) ->
+            if (cat != CleanCategory.DUPLICATES) list
+            else list.groupBy { it.group }.values.sortedByDescending { g -> g.first().size * (g.size - 1) }
+                .flatMap { g -> buildList<Any> { add("${g.size} identical · ${Format.size(g.first().size)} each"); addAll(g) } }
+        }
+    }
+    val total = remember(res) { res.values.sumOf { l -> l.sumOf { it.size } } }
+    val found = remember(res) { res.values.sumOf { it.size } }
+    if (found == 0) {
+        Column(
+            modifier.fillMaxWidth().padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+        ) {
+            Icon(Icons.Rounded.CheckCircle, null, Modifier.size(64.dp), tint = cs.primary)
+            Text("Nothing to clean up", style = MaterialTheme.typography.titleMedium)
+        }
+        return
+    }
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
+        item(key = "found") {
+            Text("Found ${Format.size(total)} in ${Format.count(found, "item")}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
+        }
         for (cat in CleanCategory.entries) {
             val list = res[cat].orEmpty()
             if (list.isEmpty()) continue
-            item(key = cat.name) {
-        // Kept copies stay unticked, so "all ticked" means every copy that can be ticked.
-        val selectable = list.filter { !it.keep }
-        val selCount = selectable.count { it.path in ui.selected }
-        val state = when {
-            selCount == 0 && list.none { it.path in ui.selected } -> ToggleableState.Off
-            selectable.isNotEmpty() && selCount == selectable.size -> ToggleableState.On
-            else -> ToggleableState.Indeterminate
-        }
-        val open = cat in expanded
-        Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow) {
-            Column {
-                Row(
-            Modifier.fillMaxWidth().clickable { expanded = if (open) expanded - cat else expanded + cat }.padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            val open = cat in expanded
+            item(key = cat.name, contentType = "category") {
+                // Kept copies stay unticked, so "all ticked" means every copy that can be ticked.
+                val selectable = list.filter { !it.keep }
+                val selCount = selectable.count { it.path in ui.selected }
+                val state = when {
+                    selCount == 0 && list.none { it.path in ui.selected } -> ToggleableState.Off
+                    selectable.isNotEmpty() && selCount == selectable.size -> ToggleableState.On
+                    else -> ToggleableState.Indeterminate
+                }
+                Surface(
+                    shape = if (open) RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) else RoundedCornerShape(24.dp),
+                    color = cs.surfaceContainerLow, modifier = Modifier.padding(top = 10.dp),
                 ) {
-            TriStateCheckbox(state, onClick = { vm.toggleCategory(cat, state != ToggleableState.On) })
-            Column(Modifier.weight(1f)) {
-                Text(cat.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text("${list.size} · ${cat.description}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 2)
-            }
-            Text(Format.size(list.sumOf { it.size }), style = MaterialTheme.typography.labelLarge, color = cs.primary)
-            Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
-                }
-                if (open) {
-            if (cat == CleanCategory.DUPLICATES) {
-                // Grouped: each set of identical files together, the kept copy unticked.
-                val groups = list.groupBy { it.group }.values
-                groups.sortedByDescending { g -> g.first().size * (g.size - 1) }.take(150).forEach { g ->
-                    Text(
-                        "${g.size} identical · ${Format.size(g.first().size)} each",
-                        style = MaterialTheme.typography.labelMedium, color = cs.primary,
-                        modifier = Modifier.padding(start = 16.dp, top = 8.dp),
-                    )
-                    g.forEach { item -> CleanRow(item, item.path in ui.selected) { vm.toggle(item) } }
-                }
-                // Say plainly that the box at the top also covers the sets not listed here.
-                if (groups.size > 150) Text(
-                    "…and ${groups.size - 150} more sets not listed. The tick box at the top includes them too.",
-                    Modifier.padding(12.dp), style = MaterialTheme.typography.labelSmall,
-                )
-            } else list.take(300).forEach { item -> CleanRow(item, item.path in ui.selected) { vm.toggle(item) } }
-            if (cat != CleanCategory.DUPLICATES && list.size > 300) Text(
-                "…and ${list.size - 300} more not listed. The tick box at the top includes them too.",
-                Modifier.padding(12.dp), style = MaterialTheme.typography.labelSmall,
-            )
+                    Row(
+                        Modifier.fillMaxWidth().clickable { expanded = if (open) expanded - cat else expanded + cat }.padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TriStateCheckbox(state, onClick = { vm.toggleCategory(cat, state != ToggleableState.On) })
+                        Column(Modifier.weight(1f)) {
+                            Text(cat.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("${list.size} · ${cat.description}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 2)
+                        }
+                        Text(Format.size(list.sumOf { it.size }), style = MaterialTheme.typography.labelLarge, color = cs.primary)
+                        Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "Close" else "Show the files")
+                    }
                 }
             }
-        }
+            if (!open) continue
+            val shown = rows[cat].orEmpty()
+            items(shown.size, key = { "${cat.name}:$it" }, contentType = { if (shown[it] is String) "set" else "file" }) { i ->
+                Box(Modifier.fillMaxWidth().background(cs.surfaceContainerLow)) {
+                    when (val r = shown[i]) {
+                        is CleanItem -> CleanRow(r, r.path in ui.selected) { vm.toggle(r) }
+                        else -> Text(
+                            r.toString(), style = MaterialTheme.typography.labelMedium, color = cs.primary,
+                            modifier = Modifier.padding(start = 16.dp, top = 8.dp),
+                        )
+                    }
+                }
+            }
+            item(key = "${cat.name}:end", contentType = "end") {
+                Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)).background(cs.surfaceContainerLow))
             }
         }
     }
@@ -653,10 +677,10 @@ private fun AnalyzerOverview(
     var at by remember(a?.root) { mutableStateOf(a?.root.orEmpty()) }
     val total = ui.total.coerceAtLeast(1)
     val used = (ui.total - ui.free).coerceAtLeast(0)
-    val kinds = a?.let { an ->
+    val kinds = remember(a) { a?.let { an ->
         KIND_LABELS.keys.map { k -> k to (an.byKind[k] ?: 0L) + (if (k == com.filex.app.core.fs.FileKind.TEXT) an.byKind[com.filex.app.core.fs.FileKind.CODE] ?: 0L else 0L) }
             .filter { it.second > 0 }.sortedByDescending { it.second }
-    }.orEmpty()
+    }.orEmpty() }
     val system = (used - kinds.sumOf { it.second }).coerceAtLeast(0)
     // Slices: (key, label, bytes, color). Key null = system/apps.
     data class Slice(val kind: com.filex.app.core.fs.FileKind?, val label: String, val bytes: Long, val color: androidx.compose.ui.graphics.Color)
@@ -669,9 +693,7 @@ private fun AnalyzerOverview(
     val motion = com.filex.app.ui.theme.LocalMotion.current
     LaunchedEffect(a) { if (!motion) { sweepAnim.snapTo(1f); return@LaunchedEffect }; sweepAnim.snapTo(0f); sweepAnim.animateTo(1f, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
     // Kept duplicate copies are never deleted, so they don't count towards what can be freed.
-    val cleanable = ui.results?.let { r -> r.filterKeys { it.selectByDefault }.values.flatten().filter { !it.keep && !it.review }.sumOf { it.size } }
-    val dupes = ui.results?.get(CleanCategory.DUPLICATES).orEmpty()
-    val dupeBytes = dupes.groupBy { it.group }.values.sumOf { g -> g.first().size * (g.size - 1) }
+    val cleanable = remember(ui.results) { ui.results?.let { r -> r.filterKeys { it.selectByDefault }.values.flatten().filter { !it.keep && !it.review }.sumOf { it.size } } }
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()

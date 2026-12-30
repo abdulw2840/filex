@@ -178,7 +178,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
                 val ctx: android.content.Context = getApplication()
                 val pkgs = all.value.filter { it.state == AppState.INSTALLED && !it.system && (trackerCounts.value?.get(it.pkg)?.trackers ?: 0) > 0 }.map { it.pkg }
                 val (apps, n) = withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.blockSafeEverywhere(ctx, pkgs) }
-                _messages.tryEmit(if (apps == 0) "Nothing safe left to block" else "Blocked $n trackers in $apps apps. Fully applies after each app restarts.")
+                _messages.tryEmit(if (apps == 0) "Nothing safe left to block" else "Blocked ${com.filex.app.util.Format.count(n, "tracker")} in ${com.filex.app.util.Format.count(apps, "app")}. Fully applies after each app restarts.")
                 scanTrackers()
             } finally {
                 _busy.value = false
@@ -195,7 +195,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
                 if (!withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.canBlock() }) { _messages.tryEmit("Needs root"); return@launch }
                 val ctx: android.content.Context = getApplication()
                 val n = withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.restoreEverywhere(ctx) }
-                _messages.tryEmit(if (n == 0) "Nothing was blocked" else "Trackers unblocked in $n apps")
+                _messages.tryEmit(if (n == 0) "Nothing was blocked" else "Trackers unblocked in ${com.filex.app.util.Format.count(n, "app")}")
                 scanTrackers()
             } finally {
                 _busy.value = false
