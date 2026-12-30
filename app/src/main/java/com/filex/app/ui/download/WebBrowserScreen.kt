@@ -125,6 +125,16 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         snackbar.showSaved("Saved to Download/${f.name}", f.path, locate)
     }
     var showFound by remember { mutableStateOf(false) }
+    // "Choose file" on a website: the page waits for an answer, also when nothing was chosen.
+    var forPage by remember { mutableStateOf<android.webkit.ValueCallback<Array<Uri>>?>(null) }
+    val fileChooser = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        val several = r.data?.clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } }.orEmpty()
+        val chosen = if (r.resultCode != android.app.Activity.RESULT_OK) emptyList() else several.ifEmpty { listOfNotNull(r.data?.data) }
+        forPage?.onReceiveValue(chosen.toTypedArray().takeIf { it.isNotEmpty() })
+        forPage = null
+    }
+    /** A video that fills the screen, and how to tell its page that it doesn't any more. */
+    var fullScreen by remember { mutableStateOf<Pair<android.view.View, WebChromeClient.CustomViewCallback>?>(null) }
     val blobJobs = remember { BlobJobs(context.applicationContext) }
     DisposableEffect(Unit) { onDispose { blobJobs.abortAll() } }
     var linkMenu by remember { mutableStateOf<String?>(null) }
@@ -290,6 +300,12 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     }
                     save()
                 }
+                // Never opened anyway: somebody could be listening in. Said, instead of leaving the page blank.
+                override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+                    handler.cancel()
+                    val host = Uri.parse(error.url).host
+                    if (host != null && host == Uri.parse(view.url ?: t.url).host) Intents.toast(ctx, "$host has no valid certificate, so it wasn't opened")
+                }
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     t.host = Uri.parse(url).host
                     show(url)
@@ -305,6 +321,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                         if (tabs.getOrNull(current) === t) t.gone = detail.didCrash()
                     }
                     if (pageFile?.web === view) pageFile = null
+                    fullScreen = null; forPage = null
                     destroyWeb(view)
                     return true
                 }
@@ -358,6 +375,22 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     current = tabs.lastIndex
                     return true
                 }
+                override fun onShowFileChooser(view: WebView, answer: android.webkit.ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                    forPage?.onReceiveValue(null)
+                    forPage = answer
+                    val ask = params.createIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                    if (runCatching { fileChooser.launch(ask) }.isFailure) {
+                        forPage = null
+                        answer.onReceiveValue(null)
+                        Intents.toast(ctx, "No app on this phone can choose files")
+                    }
+                    return true
+                }
+                override fun onShowCustomView(view: android.view.View, callback: CustomViewCallback) {
+                    fullScreen?.second?.onCustomViewHidden()
+                    fullScreen = view to callback
+                }
+                override fun onHideCustomView() { fullScreen = null }
                 override fun onCloseWindow(window: WebView) { tabs.firstOrNull { it.web === window }?.let { closeTab(it) } }
             }
             setDownloadListener { url, userAgent, contentDisposition, mimetype, length ->
@@ -425,6 +458,27 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     BackHandler(onBack = ::back)
     LaunchedEffect(Unit) { BrowserLaunch.url?.let { BrowserLaunch.url = null; newTab(it) } }
 
+    fullScreen?.let { (video, over) ->
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { fullScreen = null; over.onCustomViewHidden() },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            val here = androidx.compose.ui.platform.LocalView.current
+            LaunchedEffect(here) {
+                (here.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
+                    androidx.core.view.WindowCompat.getInsetsController(w, here).hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                }
+            }
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+                key(video) {
+                    AndroidView(
+                        factory = { (video.parent as? android.view.ViewGroup)?.removeView(video); video }, modifier = Modifier.fillMaxSize(),
+                        onRelease = { (it.parent as? android.view.ViewGroup)?.removeView(it) },
+                    )
+                }
+            }
+        }
+    }
     if (adDialog) AdBlockDialog(adBlock, tab.host, { adDialog = false }) { tab.web?.reload() }
     // The address bar sits at the top with the tab counter and the menu; nothing else on screen.
     Scaffold(

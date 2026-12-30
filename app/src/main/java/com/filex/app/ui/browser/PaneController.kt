@@ -180,11 +180,13 @@ class PaneController(
                     // The same path twice (an odd root listing) would crash the list, which needs one row per path.
                     val found = fs.list(target).distinctBy { it.path }
                     // Folder item counts we already know (refresh) are kept, so rows don't flicker.
-                    val known = if (before.isEmpty()) emptyMap() else before.associate { it.path to it.childCount }
+                    val known = if (before.isEmpty()) emptyMap() else before.filter { it.isDirectory && it.childCount >= 0 }.associateBy { it.path }
+                    // Counted (again) are only new folders and those where something came or went: that changes a folder's date.
+                    val uncounted = found.filter { it.isDirectory && it.childCount < 0 && known[it.path]?.lastModified != it.lastModified }.map { it.path }
                     val items = if (known.isEmpty()) found
-                        else found.map { if (it.isDirectory && it.childCount < 0) known[it.path]?.takeIf { c -> c >= 0 }?.let { c -> it.copy(childCount = c) } ?: it else it }
+                        else found.map { if (it.isDirectory && it.childCount < 0) known[it.path]?.let { old -> it.copy(childCount = old.childCount) } ?: it else it }
                     // Sorted here: thousands of names would hold up the screen.
-                    Result.success(Loaded(items, visible(items, wanted), fs.freeSpace(target), fs.totalSpace(target)))
+                    Result.success(Loaded(items, visible(items, wanted), fs.freeSpace(target), fs.totalSpace(target), uncounted))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: FsException) {
@@ -197,7 +199,7 @@ class PaneController(
             }
             if (target != path) return@launch
             result.fold(
-                onSuccess = { (list, sorted, free, total) ->
+                onSuccess = { (list, sorted, free, total, uncounted) ->
                     raw = list
                     sortedCache = (list to wanted.copy(fuzzy = false)) to sorted
                     // Taken once, outside update {} (which may run its block again).
@@ -211,7 +213,7 @@ class PaneController(
                             else if (keepSelection && s.selection.isNotEmpty()) s.selection.filterTo(HashSet()) { it in paths } else emptySet()
                         rebuild(s.copy(loading = false, error = null, free = free, total = total, selection = sel, passwordFor = null))
                     }
-                    countChildren(target)
+                    countChildren(target, uncounted)
                     // Results from subfolders may have changed (deleted, moved): search again instead of showing stale rows.
                     if (_state.value.deep) runDeepSearch(clear = false)
                 },
@@ -226,21 +228,28 @@ class PaneController(
     }
 
     private var countJob: kotlinx.coroutines.Job? = null
+    /** Folders whose items haven't been counted yet. */
+    private val owed = HashSet<String>()
 
     /** Fills in "N items" for folders after the list is already on screen, a batch at a time. */
-    private fun countChildren(target: String) {
+    private fun countChildren(target: String, changed: List<String>) {
         countJob?.cancel()
-        val dirs = raw.filter { it.isDirectory && it.childCount < 0 }.map { it.path }
+        // A count that was interrupted (by another refresh, say) is still owed: nothing would ask for it again.
+        val dirs = if (owed.isEmpty()) changed else (changed + raw.map { it.path }.filter { it in owed }).distinct()
+        owed.clear(); owed += dirs
         if (dirs.isEmpty()) return
         countJob = scope.launch {
-            dirs.chunked(64).forEach { batch ->
+            // The first screens at once; after that more at a time, as every batch goes through the whole list.
+            (listOf(dirs.take(64)) + dirs.drop(64).chunked(256)).forEach { batch ->
                 val counts = withContext(Dispatchers.IO) {
                     // At most 8 folders counted at once (64 parallel listings swamped slow storage and the root shell).
                     batch.chunked(8).flatMap { part -> part.map { p -> async { p to fs.childCount(p) } }.awaitAll() }.toMap()
                 }
                 if (target != path) return@launch
-                val fill: (FileItem) -> FileItem = { f -> counts[f.path]?.let { c -> f.copy(childCount = c) } ?: f }
+                owed -= batch.toSet()
+                val fill: (FileItem) -> FileItem = { f -> counts[f.path]?.takeIf { it != f.childCount }?.let { c -> f.copy(childCount = c) } ?: f }
                 val old = raw
+                if (old.none { f -> counts[f.path]?.let { it != f.childCount } == true }) return@forEach
                 raw = old.map(fill)
                 // The order stays, so typing in the search after this doesn't sort everything again.
                 sortedCache?.takeIf { it.first.first === old }?.let { (key, sorted) -> sortedCache = (raw to key.second) to sorted.map(fill) }
@@ -345,7 +354,7 @@ class PaneController(
     private var sortedCache: Pair<Pair<List<FileItem>, ViewOptions>, List<FileItem>>? = null
 
     /** A folder's entries, the same in the order they're shown, and the room on its storage. */
-    private data class Loaded(val items: List<FileItem>, val sorted: List<FileItem>, val free: Long, val total: Long)
+    private data class Loaded(val items: List<FileItem>, val sorted: List<FileItem>, val free: Long, val total: Long, val uncounted: List<String>)
 
     private fun visible(items: List<FileItem>, o: ViewOptions): List<FileItem> = sortFiles(
         // filex's own recycle bin and vault folders are never shown as folders.

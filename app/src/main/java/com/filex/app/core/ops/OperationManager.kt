@@ -343,7 +343,11 @@ class OperationManager(
 
         // ---------------------------------------------------------------- copy / move
 
+        /** The originals go once they're copied. */
+        private var moving = false
+
         suspend fun transfer(sources: List<String>, destDirIn: String, move: Boolean) {
+            moving = move
             // "/a/b/" and "/a/b" are the same folder (the same-parent checks below compare strings).
             val destDir = if (destDirIn.length > 1) destDirIn.trimEnd('/').ifEmpty { "/" } else destDirIn
             val destStat = fs.stat(destDir)
@@ -673,7 +677,8 @@ class OperationManager(
             var stamp = 0L
             var total = 0L
             val removable = destVolume?.root?.startsWith("/storage/emulated") == false
-            val fullSync = removable || item.size >= 16L * 1024 * 1024
+            // Moved, the copy is soon the only one: it has to be on the storage before the original goes, also if the battery dies.
+            val fullSync = removable || item.size >= (if (moving) 1L else 16L) * 1024 * 1024
             var attempt = 0
             while (true) {
                 attempt++

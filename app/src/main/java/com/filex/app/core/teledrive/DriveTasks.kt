@@ -244,7 +244,12 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
                 }
                 base.mkdirs()
             }
-            setTotals(jobs.size, jobs.sumOf { it.first.size })
+            val much = jobs.sumOf { it.first.size }
+            val free = File(dest).usableSpace
+            if (free > 0 && much > free - com.filex.app.core.fs.SpaceGuard.RESERVE) {
+                throw com.filex.app.core.fs.FsException("Not enough space: this needs ${com.filex.app.util.Format.size(much)} and only ${com.filex.app.util.Format.size(free)} is free. Free some space and try again.")
+            }
+            setTotals(jobs.size, much)
             val saved = ArrayList<String>()
             val m = Meter(this)
             var before = 0L

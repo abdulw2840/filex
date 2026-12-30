@@ -215,7 +215,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
             launch {
                 // Announce now, again shortly, then every 20 s so devices that join later find us.
                 sendMulticast(info(true)); delay(1500); sendMulticast(info(true))
-                while (currentCoroutineContext().isActive) { delay(20_000); sendMulticast(info(true)) }
+                while (currentCoroutineContext().isActive) { delay(20_000); listenEverywhere(); sendMulticast(info(true)) }
             }
         }
     }
@@ -326,15 +326,22 @@ class LocalSend(context: Context, private val ops: OperationManager) {
     private val gate = ReplyGate()
     private val calls = Semaphore(6)
 
+    /** Hears announcements on every network there is now: Wi-Fi or the hotspot may have come on after filex started listening. False: there's none. */
+    private fun listenEverywhere(): Boolean {
+        val s = multicast ?: return false
+        val nets = lanInterfaces()
+        val group = InetSocketAddress(InetAddress.getByName(GROUP), PORT)
+        // Where it listens already this fails, and nothing changes.
+        nets.forEach { n -> runCatching { s.joinGroup(group, n) } }
+        return nets.isNotEmpty()
+    }
+
     private suspend fun listenMulticast() {
         try {
             val s = MulticastSocket(null).apply { reuseAddress = true; bind(InetSocketAddress(PORT)) }
             if (!taken { multicast = s }) { s.close(); return }
             // Join the group on every local network, not just the default one.
-            val group = InetSocketAddress(InetAddress.getByName(GROUP), PORT)
-            val nets = lanInterfaces()
-            nets.forEach { n -> runCatching { s.joinGroup(group, n) } }
-            if (nets.isEmpty()) runCatching { s.joinGroup(InetAddress.getByName(GROUP)) }
+            if (!listenEverywhere()) runCatching { s.joinGroup(InetAddress.getByName(GROUP)) }
             val buf = ByteArray(8192)
             val here = CoroutineScope(currentCoroutineContext())
             while (here.isActive) {
@@ -444,14 +451,21 @@ class LocalSend(context: Context, private val ops: OperationManager) {
 
     // ------------------------------------------------------------------ HTTP(S) client
 
-    private fun connection(p: Peer, path: String, timeout: Int, shown: (String) -> Unit = {}): HttpURLConnection {
+    /** The encryption of one transfer: every file after the first goes on with it, instead of both phones agreeing on it all over. */
+    private class Line { @Volatile var tls: javax.net.ssl.SSLSocketFactory? = null }
+
+    private fun connection(p: Peer, path: String, timeout: Int, line: Line? = null, shown: (String) -> Unit = {}): HttpURLConnection {
         // Never quietly without encryption to a device that has it.
         if (!p.https && known(p.fingerprint)) throw java.io.IOException("${p.alias} normally uses encryption, but not now: that may be another device. Nothing was sent.")
         val c = URL("${if (p.https) "https" else "http"}://${p.ip}:${p.port}$path").openConnection() as HttpURLConnection
         c.connectTimeout = timeout; c.readTimeout = maxOf(timeout, 5000)
         // Another device can't send this phone (and the files) on to somewhere else.
         c.instanceFollowRedirects = false
-        if (c is HttpsURLConnection) {
+        val going = line?.tls
+        if (c is HttpsURLConnection && going != null) {
+            c.sslSocketFactory = going
+            c.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
+        } else if (c is HttpsURLConnection) {
             // LocalSend devices use self-signed certificates; we check the fingerprint instead.
             val trust = object : X509TrustManager {
                 override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) {}
@@ -473,7 +487,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
             // Official LocalSend asks for our certificate too (it identifies the sender by its fingerprint).
             ensureTls()
             val sc = SSLContext.getInstance("TLS").apply { init(keyManager?.let { arrayOf<KeyManager>(it) }, arrayOf<TrustManager>(trust), SecureRandom()) }
-            c.sslSocketFactory = sc.socketFactory
+            c.sslSocketFactory = sc.socketFactory.also { line?.tls = it }
             c.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
         }
         return c
@@ -582,6 +596,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
             if (session.isEmpty() || tokens == null) throw java.io.IOException("${p.alias} gave an answer filex doesn't understand")
             var sent = 0; var failed = unreadable; var skipped = 0
             var inARow = 0
+            val line = Line()
             try {
                 for ((i, entry) in list.withIndex()) {
                     val (f, name) = entry
@@ -590,7 +605,7 @@ class LocalSend(context: Context, private val ops: OperationManager) {
                     if (token.isEmpty()) { skipped++; step(name); continue } // they skipped it
                     status(name)
                     try {
-                        val u = connection(p, "/api/localsend/v2/upload?sessionId=${enc(session)}&fileId=${enc(ids[i])}&token=${enc(token)}", 5000)
+                        val u = connection(p, "/api/localsend/v2/upload?sessionId=${enc(session)}&fileId=${enc(ids[i])}&token=${enc(token)}", 5000, line)
                         u.readTimeout = 60_000
                         val uc = u.during {
                             u.requestMethod = "POST"; u.doOutput = true

@@ -10,6 +10,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
@@ -252,12 +253,14 @@ class Cleaner(private val context: Context) {
         return false
     }
 
-    private fun hash(f: File, limit: Long): String? = runCatching {
+    /** [on]: false once nobody waits for it any more; a film can take minutes to read. */
+    private fun hash(f: File, limit: Long, on: () -> Boolean): String? = runCatching {
         val md = MessageDigest.getInstance("SHA-1")
         FileInputStream(f).use { input ->
-            val buf = ByteArray(64 * 1024)
+            val buf = ByteArray(256 * 1024)
             var left = limit
             while (left > 0) {
+                if (!on()) return null
                 val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
                 if (n < 0) break
                 md.update(buf, 0, n); left -= n
@@ -289,10 +292,11 @@ class Cleaner(private val context: Context) {
             bySize.filterValues { it.size > 1 }.map { (size, files) ->
                 async(kotlinx.coroutines.Dispatchers.IO) {
                     sem.withPermit {
-                        currentCoroutineContext().ensureActive()
+                        val here = currentCoroutineContext()
+                        here.ensureActive()
                         // Cheap sampled pass first; full hash only for files that still match.
                         files.groupBy { sampleHash(it, size) }.filterKeys { it != null }.values.filter { it.size > 1 }
-                            .flatMap { cands -> cands.groupBy { hash(it, Long.MAX_VALUE) }.filterKeys { it != null }.values.filter { it.size > 1 } }
+                            .flatMap { cands -> cands.groupBy { hash(it, Long.MAX_VALUE) { here.isActive } }.filterKeys { it != null }.values.filter { it.size > 1 } }
                             .map { size to it }
                     }
                 }
