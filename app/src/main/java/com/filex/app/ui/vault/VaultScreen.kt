@@ -152,7 +152,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
                     waitMs > 0 -> "Try again in ${(waitMs + 999) / 1000} s"
                     error != null -> error!!
                     create -> "6 to 12 digits; longer is safer (a short PIN can be guessed on a computer if someone copies the vault folder). " +
-                        "If you forget it, nobody can open your files: there's no reset."
+                        "If you forget it, only a recovery question can reset it: you can set one up next."
                     importing > 0 -> "Unlock to move $importing item${if (importing == 1) "" else "s"} into the vault"
                     else -> "Your files are encrypted until you unlock"
                 },
@@ -229,7 +229,7 @@ private fun RecoverDialog(question: String, onDismiss: () -> Unit) {
                         wait = vault.lockoutRemaining()
                         error = "That answer isn't right"
                     } catch (e: Exception) {
-                        error = e.message
+                        error = e.message ?: "Couldn't change the PIN"
                     }
                     busy = false
                 }
@@ -290,7 +290,10 @@ private fun RecoverySetupDialog(current: String?, onDismiss: () -> Unit, onDone:
                 }
                 if (custom) OutlinedTextField(question, { question = it.take(120) }, label = { Text("Your question") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(answer, { answer = it.take(80) }, label = { Text("Answer") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    supportingText = { Text("Capitals and spaces don't matter") })
+                    supportingText = {
+                        val short = answer.isNotEmpty() && answer.filter { it.isLetterOrDigit() }.length < com.filex.app.core.vault.Vault.MIN_ANSWER
+                        Text(if (short) "Use at least ${com.filex.app.core.vault.Vault.MIN_ANSWER} letters or digits" else "Capitals and spaces don't matter")
+                    })
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
             }
@@ -302,7 +305,7 @@ private fun RecoverySetupDialog(current: String?, onDismiss: () -> Unit, onDone:
                     try {
                         withContext(Dispatchers.Default) { vault.setRecovery(question, answer) }
                         onDone("Recovery question saved")
-                    } catch (e: Exception) { error = e.message }
+                    } catch (e: Exception) { error = e.message ?: "Couldn't save it" }
                     busy = false
                 }
             }) { Text("Save") }
@@ -680,7 +683,7 @@ private fun ChangePinDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
                     } catch (e: WrongPinException) {
                         error = "The current PIN is wrong"
                     } catch (e: Exception) {
-                        error = e.message
+                        error = e.message ?: "Couldn't change the PIN"
                     }
                     busy = false
                 }
