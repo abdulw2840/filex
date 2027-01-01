@@ -148,7 +148,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text(e.name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                "from ${e.origin.substringBeforeLast('/').substringAfterLast('/').ifEmpty { "/" }} · ${ago(e.deletedAt)}" +
+                                "from ${com.filex.app.core.fs.StorageRoots.friendlyName(e.origin.substringBeforeLast('/'))} · ${ago(e.deletedAt)}" +
                                     (if (e.size > 0) " · ${Format.size(e.size)}" else ""),
                                 style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )

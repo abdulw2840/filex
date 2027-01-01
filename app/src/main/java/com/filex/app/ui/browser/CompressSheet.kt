@@ -181,8 +181,8 @@ fun CompressSheet(
     val baseDefault = items.singleOrNull()?.let { if (it.isDirectory) it.name else it.name.substringBeforeLast('.').ifEmpty { it.name } }
         ?: (PathUtils.parent(items.firstOrNull()?.path ?: "") ?: "")
             // At the top of a storage the folder is named "0" or "1A2B-3C4D": not a useful archive name.
-            .takeUnless { it == com.filex.app.core.fs.StorageRoots.internal || it.matches(Regex("/storage/[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}/?")) }
-            ?.let { PathUtils.name(it) }?.takeIf { it.isNotBlank() && it != "/" } ?: "archive"
+            .takeUnless { it == com.filex.app.core.fs.StorageRoots.internal }
+            ?.let { com.filex.app.core.fs.StorageRoots.friendlyName(it) }?.takeIf { it.isNotBlank() && it != "/" }?.replace('/', '_') ?: "archive"
     val savedPreset = remember { ZipLevel.fromSaved(prefs.getString("level", null)) }
 
     var base by remember { mutableStateOf(baseDefault) }

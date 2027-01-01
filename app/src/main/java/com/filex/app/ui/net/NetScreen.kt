@@ -730,7 +730,7 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
     var userText by remember(config.user) { mutableStateOf(config.user) }
     val fingerprint by produceState<String?>(null, state.running) { value = withContext(Dispatchers.IO) { share.fingerprint } }
     val locked = state.running || state.starting
-    val sharedName = if (config.folder == StorageRoots.internal) "your files" else PathUtils.name(config.folder).ifEmpty { "your files" }
+    val sharedName = if (config.folder == StorageRoots.internal) "your files" else StorageRoots.friendlyName(config.folder)
     // Networks change (Wi-Fi joined, hotspot on): the addresses shown follow.
     LaunchedEffect(state.running) { while (state.running) { withContext(Dispatchers.IO) { share.refreshAddresses() }; delay(5_000) } }
     fun change(c: ShareConfig) = share.update(c)
@@ -820,7 +820,7 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Folder, null, tint = cs.primary)
                     Spacer(Modifier.width(10.dp))
-                    Text(if (config.folder == StorageRoots.internal) "Internal storage (everything)" else config.folder, Modifier.weight(1f),
+                    Text(if (config.folder == StorageRoots.internal) "Internal storage (everything)" else StorageRoots.shown(config.folder), Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                     FilledTonalButton(onClick = { pickFolder = true }, enabled = !locked) { Text("Change") }
                 }

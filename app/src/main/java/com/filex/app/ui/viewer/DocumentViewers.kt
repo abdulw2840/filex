@@ -77,7 +77,7 @@ private fun ViewerFrame(path: String, onClose: () -> Unit, onEdit: () -> Unit, a
                 title = {
                     Column {
                         Text(PathUtils.name(path), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                        Text(PathUtils.parent(path) ?: "", maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall)
+                        Text(com.filex.app.core.fs.StorageRoots.shown(PathUtils.parent(path) ?: ""), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall)
                     }
                 },
                 actions = {
