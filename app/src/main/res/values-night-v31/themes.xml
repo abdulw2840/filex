@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Splash in the icon's navy, so the opening animation carries on from it without a seam. -->
+    <!-- Splash in the icon's blue, so the opening animation carries on from it without a seam. -->
     <style name="Theme.Filex" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowSplashScreenBackground">#FF0A1428</item>
+        <item name="android:windowSplashScreenBackground">#FF0F183E</item>
+        <!-- Named, so every phone shows the folder alone, at the size the animation starts from (288 dp). -->
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
     </style>
 </resources>
