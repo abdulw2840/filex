@@ -314,7 +314,13 @@ class MainActivity : ComponentActivity() {
                     com.filex.app.ui.common.SetupDoneDialog(justFinishedTour = !onboardedAtStart)
                     // Update reminder: at most one check a day, only after the user has seen that choice.
                     LaunchedEffect(Unit) { com.filex.app.core.update.Updates.checkIfDue(applicationContext) }
-                    com.filex.app.ui.common.UpdatePrompt { apk -> stack.makeRoom(); vm.openScreen(Screen.Downloader(apk)) }
+                    com.filex.app.ui.common.UpdatePrompt()
+                    // filex closes to be updated: not while something here would be lost with it.
+                    androidx.compose.runtime.DisposableEffect(stack) {
+                        val check = { stack.toList().firstOrNull { it.unfinished == com.filex.app.ui.Unfinished.ONLY_HERE }?.title }
+                        com.filex.app.core.update.UpdateInstall.unsaved = check
+                        onDispose { if (com.filex.app.core.update.UpdateInstall.unsaved === check) com.filex.app.core.update.UpdateInstall.unsaved = { null } }
+                    }
                     // The page on top (the installer floats over it as a dialog) and how deep it sits, so opening slides
                     // forward and Back slides back.
                     val pageIndex = stack.indexOfLast { it !is Screen.Installer }

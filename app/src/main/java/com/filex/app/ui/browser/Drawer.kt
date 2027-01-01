@@ -219,7 +219,7 @@ fun BrowserDrawer(
                         Column(Modifier.weight(1f)) {
                             Text(androidx.compose.ui.res.stringResource(com.filex.app.R.string.update_drawer_title), style = MaterialTheme.typography.titleSmall, color = cs.onPrimaryContainer)
                             Text(
-                                androidx.compose.ui.res.stringResource(com.filex.app.R.string.update_drawer_text, u.version),
+                                com.filex.app.ui.common.updateProgress() ?: androidx.compose.ui.res.stringResource(com.filex.app.R.string.update_drawer_text, u.version),
                                 style = MaterialTheme.typography.bodySmall, color = cs.onPrimaryContainer.copy(alpha = 0.85f),
                             )
                         }

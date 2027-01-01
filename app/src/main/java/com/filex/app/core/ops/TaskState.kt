@@ -7,6 +7,7 @@ enum class OpKind(val verb: String, val ing: String) {
     EXTRACT("Extract", "Extracting"),
     COMPRESS("Compress", "Compressing"),
     INSTALL("Install", "Installing"),
+    UPDATE("Update", "Updating"),
     EXPORT("Export", "Exporting"),
     CONVERT("Convert", "Converting"),
     PDF("PDF", "Processing PDF"),

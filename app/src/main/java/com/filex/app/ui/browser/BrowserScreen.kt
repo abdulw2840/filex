@@ -439,21 +439,12 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                         shape = MaterialTheme.shapes.extraLarge,
                     )
-                    // Wraps onto a second line instead of cutting a chip off (narrow phones, big fonts).
-                    androidx.compose.foundation.layout.FlowRow(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                    ) {
-                        androidx.compose.material3.FilterChip(
-                            active.deep, { vm.activePane.setDeep(!active.deep) },
-                            label = { Text("Include subfolders", maxLines = 1) },
-                            leadingIcon = if (active.deep) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
-                        )
-                        androidx.compose.material3.FilterChip(
-                            settings.fuzzySearch, { vm.setFuzzySearch(!settings.fuzzySearch) },
-                            label = { Text(androidx.compose.ui.res.stringResource(com.filex.app.R.string.search_fuzzy_chip), maxLines = 1) },
-                            leadingIcon = if (settings.fuzzySearch) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
-                        )
+                    // Two halves, as wide together as the search field above them.
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                        SearchChip("Subfolders", active.deep, Modifier.weight(1f)) { vm.activePane.setDeep(!active.deep) }
+                        SearchChip(
+                            androidx.compose.ui.res.stringResource(com.filex.app.R.string.search_fuzzy_chip), settings.fuzzySearch, Modifier.weight(1f),
+                        ) { vm.setFuzzySearch(!settings.fuzzySearch) }
                     }
                 }
                 if (dual) {
@@ -579,6 +570,18 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
 
     TaskDialogs(vm, quiet = dialog != null, showTasks) { showTasks = false }
 }
+
+/** One of the switches under the search field; its name stays in the middle, with or without the tick. */
+@Composable
+private fun SearchChip(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) = androidx.compose.material3.FilterChip(
+    on, onClick, modifier = modifier,
+    label = {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            if (on) Icon(Icons.Rounded.Check, null, Modifier.padding(end = 6.dp).size(18.dp))
+            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    },
+)
 
 /** Conflicts always surface; the progress dialog stays until it's sent to the background. On its own: progress changes many times a second. */
 @Composable

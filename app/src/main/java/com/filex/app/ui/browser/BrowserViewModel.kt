@@ -1532,6 +1532,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openTaskFromNotification(id: Long, origin: String?) {
+        // Over whatever is open: nothing has to make room for it.
+        if (origin == com.filex.app.core.update.UpdateInstall.ORIGIN) { com.filex.app.ui.common.UpdateUi.open.value = true; return }
         front(Front.PAGE)
         when (origin) {
             "downloader" -> go(Screen.Downloader())

@@ -32,6 +32,8 @@ object Updates {
         val apkSize: Long,
         val notes: String,
         val publishedAt: String,
+        /** What the APK's contents add up to, as GitHub worked it out. */
+        val sha256: String? = null,
     )
 
     sealed interface Result {
@@ -141,7 +143,7 @@ object Updates {
         for (i in 0 until assets.length()) {
             val a = assets.optJSONObject(i) ?: continue
             if (a.optString("name").endsWith(".apk", ignoreCase = true)) {
-                return JSONObject().put("name", a.optString("name")).put("browser_download_url", a.optString("browser_download_url")).put("size", a.optLong("size"))
+                return JSONObject().put("name", a.optString("name")).put("browser_download_url", a.optString("browser_download_url")).put("size", a.optLong("size")).put("digest", a.optString("digest"))
             }
         }
         return null
@@ -159,6 +161,7 @@ object Updates {
             apkSize = apk?.optLong("size") ?: 0L,
             notes = j.optString("body"),
             publishedAt = j.optString("published_at"),
+            sha256 = apk?.optString("digest")?.lowercase()?.removePrefix("sha256:")?.takeIf { it.matches(Regex("[0-9a-f]{64}")) },
         )
     }
 

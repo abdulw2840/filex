@@ -29,6 +29,7 @@ object TempFiles {
         // Live editing's own copies of documents without unsaved work, from when filex was ended in the middle of it.
         File(ctx.filesDir, "live").listFiles()?.filter { !File(it, "draft.json").exists() && now - it.lastModified() > DAY }?.forEach { FileTrees.delete(it) }
         trim(File(ctx.cacheDir, "teledrive-open"), 300 * MB)
+        com.filex.app.core.update.UpdateInstall.sweep(ctx)
         trim(File(ctx.cacheDir, "docs"), 500 * MB)
         trim(File(ctx.cacheDir, com.filex.app.ui.common.KEPT), 60 * MB)
     }
