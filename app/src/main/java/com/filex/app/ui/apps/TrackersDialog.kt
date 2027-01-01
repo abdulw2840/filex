@@ -91,73 +91,73 @@ fun TrackersDialog(pkg: String, label: String, onDismiss: () -> Unit, onChanged:
             if (r == null) {
                 Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
             } else {
-            val stopped = r.byTracker.count { (_, h) -> h.any { it.cls in want } }
-            Hero(label, stopped, r.trackerCount)
-            if (r.hits.isNotEmpty()) {
-            val all = r.hits.mapTo(HashSet()) { it.cls }
-            val safe = r.hits.filter { it.risk == null }.mapTo(HashSet()) { it.cls }
-            if (canBlock) {
-                val level = when (want) { emptySet<String>() -> Level.OFF; all -> Level.ALL; safe -> Level.SAFE; else -> null }
-                OptionGrid<Level?>(Level.entries.map { it to it.label }, level, columns = 3) { l ->
-                    result = null
-                    want = when (l) { Level.ALL -> all; Level.SAFE -> safe; else -> emptySet() }
-                }
-                val risks = r.hits.filter { it.cls in want }.mapNotNull { it.risk }.distinct()
-                if (risks.isNotEmpty()) Warning(risks.joinToString("\n"))
-            } else Text(
-                "Blocking needs root, or Shizuku started with root. Started through adb, Shizuku isn't allowed to switch off parts of other apps.",
-                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-            )
-            LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                r.byTracker.groupBy { it.second.first().kind }.toSortedMap().forEach { (kind, list) ->
-                    item(key = "kind:" + kind.name) {
-                        Text(kind.label, style = MaterialTheme.typography.labelLarge, color = cs.primary, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
-                    }
-                    items(list, key = { it.first }) { (name, hits) ->
-                        TrackerCard(
-                            name, hits, want, canBlock && !working, open == name, { open = if (open == name) null else name },
-                        ) { parts, on -> result = null; want = if (on) want + parts else want - parts.toSet() }
-                    }
-                }
-            }
-            result?.let { (ok, msg) -> Text(msg, style = MaterialTheme.typography.labelLarge, color = if (ok) cs.primary else cs.error) }
-            if (canBlock) Button(
-                enabled = !working && want != current, modifier = Modifier.fillMaxWidth().height(52.dp),
-                onClick = {
-                    working = true
-                    val block = want
-                    scope.launch {
-                        val msg = withContext(Dispatchers.IO) {
-                            runCatching { if (block.isEmpty()) Trackers.restore(ctx, pkg) else Trackers.apply(ctx, r, block) }.getOrElse { it.message ?: "That didn't work" }
+                val stopped = r.byTracker.count { (_, h) -> h.any { it.cls in want } }
+                Hero(label, stopped, r.trackerCount, applied = want == current)
+                if (r.hits.isNotEmpty()) {
+                    val all = r.hits.mapTo(HashSet()) { it.cls }
+                    val safe = r.hits.filter { it.risk == null }.mapTo(HashSet()) { it.cls }
+                    if (canBlock) {
+                        val level = when (want) { emptySet<String>() -> Level.OFF; all -> Level.ALL; safe -> Level.SAFE; else -> null }
+                        OptionGrid<Level?>(Level.entries.map { it to it.label }, level, columns = 3) { l ->
+                            result = null
+                            want = when (l) { Level.ALL -> all; Level.SAFE -> safe; else -> emptySet() }
                         }
-                        val ok = msg.startsWith("Blocked") || msg == "Trackers unblocked"
-                        load()
-                        // Nothing was changed: what was chosen stays, to try it again.
-                        if (!ok) want = block else if (block.isEmpty()) want = emptySet()
-                        working = false
-                        result = ok to msg
-                        onChanged(msg)
+                        val risks = r.hits.filter { it.cls in want }.mapNotNull { it.risk }.distinct()
+                        if (risks.isNotEmpty()) Warning(risks.joinToString("\n"))
+                    } else Text(
+                        "Blocking needs root, or Shizuku started with root. Started through adb, Shizuku isn't allowed to switch off parts of other apps.",
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                    )
+                    LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        r.byTracker.groupBy { it.second.first().kind }.toSortedMap().forEach { (kind, list) ->
+                            item(key = "kind:" + kind.name) {
+                                Text(kind.label, style = MaterialTheme.typography.labelLarge, color = cs.primary, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+                            }
+                            items(list, key = { it.first }) { (name, hits) ->
+                                TrackerCard(
+                                    name, hits, want, canBlock && !working, open == name, { open = if (open == name) null else name },
+                                ) { parts, on -> result = null; want = if (on) want + parts else want - parts.toSet() }
+                            }
+                        }
                     }
-                },
-            ) {
-                Text(
-                    when {
-                        working -> "Working…"
-                        want == current -> "Nothing to change"
-                        stopped == 0 -> "Unblock all"
-                        else -> "Block ${Format.count(stopped, "tracker")}"
-                    }, maxLines = 1,
-                )
-            }
-            }
+                    result?.let { (ok, msg) -> Text(msg, style = MaterialTheme.typography.labelLarge, color = if (ok) cs.primary else cs.error) }
+                    if (canBlock) Button(
+                        enabled = !working && want != current, modifier = Modifier.fillMaxWidth().height(52.dp),
+                        onClick = {
+                            working = true
+                            val block = want
+                            scope.launch {
+                                val msg = withContext(Dispatchers.IO) {
+                                    runCatching { if (block.isEmpty()) Trackers.restore(ctx, pkg) else Trackers.apply(ctx, r, block) }.getOrElse { it.message ?: "That didn't work" }
+                                }
+                                val ok = msg.startsWith("Blocked") || msg == "Trackers unblocked"
+                                load()
+                                // Nothing was changed: what was chosen stays, to try it again.
+                                if (!ok) want = block else if (block.isEmpty()) want = emptySet()
+                                working = false
+                                result = ok to msg
+                                onChanged(msg)
+                            }
+                        },
+                    ) {
+                        Text(
+                            when {
+                                working -> "Working…"
+                                want == current -> "Nothing to change"
+                                stopped == 0 -> "Unblock all"
+                                else -> "Block ${Format.count(stopped, "tracker")}"
+                            }, maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-/** How many are stopped, as a ring that fills up. */
+/** How many are stopped, as a ring that fills up; before Apply it says what is only chosen so far. */
 @Composable
-private fun Hero(app: String, stopped: Int, total: Int) {
+private fun Hero(app: String, stopped: Int, total: Int, applied: Boolean) {
     val cs = MaterialTheme.colorScheme
     val part by animateFloatAsState(if (total == 0) 1f else stopped.toFloat() / total, motionSpatial(), label = "part")
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -172,10 +172,10 @@ private fun Hero(app: String, stopped: Int, total: Int) {
         Spacer(Modifier.width(18.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                when { total == 0 -> "No known trackers"; stopped == 0 -> "${Format.count(total, "tracker")} free to run"; stopped == total -> "All trackers stopped"; else -> "$stopped of $total stopped" },
+                when { total == 0 -> "No known trackers"; !applied -> "$stopped of $total chosen"; stopped == 0 -> "${Format.count(total, "tracker")} free to run"; stopped == total -> "All trackers stopped"; else -> "$stopped of $total stopped" },
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
             )
-            Text(app, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (applied) app else "$app · not applied yet", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
