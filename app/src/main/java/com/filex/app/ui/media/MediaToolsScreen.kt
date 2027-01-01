@@ -116,7 +116,7 @@ fun MediaToolsScreen(
         // Lifted above each tab's bottom bar (measured, so it fits whatever the bar holds).
         snackbarHost = {
             val lift = with(androidx.compose.ui.platform.LocalDensity.current) { MediaResult.barHeight.toDp() }
-            SnackbarHost(snackbar, Modifier.padding(bottom = if (tab == 3) 0.dp else lift))
+            com.filex.app.ui.common.FxSnackbarHost(snackbar, Modifier.padding(bottom = if (tab == 3) 0.dp else lift))
         },
         // Big bottom tabs: easy to reach with a thumb.
         bottomBar = {

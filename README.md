@@ -64,7 +64,7 @@ Single or dual pane, switched in one tap. With two panes, whatever you copy, mov
 - Batch rename with templates: `{P}` name, `{S}` extension, `{T}` date, `{N}` / `{zN}` counters, `{AN}` `{AP}` `{AV}` `{AC}` APK details
 - Recycle bin, bookmarks, sorting and thumbnails for photos and videos
 - Search every folder at once, with optional fuzzy search that forgives typos
-- Press and hold an item for quick actions: share, LocalSend, compress, properties, copy path, vault, tools
+- Press and hold an item to select it; the menu has the rest, sorted: share, LocalSend, TeleDrive, vault, compress, properties, checksum and more tools
 - Shows up in Android's own file picker, so other apps can open files through filex
 
 </details>

@@ -303,7 +303,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
         val id = graph.operations.custom(OpKind.EXPORT, if (apps.size == 1) apps[0].label else "${apps.size} apps", dest) {
             made += ApkExport.export(graph.fs, apps, dest, this)
         }
-        _messages.tryEmit("Exporting to $dest")
+        graph.operations.show(id)
         viewModelScope.launch {
             val t = graph.operations.awaitEnd(id)
             val files = synchronized(made) { made.toList() }

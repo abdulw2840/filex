@@ -61,6 +61,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
         running = true
         selected = emptySet()
         val id = ops.custom(kind, if (list.size == 1) list[0].name else "${list.size} items", null, body = body)
+        ops.show(id)
         scope.launch {
             val t = try {
                 ops.awaitEnd(id)
@@ -81,7 +82,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
     val sel = list.filter { it.id in selected }
     Scaffold(
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { com.filex.app.ui.common.FxSnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = {

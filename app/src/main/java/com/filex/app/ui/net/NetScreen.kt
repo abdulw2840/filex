@@ -112,7 +112,7 @@ fun NetScreen(page: com.filex.app.ui.Screen.Net, onClose: () -> Unit, onOpenServ
     val cs = MaterialTheme.colorScheme
     Scaffold(
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { com.filex.app.ui.common.FxSnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },

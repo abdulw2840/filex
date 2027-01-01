@@ -127,7 +127,7 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
     BackHandler { if (selecting) selected = emptySet() else onClose() }
     Scaffold(
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { com.filex.app.ui.common.FxSnackbarHost(snackbar) },
         topBar = {
             if (selecting) TopAppBar(
                 title = { Text("${selected.size} selected") },

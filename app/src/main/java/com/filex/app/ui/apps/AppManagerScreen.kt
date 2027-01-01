@@ -229,7 +229,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
     Scaffold(
         modifier = Modifier.wallpaper(),
         // Lifted above the floating selection toolbar so messages aren't hidden behind it.
-        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (selecting) 88.dp else 0.dp)) },
+        snackbarHost = { com.filex.app.ui.common.FxSnackbarHost(snackbar, Modifier.padding(bottom = if (selecting) 88.dp else 0.dp)) },
         containerColor = pageColor,
         topBar = {
             TopAppBar(

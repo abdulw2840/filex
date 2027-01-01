@@ -71,7 +71,6 @@ fun PaneView(
     onActivate: () -> Unit,
     onOpen: (FileItem) -> Unit,
     modifier: Modifier = Modifier,
-    onLongPress: () -> Unit = {},
     /** A server folder that failed to open: log in again (a failed login is otherwise remembered for a few seconds). */
     onReconnect: (String) -> Unit = {},
     /** ...or give up on it: back to this phone. */
@@ -143,7 +142,7 @@ fun PaneView(
                     isRefreshing = state.refreshing,
                     onRefresh = { controller.userRefresh() },
                     modifier = Modifier.fillMaxSize(),
-                ) { FileList(controller, state, dual, thumbnails, onOpen, onLongPress, onReconnect, onLeaveServer, onAddServer) }
+                ) { FileList(controller, state, dual, thumbnails, onOpen, onReconnect, onLeaveServer, onAddServer) }
             }
         }
     }
@@ -156,7 +155,6 @@ private fun FileList(
     dual: Boolean,
     thumbnails: Boolean,
     onOpen: (FileItem) -> Unit,
-    onLongPress: () -> Unit,
     onReconnect: (String) -> Unit,
     onLeaveServer: (String) -> Unit,
     onAddServer: () -> Unit,
@@ -219,7 +217,7 @@ private fun FileList(
                 thumbnails = thumbnails,
                 // Asked when it's tapped: rows don't have to be drawn again whenever anything about the pane changes.
                 onClick = { if (controller.state.value.selectionMode) controller.toggleSelect(item) else onOpen(item) },
-                onLongClick = { val first = !controller.state.value.selectionMode; controller.toggleSelect(item); if (first) onLongPress() },
+                onLongClick = { controller.toggleSelect(item) },
                 highlighted = item.path == state.highlight,
                 location = if (state.deep) (PathUtils.parent(item.path) ?: "").removePrefix(state.path).trimStart('/').ifEmpty { "this folder" } else null,
                 matched = matcher?.let { m -> remember(item.name, m) { m.positions(item.name) } },

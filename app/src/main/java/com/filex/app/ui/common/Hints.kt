@@ -47,12 +47,12 @@ import kotlin.math.sin
  * - Settings → Tour & tips brings them back.
  */
 object Hints {
-    /** Press and hold a file: the quick-actions bar. */
-    const val QUICK_ACTIONS = "quickActions"
+    /** Press and hold a file: it's selected, and the bar below says what can be done with it. */
+    const val HOLD = "quickActions"
     /** Dual pane: copy, move, extract and compress save into the other pane. */
     const val OTHER_PANE = "otherPane"
 
-    private val ORDER = listOf(QUICK_ACTIONS, OTHER_PANE)
+    private val ORDER = listOf(HOLD, OTHER_PANE)
     /** Tips from older versions (vault, tool order, storage cylinder), no longer shown. */
     private val RETIRED = listOf("vault", "reorder", "cylinder")
 
@@ -126,7 +126,7 @@ private fun HintDemoBox(demo: HintDemo) {
     Box(Modifier.size(84.dp).clip(RoundedCornerShape(18.dp)).background(cs.surface.copy(alpha = 0.55f))) {
         when (demo) {
             HintDemo.HOLD -> {
-                // A file row: the finger lands on it, a ring grows while it's held, then a small bar of actions rises.
+                // A file row: the finger lands on it, a ring grows while it's held, then the bar of actions rises.
                 val hold = ((t - 0.12f) / 0.45f).coerceIn(0f, 1f)
                 val bar = ((t - 0.55f) / 0.15f).coerceIn(0f, 1f)
                 Row(
@@ -143,7 +143,7 @@ private fun HintDemoBox(demo: HintDemo) {
                         drawCircle(accent.copy(alpha = 0.55f * (1f - hold)), radius = 8.dp.toPx() + 20.dp.toPx() * hold, center = c, style = Stroke(3.dp.toPx()))
                     }
                 }
-                // The quick-actions bar: four dots in a pill, rising from the bottom.
+                // The bar of actions: four dots in a pill, rising from the bottom.
                 Row(
                     Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
                         .graphicsLayer { alpha = bar; translationY = (1f - bar) * 14.dp.toPx() }

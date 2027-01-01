@@ -5,7 +5,7 @@
     <!-- Tips in the file browser -->
     <string name="tip_got_it">Got it</string>
     <string name="tip_hold_title">Press and hold a file</string>
-    <string name="tip_hold_text">Quick actions pop up: share, send, compress, vault and more. Tap other files to add them.</string>
+    <string name="tip_hold_text">Copy, move, delete and rename are in the bar below. The three dots have the rest: share, send, compress, vault and more.</string>
     <string name="tip_other_pane_title">Two panes, one move</string>
     <string name="tip_other_pane_text">Copy, move, extract and compress save into the other pane, so you see the result right away.</string>
 
@@ -122,7 +122,7 @@
     <string name="onb_access_eyebrow">DEEP ACCESS</string>
     <string name="onb_access_headline">No folder off-limits.</string>
     <string name="onb_access_tagline">Root and Shizuku open the folders Android hides, and step in only when a task needs them.</string>
-    <string name="onb_access_p1">Dual or single pane, plus quick actions when you press and hold a file</string>
+    <string name="onb_access_p1">Dual or single pane, and everything you can do with a file when you press and hold it</string>
     <string name="onb_access_p2">Create 7z and ZIP with AES-256 passwords. Open ZIP, RAR, 7z and ROM payloads without extracting</string>
     <string name="onb_access_p3">A built-in terminal with tabs, a root shell and the keys your keyboard lacks</string>
     <string name="onb_vault_eyebrow">VAULT</string>

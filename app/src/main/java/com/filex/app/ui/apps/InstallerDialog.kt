@@ -147,10 +147,10 @@ fun InstallerDialog(path: String, onClose: () -> Unit) {
                                     var out = File(dir, "$base.apk"); var i = 1
                                     while (out.exists()) out = File(dir, "$base (${i++}).apk")
                                     val target = out
-                                    graph.operations.custom(OpKind.CONVERT, m.label, target.path) {
+                                    graph.operations.show(graph.operations.custom(OpKind.CONVERT, m.label, target.path) {
                                         ApksToApk.convert(b, parts, File(context.cacheDir, "antisplit_${System.nanoTime()}"), target, this)
                                         touched(dir.path)
-                                    }
+                                    })
                                     onClose()
                                 }) { Text("Save as APK") }
                             }
@@ -161,9 +161,9 @@ fun InstallerDialog(path: String, onClose: () -> Unit) {
                                 onClick = {
                                     val parts = b.parts.filter { it in selected }
                                     val r = useRoot && root
-                                    graph.operations.custom(OpKind.INSTALL, m.label, null) {
+                                    graph.operations.show(graph.operations.custom(OpKind.INSTALL, m.label, null) {
                                         Installer.install(context.applicationContext, b, parts, m.pkg, m.label, r, this)
-                                    }
+                                    })
                                     onClose()
                                 },
                                 enabled = selected.any { it.kind == BundlePart.Kind.BASE },

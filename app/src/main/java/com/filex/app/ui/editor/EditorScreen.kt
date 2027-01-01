@@ -271,7 +271,7 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
     BackHandler { if (searching) searching = false else requestClose() }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { com.filex.app.ui.common.FxSnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = ::requestClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },

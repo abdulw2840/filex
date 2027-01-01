@@ -1578,10 +1578,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
      * The task whose progress dialog is on screen. Kept here (not in the screen) so a dialog sent to
      * the background stays there when the browser is rebuilt; tasks from other tools never pop up.
      */
-    private val _shownTask = MutableStateFlow<Long?>(null)
-    val shownTask: StateFlow<Long?> = _shownTask.asStateFlow()
-    private fun show(id: Long) { _shownTask.value = id }
-    fun showTask(id: Long) { _shownTask.value = id }
+    private fun show(id: Long) = operations.show(id)
+    fun showTask(id: Long) = operations.show(id)
+    /** The file browser has a window of its own open: a task's progress waits until it's closed. */
+    private val window = androidx.compose.runtime.mutableStateOf(false)
+    var windowOpen: Boolean
+        get() = window.value
+        set(v) { window.value = v }
 
     /** A shell script was tapped: ask Run or Edit. */
     private val _scriptPrompt = MutableStateFlow<String?>(null)
@@ -1610,7 +1613,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
-    fun backgroundTask() { _shownTask.value = null }
+    fun backgroundTask() = operations.show(null)
     fun answerConflict(id: Long, choice: ConflictChoice, all: Boolean) = operations.answerConflict(id, choice, all)
 
     // ---------------------------------------------------------------- settings

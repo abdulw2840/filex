@@ -262,7 +262,7 @@ private fun DriveBrowser(
     fun clearSel() { selFiles = emptySet(); selFolders = emptySet() }
 
     /** Uploads local paths, but first warns about files Telegram won't take. */
-    fun uploadChecked(paths: List<String>, after: () -> Unit) {
+    fun uploadChecked(paths: List<String>, after: (Long) -> Unit) {
         if (preparing) return
         preparing = true
         scope.launch {
@@ -273,13 +273,16 @@ private fun DriveBrowser(
                     // Single files that are over the limit are left out of "Upload the rest".
                     b to paths.filter { p -> File(p).let { !(it.isFile && it.length() > limit) } }
                 }
-                if (big.isEmpty()) { tasks.uploadPaths(paths, folder); after() }
+                if (big.isEmpty()) after(tasks.uploadPaths(paths, folder))
                 else dialog = DriveDialog.TooLarge(rest, big)
             } finally { preparing = false }
         }
     }
-    var afterUpload by remember { mutableStateOf<() -> Unit>({}) }
+    var afterUpload by remember { mutableStateOf<(Long) -> Unit>({}) }
     fun say(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
+    val showTask = com.filex.app.ui.common.LocalShowTask.current
+    /** Task [id] has begun: its progress window, or [otherwise] where there is none. */
+    fun began(id: Long, otherwise: () -> Unit = {}) { if (showTask != null) showTask(id) else otherwise() }
 
     val idx = index ?: DriveIndex()
     val (subfolders, files) = remember(idx, folder, filter) {
@@ -312,7 +315,7 @@ private fun DriveBrowser(
     Scaffold(
 
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { com.filex.app.ui.common.FxSnackbarHost(snackbar) },
         topBar = {
             if (selecting) {
                 TopAppBar(
@@ -381,10 +384,10 @@ private fun DriveBrowser(
                     onDownload = { dialog = DriveDialog.Download },
                     onShare = {
                         val out = File(context.cacheDir, "teledrive-share-out/${System.nanoTime()}").path
-                        tasks.download(selectedFiles, emptyList(), out) { paths ->
+                        began(tasks.download(selectedFiles, emptyList(), out) { paths ->
                             // The task finishes on a background thread; sharing (and its toasts) must run on Main.
                             if (paths.isNotEmpty()) graph.appScope.launch(kotlinx.coroutines.Dispatchers.Main) { Intents.share(context, paths) }
-                        }
+                        })
                         clearSel()
                     },
                     onMove = { dialog = DriveDialog.Move },
@@ -398,12 +401,13 @@ private fun DriveBrowser(
                     val toast = { android.widget.Toast.makeText(context, "Uploading to TeleDrive — progress is in the notification", android.widget.Toast.LENGTH_SHORT).show() }
                     when (request) {
                         is DriveRequest.UploadPaths -> {
-                            afterUpload = { toast(); onClose() }
-                            uploadChecked(request.paths) { toast(); onClose() }
+                            afterUpload = { id -> began(id) { toast() }; onClose() }
+                            uploadChecked(request.paths) { id -> began(id) { toast() }; onClose() }
                         }
                         is DriveRequest.UploadShared -> {
                             preparing = true
-                            tasks.uploadShared(request.uris, request.text, request.subject, folder) { scope.launch { toast(); onClose() } }
+                            var id = 0L
+                            id = tasks.uploadShared(request.uris, request.text, request.subject, folder) { scope.launch { began(id) { toast() }; onClose() } }
                         }
                         DriveRequest.Browse -> Unit
                     }
@@ -474,7 +478,7 @@ private fun DriveBrowser(
                                                 val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                                     tasks.fetchForViewing(f) { local -> scope.launch { onOpenLocal(local) } }
                                                 }
-                                                if (id != null) say("Downloading ${f.name}…")
+                                                if (id != null) began(id) { say("Downloading ${f.name}…") }
                                             } catch (e: Exception) {
                                                 if (e is CancellationException) throw e
                                                 say(e.message ?: "Couldn't open ${f.name}")
@@ -514,27 +518,25 @@ private fun DriveBrowser(
         ) { paths ->
             dialog = null
             if (paths.isNotEmpty()) {
-                afterUpload = { say("Uploading ${com.filex.app.util.Format.count(paths.size, "item")}…") }
-                uploadChecked(paths) { say("Uploading ${com.filex.app.util.Format.count(paths.size, "item")}…") }
+                afterUpload = { id -> began(id) }
+                uploadChecked(paths) { id -> began(id) }
             }
         }
         DriveDialog.Download -> FolderPickerDialog(
             graph.fs, File(StorageRoots.internal, "Download").path, { dialog = null }, memoryKey = "teledrive-download",
         ) { dest ->
             dialog = null
-            val n = selectedFiles.size + selectedFolders.size
-            tasks.download(selectedFiles, selectedFolders, dest) { saved ->
+            began(tasks.download(selectedFiles, selectedFolders, dest) { saved ->
                 scope.launch {
                     val r = snackbar.showSnackbar("Saved ${com.filex.app.util.Format.count(saved.size, "file")} to ${File(dest).name}", actionLabel = if (onShowLocal != null) "Show" else null, duration = SnackbarDuration.Long)
                     if (r == SnackbarResult.ActionPerformed) onShowLocal?.invoke(saved.singleOrNull() ?: dest)
                 }
-            }
+            })
             clearSel()
-            say("Downloading ${com.filex.app.util.Format.count(n, "item")}…")
         }
         DriveDialog.Move -> DriveFolderPicker(idx, folder, "Move here", { dialog = null }) { target ->
             dialog = null
-            tasks.move(selectedFiles, selectedFolders, target)
+            began(tasks.move(selectedFiles, selectedFolders, target))
             clearSel()
         }
         is DriveDialog.RenameFile -> NameDialog("Rename", d.f.name, "Rename", { dialog = null }) { name ->
@@ -543,7 +545,7 @@ private fun DriveBrowser(
         }
         is DriveDialog.RenameFolder -> NameDialog("Rename folder", DrivePaths.name(d.path), "Rename", { dialog = null }) { name ->
             dialog = null; clearSel()
-            tasks.renameFolder(d.path, name)
+            began(tasks.renameFolder(d.path, name))
         }
         DriveDialog.Delete -> {
             val inside = selectedFolders.sumOf { idx.filesUnder(it).size }
@@ -558,7 +560,7 @@ private fun DriveBrowser(
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = { dialog = null; tasks.delete(selectedFiles, selectedFolders); clearSel() }) {
+                    TextButton(onClick = { dialog = null; began(tasks.delete(selectedFiles, selectedFolders)); clearSel() }) {
                         Text("Delete", color = MaterialTheme.colorScheme.error)
                     }
                 },
@@ -584,7 +586,7 @@ private fun DriveBrowser(
                     }
                 },
                 confirmButton = {
-                    if (!all) TextButton(onClick = { dialog = null; tasks.uploadPaths(d.paths, folder); afterUpload() }) { Text("Upload the rest") }
+                    if (!all) TextButton(onClick = { dialog = null; afterUpload(tasks.uploadPaths(d.paths, folder)) }) { Text("Upload the rest") }
                     else TextButton(onClick = { dialog = null }) { Text("OK") }
                 },
                 dismissButton = { if (!all) TextButton(onClick = { dialog = null }) { Text("Cancel") } },

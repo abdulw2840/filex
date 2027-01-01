@@ -155,6 +155,11 @@ class OperationManager(
         conflicts.remove(id)?.complete(choice to applyToAll)
     }
 
+    private val _shown = MutableStateFlow<Long?>(null)
+    /** The task whose progress window is open, over whatever page; null = none, or it was sent to the background. */
+    val shown: StateFlow<Long?> = _shown.asStateFlow()
+    fun show(id: Long?) { _shown.value = id }
+
     fun dismiss(id: Long) = _tasks.update { list -> list.filterNot { it.id == id && !it.isActive } }
     fun clearFinished() = _tasks.update { list -> list.filter { it.isActive } }
 

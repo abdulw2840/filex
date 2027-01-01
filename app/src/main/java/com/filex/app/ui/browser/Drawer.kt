@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DonutLarge
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -58,7 +64,6 @@ import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -174,6 +179,7 @@ fun BrowserDrawer(
                         )
                     }
                 }
+                androidx.compose.material3.FilledTonalIconButton(onClick = onRecycleBin) { Icon(Icons.Rounded.DeleteOutline, "Recycle bin") }
                 // The real current look (follows "System" too): moon lit up = dark mode on.
                 val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                 var center by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
@@ -201,9 +207,7 @@ fun BrowserDrawer(
                         )
                     }
                 }
-                androidx.compose.material3.IconButton(onClick = onSettings, modifier = Modifier.padding(end = 4.dp)) {
-                    androidx.compose.material3.Icon(Icons.Rounded.Settings, "Settings")
-                }
+                androidx.compose.material3.FilledTonalIconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Settings") }
             }
             // A newer filex is out: one quiet row until it's installed.
             val update by com.filex.app.core.update.Updates.available.collectAsState()
@@ -228,6 +232,14 @@ fun BrowserDrawer(
                 }
             }
             Section("Storage")
+            val onServer = com.filex.app.core.fs.RemotePaths.isInside(currentPath)
+            VolumeItem(
+                icon = Icons.Rounded.Storage, label = "Root  /",
+                total = rootFs?.first ?: 0L, free = rootFs?.second ?: 0L,
+                selected = roots.none { PathUtils.isSameOrInside(currentPath, it.path) } && !onServer,
+                onClick = { onNavigate("/") },
+                warnWhenFull = false,
+            )
             roots.forEach { r ->
                 VolumeItem(
                     icon = if (r.usb) Icons.Rounded.Usb else if (r.removable) Icons.Rounded.SdCard else Icons.Rounded.PhoneAndroid,
@@ -236,24 +248,17 @@ fun BrowserDrawer(
                     onClick = { onNavigate(r.path) },
                 )
             }
-            VolumeItem(
-                icon = Icons.Rounded.Storage, label = "Root  /",
-                total = rootFs?.first ?: 0L, free = rootFs?.second ?: 0L,
-                selected = roots.none { PathUtils.isSameOrInside(currentPath, it.path) } && !com.filex.app.core.fs.RemotePaths.isInside(currentPath),
-                onClick = { onNavigate("/") },
-                warnWhenFull = false,
-            )
-
-            VolumeItem(Icons.Rounded.CloudQueue, "TeleDrive", 0, 0, false, onTeleDrive, subtitle = "Your Telegram cloud")
-            VolumeItem(
-                Icons.Rounded.Dns, "Servers", 0, 0, com.filex.app.core.fs.RemotePaths.isInside(currentPath), onServers,
-                subtitle = when (serverCount) { 0 -> "Add an FTP or SFTP server"; 1 -> "1 saved"; else -> "$serverCount saved" },
-            )
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HalfPlace(Icons.Rounded.CloudQueue, "TeleDrive", "Telegram", false, Modifier.weight(1f), onTeleDrive)
+                HalfPlace(
+                    Icons.Rounded.Dns, "Servers", if (serverCount == 0) "Add one" else "$serverCount saved", onServer, Modifier.weight(1f), onServers,
+                )
+            }
 
             Section("Folders")
             if (bookmarks.isEmpty()) {
                 Text(
-                    "Select a folder, then More → Bookmark to pin it here.",
+                    "Select a folder, then ⋮ and Bookmark to pin it here.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -267,60 +272,29 @@ fun BrowserDrawer(
             }
 
             Section("Tools")
-            // Hold and drag a tool to reorder; the order is remembered.
-            val ctx = androidx.compose.ui.platform.LocalContext.current
-            val prefs = remember { ctx.getSharedPreferences("drawer", android.content.Context.MODE_PRIVATE) }
-            val all = listOfNotNull(
-                if (!vaultHidden) Tool("vault", Icons.Rounded.Lock, "Vault", onVault) else null,
-                Tool("downloader", Icons.Rounded.Download, "filex downloader", onDownloader),
-                Tool("terminal", Icons.Rounded.Terminal, "Terminal", onTerminal),
-                Tool("localsend", Icons.Rounded.SendToMobile, "LocalSend", onLocalSend),
-                Tool("recorder", Icons.Rounded.Mic, "Voice recorder", onRecorder),
-                Tool("apps", Icons.Rounded.Apps, "App manager", onAppManager),
-                Tool("editor", Icons.Rounded.EditNote, "Text editor", onTextEditor),
-                Tool("analyzer", Icons.Rounded.DonutLarge, "Storage analyzer", onCleaner),
-                Tool("media", Icons.Rounded.PhotoLibrary, "Media tools", onMediaTools),
-                Tool("bin", Icons.Rounded.DeleteOutline, "Recycle bin", onRecycleBin),
-                Tool("pdf", Icons.Rounded.PictureAsPdf, "PDF tools", onPdfTools),
-                Tool("qr", Icons.Rounded.QrCode2, "QR studio", onQr),
-                Tool("wifidns", Icons.Rounded.Wifi, "Wi-Fi & DNS", onWifiDns),
-                Tool("net", Icons.Rounded.Lan, "FTP & SFTP", onNet),
+            ToolGroups(
+                listOf(
+                    ToolGroup("make", Icons.Rounded.Brush, "Create and edit", listOf(
+                        Tool("pdf", Icons.Rounded.PictureAsPdf, "PDF tools", onPdfTools),
+                        Tool("media", Icons.Rounded.PhotoLibrary, "Media tools", onMediaTools),
+                        Tool("editor", Icons.Rounded.EditNote, "Text editor", onTextEditor),
+                        Tool("qr", Icons.Rounded.QrCode2, "QR studio", onQr),
+                        Tool("recorder", Icons.Rounded.Mic, "Voice recorder", onRecorder),
+                    )),
+                    ToolGroup("send", Icons.Rounded.Hub, "Send and connect", listOf(
+                        Tool("localsend", Icons.Rounded.SendToMobile, "LocalSend", onLocalSend),
+                        Tool("downloader", Icons.Rounded.Download, "filex downloader", onDownloader),
+                        Tool("net", Icons.Rounded.Lan, "FTP & SFTP", onNet),
+                        Tool("wifidns", Icons.Rounded.Wifi, "Wi-Fi & DNS", onWifiDns),
+                    )),
+                    ToolGroup("phone", Icons.Rounded.Shield, "Phone and privacy", listOfNotNull(
+                        if (!vaultHidden) Tool("vault", Icons.Rounded.Lock, "Vault", onVault) else null,
+                        Tool("apps", Icons.Rounded.Apps, "App manager", onAppManager),
+                        Tool("analyzer", Icons.Rounded.DonutLarge, "Storage analyzer", onCleaner),
+                        Tool("terminal", Icons.Rounded.Terminal, "Terminal", onTerminal),
+                    )),
+                ),
             )
-            var order by remember { mutableStateOf(prefs.getString("tools", "").orEmpty().split(',').filter { it.isNotBlank() }) }
-            // Not remembered: the entries carry the current click handlers, which must never go stale.
-            val tools = all.sortedBy { t -> order.indexOf(t.id).let { if (it < 0) Int.MAX_VALUE else it } }
-            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-            sh.calvin.reorderable.ReorderableColumn(
-                list = tools,
-                onSettle = { from, to ->
-                    val m = tools.map { it.id }.toMutableList()
-                    m.add(to, m.removeAt(from))
-                    // A hidden vault entry isn't listed: keep its place in the saved order.
-                    if (vaultHidden && "vault" in order) m.add(order.indexOf("vault").coerceAtMost(m.size), "vault")
-                    order = m
-                    prefs.edit().putString("tools", m.joinToString(",")).apply()
-                },
-                onMove = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentFrequentTick) },
-            ) { _, t, dragging ->
-                androidx.compose.runtime.key(t.id) {
-                    ReorderableItem {
-                        val cs = MaterialTheme.colorScheme
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
-                                .background(if (dragging) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                                .longPressDraggableHandle(onDragStarted = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) })
-                                .combinedClickable(onClick = t.onClick)
-                                .padding(start = 16.dp, end = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(t.icon, null, tint = cs.onSurfaceVariant)
-                            Spacer(Modifier.width(12.dp))
-                            Text(t.label, style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
 
             Spacer(Modifier.height(16.dp))
         }
@@ -354,7 +328,6 @@ private fun folderIcon(path: String): ImageVector = if (com.filex.app.core.fs.Re
 @Composable
 private fun VolumeItem(
     icon: ImageVector, label: String, total: Long, free: Long, selected: Boolean, onClick: () -> Unit,
-    subtitle: String? = null,
     /** Red bar when almost full. Off for the system partition: it's read-only and always full by design. */
     warnWhenFull: Boolean = true,
 ) {
@@ -362,20 +335,19 @@ private fun VolumeItem(
     Row(
         Modifier.fillMaxWidth().padding(vertical = 2.dp)
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
-            .background(if (selected) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+            .hereMark(selected)
             .combinedClickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(40.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                .background(if (selected) cs.primary else cs.surfaceContainerHighest),
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, tint = if (selected) cs.onPrimary else cs.onSurfaceVariant, modifier = Modifier.size(22.dp)) }
+        PlaceIcon(icon, selected, 40.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(
+                    label, style = MaterialTheme.typography.titleSmall, fontWeight = if (selected) FontWeight.Bold else null,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
                 if (total > 0) Text("${Format.size(free)} free", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             }
             if (total > 0) {
@@ -392,8 +364,6 @@ private fun VolumeItem(
                     "${Format.size(total - free)} of ${Format.size(total)} used",
                     style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp),
                 )
-            } else if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             }
         }
     }
@@ -406,20 +376,77 @@ private fun FolderItem(icon: ImageVector, label: String, selected: Boolean, onCl
     val cs = MaterialTheme.colorScheme
     Surface(
         shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-        color = if (selected) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
-        contentColor = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        color = androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = if (selected) cs.onSurface else cs.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            Modifier.fillMaxWidth().heightIn(min = 52.dp).hereMark(selected)
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 .padding(start = 16.dp, end = 24.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Start,
         ) {
-            Icon(icon, null, Modifier.size(24.dp))
+            Icon(icon, null, Modifier.size(24.dp), tint = if (selected) cs.primary else cs.onSurfaceVariant)
             Spacer(Modifier.width(12.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                label, style = MaterialTheme.typography.labelLarge, fontWeight = if (selected) FontWeight.Bold else null,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** "You are here": a slim line at the row's edge that springs open, with a faint glow beside it. The row itself stays as it is. */
+@Composable
+private fun Modifier.hereMark(on: Boolean): Modifier {
+    val cs = MaterialTheme.colorScheme
+    val top = cs.primary; val bottom = cs.tertiary
+    val grown by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, com.filex.app.ui.theme.motionSpatial(), label = "here")
+    return drawBehind {
+        val k = grown.coerceAtLeast(0f)
+        if (k < 0.01f) return@drawBehind
+        val reach = size.width * 0.3f
+        drawRect(
+            androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(top.copy(alpha = 0.12f * k.coerceAtMost(1f)), top.copy(alpha = 0f)), endX = reach),
+            size = androidx.compose.ui.geometry.Size(reach, size.height),
+        )
+        val w = 4.dp.toPx(); val h = (size.height * 0.5f).coerceAtMost(32.dp.toPx()) * k
+        val y = (size.height - h) / 2
+        drawRoundRect(
+            androidx.compose.ui.graphics.Brush.verticalGradient(listOf(top, bottom), startY = y, endY = y + h),
+            topLeft = androidx.compose.ui.geometry.Offset(0f, y), size = androidx.compose.ui.geometry.Size(w, h),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w / 2),
+        )
+    }
+}
+
+/** The icon of a place; where you are, it's in the accent colour and a little rounder. */
+@Composable
+private fun PlaceIcon(icon: ImageVector, selected: Boolean, size: androidx.compose.ui.unit.Dp) {
+    val cs = MaterialTheme.colorScheme
+    val corner by androidx.compose.animation.core.animateDpAsState(if (selected) size / 2 else 12.dp, com.filex.app.ui.theme.motionSpatial(), label = "corner")
+    val bg by androidx.compose.animation.animateColorAsState(if (selected) cs.primaryContainer else cs.surfaceContainerHighest, com.filex.app.ui.theme.motionFastEffects(), label = "bg")
+    Box(
+        Modifier.size(size).clip(androidx.compose.foundation.shape.RoundedCornerShape(corner.coerceAtLeast(0.dp))).background(bg),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, tint = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant, modifier = Modifier.size(22.dp)) }
+}
+
+/** A place that isn't on the phone; two of them share a row. */
+@Composable
+private fun HalfPlace(icon: ImageVector, label: String, hint: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(cs.surfaceContainer).hereMark(selected)
+            .combinedClickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlaceIcon(icon, selected, 36.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = if (selected) FontWeight.Bold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(hint, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -432,12 +459,122 @@ private fun Section(title: String) {
     )
 }
 
-@Composable
-private fun Item(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
-    NavigationDrawerItem(
-        icon = { Icon(icon, null) }, label = { Text(label) }, selected = selected, onClick = onClick,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-    )
+// The same tool is the same one each time the menu is drawn anew: otherwise that would end a drag halfway.
+private class Tool(val id: String, val icon: ImageVector, val label: String, val onClick: () -> Unit) {
+    override fun equals(other: Any?) = other is Tool && other.id == id
+    override fun hashCode() = id.hashCode()
+}
+private class ToolGroup(val id: String, val icon: ImageVector, val label: String, val tools: List<Tool>) {
+    override fun equals(other: Any?) = other is ToolGroup && other.id == id
+    override fun hashCode() = id.hashCode()
 }
 
-private class Tool(val id: String, val icon: ImageVector, val label: String, val onClick: () -> Unit)
+/** [all] with the ones in [now] in their new order; everything else (a hidden vault, say) keeps its place. */
+internal fun reordered(all: List<String>, now: List<String>): List<String> {
+    val moved = now.toSet(); val next = now.iterator()
+    return all.map { if (it in moved) next.next() else it }
+}
+
+/** [ids] in the order saved earlier; what wasn't there yet comes after it. */
+internal fun inOrder(ids: List<String>, saved: List<String>): List<String> = saved.filter { it in ids }.distinct().let { it + (ids - it.toSet()) }
+
+/**
+ * The tools by what they're for. A group opens and closes with a tap and stays the way it was left. Hold and drag moves
+ * a tool within its group, or a whole group; both are remembered.
+ */
+@Composable
+private fun ToolGroups(groups: List<ToolGroup>) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("drawer", android.content.Context.MODE_PRIVATE) }
+    fun saved(key: String) = prefs.getString(key, "").orEmpty().split(',').filter { it.isNotBlank() }
+    var tools by remember { mutableStateOf(saved("tools").filter { it != "bin" }) }
+    var order by remember { mutableStateOf(saved("toolGroups")) }
+    var open by remember { mutableStateOf(saved("toolsOpen").toSet()) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val cs = MaterialTheme.colorScheme
+    val byId = groups.associateBy { it.id }
+    val shown = inOrder(groups.map { it.id }, order).mapNotNull(byId::get)
+    sh.calvin.reorderable.ReorderableColumn(
+        list = shown, verticalArrangement = Arrangement.spacedBy(6.dp),
+        onSettle = { from, to ->
+            order = shown.map { it.id }.toMutableList().apply { add(to, removeAt(from)) }
+            prefs.edit().putString("toolGroups", order.joinToString(",")).apply()
+        },
+        onMove = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentFrequentTick) },
+    ) { _, g, dragging ->
+        androidx.compose.runtime.key(g.id) {
+            ReorderableItem {
+                val isOpen = g.id in open
+                val sorted = inOrder(g.tools.map { it.id }, tools).mapNotNull { id -> g.tools.firstOrNull { it.id == id } }
+                val turn by androidx.compose.animation.core.animateFloatAsState(if (isOpen) 180f else 0f, com.filex.app.ui.theme.motionSpatial(), label = "turn")
+                Surface(
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+                    color = if (dragging) cs.secondaryContainer else cs.surfaceContainer, modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                .longPressDraggableHandle(onDragStarted = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) })
+                                .combinedClickable(onClick = {
+                                    open = if (isOpen) open - g.id else open + g.id
+                                    prefs.edit().putString("toolsOpen", open.joinToString(",")).apply()
+                                }, onClickLabel = if (isOpen) "Close" else "Open")
+                                .padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PlaceIcon(g.icon, false, 36.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(g.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                // Closed, it says what's inside.
+                                if (!isOpen) Text(
+                                    sorted.joinToString(", ") { it.label }, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = turn }, tint = cs.onSurfaceVariant)
+                        }
+                        com.filex.app.ui.theme.Unfold(isOpen) {
+                            ToolList(sorted) { now ->
+                                val all = inOrder(groups.flatMap { x -> x.tools.map { it.id } } + "vault", tools).distinct()
+                                tools = reordered(all, now)
+                                prefs.edit().putString("tools", tools.joinToString(",")).apply()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The tools of one group, each held and dragged to where it should be. Not remembered: they carry the current click handlers. */
+@Composable
+private fun ToolList(tools: List<Tool>, onOrder: (List<String>) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    sh.calvin.reorderable.ReorderableColumn(
+        list = tools, modifier = Modifier.padding(bottom = 6.dp),
+        onSettle = { from, to -> onOrder(tools.map { it.id }.toMutableList().apply { add(to, removeAt(from)) }) },
+        onMove = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentFrequentTick) },
+    ) { _, t, dragging ->
+        androidx.compose.runtime.key(t.id) {
+            ReorderableItem {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 6.dp).heightIn(min = 48.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                        .background(if (dragging) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                        .longPressDraggableHandle(onDragStarted = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) })
+                        .combinedClickable(onClick = t.onClick)
+                        .padding(start = 11.dp, end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(t.icon, null, Modifier.size(22.dp), tint = cs.onSurfaceVariant)
+                    Spacer(Modifier.width(19.dp))
+                    Text(t.label, style = MaterialTheme.typography.labelLarge, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}

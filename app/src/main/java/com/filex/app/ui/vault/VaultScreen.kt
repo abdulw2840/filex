@@ -409,8 +409,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
         // Once: not again after locking and unlocking, or on the way back from a picture that was opened here.
         if (importPaths.isNotEmpty() && !page.done) {
             page.done = true
-            tasks.moveIn(importPaths)
-            snackbar.showSnackbar("Moving ${com.filex.app.util.Format.count(importPaths.size, "item")} into the vault…")
+            graph.operations.show(tasks.moveIn(importPaths))
         }
     }
 
@@ -430,7 +429,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
 
     Scaffold(
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { com.filex.app.ui.common.FxSnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = {
@@ -523,7 +522,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
                                         try {
                                             // The cache check and folder prep touch the disk: keep them off the main thread.
                                             val id = withContext(Dispatchers.IO) { tasks.open(item) { path -> scope.launch { onOpenLocal(path) } } }
-                                            if (id != null) snackbar.showSnackbar("Decrypting ${item.name}…")
+                                            if (id != null) graph.operations.show(id)
                                         } catch (e: Exception) {
                                             if (e is CancellationException) throw e
                                             snackbar.showSnackbar("Couldn't open ${item.name}: ${e.message ?: "error"}")
@@ -546,13 +545,11 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
             onDismiss = { dialog = null }, memoryKey = "vault-add",
         ) { paths ->
             dialog = null
-            if (paths.isNotEmpty()) { tasks.moveIn(paths); scope.launch { snackbar.showSnackbar("Moving ${com.filex.app.util.Format.count(paths.size, "item")} into the vault…") } }
+            if (paths.isNotEmpty()) graph.operations.show(tasks.moveIn(paths))
         }
         VaultDialog.Export -> FolderPickerDialog(graph.fs, StorageRoots.internal, { dialog = null }, memoryKey = "vault-export") { dir ->
             dialog = null
-            val n = selItems.size
-            tasks.takeOut(selItems, dir, keep = true); selected = emptySet()
-            scope.launch { snackbar.showSnackbar("Exporting ${Format.count(n, "item")} to ${java.io.File(dir).name}…") }
+            graph.operations.show(tasks.takeOut(selItems, dir, keep = true)); selected = emptySet()
         }
         VaultDialog.Restore -> AlertDialog(
             onDismissRequest = { dialog = null },
@@ -561,9 +558,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
             text = { Text("They're decrypted back to the folders they came from and leave the vault.") },
             confirmButton = { TextButton(onClick = {
                 dialog = null
-                val n = selItems.size
-                tasks.takeOut(selItems, null, keep = false); selected = emptySet()
-                scope.launch { snackbar.showSnackbar("Restoring ${Format.count(n, "item")}…") }
+                graph.operations.show(tasks.takeOut(selItems, null, keep = false)); selected = emptySet()
             }) { Text("Restore") } },
             dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
         )

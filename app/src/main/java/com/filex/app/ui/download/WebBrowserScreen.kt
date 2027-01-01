@@ -614,7 +614,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     if (adDialog) AdBlockDialog(adBlock, tab.host, { adDialog = false }) { tab.web?.reload() }
     // The address bar sits at the top with the tab counter and the menu; nothing else on screen.
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { com.filex.app.ui.common.FxSnackbarHost(snackbar) },
         topBar = {
             Surface(color = cs.surfaceContainer) {
                 Column(Modifier.statusBarsPadding()) {

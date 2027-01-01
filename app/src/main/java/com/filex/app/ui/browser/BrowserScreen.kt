@@ -4,6 +4,20 @@ import com.filex.app.ui.common.scrolls
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.SendToMobile
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.BookmarkRemove
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.ui.focus.focusRequester
 import androidx.lifecycle.repeatOnLifecycle
@@ -125,18 +139,16 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var dialog by remember { mutableStateOf<BrowserDialog?>(null) }
-    var quick by remember { mutableStateOf(false) }
-    LaunchedEffect(active.selectionMode) { if (!active.selectionMode) quick = false }
     // Tips: at most one per start, never on the first one; each retires once the user does what it explains.
     var tipKey by remember { mutableStateOf(com.filex.app.ui.common.Hints.forThisStart(context, dual)) }
     var lastTip by remember { mutableStateOf(tipKey) }
     var tipReady by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(1200); tipReady = true }
     LaunchedEffect(tipKey) { if (tipKey != null) lastTip = tipKey }
-    LaunchedEffect(quick) {
-        if (quick) {
-            com.filex.app.ui.common.Hints.markSeen(context, com.filex.app.ui.common.Hints.QUICK_ACTIONS)
-            if (tipKey == com.filex.app.ui.common.Hints.QUICK_ACTIONS) tipKey = null
+    LaunchedEffect(active.selectionMode) {
+        if (active.selectionMode) {
+            com.filex.app.ui.common.Hints.markSeen(context, com.filex.app.ui.common.Hints.HOLD)
+            if (tipKey == com.filex.app.ui.common.Hints.HOLD) tipKey = null
         }
     }
     LaunchedEffect(dialog) {
@@ -264,7 +276,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         Scaffold(
             modifier = Modifier.wallpaper(),
             containerColor = com.filex.app.ui.common.wallpaperContainer(),
-            snackbarHost = { SnackbarHost(snackbar) },
+            snackbarHost = { com.filex.app.ui.common.FxSnackbarHost(snackbar) },
             topBar = {
                 if (active.selectionMode) {
                     SelectionTopBar(
@@ -324,30 +336,6 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         onDismiss = { k?.let { com.filex.app.ui.common.Hints.markSeen(context, it) }; tipKey = null },
                     )
                 }
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = quick && active.selectionMode,
-                    enter = androidx.compose.animation.slideInVertically(com.filex.app.ui.theme.motionFastSpatial()) { it / 2 } + androidx.compose.animation.fadeIn(com.filex.app.ui.theme.motionFastEffects()),
-                    // Leaves quickly and in place: the bar underneath changes at the same moment, so a long slide would jump.
-                    exit = androidx.compose.animation.fadeOut(com.filex.app.ui.theme.motionFastEffects()),
-                ) {
-                    Surface(
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        tonalElevation = 3.dp, shadowElevation = 10.dp,
-                    ) {
-                        Row(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            val sel = active.selectedItems
-                            @Composable fun q(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: () -> Unit) =
-                                IconButton(onClick = { quick = false; on() }, modifier = Modifier.size(44.dp)) { Icon(icon, label) }
-                            q(Icons.Rounded.Share, "Share", shareSel)
-                            q(Icons.Rounded.Send, "Send with LocalSend") { vm.openLocalSend(sel.map { it.path }) }
-                            q(Icons.Rounded.Compress, "Compress") { dialog = BrowserDialog.Compress(sel) }
-                            q(Icons.Rounded.Info, "Properties") { dialog = BrowserDialog.Properties(sel) }
-                            q(Icons.Rounded.Link, "Copy path") { copyPaths(sel) }
-                            q(Icons.Rounded.Lock, "Move to vault") { vm.openVault(sel.map { it.path }) }
-                            q(Icons.Rounded.Build, "Tools") { dialog = BrowserDialog.Tools(sel) }
-                        }
-                    }
-                }
               }
             },
             bottomBar = {
@@ -357,6 +345,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                     }
                     if (active.selectionMode) {
                         SelectionBottomBar(
+                            items = active.selectedItems,
                             count = active.selection.size,
                             dual = dual,
                             isSingleDir = active.selectedItems.singleOrNull()?.isDirectory == true,
@@ -467,7 +456,6 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                 thumbnails = settings.thumbnails,
                                 onActivate = { vm.setActive(i) },
                                 onOpen = { openItem(i, it) },
-                                onLongPress = { quick = true },
                                 onReconnect = { vm.reconnect(i, it) },
                                 onLeaveServer = { vm.leaveServer(it) },
                                 onAddServer = { vm.openScreen(com.filex.app.ui.Screen.Net()) },
@@ -484,7 +472,6 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         thumbnails = settings.thumbnails,
                         onActivate = {},
                         onOpen = { openItem(activeIndex, it) },
-                        onLongPress = { quick = true },
                         onReconnect = { vm.reconnect(activeIndex, it) },
                         onLeaveServer = { vm.leaveServer(it) },
                         onAddServer = { vm.openScreen(com.filex.app.ui.Screen.Net()) },
@@ -576,7 +563,22 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         dismissButton = { TextButton(onClick = { vm.setRecycleBin(false); askBin = false }) { Text("Delete right away") } },
     )
 
-    TaskDialogs(vm, quiet = dialog != null, showTasks) { showTasks = false }
+    androidx.compose.runtime.DisposableEffect(dialog != null) { vm.windowOpen = dialog != null; onDispose { vm.windowOpen = false } }
+    if (showTasks) TaskList(vm) { showTasks = false }
+}
+
+/** All tasks. On its own: progress changes many times a second. */
+@Composable
+private fun TaskList(vm: BrowserViewModel, onHide: () -> Unit) {
+    val tasks by vm.operations.tasks.collectAsState()
+    TasksSheet(
+        tasks = tasks,
+        onDismiss = { onHide() },
+        onOpen = { id -> onHide(); vm.showTask(id) },
+        onCancel = vm::cancelTask,
+        onRemove = { vm.operations.dismiss(it) },
+        onClearFinished = { vm.operations.clearFinished() },
+    )
 }
 
 /** One of the switches under the search field; its name stays in the middle, with or without the tick. */
@@ -591,33 +593,29 @@ private fun SearchChip(label: String, on: Boolean, modifier: Modifier, onClick: 
     },
 )
 
-/** Conflicts always surface; the progress dialog stays until it's sent to the background. On its own: progress changes many times a second. */
+/**
+ * Over whatever page is open: what a task needs to know (a file that's already there) always comes up, and the progress of
+ * the one that was just started stays until it's done or sent to the background.
+ */
 @Composable
-private fun TaskDialogs(vm: BrowserViewModel, quiet: Boolean, showTasks: Boolean, onHide: () -> Unit) {
+fun TaskDialogs(vm: BrowserViewModel) {
     val tasks by vm.operations.tasks.collectAsState()
     val conflict = tasks.firstOrNull { it.status is TaskStatus.Conflict }
-    val shownId by vm.shownTask.collectAsState()
+    val shownId by vm.operations.shown.collectAsState()
     val foreground = tasks.firstOrNull { it.id == shownId && it.isActive }
+    // Something that's over in a blink doesn't flash a window.
+    var due by remember(shownId) { mutableStateOf(false) }
+    LaunchedEffect(shownId) { if (shownId != null) { kotlinx.coroutines.delay(200); due = true } }
     when {
         conflict != null -> ConflictDialog(
             (conflict.status as TaskStatus.Conflict).request,
             onAnswer = { choice, all -> vm.answerConflict(conflict.id, choice, all) },
             onCancelTask = { vm.cancelTask(conflict.id) },
         )
-        foreground != null && !quiet -> TaskDialog(
+        foreground != null && due && !vm.windowOpen -> TaskDialog(
             foreground,
             onBackground = vm::backgroundTask,
             onCancel = { vm.cancelTask(foreground.id) },
-        )
-    }
-    if (showTasks) {
-        TasksSheet(
-            tasks = tasks,
-            onDismiss = { onHide() },
-            onOpen = { id -> onHide(); vm.showTask(id) },
-            onCancel = vm::cancelTask,
-            onRemove = { vm.operations.dismiss(it) },
-            onClearFinished = { vm.operations.clearFinished() },
         )
     }
 }
@@ -736,13 +734,18 @@ private fun MainTopBar(
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Sort…") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Sort, null) }, onClick = { menu = false; onSort() })
-                    DropdownMenuItem(text = { Text(if (showHidden) "Hide hidden files" else "Show hidden files") }, onClick = { menu = false; onToggleHidden() })
-                    DropdownMenuItem(text = { Text(if (bookmarked) "Remove bookmark" else "Bookmark this folder") }, onClick = { menu = false; onBookmark() })
-                    DropdownMenuItem(text = { Text("Tasks") }, onClick = { menu = false; onTasks() })
-                    DropdownMenuItem(text = { Text("Open terminal here") }, onClick = { menu = false; onTerminalHere() })
-                    DropdownMenuItem(text = { Text("Open in Termux here") }, onClick = { menu = false; onTermuxHere() })
-                    DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
+                    @Composable fun entry(icon: ImageVector, label: String, run: () -> Unit) =
+                        DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, onClick = { menu = false; run() })
+                    // How this folder looks, this folder itself, a command line in it, then filex.
+                    entry(Icons.AutoMirrored.Rounded.Sort, "Sort…", onSort)
+                    entry(if (showHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showHidden) "Hide hidden files" else "Show hidden files", onToggleHidden)
+                    entry(if (bookmarked) Icons.Rounded.BookmarkRemove else Icons.Rounded.BookmarkAdd, if (bookmarked) "Remove bookmark" else "Bookmark this folder", onBookmark)
+                    androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    entry(Icons.Rounded.Terminal, "Terminal here", onTerminalHere)
+                    entry(Icons.AutoMirrored.Rounded.OpenInNew, "Termux here", onTermuxHere)
+                    androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                    entry(Icons.Rounded.TaskAlt, "Tasks", onTasks)
+                    entry(Icons.Rounded.Settings, "Settings", onSettings)
                 }
             }
         },
@@ -791,6 +794,7 @@ private fun MainBottomBar(
 
 @Composable
 private fun SelectionBottomBar(
+    items: List<com.filex.app.core.fs.FileItem>,
     count: Int,
     dual: Boolean,
     isSingleDir: Boolean,
@@ -820,42 +824,48 @@ private fun SelectionBottomBar(
     mediaCapable: Boolean,
 ) {
     var more by remember { mutableStateOf(false) }
+    if (more) SelectionSheet(
+        items,
+        send = listOf(
+            SheetAction(Icons.Rounded.Share, "Share", onShare),
+            SheetAction(Icons.Rounded.SendToMobile, "LocalSend", onLocalSend),
+            SheetAction(Icons.Rounded.CloudUpload, "TeleDrive", onTeleDrive),
+            SheetAction(Icons.Rounded.Lock, "Vault", onVault),
+        ),
+        groups = listOf(
+            SheetGroup("Open", listOfNotNull(
+                SheetAction(Icons.AutoMirrored.Rounded.OpenInNew, "Open with…", onOpenWith).takeIf { count == 1 && !isSingleDir },
+                SheetAction(Icons.Rounded.EditNote, "Text editor", onOpenInEditor).takeIf { count == 1 && !isSingleDir },
+                SheetAction(Icons.Rounded.PictureAsPdf, "PDF tools", onPdfTools).takeIf { pdfCapable },
+                SheetAction(Icons.Rounded.AutoFixHigh, "Media tools", onMediaTools).takeIf { mediaCapable },
+            )),
+            SheetGroup("Archive", listOfNotNull(
+                SheetAction(Icons.Rounded.Compress, "Compress", onCompress),
+                SheetAction(Icons.Rounded.Unarchive, "Extract…") { onArchive(ArchiveAction.EXTRACT_PICK) }.takeIf { archiveItem != null },
+                SheetAction(Icons.Rounded.FolderZip, "Look inside") { onArchive(ArchiveAction.OPEN) }.takeIf { archiveItem != null },
+            )),
+            SheetGroup("Details", listOfNotNull(
+                SheetAction(Icons.Rounded.Info, "Properties", onProperties),
+                SheetAction(Icons.Rounded.Link, if (count == 1) "Copy path" else "Copy paths", onCopyPath),
+                SheetAction(Icons.Rounded.Fingerprint, "Checksum", onChecksum).takeIf { count == 1 && !isSingleDir },
+                SheetAction(Icons.Rounded.BookmarkAdd, "Bookmark", onBookmark).takeIf { count == 1 && isSingleDir },
+                SheetAction(Icons.Rounded.Build, "More tools", onTools),
+            )),
+            // With two panes Copy and Move in the bar go to the other one; these are for any other folder.
+            SheetGroup("Paste somewhere else", if (!dual) emptyList() else listOf(
+                SheetAction(Icons.Rounded.ContentCopy, "Copy", onClipCopy),
+                SheetAction(Icons.Rounded.ContentCut, "Cut", onClipCut),
+            )),
+        ),
+        onDismiss = { more = false },
+    )
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.fillMaxWidth().navigationBarsPadding().height(52.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             BarButton(Icons.Rounded.ContentCopy, "Copy", onClick = onCopy)
             BarButton(Icons.Rounded.ContentCut, "Move", onClick = onMove)
             BarButton(Icons.Rounded.Delete, "Delete", onClick = onDelete)
             BarButton(Icons.Rounded.DriveFileRenameOutline, if (count == 1) "Rename" else "Batch rename", onClick = onRename)
-            Box {
-                BarButton(Icons.Rounded.MoreVert, "More") { more = true }
-                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
-                    DropdownMenuItem(text = { Text("Share") }, onClick = { more = false; onShare() })
-                    DropdownMenuItem(text = { Text("Send with LocalSend") }, onClick = { more = false; onLocalSend() })
-                    DropdownMenuItem(text = { Text("Properties") }, onClick = { more = false; onProperties() })
-                    DropdownMenuItem(text = { Text("Copy path") }, onClick = { more = false; onCopyPath() })
-                    if (count == 1 && !isSingleDir) {
-                        DropdownMenuItem(text = { Text("Open with…") }, onClick = { more = false; onOpenWith() })
-                        DropdownMenuItem(text = { Text("Open in text editor") }, onClick = { more = false; onOpenInEditor() })
-                        DropdownMenuItem(text = { Text("Checksum") }, onClick = { more = false; onChecksum() })
-                    }
-                    if (count == 1 && isSingleDir) DropdownMenuItem(text = { Text("Bookmark") }, onClick = { more = false; onBookmark() })
-                    if (archiveItem != null) {
-                        DropdownMenuItem(text = { Text("Open as archive") }, onClick = { more = false; onArchive(ArchiveAction.OPEN) })
-                        DropdownMenuItem(text = { Text("Extract…") }, onClick = { more = false; onArchive(ArchiveAction.EXTRACT_PICK) })
-                    }
-                    DropdownMenuItem(text = { Text("Compress") }, onClick = { more = false; onCompress() })
-                    DropdownMenuItem(text = { Text("Tools…") }, onClick = { more = false; onTools() })
-                    DropdownMenuItem(text = { Text("Upload to TeleDrive") }, onClick = { more = false; onTeleDrive() })
-                    DropdownMenuItem(text = { Text("Move to vault") }, onClick = { more = false; onVault() })
-                    if (pdfCapable) DropdownMenuItem(text = { Text("PDF tools…") }, onClick = { more = false; onPdfTools() })
-                    if (mediaCapable) DropdownMenuItem(text = { Text("Media tools…") }, onClick = { more = false; onMediaTools() })
-                    if (count > 1) DropdownMenuItem(text = { Text("Batch rename") }, onClick = { more = false; onRename() })
-                    if (dual) {
-                        DropdownMenuItem(text = { Text("Copy to clipboard") }, onClick = { more = false; onClipCopy() })
-                        DropdownMenuItem(text = { Text("Cut to clipboard") }, onClick = { more = false; onClipCut() })
-                    }
-                }
-            }
+            BarButton(Icons.Rounded.MoreVert, "More") { more = true }
         }
     }
 }

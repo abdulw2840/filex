@@ -96,7 +96,7 @@ fun InterruptedWorkDialog() {
         confirmButton = {
             TextButton(enabled = picked.any { (it is PendingUploads.Item && it in retryable) || it is Long }, onClick = {
                 val ups = picked.filterIsInstance<PendingUploads.Item>().filter { it in retryable }
-                if (ups.isNotEmpty()) graph.driveTasks.retry(ups)
+                if (ups.isNotEmpty()) graph.operations.show(graph.driveTasks.retry(ups))
                 picked.filterIsInstance<Long>().forEach { graph.downloads.resume(it) }
                 close()
             }) { Text("Retry") }
