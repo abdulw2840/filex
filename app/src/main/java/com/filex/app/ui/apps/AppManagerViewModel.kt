@@ -167,8 +167,8 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Blocks the safe trackers (nothing with a warning) in all user apps. */
-    fun blockSafeTrackersEverywhere() {
+    /** Blocks trackers in all user apps: the safe ones (nothing with a warning), or [every] one. */
+    fun blockTrackersEverywhere(every: Boolean) {
         if (_busy.value) return
         _busy.value = true
         viewModelScope.launch(failed) {
@@ -177,8 +177,16 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
                 if (!withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.canBlock() }) { _messages.tryEmit("Blocking trackers needs root"); return@launch }
                 val ctx: android.content.Context = getApplication()
                 val pkgs = all.value.filter { it.state == AppState.INSTALLED && !it.system && (trackerCounts.value?.get(it.pkg)?.trackers ?: 0) > 0 }.map { it.pkg }
-                val (apps, n) = withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.blockSafeEverywhere(ctx, pkgs) }
-                _messages.tryEmit(if (apps == 0) "Nothing safe left to block" else "Blocked ${com.filex.app.util.Format.count(n, "tracker")} in ${com.filex.app.util.Format.count(apps, "app")}. Fully applies after each app restarts.")
+                val r = withContext(Dispatchers.IO) { com.filex.app.core.apps.Trackers.blockEverywhere(ctx, pkgs, every) }
+                val failed = if (r.failed == 0) "" else " ${com.filex.app.util.Format.count(r.failed, "app")} couldn't be changed."
+                _messages.tryEmit(
+                    when {
+                        r.apps > 0 -> "Blocked ${com.filex.app.util.Format.count(r.trackers, "tracker")} in ${com.filex.app.util.Format.count(r.apps, "app")}.$failed Fully applies after each app restarts."
+                        r.failed > 0 -> "Nothing was blocked.$failed"
+                        every -> "Nothing left to block"
+                        else -> "Nothing safe left to block"
+                    },
+                )
                 scanTrackers()
             } finally {
                 _busy.value = false

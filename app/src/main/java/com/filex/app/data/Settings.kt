@@ -24,13 +24,16 @@ data class SortOptions(val by: SortBy = SortBy.NAME, val ascending: Boolean = tr
 
 data class Settings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val dynamicColor: Boolean = true,
+    /** Colors from the phone's wallpaper; off until it's switched on. */
+    val dynamicColor: Boolean = false,
     /** Dark mode with true black backgrounds (AMOLED screens). */
     val pureBlack: Boolean = false,
     /** Screen, folder and app-opening animations; off = everything switches instantly. */
     val animations: Boolean = true,
     /** The folder-opening animation when filex starts (separate from [animations]); off until it's switched on. */
     val openingAnimation: Boolean = false,
+    /** A light/dark button beside Settings in the side menu. */
+    val themeButton: Boolean = false,
     val dualPane: Boolean = true,
     val showHidden: Boolean = false,
     val thumbnails: Boolean = true,
@@ -70,6 +73,7 @@ class SettingsRepository(private val context: Context) {
         val pureBlack = booleanPreferencesKey("pure_black")
         val animations = booleanPreferencesKey("animations")
         val opening = booleanPreferencesKey("opening_animation")
+        val themeButton = booleanPreferencesKey("theme_button")
         val dual = booleanPreferencesKey("dual_pane")
         val hidden = booleanPreferencesKey("show_hidden")
         val thumbs = booleanPreferencesKey("thumbnails")
@@ -95,10 +99,11 @@ class SettingsRepository(private val context: Context) {
 
     private fun Preferences.toSettings() = Settings(
         themeMode = enumOr(this[K.theme], ThemeMode.SYSTEM),
-        dynamicColor = this[K.dynamic] ?: true,
+        dynamicColor = this[K.dynamic] ?: false,
         pureBlack = this[K.pureBlack] ?: false,
         animations = this[K.animations] ?: true,
         openingAnimation = this[K.opening] ?: false,
+        themeButton = this[K.themeButton] ?: false,
         dualPane = this[K.dual] ?: true,
         showHidden = this[K.hidden] ?: false,
         thumbnails = this[K.thumbs] ?: true,
@@ -162,7 +167,7 @@ class SettingsRepository(private val context: Context) {
             "theme" to 's', "dynamic_color" to 'b', "dual_pane" to 'b', "show_hidden" to 'b', "thumbnails" to 'b',
             "confirm_delete" to 'b', "remember_folders" to 'b', "colors_from_picture" to 'b', "wallpaper_alpha" to 'f',
             "sort_by" to 's', "sort_asc" to 'b', "folders_first" to 'b', "bookmarks" to 'S', "fuzzy_search" to 'b',
-            "pure_black" to 'b', "animations" to 'b', "opening_animation" to 'b',
+            "pure_black" to 'b', "animations" to 'b', "opening_animation" to 'b', "theme_button" to 'b',
         )
     }
 
@@ -174,6 +179,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setPureBlack(v: Boolean) = context.store.edit { it[K.pureBlack] = v }
     suspend fun setAnimations(v: Boolean) = context.store.edit { it[K.animations] = v }
     suspend fun setOpeningAnimation(v: Boolean) = context.store.edit { it[K.opening] = v }
+    suspend fun setThemeButton(v: Boolean) = context.store.edit { it[K.themeButton] = v }
     suspend fun setDualPane(v: Boolean) = context.store.edit { it[K.dual] = v }
     suspend fun setShowHidden(v: Boolean) = context.store.edit { it[K.hidden] = v }
     suspend fun setThumbnails(v: Boolean) = context.store.edit { it[K.thumbs] = v }

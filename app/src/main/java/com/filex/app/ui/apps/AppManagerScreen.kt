@@ -11,7 +11,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.expandVertically
@@ -36,6 +35,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -80,7 +80,6 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -90,7 +89,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -283,7 +281,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                             )
                         }
                         if (ui.filter == AppFilter.TRACKERS) item(key = "trackers", contentType = "trackers") {
-                            TrackersHeader(ui, busy, onBlockSafe = vm::blockSafeTrackersEverywhere, onRestore = vm::restoreAllTrackers)
+                            TrackersHeader(ui, busy, onBlock = vm::blockTrackersEverywhere, onRestore = vm::restoreAllTrackers)
                         }
                         item(key = "listhead", contentType = "listhead") { ListHeader(ui, onSort = vm::setSort) }
                         if (ui.apps.isEmpty()) item(key = "empty", contentType = "empty") { EmptyState(ui) }
@@ -546,40 +544,15 @@ private fun Legend(color: Color, title: String, value: String, modifier: Modifie
     }
 }
 
-/** One row of five tabs (icon, name, count). The picked one gets a filled, squarer pill. */
+/** The five lists: the open one shows its name, the others their icon and count. */
 @Composable
 private fun FilterBar(selected: AppFilter, counts: Map<AppFilter, Int>, trackersScanned: Boolean, onPick: (AppFilter) -> Unit, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
-    Box(modifier) {
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(cs.surfaceContainerHigh).padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            AppFilter.entries.forEach { f ->
-                val sel = f == selected
-                val bg by animateColorAsState(if (sel) cs.secondaryContainer else Color.Transparent, motionFastEffects(), label = "tab")
-                val fg by animateColorAsState(if (sel) cs.onSecondaryContainer else cs.onSurfaceVariant, motionFastEffects(), label = "tabfg")
-                val corner by animateDpAsState(if (sel) 18.dp else 24.dp, motionFastSpatial(), label = "corner")
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(corner)).background(bg).clickable { onPick(f) }.padding(vertical = 8.dp, horizontal = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(f.icon, null, Modifier.size(20.dp), tint = fg)
-                    Spacer(Modifier.height(2.dp))
-                    // Shrinks a little instead of cutting the word on narrow screens / big fonts.
-                    BasicText(
-                        f.short, maxLines = 1,
-                        style = MaterialTheme.typography.labelMedium.copy(color = fg, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, textAlign = TextAlign.Center),
-                        autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp),
-                    )
-                    Text(
-                        if (f == AppFilter.TRACKERS && !trackersScanned) "…" else "${counts[f] ?: 0}",
-                        style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.75f), maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
+    com.filex.app.ui.common.MorphTabs(
+        AppFilter.entries.map { f ->
+            com.filex.app.ui.common.MorphTab(f, f.icon, f.short, if (f == AppFilter.TRACKERS && !trackersScanned) "…" else "${counts[f] ?: 0}")
+        },
+        selected, onPick, modifier, fill = true,
+    )
 }
 
 /** "82 apps" with the sort choice right beside the list it sorts. */
@@ -957,48 +930,61 @@ private fun ActionRow(
 
 // ---------------------------------------------------------------------------------------- trackers view
 
-/** Top of the Trackers view: how much is blocked, one tap blocks the safe ones in every user app, or undoes everything. */
+/** Top of the Trackers view: how much is blocked; one tap blocks the safe ones or all of them in every user app, or undoes it. */
 @Composable
-private fun TrackersHeader(ui: AppListUi, busy: Boolean, onBlockSafe: () -> Unit, onRestore: () -> Unit) {
+private fun TrackersHeader(ui: AppListUi, busy: Boolean, onBlock: (Boolean) -> Unit, onRestore: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val apps = ui.apps.size
+    var askAll by remember { mutableStateOf(false) }
     val total = ui.apps.sumOf { ui.trackers[it.pkg]?.trackers ?: 0 }
     val blocked = ui.apps.sumOf { ui.trackers[it.pkg]?.blocked ?: 0 }
     val progress by animateFloatAsState(if (total == 0) 0f else blocked.toFloat() / total, motionSpatial(), label = "blocked")
+    val ready = ui.trackersScanned && ui.canBlock && !busy
     Surface(
-        shape = RoundedCornerShape(28.dp), color = cs.tertiaryContainer, contentColor = cs.onTertiaryContainer,
+        shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh,
         modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp).padding(bottom = 4.dp).fillMaxWidth(),
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(cs.tertiary), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.PrivacyTip, null, Modifier.size(28.dp), tint = cs.onTertiary)
+                Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
+                    if (busy || !ui.trackersScanned) LoadingIndicator(Modifier.size(64.dp))
+                    else {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.size(84.dp), strokeWidth = 8.dp,
+                            color = cs.primary, trackColor = cs.surfaceContainerHighest, strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        )
+                        Text("${if (total == 0) 0 else blocked * 100 / total}%", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(18.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(if (!ui.trackersScanned) "Looking…" else "$total trackers", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("in ${Format.count(apps, "app")} · $blocked blocked", style = MaterialTheme.typography.labelLarge, color = cs.onTertiaryContainer.copy(alpha = 0.8f))
+                    Text(
+                        when { busy -> "Working…"; !ui.trackersScanned -> "Looking…"; else -> "$blocked of $total blocked" },
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                    )
+                    Text("Trackers in ${Format.count(ui.apps.size, "app")}. Tap an app to choose yourself.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
             }
-            // How much is blocked so far.
-            Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(cs.onTertiaryContainer.copy(alpha = 0.15f))) {
-                Box(Modifier.fillMaxWidth(progress).height(10.dp).clip(RoundedCornerShape(5.dp)).background(cs.tertiary))
-            }
-            Text(
-                "\"Block safe ones\" covers your own apps (not system apps) and skips anything that could break notifications, logins or app start-up. Open an app to choose yourself.",
-                style = MaterialTheme.typography.labelSmall, color = cs.onTertiaryContainer.copy(alpha = 0.85f),
+            if (ui.canBlock) com.filex.app.ui.common.BalancedGrid {
+                Button(onClick = { onBlock(false) }, enabled = ready, modifier = Modifier.heightIn(min = 48.dp)) { Text("Block safe ones", maxLines = 1) }
+                FilledTonalButton(onClick = { askAll = true }, enabled = ready, modifier = Modifier.heightIn(min = 48.dp)) { Text("Block all", maxLines = 1) }
+                TextButton(onClick = onRestore, enabled = !busy) { Text("Unblock everything", maxLines = 1) }
+            } else Text(
+                "Blocking needs root (Shizuku started through adb can't change parts of other apps).",
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
             )
-            if (!ui.canBlock) Text(
-                "Needs root (Shizuku started through adb can't change app components).",
-                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = cs.onTertiaryContainer,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRestore, enabled = ui.canBlock && !busy, modifier = Modifier.weight(1f)) { Text("Restore all", maxLines = 1) }
-                Button(
-                    onClick = onBlockSafe, enabled = ui.trackersScanned && ui.canBlock && !busy, modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = cs.tertiary, contentColor = cs.onTertiary),
-                ) { Text("Block safe ones", maxLines = 1) }
-            }
         }
     }
+    if (askAll) AlertDialog(
+        onDismissRequest = { askAll = false },
+        icon = { Icon(Icons.Rounded.PrivacyTip, null) },
+        title = { Text("Block every tracker?") },
+        text = {
+            Text(
+                "This also blocks the ones with a warning, in all your own apps. Some apps may stop showing notifications, lose a login through another service, or close when they start.\n\n" +
+                    "If one misbehaves, open it here and unblock it. System apps and the ones your phone can't do without are left alone.",
+            )
+        },
+        confirmButton = { Button(onClick = { askAll = false; onBlock(true) }) { Text("Block all") } },
+        dismissButton = { TextButton(onClick = { askAll = false }) { Text("Cancel") } },
+    )
 }

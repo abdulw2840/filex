@@ -338,24 +338,27 @@ object Trackers {
         return "Trackers unblocked"
     }
 
-    /** Every app: blocks the trackers that are safe to block (nothing with a warning). */
-    fun blockSafeEverywhere(context: Context, pkgs: List<String>, onProgress: (Int) -> Unit = {}): Pair<Int, Int> {
+    /** What [blockEverywhere] newly blocked, and how many apps refused. */
+    class Bulk(val apps: Int, val trackers: Int, val failed: Int)
+
+    /** Every app in [pkgs]: blocks the trackers that are safe to block (nothing with a warning), or [all] of them. */
+    fun blockEverywhere(context: Context, pkgs: List<String>, all: Boolean): Bulk {
         var apps = 0
         var trackers = 0
-        pkgs.forEachIndexed { i, pkg ->
-            onProgress(i)
+        var failed = 0
+        pkgs.forEach { pkg ->
             // Apps the phone can't do without (home screen, keyboard, system, root manager) are left to be decided one by one.
-            if (CorePackages.reason(pkg, CorePackages.Action.FREEZE) != null) return@forEachIndexed
-            val rep = runCatching { scan(context, pkg) }.getOrNull() ?: return@forEachIndexed
-            val safe = rep.hits.filter { it.risk == null }
-            if (safe.isEmpty()) return@forEachIndexed
+            if (CorePackages.reason(pkg, CorePackages.Action.FREEZE) != null) return@forEach
+            val rep = runCatching { scan(context, pkg) }.getOrNull() ?: return@forEach
+            val more = rep.hits.filter { !it.blocked && (all || it.risk == null) }
+            if (more.isEmpty()) return@forEach
             // Keeps whatever was already blocked (including risky parts the user chose).
-            val want = rep.hits.filter { it.blocked }.mapTo(HashSet()) { it.cls } + safe.map { it.cls }
+            val want = rep.hits.filter { it.blocked }.mapTo(HashSet()) { it.cls } + more.map { it.cls }
             if (runCatching { apply(context, rep, want) }.getOrNull()?.startsWith("Blocked") == true) {
-                apps++; trackers += safe.map { it.tracker }.distinct().size
-            }
+                apps++; trackers += more.map { it.tracker }.distinct().size
+            } else failed++
         }
-        return apps to trackers
+        return Bulk(apps, trackers, failed)
     }
 
     /**

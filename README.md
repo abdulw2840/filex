@@ -61,7 +61,7 @@ Single or dual pane, switched in one tap. With two panes, whatever you copy, mov
 <summary><b>File management</b></summary>
 
 - Copy, move, rename and delete with progress, pause and conflict handling
-- Batch rename with templates: `{P}` name, `{S}` extension, `{T}` date, `{N}` / `{zN}` counters, `{AN}` `{AP}` `{AV}` `{AC}` APK details
+- Batch rename: replace, add, number or change letters with every new name shown first, or use templates: `{P}` name, `{S}` extension, `{T}` date, `{N}` / `{zN}` counters, `{AN}` `{AP}` `{AV}` `{AC}` APK details
 - Recycle bin, bookmarks, sorting and thumbnails for photos and videos
 - Search every folder at once, with optional fuzzy search that forgives typos
 - Press and hold an item to select it; the menu has the rest, sorted: share, LocalSend, TeleDrive, vault, compress, properties, checksum and more tools
@@ -227,7 +227,7 @@ See what fills your phone, clear what you don't need, and decide what your apps 
 
 - App manager: freeze, hide, export, uninstall, clear cache or data, change an app's Android ID
 - Install APK, APKS, APKM and XAPK files, or merge a split app into one APK
-- Detects and blocks tracker SDKs inside apps, with one-tap restore
+- Finds tracker SDKs inside apps and blocks the safe ones or all of them, with one-tap restore
 - Private DNS presets (Cloudflare, Quad9, AdGuard, Mullvad…) and saved Wi-Fi passwords
 
 </details>

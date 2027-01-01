@@ -10,9 +10,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -24,7 +27,6 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -377,7 +379,10 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
     val items by vault.items.collectAsState()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var tab by rememberSaveable { mutableStateOf<VaultCategory?>(null) }
+    // Page 0 is everything, then one page per category: swiping and the row on top both move between them.
+    val pager = rememberPagerState { VaultCategory.entries.size + 1 }
+    val motion = com.filex.app.ui.theme.LocalMotion.current
+    fun goTo(page: Int) { scope.launch { if (motion) pager.animateScrollToPage(page) else pager.scrollToPage(page) } }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var dialog by remember { mutableStateOf<VaultDialog?>(null) }
     var hidden by remember { mutableStateOf(vault.hiddenFromMenu) }
@@ -413,8 +418,9 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
         }
     }
 
-    val shown = remember(items, tab) { items.filter { tab == null || it.category == tab }.sortedByDescending { it.added } }
-    val counts = remember(items) { items.groupingBy { it.category }.eachCount() }
+    val newest = remember(items) { items.sortedByDescending { it.added } }
+    val byCategory = remember(newest) { newest.groupBy { it.category } }
+    fun shownOn(page: Int) = if (page == 0) newest else byCategory[VaultCategory.entries[page - 1]].orEmpty()
     val selecting = selected.isNotEmpty()
     val selItems = items.filter { it.id in selected }
     // Forget selected items that were removed (restored, deleted, or gone after a lock).
@@ -438,7 +444,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
                         Text("Vault", fontWeight = FontWeight.SemiBold)
                         Text(
                             if (vault.missingCount > 0) "${vault.missingCount} listed file${if (vault.missingCount == 1) "" else "s"} can't be found in the vault folder"
-                            else "${items.size} item${if (items.size == 1) "" else "s"} · ${Format.size(items.sumOf { it.size })} · encrypted",
+                            else "Encrypted with AES-256",
                             style = MaterialTheme.typography.labelSmall, color = if (vault.missingCount > 0) cs.error else cs.onSurfaceVariant,
                         )
                     }
@@ -448,7 +454,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
                     else IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 },
                 actions = {
-                    if (selecting) IconButton(onClick = { selected = shown.map { it.id }.toSet() }) { Icon(Icons.Rounded.SelectAll, "Select all") }
+                    if (selecting) IconButton(onClick = { selected = shownOn(pager.currentPage).map { it.id }.toSet() }) { Icon(Icons.Rounded.SelectAll, "Select all") }
                     else {
                         IconButton(onClick = { vault.hide(); graph.appScope.launch(Dispatchers.IO) { vault.lock() } }) { Icon(Icons.Rounded.Lock, "Lock now") }
                         var menu by remember { mutableStateOf(false) }
@@ -486,54 +492,32 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            PrimaryScrollableTabRow(selectedTabIndex = if (tab == null) 0 else tab!!.ordinal + 1, edgePadding = 8.dp) {
-                Tab(tab == null, { tab = null; selected = emptySet() }, text = { Text("All · ${items.size}") })
-                VaultCategory.entries.forEach { c ->
-                    Tab(tab == c, { tab = c; selected = emptySet() }, text = { Text("${c.label} · ${counts[c] ?: 0}") }, icon = null)
-                }
-            }
-            if (shown.isEmpty()) {
-                Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Icon(Icons.Rounded.Shield, null, Modifier.size(64.dp), tint = cs.primary)
-                    Spacer(Modifier.height(12.dp))
-                    Text(if (tab == null) "Your vault is empty" else "No ${tab!!.label.lowercase()} yet", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Files you add are encrypted (AES-256) and removed from their old place, so they vanish from the gallery and other apps. " +
-                            "You can also select files in the browser → More → Move to vault.",
-                        style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
-                    )
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(108.dp),
-                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 96.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(shown, key = { it.id }) { item ->
-                        Tile(
-                            item, item.id in selected,
-                            onClick = {
-                                if (selecting) selected = if (item.id in selected) selected - item.id else selected + item.id
-                                else {
-                                    scope.launch {
-                                        try {
-                                            // The cache check and folder prep touch the disk: keep them off the main thread.
-                                            val id = withContext(Dispatchers.IO) { tasks.open(item) { path -> scope.launch { onOpenLocal(path) } } }
-                                            if (id != null) graph.operations.show(id)
-                                        } catch (e: Exception) {
-                                            if (e is CancellationException) throw e
-                                            snackbar.showSnackbar("Couldn't open ${item.name}: ${e.message ?: "error"}")
-                                        }
-                                    }
-                                }
-                            },
-                            onLongClick = { selected = if (item.id in selected) selected - item.id else selected + item.id },
-                        )
-                    }
-                }
+            com.filex.app.ui.common.MorphTabs(
+                listOf(com.filex.app.ui.common.MorphTab(0, Icons.Rounded.GridView, "All", "${items.size}")) + VaultCategory.entries.map { c ->
+                    com.filex.app.ui.common.MorphTab(c.ordinal + 1, c.icon, c.label, "${byCategory[c]?.size ?: 0}")
+                },
+                selected = pager.targetPage, onPick = { selected = emptySet(); goTo(it) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+            // While selecting, a stray swipe would drop the selection: the pages stay put until it's cleared.
+            HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), userScrollEnabled = !selecting, key = { it }) { page ->
+                VaultPage(
+                    if (page == 0) null else VaultCategory.entries[page - 1], shownOn(page), byCategory, selected, onCategory = { goTo(it.ordinal + 1) },
+                    onClick = { item ->
+                        if (selecting) selected = if (item.id in selected) selected - item.id else selected + item.id
+                        else scope.launch {
+                            try {
+                                // The cache check and folder prep touch the disk: keep them off the main thread.
+                                val id = withContext(Dispatchers.IO) { tasks.open(item) { path -> scope.launch { onOpenLocal(path) } } }
+                                if (id != null) graph.operations.show(id)
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                snackbar.showSnackbar("Couldn't open ${item.name}: ${e.message ?: "error"}")
+                            }
+                        }
+                    },
+                    onLongClick = { item -> selected = if (item.id in selected) selected - item.id else selected + item.id },
+                )
             }
         }
     }
@@ -602,44 +586,181 @@ private fun BarAction(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
     }
 }
 
-@Composable
-private fun Tile(item: VaultItem, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
-    val vault = (LocalContext.current.applicationContext as FilexApp).graph.vault
-    val cs = MaterialTheme.colorScheme
-    val thumb by produceState<ImageBitmap?>(null, item.id) {
-        value = withContext(Dispatchers.IO) { vault.thumbnail(item)?.asImageBitmap() }
+private val VaultCategory.icon: androidx.compose.ui.graphics.vector.ImageVector
+    get() = when (this) {
+        VaultCategory.PHOTOS -> Icons.Rounded.Image
+        VaultCategory.VIDEOS -> Icons.Rounded.Movie
+        VaultCategory.AUDIO -> Icons.Rounded.MusicNote
+        VaultCategory.DOCUMENTS -> Icons.Rounded.Description
+        VaultCategory.ARCHIVES -> Icons.Rounded.FolderZip
+        VaultCategory.OTHER -> Icons.Rounded.MoreHoriz
     }
-    Column(
-        Modifier.clip(RoundedCornerShape(18.dp))
-            .background(if (selected) cs.secondaryContainer else cs.surfaceContainerLow)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(4.dp),
-    ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-            val t = thumb
-            if (t != null) Image(t, item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else FileIcon(FileItem(item.name, item.name, false, item.size, item.modified), 48.dp, false)
-            if (item.category == VaultCategory.VIDEOS) {
-                Icon(
-                    Icons.Rounded.PlayCircle, null, tint = Color.White,
-                    modifier = Modifier.align(Alignment.Center).size(34.dp).background(Color.Black.copy(alpha = 0.3f), CircleShape),
-                )
+
+@Composable
+private fun VaultCategory.color(): Color {
+    val cs = MaterialTheme.colorScheme
+    return when (this) {
+        VaultCategory.PHOTOS -> cs.primary
+        VaultCategory.VIDEOS -> cs.tertiary
+        VaultCategory.AUDIO -> cs.secondary
+        VaultCategory.DOCUMENTS -> cs.primary.copy(alpha = 0.55f)
+        VaultCategory.ARCHIVES -> cs.tertiary.copy(alpha = 0.55f)
+        VaultCategory.OTHER -> cs.outline
+    }
+}
+
+/** One page: pictures and videos as a wall of tiles, everything else as rows with name, size and date. [category] null = all. */
+@Composable
+private fun VaultPage(
+    category: VaultCategory?, items: List<VaultItem>, byCategory: Map<VaultCategory, List<VaultItem>>, selected: Set<String>,
+    onCategory: (VaultCategory) -> Unit, onClick: (VaultItem) -> Unit, onLongClick: (VaultItem) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    if (items.isEmpty()) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 32.dp, end = 32.dp, top = 32.dp, bottom = 96.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+        ) {
+            Box(Modifier.size(112.dp).clip(RoundedCornerShape(36.dp)).background(cs.primaryContainer), contentAlignment = Alignment.Center) {
+                Icon(category?.icon ?: Icons.Rounded.Lock, null, Modifier.size(52.dp), tint = cs.onPrimaryContainer)
             }
-            if (selected) {
-                Icon(
-                    Icons.Rounded.CheckCircle, null, tint = cs.primary,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).background(cs.surface, CircleShape),
-                )
-            }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                when (category) { null -> "Your vault is empty"; VaultCategory.OTHER -> "No other files yet"; else -> "No ${category.label.lowercase()} yet" },
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (category == null) "Files you add are encrypted and removed from their old place, so they vanish from the gallery and other apps. " +
+                    "You can also select files in the browser and choose Vault."
+                else "What you add shows up here by itself, sorted by its type.",
+                style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
         }
-        if (showsName(item)) {
-            Text(item.name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
+        return
+    }
+    val (media, files) = remember(items) { items.partition(::isMedia) }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(108.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        if (category == null) item(key = "overview", span = { GridItemSpan(maxLineSpan) }, contentType = "overview") { VaultOverview(items, byCategory, onCategory) }
+        if (category == null && media.isNotEmpty() && files.isNotEmpty()) item(key = "media", span = { GridItemSpan(maxLineSpan) }, contentType = "head") { PageHead("Photos and videos") }
+        items(media, key = { it.id }, contentType = { "tile" }) { item -> Tile(item, item.id in selected, { onClick(item) }, { onLongClick(item) }) }
+        if (category == null && media.isNotEmpty() && files.isNotEmpty()) item(key = "files", span = { GridItemSpan(maxLineSpan) }, contentType = "head") { PageHead("Files") }
+        items(files, key = { it.id }, span = { GridItemSpan(maxLineSpan) }, contentType = { "row" }) { item ->
+            FileRow(item, item.id in selected, { onClick(item) }, { onLongClick(item) })
         }
     }
 }
 
-/** Media tiles are just the picture; other files get their name under the icon. */
-private fun showsName(item: VaultItem) = item.category != VaultCategory.PHOTOS && item.category != VaultCategory.VIDEOS
+@Composable
+private fun PageHead(text: String) =
+    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 2.dp))
+
+/** How much the vault holds and of what; a name opens its page. */
+@Composable
+private fun VaultOverview(items: List<VaultItem>, byCategory: Map<VaultCategory, List<VaultItem>>, onCategory: (VaultCategory) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val total = remember(items) { items.sumOf { it.size } }
+    val parts = remember(byCategory) {
+        VaultCategory.entries.mapNotNull { c -> byCategory[c]?.takeIf { it.isNotEmpty() }?.let { l -> c to l.sumOf { it.size } } }
+    }
+    Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(56.dp).clip(RoundedCornerShape(20.dp)).background(cs.primaryContainer), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Shield, null, Modifier.size(28.dp), tint = cs.onPrimaryContainer)
+                }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(Format.size(total), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("${Format.count(items.size, "file")} locked away", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                }
+            }
+            Row(Modifier.fillMaxWidth().height(12.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                // A small kind still shows as a sliver.
+                parts.forEach { (c, size) ->
+                    Box(Modifier.weight((if (total > 0) size.toFloat() / total else 1f).coerceAtLeast(0.03f)).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(c.color()))
+                }
+            }
+            com.filex.app.ui.common.BalancedGrid(gap = 4.dp) {
+                parts.forEach { (c, size) ->
+                    Row(
+                        Modifier.clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = { onCategory(c) }).padding(horizontal = 6.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(c.color()))
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text(c.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(Format.size(size), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The item's picture, or the icon of its type. */
+@Composable
+private fun Thumb(item: VaultItem, icon: androidx.compose.ui.unit.Dp, modifier: Modifier) {
+    val vault = (LocalContext.current.applicationContext as FilexApp).graph.vault
+    val thumb by produceState<ImageBitmap?>(null, item.id) {
+        value = withContext(Dispatchers.IO) { vault.thumbnail(item)?.asImageBitmap() }
+    }
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+        val t = thumb
+        if (t != null) Image(t, item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else FileIcon(FileItem(item.name, item.name, false, item.size, item.modified), icon, false)
+    }
+}
+
+/** A picture or video: just the picture. Selected, it draws in and gets a tick. */
+@Composable
+private fun Tile(item: VaultItem, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val inset by androidx.compose.animation.core.animateFloatAsState(if (selected) 8f else 0f, com.filex.app.ui.theme.motionFastSpatial(), label = "inset")
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(if (selected) cs.primaryContainer else cs.surfaceContainerHigh)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Thumb(item, 48.dp, Modifier.fillMaxSize().padding(inset.coerceAtLeast(0f).dp).clip(RoundedCornerShape(if (selected) 14.dp else 18.dp)))
+        if (item.category == VaultCategory.VIDEOS) Icon(
+            Icons.Rounded.PlayCircle, null, tint = Color.White, modifier = Modifier.size(34.dp).background(Color.Black.copy(alpha = 0.3f), CircleShape),
+        )
+        if (selected) Icon(
+            Icons.Rounded.CheckCircle, "Selected", tint = cs.primary, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).background(cs.surface, CircleShape),
+        )
+    }
+}
+
+@Composable
+private fun FileRow(item: VaultItem, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(if (selected) cs.secondaryContainer else cs.surfaceContainerLow)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Thumb(item, 30.dp, Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(item.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            Text(
+                listOf(Format.size(item.size), Format.date(item.added)).filter { it.isNotEmpty() }.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1,
+            )
+        }
+        if (selected) { Spacer(Modifier.width(8.dp)); Icon(Icons.Rounded.CheckCircle, "Selected", tint = cs.primary) }
+    }
+}
+
+private fun isMedia(item: VaultItem) = item.category == VaultCategory.PHOTOS || item.category == VaultCategory.VIDEOS
 
 @Composable
 private fun ChangePinDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
