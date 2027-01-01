@@ -57,8 +57,10 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
         val out = java.io.ByteArrayOutputStream()
         val some = ByteArray(16_384)
         s.createInputStream().use { i -> while (true) { val r = i.read(some); if (r < 0) break; out.write(some, 0, r); if (out.size() > MOST) return true } }
-        hit(COSString(out.toByteArray()).string)
-    }.getOrDefault(false)
+        val all = out.toByteArray()
+        hit(COSString(all).string) || hit(String(all, Charsets.UTF_8))
+        // What can't be unpacked may say it.
+    }.getOrDefault(true)
 
     private companion object { /** Unpacked: a small stream can hold any amount. */ const val MOST = 4 shl 20 }
 
@@ -159,8 +161,9 @@ internal class PdfScrub(private val doc: PDDocument, private val terms: List<Str
                 val body = doc.document.createCOSStream()
                 body.createOutputStream().use { it.write("/Look Do".toByteArray()) }
                 page.cosObject.setItem(COSName.CONTENTS, body)
-                PdfSearch.letters(page).let { t -> terms.any(t::says) }
-            }.getOrDefault(false)
+                PdfSearch.letters(page).let { t -> terms.any(t::says) } || whispers(page)
+                // What can't be read may say it.
+            }.getOrDefault(true)
         }
     }
 

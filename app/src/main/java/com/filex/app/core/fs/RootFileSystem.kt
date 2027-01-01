@@ -215,7 +215,10 @@ open class RootFileSystem : FileSystem {
     }
 
     override fun openWrite(path: String): OutputStream = try {
-        SuFileOutputStream.open(SuFile(path))
+        // Never through a link: as root that could overwrite anything, wherever it points.
+        val f = SuFile(path)
+        if (f.isSymlink) throw java.io.IOException("it's a link")
+        SuFileOutputStream.open(f)
     } catch (e: Exception) {
         throw FsException("Cannot write \"${PathUtils.name(path)}\": ${e.message}", e)
     }

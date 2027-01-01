@@ -42,32 +42,20 @@ class FilexApp : Application(), SingletonImageLoader.Factory {
             .build()
 }
 
-/** Guards androidsvg against DTD / entity-expansion (Billion Laughs / XXE) before decoding SVG input. */
+/** Guards androidsvg against entity expansion (Billion Laughs / XXE): an SVG that defines its own entities isn't drawn. */
 private class SafeSvgDecoderFactory : coil3.decode.Decoder.Factory {
     private val delegate = coil3.svg.SvgDecoder.Factory()
+    private val entity = listOf(Charsets.UTF_8, Charsets.UTF_16LE, Charsets.UTF_16BE).map { okio.ByteString.of(*"<!ENTITY".toByteArray(it)) }
 
     override fun create(
         result: coil3.fetch.SourceFetchResult,
         options: coil3.request.Options,
         imageLoader: ImageLoader,
     ): coil3.decode.Decoder? {
-        val src = result.source.source()
-        if (result.mimeType?.equals("image/svg+xml", true) == true || hasSvgHead(src)) {
-            val head = runCatching {
-                val p = src.peek()
-                val buf = ByteArray(64 * 1024)
-                val n = p.read(buf)
-                if (n > 0) String(buf, 0, n, Charsets.ISO_8859_1).uppercase() else ""
-            }.getOrDefault("")
-            if ("<!DOCTYPE" in head || "<!ENTITY" in head) return null
-        }
-        return delegate.create(result, options, imageLoader)
+        val svg = delegate.create(result, options, imageLoader) ?: return null
+        // All of it is looked through: anything can come before the definitions. What can't be read isn't drawn either.
+        val safe = runCatching { entity.all { result.source.source().peek().indexOf(it) < 0 } }.getOrDefault(false)
+        // Refused here, not passed on (null): Coil's own SVG reader would be asked next.
+        return if (safe) svg else coil3.decode.Decoder { throw java.io.IOException("This SVG defines its own entities") }
     }
-
-    private fun hasSvgHead(src: okio.BufferedSource): Boolean = runCatching {
-        val p = src.peek()
-        val buf = ByteArray(512)
-        val n = p.read(buf)
-        if (n <= 0) false else "<svg" in String(buf, 0, n, Charsets.ISO_8859_1).lowercase()
-    }.getOrDefault(false)
 }

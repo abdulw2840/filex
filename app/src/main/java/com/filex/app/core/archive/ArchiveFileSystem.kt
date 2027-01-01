@@ -297,13 +297,16 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
                 FsException("This archive is split into parts (.part1.rar, .part2.rar…): keep all parts in the same folder")
             e.javaClass.simpleName.startsWith("UnsupportedRar") || e.javaClass.simpleName.contains("UnsupportedDictionary") ->
                 FsException("This RAR uses a method filex can't read yet")
+            e is org.apache.commons.compress.MemoryLimitException -> FsException("This archive needs more memory than the phone can give filex")
             e.javaClass.simpleName.contains("CrcError") -> FsException("The archive is damaged (checksum error)")
             else -> FsException("Cannot read archive: $msg", e)
         }
     }
 
     private fun sevenZ(file: File, pw: String?): SevenZFile {
-        val b = SevenZFile.builder().apply { if (pw != null) setPassword(pw.toCharArray()) }
+        // What the phone can't give anyway is refused, instead of filex being ended for asking.
+        val b = SevenZFile.builder().setMaxMemoryLimitKb((Runtime.getRuntime().maxMemory() / 1024 / 4 * 3).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            .apply { if (pw != null) setPassword(pw.toCharArray()) }
         // name.7z.001, .002 … read as one archive.
         if (file.name.endsWith(".7z.001", true)) {
             val stem = file.name.dropLast(4)
@@ -491,6 +494,8 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         var zipServed = 0
         var tar: TarArchiveInputStream? = null
         var tarPos = -1
+        /** What a file with several names in the archive holds: otherwise each name would unpack all of it from the start. */
+        var tarLinked: Pair<Int, ByteArray>? = null
         var sevenZ: SevenZFile? = null
         var sevenZEntries: Map<String, SevenZArchiveEntry>? = null
         var rar: RarArchive? = null
@@ -501,7 +506,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
 
         fun close() {
             closeZip()
-            runCatching { tar?.close() }; tar = null; tarPos = -1
+            runCatching { tar?.close() }; tar = null; tarPos = -1; tarLinked = null
             runCatching { sevenZ?.close() }; sevenZ = null; sevenZEntries = null
             runCatching { rar?.close() }; rar = null; rarHeaders = null
         }
@@ -576,6 +581,9 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
     }
 
     private fun tarRead(c: Cursor, shared: Boolean, file: File, format: Format, entry: Entry): InputStream {
+        c.tarLinked?.takeIf { entry.source != null && it.first == entry.order }?.let { (_, bytes) ->
+            return onClose(bytes.inputStream(), closeInner = false) { failed -> release(c, shared, broken = failed) }
+        }
         var t = c.tar
         if (t == null || c.tarPos >= entry.order) {
             runCatching { t?.close() }
@@ -588,6 +596,11 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
             c.tarPos++
         }
         if (at == null || clean(at.name) != (entry.source ?: entry.inner)) throw FsException("Entry not found")
+        if (entry.source != null && entry.size in 0..(8L shl 20)) {
+            val bytes = t.readBytes()
+            c.tarLinked = entry.order to bytes
+            return onClose(bytes.inputStream(), closeInner = false) { failed -> release(c, shared, broken = failed) }
+        }
         // Reads stop at the end of this entry; closing must not close the shared stream.
         return onClose(t, closeInner = false) { failed -> release(c, shared, broken = failed) }
     }

@@ -45,6 +45,10 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             private var failed = 0
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) failed = 0 }
+            /** A new list starts without the last one's damaged songs. */
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) failed = 0
+            }
             /** One damaged song doesn't end the music: the next one plays. Not without end, when none of them works. */
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 val name = com.filex.app.core.fs.PathUtils.name(player.currentMediaItem?.mediaId.orEmpty()).ifEmpty { "this file" }

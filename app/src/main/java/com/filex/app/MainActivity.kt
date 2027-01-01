@@ -186,7 +186,10 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // Leaving filex locks the vault (and wipes anything decrypted for viewing).
-        if (!isChangingConfigurations) (application as FilexApp).graph.vault.lock()
+        if (!isChangingConfigurations) (application as FilexApp).graph.let { g ->
+            g.vault.hide()
+            g.appScope.launch(kotlinx.coroutines.Dispatchers.IO) { g.vault.lock() }
+        }
     }
 
     /** Settings → Animations, mirrored here so the opening animation knows before the settings file is read. */
@@ -322,7 +325,10 @@ class MainActivity : ComponentActivity() {
                     // Edge of the back swipe that is moving the pages; null when none is.
                     var swipe by remember { mutableStateOf<Int?>(null) }
                     val backScope = rememberCoroutineScope()
+                    val settling = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
                     LaunchedEffect(page) {
+                        // A page easing back after a swipe that was let go must not pull this one away again.
+                        settling[0]?.let { it.cancel(); it.join() }
                         try {
                             when {
                                 pages.currentState == page && pages.targetState == page -> Unit
@@ -341,7 +347,7 @@ class MainActivity : ComponentActivity() {
                         val below = stack.subList(0, pageIndex.coerceAtLeast(0)).indexOfLast { it !is Screen.Installer }
                         val to = Page(stack.getOrNull(below), below + 1)
                         // The installer dialog, animations off, or the pages still moving from a tap: an ordinary Back.
-                        if (stack.lastOrNull() is Screen.Installer || !motion || pageIndex < 0 || pages.targetState != from) {
+                        if (stack.lastOrNull() is Screen.Installer || !motion || pageIndex < 0 || pages.targetState != from || pages.currentState != from) {
                             events.collect { }
                             pop()
                             return@PredictiveBackHandler
@@ -357,7 +363,7 @@ class MainActivity : ComponentActivity() {
                             pop()
                         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                             // Let go too early: the page eases back into place.
-                            backScope.launch {
+                            settling[0] = backScope.launch {
                                 try { com.filex.app.ui.theme.Motion.settleBack(pages, from, to, scheme) } finally { swipe = null }
                             }
                             throw e

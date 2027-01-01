@@ -379,13 +379,21 @@ class Vault(private val context: Context) {
      * wiped. Keys are forgotten right away, unless a vault task (moving files in or out) is still
      * running: it keeps them until it ends, so a long import isn't broken by switching apps.
      */
-    @Synchronized
     fun lock() {
+        hide()
+        synchronized(this) {
+            // Again: it may have been opened while this waited for its turn.
+            hide()
+            runCatching { viewDir().deleteRecursively() }
+            if (jobs.get() == 0) wipeKeys()
+        }
+    }
+
+    /** The screen shows the PIN pad at once, without waiting for a file that's being stored; [lock] has to follow. */
+    fun hide() {
         _unlocked.value = false
         _items.value = emptyList()
         thumbs.evictAll()
-        runCatching { viewDir().deleteRecursively() }
-        if (jobs.get() == 0) wipeKeys()
     }
 
     @Synchronized

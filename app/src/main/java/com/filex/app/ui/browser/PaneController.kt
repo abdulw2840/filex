@@ -75,7 +75,9 @@ class PaneController(
     private var loadJob: Job? = null
 
     /** Scroll position per folder, so going back up lands where you were. */
-    val scrollMemory = HashMap<String, Pair<Int, Int>>()
+    val scrollMemory = object : LinkedHashMap<String, Pair<Int, Int>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Int, Int>>?) = size > 500
+    }
 
     val path: String get() = _state.value.path
 

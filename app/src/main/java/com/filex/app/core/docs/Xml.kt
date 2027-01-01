@@ -31,7 +31,25 @@ internal object Xml {
     fun parse(input: InputStream): Element = input.use {
         val b = synchronized(factory) { factory.newDocumentBuilder() }
         b.setEntityResolver { _, _ -> org.xml.sax.InputSource(java.io.StringReader("")) }
-        b.parse(it).documentElement
+        b.parse(NoEntities(it)).documentElement
+    }
+
+    /**
+     * Stops at a file that defines its own shorthands (<!ENTITY …>): a few lines of them can unfold into gigabytes, and
+     * Android's reader has no limit for that. Zero bytes are skipped, so UTF-16 is seen too.
+     */
+    private class NoEntities(input: InputStream) : java.io.FilterInputStream(input) {
+        private val word = "<!ENTITY".map { it.code }.toIntArray()
+        private var at = 0
+
+        private fun look(b: Int) {
+            if (b == 0) return
+            at = if (b == word[at]) at + 1 else if (b == word[0]) 1 else 0
+            if (at == word.size) throw java.io.IOException("This document defines its own entities, which filex doesn't open")
+        }
+        override fun read(): Int = super.read().also { if (it >= 0) look(it) }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { n -> for (i in off until off + n) look(b[i].toInt() and 0xFF) }
+        override fun markSupported() = false
     }
 }
 

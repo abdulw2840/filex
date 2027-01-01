@@ -1353,7 +1353,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
         panes.forEach { it.clearSelection() }
         val bin = graph.recycleBin
-        val (binned, direct) = if (permanent) emptyList<String>() to paths else paths.partition { bin.canBin(it) }
+        val (binned, direct) = if (permanent) emptyList<String>() to paths else bin.split(paths)
         if (binned.isNotEmpty()) {
             val title = if (binned.size == 1) PathUtils.name(binned.first()) else "${binned.size} items"
             show(operations.custom(com.filex.app.core.ops.OpKind.TRASH, title, "Recycle bin") { bin.moveIn(binned, this) })

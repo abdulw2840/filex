@@ -35,7 +35,8 @@ private class Reveal(val bitmap: android.graphics.Bitmap, val center: Offset) { 
 @Composable
 fun ThemeRevealHost(activity: Activity, accent: Color, switch: () -> Unit, content: @Composable () -> Unit) {
     var reveal by remember { mutableStateOf<Reveal?>(null) }
-    val radius = remember { Animatable(0f) }
+    // A new one each time: the last one still has its full size for a frame, and the new look would flash.
+    val radius = remember(reveal) { Animatable(0f) }
     val currentSwitch by rememberUpdatedState(switch)
     val currentActivity by rememberUpdatedState(activity)
     // Settings → Animations off: the theme just changes.

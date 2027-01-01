@@ -234,6 +234,8 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
                     withContext(Dispatchers.IO) {
                         val vault = (context.applicationContext as com.filex.app.FilexApp).graph.vault
                         val copy = com.filex.app.core.vault.Vault.isCopy(context, target)
+                        // Any name in that folder leads to the same file in the vault: a copy saved there would take its place.
+                        if (copy && target != path) throw IllegalStateException("that folder only holds a passing copy from your vault. Choose another one")
                         if (copy && !vault.unlocked.value) throw IllegalStateException("the vault is locked. Use \"Save as\" to keep your changes")
                         TextFiles.write(fs, target, text, useCharset, useBom)?.let { note += ". $it" }
                         // The file is a copy that's wiped when the vault locks: what counts is the one in the vault.
@@ -358,7 +360,8 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
         SaveAsDialog(
             fs = fs,
             initialName = path?.let { PathUtils.name(it) } ?: "untitled.txt",
-            initialDir = path?.let { PathUtils.parent(it) } ?: page.dir,
+            initialDir = listOfNotNull(path?.let { PathUtils.parent(it) }, page.dir)
+                .firstOrNull { !com.filex.app.core.vault.Vault.isCopy(context, "$it/") } ?: com.filex.app.core.fs.StorageRoots.internal,
             onDismiss = { showSaveAs = false; afterSaveAs = null },
         ) { target -> showSaveAs = false; val next = afterSaveAs; afterSaveAs = null; save(target, after = next ?: {}) }
     }

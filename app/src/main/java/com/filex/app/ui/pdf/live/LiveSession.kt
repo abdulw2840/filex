@@ -143,8 +143,10 @@ internal class LiveSession(context: Context) : PageWork {
     })
     val renderer = LiveRenderer()
 
+    /** A picture from the vault is in it, or was. */
+    private var vaultPicture by mutableStateOf(false)
     /** Something of it comes from the vault. */
-    val fromVault get() = sources.any { com.filex.app.core.vault.Vault.isCopy(app, it.file.path) }
+    val fromVault get() = vaultPicture || sources.any { com.filex.app.core.vault.Vault.isCopy(app, it.file.path) }
 
     // ------------------------------------------------------------------------------------------ the document
 
@@ -890,7 +892,15 @@ internal class LiveSession(context: Context) : PageWork {
     private val draftFile get() = File(home, "draft.json")
 
     /** A copy of picture [f] that stays, whatever happens to the original; with its size in pixels, the right way up. */
-    private suspend fun keepPicture(f: File): Triple<File, Float, Float> = withContext(Dispatchers.IO) {
+    private suspend fun keepPicture(f: File): Triple<File, Float, Float> {
+        if (com.filex.app.core.vault.Vault.isCopy(app, f.path)) fromVaultNow()
+        return copyPicture(f)
+    }
+
+    /** From here on nothing of this is written down for later: a draft would show the vault's picture without its PIN. */
+    fun fromVaultNow() { if (!vaultPicture) { vaultPicture = true; forgetDraft() } }
+
+    private suspend fun copyPicture(f: File): Triple<File, Float, Float> = withContext(Dispatchers.IO) {
         val copy = File(assets, "p${System.nanoTime()}.${f.extension.lowercase().ifEmpty { "img" }}")
         try {
             f.inputStream().use { i -> copy.outputStream().use { i.copyTo(it) } }
@@ -911,7 +921,7 @@ internal class LiveSession(context: Context) : PageWork {
     private var writing: Job? = null
 
     /** A file that's gone soon (from the vault, or too big for a copy of its own): there's no going on without it, so no draft. */
-    private val keepsDraft get() = sources.none { it.passing }
+    private val keepsDraft get() = !vaultPicture && sources.none { it.passing }
 
     override val unfinished get() = if (!changed || !loaded) Unfinished.NOTHING else if (keepsDraft) Unfinished.DRAFT else Unfinished.ONLY_HERE
     override val title get() = "$name.pdf"

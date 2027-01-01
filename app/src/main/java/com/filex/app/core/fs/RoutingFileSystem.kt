@@ -105,6 +105,10 @@ class RoutingFileSystem(
         return p
     }
 
+    /** Where root reads [path], and the other way round: for checks that have to look at the same file. */
+    internal fun placeForRoot(path: String): String = toReal(norm(path))
+    internal fun placeShown(real: String): String = fromReal(real)
+
     private fun fromReal(p: String): String {
         inMedia.find(p)?.let { m -> return "/storage/emulated/${m.groupValues[1]}/" + p.substring(m.value.length) }
         inRaw.find(p)?.let { m -> return "/storage/${m.groupValues[1]}/" + p.substring(m.value.length) }

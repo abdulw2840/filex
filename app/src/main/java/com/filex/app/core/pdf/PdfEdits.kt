@@ -672,10 +672,11 @@ internal object PdfEdits {
             }
             task.status("Checking the result…")
             PdfTools.load(j.out, null).use { doc ->
+                val again = PdfScrub(doc, terms)
                 val left = if (terms.isEmpty()) emptyList<Int>() else (0 until doc.numberOfPages).filter { p ->
                     val t = pageText(doc.getPage(p))
                     if (t == null && p !in unread) throw IllegalStateException("Page ${p + 1} couldn't be checked afterwards, so nothing was saved")
-                    t != null && terms.any(t::says)
+                    t != null && terms.any(t::says) || again.whispers(doc.getPage(p)) || again.notes(doc.getPage(p)).isNotEmpty()
                 }
                 if (left.isNotEmpty()) throw IllegalStateException("A word was still readable on page ${ranges(left.map { it + 1 })} afterwards, so nothing was saved. Mark it by hand and try again.")
             }

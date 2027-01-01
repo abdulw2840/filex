@@ -77,12 +77,13 @@ object Motion {
         if (pages.currentState == from && pages.targetState == toward) {
             val f = Animatable(pages.fraction)
             coroutineScope {
-                val follow = launch { snapshotFlow { f.value }.collect { pages.seekTo(it.coerceIn(0f, 1f), toward) } }
+                val follow = launch { snapshotFlow { f.value }.collect { if (pages.targetState == toward) pages.seekTo(it.coerceIn(0f, 1f), toward) } }
                 f.animateTo(0f, scheme.defaultEffectsSpec())
                 follow.cancel()
             }
         }
-        pages.snapTo(from)
+        // Another page opened meanwhile: that one stays.
+        if (pages.currentState == from && (pages.targetState == toward || pages.targetState == from)) pages.snapTo(from)
     }
 }
 

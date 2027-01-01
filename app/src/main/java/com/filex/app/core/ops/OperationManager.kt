@@ -231,6 +231,8 @@ class OperationManager(
         private fun errorsNow(): List<String> = synchronized(errors) { errors.toList() }
         private fun touchedNow(): Set<String> = synchronized(touched) { touched.toSet() }
 
+        // Several threads can report at once: one at a time, or their counts overwrite each other.
+        @Synchronized
         fun publish(force: Boolean = false) {
             val now = System.currentTimeMillis()
             if (!force && now - lastPublish < 120) return
@@ -247,7 +249,7 @@ class OperationManager(
         }
 
         fun finish(status: TaskStatus) {
-            state = state.copy(status = status, currentName = "")
+            synchronized(this) { state = state.copy(status = status, currentName = "") }
             // Kept before it's shown as over: whoever waits for the end finds it there.
             remember(state.copy(errors = errorsNow(), touchedDirs = touchedNow()))
             publish(force = true)
@@ -258,12 +260,14 @@ class OperationManager(
             synchronized(errors) { if (errors.size < 200) errors += msg }
         }
 
+        @Synchronized
         override fun setTotals(items: Int, bytes: Long) {
             state = state.copy(status = TaskStatus.Running, totalItems = items.coerceAtLeast(0), totalBytes = bytes)
             publish(force = true)
         }
         override fun progressBytes(n: Long) = addBytes(n)
         override fun step(name: String) = itemDone(name)
+        @Synchronized
         override fun status(text: String) {
             state = state.copy(status = TaskStatus.Running, currentName = text)
             publish(force = true)
@@ -280,11 +284,13 @@ class OperationManager(
             PathUtils.parent(path)?.let { touched += it }
         }
 
+        @Synchronized
         private fun addBytes(n: Long) {
             state = state.copy(doneBytes = state.doneBytes + n)
             publish()
         }
 
+        @Synchronized
         private fun itemDone(name: String) {
             state = state.copy(doneItems = state.doneItems + 1, currentName = name)
             publish()

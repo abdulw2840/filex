@@ -451,7 +451,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
                 actions = {
                     if (selecting) IconButton(onClick = { selected = shown.map { it.id }.toSet() }) { Icon(Icons.Rounded.SelectAll, "Select all") }
                     else {
-                        IconButton(onClick = { vault.lock() }) { Icon(Icons.Rounded.Lock, "Lock now") }
+                        IconButton(onClick = { vault.hide(); graph.appScope.launch(Dispatchers.IO) { vault.lock() } }) { Icon(Icons.Rounded.Lock, "Lock now") }
                         var menu by remember { mutableStateOf(false) }
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }

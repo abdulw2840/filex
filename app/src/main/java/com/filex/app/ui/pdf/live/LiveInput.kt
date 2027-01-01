@@ -377,6 +377,7 @@ internal fun SignSheet(s: LiveSession, photo: File?, onPhoto: () -> Unit, onDism
                             }
                             SignBy.TYPE -> { s.put(LiveText(s.id(), at.x, at.y, turn, typed.trim(), 0.075f, color, Face.HAND)); onDismiss() }
                             SignBy.PHOTO -> cut?.ink?.let { b ->
+                                if (photo != null && com.filex.app.core.vault.Vault.isCopy(context, photo.path)) s.fromVaultNow()
                                 s.scope.launch {
                                     val f = s.keepPicture(b)
                                     val ratio = b.height.toFloat() / b.width

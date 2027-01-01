@@ -69,7 +69,15 @@ object SevenZipWriter {
     suspend fun write(sources: List<File>, dest: File, level: ZipLevel, ctx: TaskContext) =
         write(sources, dest, SevenZOptions(level = level.value), ctx)
 
+    /** Archives being made right now: a second one of the same name would clear away the first one's unfinished parts. */
+    private val making: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     suspend fun write(sources: List<File>, dest: File, o: SevenZOptions, ctx: TaskContext) {
+        if (!making.add(dest.path)) throw java.io.IOException("\"${dest.name}\" is already being made")
+        try { make(sources, dest, o, ctx) } finally { making.remove(dest.path) }
+    }
+
+    private suspend fun make(sources: List<File>, dest: File, o: SevenZOptions, ctx: TaskContext) {
         val wantsNative = !o.password.isNullOrEmpty() || o.volumeBytes > 0 || o.headerEncryption
         if (!SevenZipEngine.available()) {
             if (wantsNative) throw java.io.IOException("The 7-Zip engine couldn't start on this device, so passwords and split parts aren't available. Use ZIP instead.")

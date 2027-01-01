@@ -61,6 +61,13 @@ class RecycleBin(context: Context) {
 
     fun canBin(path: String): Boolean = enabled == true && binnable(path, volumes())
 
+    /** [paths] for the bin, and those it can't take. Asks Android for the drives once, not for every file. */
+    fun split(paths: List<String>): Pair<List<String>, List<String>> {
+        if (enabled != true) return emptyList<String>() to paths
+        val drives = volumes()
+        return paths.partition { binnable(it, drives) }
+    }
+
     companion object {
         const val DIR = ".filex_trash"
         /** 1 January 2025: filex is younger than that, so any earlier date is a clock that wasn't set. */

@@ -112,7 +112,10 @@ fun MusicPlayerScreen(page: com.filex.app.ui.Screen.Music, onClose: () -> Unit) 
     DisposableEffect(Unit) {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
+        var gone = false
         future.addListener({
+            // Left before the player was ready: it's released already.
+            if (gone) return@addListener
             runCatching { future.get() }
                 .onSuccess { c ->
                     controller = c
@@ -133,7 +136,7 @@ fun MusicPlayerScreen(page: com.filex.app.ui.Screen.Music, onClose: () -> Unit) 
                 }
                 .onFailure { failed = it.message ?: "Couldn't start the player" }
         }, ContextCompat.getMainExecutor(context))
-        onDispose { MediaController.releaseFuture(future); controller = null }
+        onDispose { gone = true; MediaController.releaseFuture(future); controller = null }
     }
     BackHandler(onBack = onClose)
 
@@ -146,7 +149,10 @@ fun MusicPlayerScreen(page: com.filex.app.ui.Screen.Music, onClose: () -> Unit) 
         }
         return
     }
-    PlayerContent(c, onClose)
+    // Once only: "Stop and close" also empties the list, which closes this page too, and a second time would take the one below it.
+    val close by androidx.compose.runtime.rememberUpdatedState(onClose)
+    val once = remember { var closed = false; { if (!closed) { closed = true; close() } } }
+    PlayerContent(c, once)
 }
 
 private fun mediaItem(path: String) = MediaItem.Builder()

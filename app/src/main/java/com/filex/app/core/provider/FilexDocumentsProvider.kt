@@ -77,33 +77,17 @@ class FilexDocumentsProvider : DocumentsProvider() {
         val writing = mode.contains('w') || mode.contains('a')
         // Plain files: handed over directly (fast, seekable). Only when the real location is still inside a
         // storage root (a link can't lead the other app somewhere else).
-        var canon = runCatching { file.canonicalPath }.getOrNull()
+        val own = ownPlace(file)
         // The app can't resolve links under Android/data of other apps: ask root / Shizuku instead, and refuse
         // when it can't be resolved at all (never stream an unchecked path).
-        if (canon == null) {
-            // Root only when the user switched it on in Settings (no surprise su prompt); otherwise Shizuku.
-            val rootOn = (context!!.applicationContext as FilexApp).graph.rootEnabled
-            val cmd = "readlink -f -- ${RootShell.q(path)}"
-            canon = runCatching {
-                val (ok, out) = when {
-                    rootOn && RootShell.available() -> RootShell.run(cmd).let { it.ok to it.out }
-                    RootShell.hasShizuku() -> RootShell.shizukuExec(cmd).let { it.isSuccess to it.out }
-                    else -> false to emptyList<String>()
-                }
-                // The whole answer must be one absolute path: a line break means something odd, refused.
-                val whole = out.joinToString("\n").trim()
-                if (ok && whole.startsWith("/") && !whole.contains('\n')) whole else null
-            }.getOrNull() ?: throw SecurityException("Not available")
-        }
+        val canonPath = own ?: helperPlace(path) ?: throw SecurityException("Not available")
         // A link that leads out of storage or into filex's own data is never followed, not even through root.
-        val canonPath: String = canon ?: throw SecurityException("Not available")
         if (!insideRoot(canonPath) || hidden(canonPath)) throw SecurityException("Not available")
         // A folder is never opened as a file (a write would try to swap a file in its place).
         if (runCatching { fs.stat(path) }.getOrNull()?.let { it.isDirectory && !it.isSymlink } == true) {
             throw FileNotFoundException("That's a folder")
         }
-        val canonicalOk = runCatching { file.canonicalPath }.getOrNull() != null
-        if (canonicalOk && (if (writing) file.canWrite() || (!file.exists() && file.parentFile?.canWrite() == true) else file.canRead())) {
+        if (own != null && (if (writing) file.canWrite() || (!file.exists() && file.parentFile?.canWrite() == true) else file.canRead())) {
             return ParcelFileDescriptor.open(file, pfdMode)
         }
         // Files only root / Shizuku can reach: streamed through a pipe.
@@ -165,6 +149,33 @@ class FilexDocumentsProvider : DocumentsProvider() {
         }.apply { isDaemon = true }.start()
         return writeEnd
     }
+
+    /**
+     * Where [file] really is, as far as the app itself can follow it; null when it can't. File.canonicalPath isn't enough:
+     * for what Android hides it gives the path back as it was, links and all.
+     */
+    private fun ownPlace(file: File): String? {
+        runCatching { file.toPath().toRealPath().toString() }.getOrNull()?.let { return it }
+        // A new file: there's nothing there yet (also not for root, and not a link to nowhere), and its folder can be followed.
+        if (java.nio.file.Files.isSymbolicLink(file.toPath()) || runCatching { fs.stat(file.path) }.getOrElse { return null } != null) return null
+        return runCatching { File(file.parentFile!!.toPath().toRealPath().toFile(), file.name).path }.getOrNull()
+    }
+
+    /** The same through root or Shizuku, looked up where they really read it. */
+    private fun helperPlace(path: String): String? = runCatching {
+        val routing = fs as? com.filex.app.core.fs.RoutingFileSystem
+        // Root only when the user switched it on in Settings (no surprise su prompt); otherwise Shizuku.
+        val rootOn = (context!!.applicationContext as FilexApp).graph.rootEnabled
+        fun cmd(p: String) = "readlink -f -- ${RootShell.q(p)}"
+        val (ok, out) = when {
+            rootOn && RootShell.available() -> RootShell.run(cmd(routing?.placeForRoot(path) ?: path)).let { it.ok to it.out }
+            RootShell.hasShizuku() -> RootShell.shizukuExec(cmd(path)).let { it.isSuccess to it.out }
+            else -> false to emptyList<String>()
+        }
+        // The whole answer must be one absolute path: a line break means something odd, refused.
+        val whole = out.joinToString("\n").trim()
+        if (ok && whole.startsWith("/") && !whole.contains('\n')) routing?.placeShown(whole) ?: whole else null
+    }.getOrNull()
 
     override fun openDocumentThumbnail(documentId: String, sizeHint: Point, signal: CancellationSignal?): android.content.res.AssetFileDescriptor? {
         val path = guard(documentId)
