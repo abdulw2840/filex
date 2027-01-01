@@ -29,8 +29,8 @@ data class Settings(
     val pureBlack: Boolean = false,
     /** Screen, folder and app-opening animations; off = everything switches instantly. */
     val animations: Boolean = true,
-    /** The folder-opening animation when filex starts (separate from [animations]). */
-    val openingAnimation: Boolean = true,
+    /** The folder-opening animation when filex starts (separate from [animations]); off until it's switched on. */
+    val openingAnimation: Boolean = false,
     val dualPane: Boolean = true,
     val showHidden: Boolean = false,
     val thumbnails: Boolean = true,
@@ -98,7 +98,7 @@ class SettingsRepository(private val context: Context) {
         dynamicColor = this[K.dynamic] ?: true,
         pureBlack = this[K.pureBlack] ?: false,
         animations = this[K.animations] ?: true,
-        openingAnimation = this[K.opening] ?: true,
+        openingAnimation = this[K.opening] ?: false,
         dualPane = this[K.dual] ?: true,
         showHidden = this[K.hidden] ?: false,
         thumbnails = this[K.thumbs] ?: true,

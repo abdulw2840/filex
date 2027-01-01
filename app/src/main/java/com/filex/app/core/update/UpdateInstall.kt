@@ -61,7 +61,7 @@ object UpdateInstall {
     val task: StateFlow<Long?> = _task.asStateFlow()
 
     private val _canForce = MutableStateFlow(false)
-    /** It waits for something only the user can decide about (unsaved text, an open terminal): [now] doesn't wait any longer. */
+    /** It waits for something only the user can decide about (unsaved text, an open terminal, shared files): [now] doesn't wait any longer. */
     val canForce: StateFlow<Boolean> = _canForce.asStateFlow()
     private val force = MutableStateFlow(false)
     fun now() { force.value = true }
@@ -217,6 +217,7 @@ object UpdateInstall {
                 force.value -> null to false
                 page != null -> "Downloaded. \"$page\" isn't saved yet, and filex has to close to update" to true
                 app.graph.terminals.sessions.toList().any { it.exit.value == null } -> "Downloaded. A terminal is still open, and filex has to close to update" to true
+                runCatching { app.graph.share.state.value.running }.getOrDefault(false) -> "Downloaded. You're sharing files with other devices, and filex has to close to update" to true
                 else -> null to false
             }
             _canForce.value = user

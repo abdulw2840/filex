@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Opening: filex draws the same icon in the same spot, so Android's splash just steps aside and
         // the folder-opening animation carries on from it.
-        val opening = savedInstanceState == null && motionPrefs.getBoolean("opening", true)
+        val opening = savedInstanceState == null && motionPrefs.getBoolean("opening", false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && opening) {
             splashScreen.setOnExitAnimationListener { splash -> splash.remove() }
         }
@@ -212,7 +212,7 @@ class MainActivity : ComponentActivity() {
             (application as FilexApp).graph.settings.settings.collect { s ->
                 com.filex.app.ui.common.WallpaperState.path = s.wallpaper
                 com.filex.app.ui.common.WallpaperState.alpha = s.wallpaperAlpha
-                if (motionPrefs.getBoolean("on", true) != s.animations || motionPrefs.getBoolean("opening", true) != s.openingAnimation) {
+                if (motionPrefs.getBoolean("on", true) != s.animations || motionPrefs.getBoolean("opening", false) != s.openingAnimation) {
                     motionPrefs.edit().putBoolean("on", s.animations).putBoolean("opening", s.openingAnimation).apply()
                 }
             }
