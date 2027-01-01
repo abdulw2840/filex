@@ -84,6 +84,8 @@ private class BrowserTab(val id: Long, start: String) {
     var deciding = false
     /** The link that was tapped for it, if it was a link; "" = a linked picture (its address isn't known). */
     var tapped: String? = null
+    /** Google Drive shows an error instead of the file. */
+    var refused by mutableStateOf(false)
     /** Downloadable files this page loaded or linked (video, archives, APKs…), like download managers' detector. */
     val found = mutableStateListOf<String>()
     val home get() = url.isEmpty()
@@ -97,6 +99,42 @@ internal fun sameSite(a: String?, b: String?): Boolean {
         return p.takeLast(if (p.last().length == 2 && p[p.size - 2].length <= 3) 3 else 2).joinToString(".")
     }
     return !a.isNullOrEmpty() && !b.isNullOrEmpty() && site(a) == site(b)
+}
+
+/**
+ * This is a browser of its own, with tabs and an address bar, not an app's window for its own pages. Android's web engine
+ * introduces itself as the latter ("wv", "Android WebView", the app's name with every request), and some sites turn that away:
+ * Google doesn't let one sign in there. So it says what Chromium browsers say.
+ */
+private fun introduce(s: android.webkit.WebSettings) {
+    s.userAgentString = s.userAgentString.replace("; wv)", ")").replace(Regex(" Version/[\\d.]+(?= Chrome/)"), "")
+    runCatching {
+        if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.USER_AGENT_METADATA)) {
+            val about = androidx.webkit.WebSettingsCompat.getUserAgentMetadata(s)
+            val brands = about.brandVersionList.filter { !it.brand.contains("WebView", ignoreCase = true) }
+            if (brands.isNotEmpty()) androidx.webkit.WebSettingsCompat.setUserAgentMetadata(
+                s, androidx.webkit.UserAgentMetadata.Builder(about).setBrandVersionList(brands).build(),
+            )
+        }
+    }
+    runCatching {
+        if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST))
+            androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, emptySet())
+    }
+}
+
+private fun isDrive(host: String?) = host == "drive.google.com" || host == "drive.usercontent.google.com" || host == "docs.google.com"
+
+/** Signed in to Google in this browser. */
+private fun googleSignedIn(): Boolean = runCatching {
+    CookieManager.getInstance().getCookie("https://accounts.google.com").orEmpty().split(';').any { it.trim().startsWith("SID=") }
+}.getOrDefault(false)
+
+/** Google's sign-in page, and from there on with the file the page at [url] is about. */
+private fun driveSignIn(url: String?): String {
+    val id = url?.let { u -> runCatching { Uri.parse(u).getQueryParameter("id") }.getOrNull() ?: Regex("/d/([\\w-]+)").find(u)?.groupValues?.get(1) }
+    val next = if (id != null) "https://drive.google.com/uc?export=download&id=" + Uri.encode(id) else "https://drive.google.com/"
+    return "https://accounts.google.com/ServiceLogin?continue=" + Uri.encode(next)
 }
 
 /** A link to open when the browser starts (e.g. "Open in filex's browser" from the downloader). */
@@ -254,6 +292,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     makeWeb = { ctx, t ->
         WebView(ctx).apply {
             layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            introduce(settings)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.loadWithOverviewMode = true
@@ -316,6 +355,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 }
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     t.found.clear()
+                    t.refused = false
                     t.host = Uri.parse(url).host
                     if (t.popup && adBlock.blocks(t.host)) { main.post { closeTab(t) }; return }
                     show(url)
@@ -348,6 +388,8 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     show(url)
                     t.title = view.title.orEmpty()
                     t.canBack = view.canGoBack(); t.canForward = view.canGoForward()
+                    // "Too many users have downloaded this file", "You need access": Drive's error page, in whatever language.
+                    if (isDrive(t.host)) view.evaluateJavascript("/quota exceeded/i.test(document.title)||!!document.querySelector('.uc-error-caption')") { t.refused = it == "true" }
                     if (adBlock.enabled && !adBlock.isAllowedSite(t.host)) view.evaluateJavascript(
                         "(function(){var s=document.createElement('style');s.textContent='${com.filex.app.core.download.AdBlock.HIDE_CSS}';document.documentElement.appendChild(s);})()", null)
                     if (url.startsWith("http") && offered !== t) {
@@ -395,6 +437,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                         // Opened by the page on its own (after a countdown, or an ad): load it in a hidden view just far
                         // enough to learn where it goes, then offer it instead of opening it.
                         val probe = WebView(ctx)
+                        introduce(probe.settings)
                         probe.settings.javaScriptEnabled = false
                         probe.settings.allowFileAccess = false
                         probe.settings.allowContentAccess = false
@@ -679,21 +722,9 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
             )
             offered?.takeIf { it !== tab }?.let { t ->
-                Surface(
-                    shape = RoundedCornerShape(24.dp), color = cs.secondaryContainer, tonalElevation = 3.dp, shadowElevation = 6.dp,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 6.dp)) {
-                        Text("Kept a pop-up in the background", style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer)
-                        Text(
-                            (t.shown ?: t.coming)?.let { Uri.parse(it).host } ?: "It didn't say where it leads", style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSecondaryContainer, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { tabs.indexOf(t).takeIf { it >= 0 }?.let { current = it }; offered = null }) { Text("Show it") }
-                            TextButton(onClick = { closeTab(t) }) { Text("Close it") }
-                        }
-                    }
+                PageNote("Kept a pop-up in the background", (t.shown ?: t.coming)?.let { Uri.parse(it).host } ?: "It didn't say where it leads", Modifier.align(Alignment.BottomCenter)) {
+                    TextButton(onClick = { tabs.indexOf(t).takeIf { it >= 0 }?.let { current = it }; offered = null }) { Text("Show it") }
+                    TextButton(onClick = { closeTab(t) }) { Text("Close it") }
                 }
             } ?: popupOffer?.let { u ->
                 Surface(
@@ -713,7 +744,19 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                         }
                     }
                 }
-            }
+            } ?: if (tab.refused && !tab.home) {
+                val signedIn = remember(tab, tab.url) { googleSignedIn() }
+                PageNote(
+                    "Google Drive refused this download",
+                    if (signedIn) "You're signed in, so it's the file itself: Google limits how often it can be downloaded, usually for a day. Try again later."
+                    else "You aren't signed in here. With a Google account it often still works.",
+                    Modifier.align(Alignment.BottomCenter),
+                ) {
+                    TextButton(onClick = { tab.refused = false }) { Text("Close") }
+                    if (signedIn) TextButton(onClick = { tab.refused = false; tab.web?.reload() }) { Text("Try again") }
+                    else TextButton(onClick = { val from = tab.shown; tab.refused = false; go(driveSignIn(from)) }) { Text("Sign in") }
+                }
+            } else Unit
         }
     }
     if (showFound) AlertDialog(
@@ -951,6 +994,22 @@ private fun safeExternalIntent(ctx: android.content.Context, u: Uri): Intent? = 
     when (i.data?.scheme?.lowercase()) { "file", "content", "javascript", "data", "blob", "filesystem", "chrome", "about", "view-source" -> return null }
     i
 }.getOrNull()
+
+/** Something about the page, over its lower edge, with what can be done about it. */
+@Composable
+private fun PageNote(title: String, text: String, modifier: Modifier, buttons: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(24.dp), color = cs.secondaryContainer, tonalElevation = 3.dp, shadowElevation = 6.dp,
+        modifier = modifier.padding(12.dp).fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 6.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = cs.onSecondaryContainer, maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, content = buttons)
+        }
+    }
+}
 
 /** New tab: an empty page (with the background picture, if one is set). Search from the address bar. */
 @Composable
