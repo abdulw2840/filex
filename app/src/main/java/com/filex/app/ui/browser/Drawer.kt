@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -229,7 +230,7 @@ fun BrowserDrawer(
             Section("Storage")
             roots.forEach { r ->
                 VolumeItem(
-                    icon = if (r.removable) Icons.Rounded.SdCard else Icons.Rounded.PhoneAndroid,
+                    icon = if (r.usb) Icons.Rounded.Usb else if (r.removable) Icons.Rounded.SdCard else Icons.Rounded.PhoneAndroid,
                     label = r.label, total = r.total, free = r.free,
                     selected = PathUtils.isSameOrInside(currentPath, r.path) && currentPath != "/",
                     onClick = { onNavigate(r.path) },
@@ -330,7 +331,7 @@ fun BrowserDrawer(
             onDismissRequest = { confirmRemove = null },
             icon = { Icon(folderIcon(p), null) },
             title = { Text("Remove “${bookmarkName(p)}”?", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            text = { Text("It is only removed from this list — the folder and its files stay untouched.\n\n${com.filex.app.core.fs.RemotePaths.shown(p)}") },
+            text = { Text("It is only removed from this list — the folder and its files stay untouched.\n\n${com.filex.app.core.fs.StorageRoots.shown(p)}") },
             confirmButton = { TextButton(onClick = { onRemoveFolder(p); confirmRemove = null }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } },
         )
@@ -338,7 +339,7 @@ fun BrowserDrawer(
 }
 
 /** A server's top folder goes by the server's name, not by the id filex gave it. */
-private fun bookmarkName(path: String) = com.filex.app.core.fs.RemotePaths.title(path) ?: PathUtils.name(path)
+private fun bookmarkName(path: String) = com.filex.app.core.fs.RemotePaths.title(path) ?: com.filex.app.core.fs.StorageRoots.friendlyName(path)
 
 private fun folderIcon(path: String): ImageVector = if (com.filex.app.core.fs.RemotePaths.isInside(path)) Icons.Rounded.Dns else when (PathUtils.name(path).lowercase()) {
     "download", "downloads" -> Icons.Rounded.Download

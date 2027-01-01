@@ -200,7 +200,7 @@ fun TransferDialog(
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("To the other pane:")
-                Text(d.dest, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
+                Text(com.filex.app.core.fs.StorageRoots.shown(d.dest), style = MaterialTheme.typography.bodyMedium)
             }
         },
         confirmButton = { TextButton(onClick = onConfirm) { Text(verb) } },
@@ -271,12 +271,15 @@ fun PropertiesDialog(fs: FileSystem, items: List<FileItem>, onDismiss: () -> Uni
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (single != null) {
                         // On a server: the address to use elsewhere (sftp://…), and where it is in filex.
-                        com.filex.app.core.fs.RemotePaths.url(single.path)?.let { Prop("Address", it) } ?: Prop("Path", single.path)
+                        com.filex.app.core.fs.RemotePaths.url(single.path)?.let { Prop("Address", it) } ?: run {
+                            Prop("Location", com.filex.app.core.fs.StorageRoots.shown(PathUtils.parent(single.path) ?: "/"))
+                            Prop("Path", single.path)
+                        }
                         Prop("Type", if (single.isDirectory) "Folder" else FileTypes.mimeOf(single))
                         Prop("Modified", Format.fullDate(single.lastModified))
                         com.filex.app.ui.browser.PermissionsProp(single)
                     } else {
-                        Prop("Location", PathUtils.parent(items.firstOrNull()?.path ?: "") ?: "/")
+                        Prop("Location", com.filex.app.core.fs.StorageRoots.shown(PathUtils.parent(items.firstOrNull()?.path ?: "") ?: "/"))
                     }
                     val s = stats
                     val sizeText = if (s == null) "Calculating…" else

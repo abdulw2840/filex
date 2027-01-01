@@ -37,7 +37,7 @@ class OperationService : LifecycleService() {
             // Plain successes of ordinary file work don't need a notification; uploads/downloads do.
             // Opening a file (no destination: downloaded only to view it) doesn't need a "done" notice either.
             else -> if (t.errors.isEmpty() && (t.destination == null || (t.kind != OpKind.UPLOAD && t.kind != OpKind.DOWNLOAD && t.kind != OpKind.SEND && t.kind != OpKind.RECEIVE))) return
-            else if (t.errors.isEmpty()) "${t.kind.verb} done: ${t.title}" to (t.destination?.let { "to $it" } ?: "Finished")
+            else if (t.errors.isEmpty()) "${t.kind.verb} done: ${t.title}" to (t.destination?.let { "to ${com.filex.app.core.fs.StorageRoots.shown(it)}" } ?: "Finished")
             else "${t.kind.verb} finished with ${t.errors.size} problem${if (t.errors.size == 1) "" else "s"}" to t.errors.first()
         }
         val n = NotificationCompat.Builder(this, RESULTS)

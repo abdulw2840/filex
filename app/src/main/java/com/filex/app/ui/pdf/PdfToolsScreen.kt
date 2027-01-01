@@ -367,7 +367,7 @@ private fun PdfResult(
             t.status == TaskStatus.Done -> {
                 val first = results.firstOrNull()
                 val where = first?.let { f -> (if (facts?.firstIsDir == true) f.path else f.parent) }
-                    ?.removePrefix(com.filex.app.core.fs.StorageRoots.internal)?.ifEmpty { "Internal storage" }
+                    ?.let(com.filex.app.core.fs.StorageRoots::shown)
                 val size = if (facts?.firstIsFile == true && results.size == 1) com.filex.app.util.Format.size(facts?.firstSize ?: 0L) else null
                 com.filex.app.ui.common.ToolResult(
                     t.id, true,

@@ -38,6 +38,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -104,6 +106,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(failed) {
             val s = graph.settings.settings.first()
             graph.rootEnabled = s.rootEnabled
+            // First, so a folder on a drive has its name from the start.
+            refreshDrives()
             val initial = (if (s.rememberFolders) listOf(s.leftPath, s.rightPath) else listOf(null, null)).map { p ->
                 // Through the file layer: Android/data or root folders stay when root (if on) or Shizuku can open them.
                 // A folder on a server isn't reopened at start (it would connect, maybe ask for a password); the list of servers is.
@@ -154,9 +158,66 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         refreshRoots()
     }
 
-    fun refreshRoots() {
-        viewModelScope.launch(failed) {
-            _roots.value = withContext(Dispatchers.IO) { StorageRoots.list(getApplication()) }
+    fun refreshRoots() { viewModelScope.launch(failed) { refreshDrives() } }
+
+    private val driveLock = kotlinx.coroutines.sync.Mutex()
+    private val _driveIn = MutableSharedFlow<StorageRoot>(extraBufferCapacity = 4)
+    /** An SD card or USB drive was just connected: said with a button that opens it. */
+    val driveIn = _driveIn.asSharedFlow()
+
+    /** Reads the list of drives again. One that came is announced; one that went takes the panes showing it back to the phone. */
+    private suspend fun refreshDrives() = driveLock.withLock {
+        val before = _roots.value
+        val now = withContext(Dispatchers.IO) { StorageRoots.list(getApplication()) }
+        if (now == before) return@withLock
+        _roots.value = now
+        if (before.isEmpty()) return@withLock
+        val gone = before.filter { b -> now.none { it.path == b.path } }
+        val came = now.filter { n -> n.removable && before.none { it.path == n.path } }
+        for (r in gone) {
+            panes.forEach { if (PathUtils.isSameOrInside(it.path, r.path) || StorageRoots.sameDrive(it.path, r.path)) it.navigate(StorageRoots.internal) }
+            _clip.update { c -> c?.takeUnless { it.paths.all { p -> PathUtils.isSameOrInside(p, r.path) } } }
+            say("${r.label} was removed")
+        }
+        came.forEach { _driveIn.tryEmit(it) }
+        // Android's own file picker lists them too.
+        if (gone.isNotEmpty() || came.isNotEmpty()) runCatching {
+            val who = com.filex.app.core.provider.FilexDocumentsProvider.AUTHORITY
+            getApplication<Application>().contentResolver.notifyChange(android.provider.DocumentsContract.buildRootsUri(who), null)
+        }
+    }
+
+    /**
+     * Runs while the files are on screen: SD cards and USB drives appear and go by themselves. Android tells apps about cards,
+     * but not about USB drives (it only says that something was plugged in, before the drive is ready): so it's also looked at
+     * every few seconds.
+     */
+    suspend fun watchDrives() {
+        val app = getApplication<Application>()
+        val news = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        val heard = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: android.content.Intent) { news.trySend(Unit) }
+        }
+        val cards = android.content.IntentFilter().apply {
+            listOf(
+                android.content.Intent.ACTION_MEDIA_MOUNTED, android.content.Intent.ACTION_MEDIA_UNMOUNTED, android.content.Intent.ACTION_MEDIA_EJECT,
+                android.content.Intent.ACTION_MEDIA_REMOVED, android.content.Intent.ACTION_MEDIA_BAD_REMOVAL,
+            ).forEach(::addAction)
+            addDataScheme("file")
+        }
+        val usb = android.content.IntentFilter().apply {
+            addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED); addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        val exported = androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        androidx.core.content.ContextCompat.registerReceiver(app, heard, cards, exported)
+        androidx.core.content.ContextCompat.registerReceiver(app, heard, usb, exported)
+        try {
+            while (true) {
+                refreshDrives()
+                kotlinx.coroutines.withTimeoutOrNull(2_500) { news.receive() }
+            }
+        } finally {
+            runCatching { app.unregisterReceiver(heard) }
         }
     }
 

@@ -74,9 +74,29 @@ private class BrowserTab(val id: Long, start: String) {
     var popup = false
     /** For a tab a page opened: that page's address (the referrer its downloads need). */
     var openedBy: String? = null
+    /** The tab it was opened from: closing this one leads back there. */
+    var opener: BrowserTab? = null
+    /** A page that was asked for and isn't there yet: until it comes, the one before it is still shown. */
+    var coming: String? = null
+    /** The page that's really shown; null = none yet. */
+    var shown: String? = null
+    /** Just opened by a page: where it goes decides whether it comes to the front. */
+    var deciding = false
+    /** The link that was tapped for it, if it was a link; "" = a linked picture (its address isn't known). */
+    var tapped: String? = null
     /** Downloadable files this page loaded or linked (video, archives, APKs…), like download managers' detector. */
     val found = mutableStateListOf<String>()
     val home get() = url.isEmpty()
+}
+
+/** The same site: "cdn.example.com" and "www.example.com", "a.co.uk" and "b.a.co.uk". */
+internal fun sameSite(a: String?, b: String?): Boolean {
+    fun site(h: String): String {
+        val p = h.lowercase().trimEnd('.').split('.')
+        if (p.size < 3 || p.all { it.toIntOrNull() != null }) return h.lowercase()
+        return p.takeLast(if (p.last().length == 2 && p[p.size - 2].length <= 3) 3 else 2).joinToString(".")
+    }
+    return !a.isNullOrEmpty() && !b.isNullOrEmpty() && site(a) == site(b)
 }
 
 /** A link to open when the browser starts (e.g. "Open in filex's browser" from the downloader). */
@@ -115,6 +135,8 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     val seenRequests = remember { java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Map<String, String>>>() }
     /** A pop-up the page tried to open by itself: shown as an offer, not opened. */
     var popupOffer by remember { mutableStateOf<String?>(null) }
+    /** A tab a page opened that leads to another site than the one tapped: it waits behind, and is offered. */
+    var offered by remember { mutableStateOf<BrowserTab?>(null) }
     // Files the page made and filex saved: a message with a Show button.
     val snackbar = remember { SnackbarHostState() }
     var savedFile by remember { mutableStateOf<java.io.File?>(null) }
@@ -160,7 +182,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
 
     fun save() {
         prefs.edit()
-            .putString("tabs", tabs.joinToString("\n") { it.web?.url?.takeIf { u -> !it.home && u.startsWith("http") } ?: if (it.home) "home" else it.url })
+            .putString("tabs", tabs.filter { it !== offered }.joinToString("\n") { it.web?.url?.takeIf { u -> !it.home && u.startsWith("http") } ?: if (it.home) "home" else it.url })
             .putInt("current", current).putLong("lastUsed", System.currentTimeMillis()).apply()
     }
     DisposableEffect(Unit) { onDispose { save(); tabs.forEach { t -> t.web?.let(::destroyWeb) } } }
@@ -194,14 +216,40 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         if (i < 0) return
         // A "Save this file?" question from this tab can't be answered once its page is gone.
         if (t.web != null && pageFile?.web === t.web) pageFile = null
+        if (offered === t) offered = null
         t.web?.let(::destroyWeb)
+        val front = tabs.getOrNull(current)
         tabs.removeAt(i)
         if (tabs.isEmpty()) tabs.add(BrowserTab(System.nanoTime(), ""))
-        if (current >= i) current = (current - 1).coerceAtLeast(0)
-        current = current.coerceIn(0, tabs.lastIndex)
+        // The one in front stays in front. Was it that one, the page that opened it comes back, else the one beside it.
+        val next = if (front === t) t.opener else front
+        current = (next?.let { tabs.indexOf(it) }?.takeIf { it >= 0 } ?: (i - 1)).coerceIn(0, tabs.lastIndex)
         save()
     }
 
+    /**
+     * A page opened tab [t], and it turns out to go to [url]. The link you tapped, or another page of the same site, comes to
+     * the front. Anything else (usually an ad that rode along with the tap) stays behind and is only offered.
+     */
+    fun decide(t: BrowserTab, url: String) {
+        if (!t.deciding || url.isBlank() || url == "about:blank") return
+        t.deciding = false
+        val host = Uri.parse(url).host
+        val from = t.opener
+        when {
+            adBlock.enabled && adBlock.blocks(host) -> { from?.let { it.blocked++ }; closeTab(t) }
+            t.tapped == "" || sameSite(host, t.tapped) || sameSite(host, from?.host) -> tabs.indexOf(t).takeIf { it >= 0 }?.let { current = it }
+            else -> {
+                // One at a time: pages like this open one after the other.
+                offered?.let(::closeTab)
+                offered = t
+                t.web?.onPause()
+            }
+        }
+    }
+
+    // Not through the page's own view: what's posted there waits until that view is on screen, and a pop-up's isn't yet.
+    val main = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     lateinit var makeWeb: (android.content.Context, BrowserTab) -> WebView
     makeWeb = { ctx, t ->
         WebView(ctx).apply {
@@ -227,26 +275,29 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             addJavascriptInterface(object {
                 @JavascriptInterface fun part(key: String, b64: String): Boolean {
                     val ok = blobJobs.part(key, b64)
-                    if (!ok && blobJobs.tooBig.remove(key)) post { Intents.toast(ctx, "Couldn't save: the file is too big") }
+                    if (!ok && blobJobs.tooBig.remove(key)) main.post { Intents.toast(ctx, "Couldn't save: the file is too big") }
                     return ok
                 }
                 @JavascriptInterface fun done(key: String) {
                     if (!blobJobs.has(key)) return
                     val f = blobJobs.done(key)
-                    post { if (f != null) savedFile = f else Intents.toast(ctx, "Couldn't save the file") }
+                    main.post { if (f != null) savedFile = f else Intents.toast(ctx, "Couldn't save the file") }
                 }
                 @JavascriptInterface fun fail(key: String, why: String) {
-                    if (blobJobs.fail(key)) post { Intents.toast(ctx, "Couldn't save: ${why.take(100)}") }
+                    if (blobJobs.fail(key)) main.post { Intents.toast(ctx, "Couldn't save: ${why.take(100)}") }
                 }
             }, "FilexBlob")
             webViewClient = object : WebViewClient() {
                 /** The address of what's really shown. A page that replaces itself with one it made up (about:, blob:, data:) must not keep a bank's address and lock above it. */
                 private fun show(url: String) { if (url.isNotBlank()) t.url = url }
+                /** The page is on its way; what's on screen is still the one before. */
+                private fun asked(url: String) { decide(t, url); t.coming = url }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val u = request.url
                     if (u.scheme == "http" || u.scheme == "https") {
                         // A page-opened tab that goes to an ad site is closed straight away.
-                        if (t.popup && adBlock.blocks(u.host)) { view.post { closeTab(t) }; return true }
+                        if (t.popup && adBlock.blocks(u.host)) { main.post { closeTab(t) }; return true }
+                        if (request.isForMainFrame) asked(u.toString())
                         return false
                     }
                     if (u.scheme == "about" || u.scheme == "blob" || u.scheme == "data") return false
@@ -266,12 +317,13 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     t.found.clear()
                     t.host = Uri.parse(url).host
-                    if (t.popup && adBlock.blocks(t.host)) { view.post { closeTab(t) }; return }
+                    if (t.popup && adBlock.blocks(t.host)) { main.post { closeTab(t) }; return }
                     show(url)
                     t.blocked = 0
                 }
                 // Ad blocker: requests to listed ad/tracker domains get an empty answer.
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                    if (request.isForMainFrame) { val to = request.url.toString(); main.post { asked(to) } }
                     val blocked = adBlock.enabled && !request.isForMainFrame && !adBlock.isAllowedSite(t.host) && adBlock.blocks(request.url.host)
                     if (!blocked) {
                         val now = System.currentTimeMillis()
@@ -280,20 +332,25 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     }
                     if (!blocked && fileLink(request.url)) {
                         val link = request.url.toString()
-                        view.post { if (link !in t.found) { t.found.add(link); if (t.found.size > 40) t.found.removeAt(0) } }
+                        main.post { if (link !in t.found) { t.found.add(link); if (t.found.size > 40) t.found.removeAt(0) } }
                     }
                     if (!blocked) return null
-                    view.post { t.blocked++ }
+                    main.post { t.blocked++ }
                     return android.webkit.WebResourceResponse("text/plain", "utf-8", 204, "Blocked", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
                 }
+                // It couldn't be loaded, or was called off.
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                    if (request.isForMainFrame) t.coming = null
+                }
                 override fun onPageFinished(view: WebView, url: String) {
+                    t.coming = null
                     t.host = Uri.parse(url).host
                     show(url)
                     t.title = view.title.orEmpty()
                     t.canBack = view.canGoBack(); t.canForward = view.canGoForward()
                     if (adBlock.enabled && !adBlock.isAllowedSite(t.host)) view.evaluateJavascript(
                         "(function(){var s=document.createElement('style');s.textContent='${com.filex.app.core.download.AdBlock.HIDE_CSS}';document.documentElement.appendChild(s);})()", null)
-                    if (url.startsWith("http")) {
+                    if (url.startsWith("http") && offered !== t) {
                         val entry = "${System.currentTimeMillis()}|$url|" + (view.title ?: t.host ?: url).replace('\n', ' ')
                         history = (listOf(entry) + history.filterNot { it.split('|', limit = 3)[1] == url }).take(500)
                         prefs.edit().putString("history", history.joinToString("\n")).apply()
@@ -307,6 +364,8 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     if (host != null && host == Uri.parse(view.url ?: t.url).host) Intents.toast(ctx, "$host has no valid certificate, so it wasn't opened")
                 }
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    t.coming = null
+                    if (url.isNotBlank() && url != "about:blank") t.shown = url
                     t.host = Uri.parse(url).host
                     show(url)
                     t.canBack = view.canGoBack(); t.canForward = view.canGoForward()
@@ -318,6 +377,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     if (t.web === view) {
                         t.web = null
                         t.progress = 0
+                        t.coming = null
                         if (tabs.getOrNull(current) === t) t.gone = detail.didCrash()
                     }
                     if (pageFile?.web === view) pageFile = null
@@ -342,7 +402,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                         fun take(u: String) {
                             if (taken || u.isBlank() || u == "about:blank") return
                             taken = true
-                            view.post {
+                            main.post {
                                 runCatching { probe.stopLoading(); probe.destroy() }
                                 val host = Uri.parse(u).host
                                 if (adBlock.enabled && adBlock.blocks(host)) t.blocked++ else popupOffer = u
@@ -365,14 +425,25 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                         resultMsg.sendToTarget()
                         return true
                     }
-                    val nt = BrowserTab(System.nanoTime(), "about:blank").apply { popup = true; openedBy = view.originalUrl ?: view.url }
+                    val hit = view.hitTestResult
+                    val nt = BrowserTab(System.nanoTime(), "about:blank").apply {
+                        popup = true; openedBy = view.originalUrl ?: view.url; opener = t; deciding = true
+                        tapped = when (hit.type) {
+                            WebView.HitTestResult.SRC_ANCHOR_TYPE -> hit.extra?.let { Uri.parse(it).host }
+                            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> ""
+                            else -> null
+                        }
+                    }
                     val w = makeWeb(ctx, nt)
                     nt.web = w
                     tabs.add(nt)
                     (resultMsg.obj as WebView.WebViewTransport).webView = w
                     resultMsg.sendToTarget()
-                    // The link you tapped opens in front, like any browser.
-                    current = tabs.lastIndex
+                    // It comes to the front as soon as it's clear that it's what was tapped (see decide). A page that fills its
+                    // new tab itself never says where it goes: that one is offered.
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        if (nt.deciding && nt in tabs) { nt.deciding = false; offered?.let(::closeTab); offered = nt }
+                    }, 4_000)
                     return true
                 }
                 override fun onShowFileChooser(view: WebView, answer: android.webkit.ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
@@ -394,6 +465,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 override fun onCloseWindow(window: WebView) { tabs.firstOrNull { it.web === window }?.let { closeTab(it) } }
             }
             setDownloadListener { url, userAgent, contentDisposition, mimetype, length ->
+                t.coming = null
                 when {
                     url.startsWith("blob:") || url.startsWith("data:") ->
                         pageFile = PageFile(url, safeFileName(com.filex.app.core.download.DownloadNames.guess(url, contentDisposition, mimetype)), this)
@@ -403,7 +475,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                         val name = com.filex.app.core.download.DownloadNames.guess(url, contentDisposition, mimetype)
                         pending = PageDownload(url, name, headersFor(url, userAgent, this))
                         // A tab that only existed to start this download isn't needed any more.
-                        if (t.popup && t.title.isEmpty() && !canGoBack()) post { closeTab(t) }
+                        if (t.popup && t.title.isEmpty() && !canGoBack()) main.post { closeTab(t) }
                     }
                 }
             }
@@ -436,22 +508,39 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         focus.clearFocus()
     }
 
-    fun newTab(url: String = "") {
-        tabs.add(BrowserTab(System.nanoTime(), ""))
+    /** [from]: the tab whose page it comes from; Back leads there again. */
+    fun newTab(url: String = "", from: BrowserTab? = null) {
+        tabs.add(BrowserTab(System.nanoTime(), "").apply { opener = from })
         current = tabs.lastIndex
         if (url.isNotEmpty()) go(url, tabs.last())
         save()
     }
 
-    // Back: tab list → address editing → page history → the tab's home page → a tab opened by a page closes → leave.
+    val lastBack = remember { longArrayOf(0L, 0L) }
+    // Back: tab list → address editing → an offered pop-up → a page that's still loading is called off → page history →
+    // a tab opened from another one closes → the tab's home page → leave.
     fun back() {
         val w = tab.web
+        val now = System.currentTimeMillis()
+        val quick = now - lastBack[0] < 1_500
+        lastBack[0] = now
         when {
             showTabs -> showTabs = false
             editing -> { editing = false; focus.clearFocus() }
+            offered != null -> offered?.let(::closeTab)
+            popupOffer != null -> popupOffer = null
+            // An ad that took over the tap, say: it's stopped before it gets here, and the page that's shown stays.
+            !tab.home && tab.coming != null && tab.shown != null -> {
+                w?.stopLoading()
+                tab.coming = null
+                tab.progress = 0
+                tab.url = tab.shown.orEmpty()
+            }
             !tab.home && w?.canGoBack() == true -> w.goBack()
-            tab.popup && tabs.size > 1 -> closeTab(tab)
-            !tab.home -> { w?.stopLoading(); tab.url = "" }
+            (tab.popup || tab.opener in tabs) && tabs.size > 1 -> closeTab(tab)
+            !tab.home -> { w?.stopLoading(); tab.coming = null; tab.shown = null; tab.url = "" }
+            // Pressed a few times in a row to get rid of something, or pages are still open: not out of the browser at once.
+            (quick || tabs.any { !it.home }) && now - lastBack[1] > 2_500 -> { lastBack[1] = now; Intents.toast(context, "Press Back again to close the browser") }
             else -> onClose()
         }
     }
@@ -528,9 +617,9 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                                 Row(Modifier.padding(horizontal = 8.dp)) {
                                     IconButton(onClick = { menu = false; back() }, enabled = !tab.home) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                                     IconButton(onClick = { menu = false; tab.web?.goForward() }, enabled = tab.canForward && !tab.home) { Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Forward") }
-                                    if (tab.progress in 1..99 && !tab.home) IconButton(onClick = { menu = false; tab.web?.stopLoading() }) { Icon(Icons.Rounded.Close, "Stop") }
+                                    if (tab.progress in 1..99 && !tab.home) IconButton(onClick = { menu = false; tab.web?.stopLoading(); tab.coming = null; tab.shown?.let { tab.url = it } }) { Icon(Icons.Rounded.Close, "Stop") }
                                     else IconButton(onClick = { menu = false; if (tab.gone != null) tab.gone = null else tab.web?.reload() }, enabled = !tab.home) { Icon(Icons.Rounded.Refresh, "Reload") }
-                                    IconButton(onClick = { menu = false; tab.web?.stopLoading(); tab.url = ""; editing = false }) { Icon(Icons.Rounded.Home, "Home") }
+                                    IconButton(onClick = { menu = false; tab.web?.stopLoading(); tab.coming = null; tab.shown = null; tab.url = ""; editing = false }) { Icon(Icons.Rounded.Home, "Home") }
                                 }
                                 HorizontalDivider()
                                 DropdownMenuItem(text = { Text("New tab") }, leadingIcon = { Icon(Icons.Rounded.Add, null) }, onClick = { menu = false; newTab() })
@@ -584,12 +673,29 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 }
             }
             // Files the page loaded or linked: one tap away, with the page's login cookies.
-            if (!tab.home && tab.found.isNotEmpty() && popupOffer == null) ExtendedFloatingActionButton(
+            if (!tab.home && tab.found.isNotEmpty() && popupOffer == null && offered == null) ExtendedFloatingActionButton(
                 onClick = { showFound = true }, icon = { Icon(Icons.Rounded.Download, null) },
                 text = { Text(if (tab.found.size == 1) "1 file found" else "${tab.found.size} files found") },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
             )
-            popupOffer?.let { u ->
+            offered?.takeIf { it !== tab }?.let { t ->
+                Surface(
+                    shape = RoundedCornerShape(24.dp), color = cs.secondaryContainer, tonalElevation = 3.dp, shadowElevation = 6.dp,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 6.dp)) {
+                        Text("Kept a pop-up in the background", style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer)
+                        Text(
+                            (t.shown ?: t.coming)?.let { Uri.parse(it).host } ?: "It didn't say where it leads", style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSecondaryContainer, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { tabs.indexOf(t).takeIf { it >= 0 }?.let { current = it }; offered = null }) { Text("Show it") }
+                            TextButton(onClick = { closeTab(t) }) { Text("Close it") }
+                        }
+                    }
+                }
+            } ?: popupOffer?.let { u ->
                 Surface(
                     shape = RoundedCornerShape(24.dp), color = cs.secondaryContainer, tonalElevation = 3.dp, shadowElevation = 6.dp,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(),
@@ -603,7 +709,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                                 popupOffer = null
                                 pending = PageDownload(u, com.filex.app.core.download.DownloadNames.guess(u, null, null), headersFor(u, null, tab.web))
                             }) { Text("Download") }
-                            TextButton(onClick = { popupOffer = null; newTab(u) }) { Text("Open") }
+                            TextButton(onClick = { popupOffer = null; newTab(u, tab) }) { Text("Open") }
                         }
                     }
                 }
@@ -635,10 +741,10 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
 
     if (showTabs) TabsSheet(
         tabs, current,
-        onPick = { i -> current = i; showTabs = false; save() },
+        onPick = { i -> if (tabs.getOrNull(i) === offered) offered = null; current = i; showTabs = false; save() },
         onClose = { closeTab(it) },
         onNew = { showTabs = false; newTab() },
-        onCloseAll = { pageFile = null; tabs.toList().forEach { t -> t.web?.let(::destroyWeb) }; tabs.clear(); tabs.add(BrowserTab(System.nanoTime(), "")); current = 0; showTabs = false; save() },
+        onCloseAll = { pageFile = null; offered = null; tabs.toList().forEach { t -> t.web?.let(::destroyWeb) }; tabs.clear(); tabs.add(BrowserTab(System.nanoTime(), "")); current = 0; showTabs = false; save() },
         onDismiss = { showTabs = false },
     )
 
@@ -657,7 +763,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
         confirmButton = {
             TextButton(onClick = {
                 confirmClear = false
-                pageFile = null
+                pageFile = null; offered = null
                 tabs.toList().forEach { t -> t.web?.let { it.clearHistory(); it.clearCache(true); destroyWeb(it) } }
                 tabs.clear(); tabs.add(BrowserTab(System.nanoTime(), "")); current = 0
                 seenRequests.clear()
@@ -710,7 +816,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             dismissButton = {
                 FlowRow(horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { linkMenu = null; Intents.copyText(context, "link", link); Intents.toast(context, "Link copied") }) { Text("Copy") }
-                    TextButton(onClick = { linkMenu = null; newTab(link) }) { Text("New tab") }
+                    TextButton(onClick = { linkMenu = null; newTab(link, tab) }) { Text("New tab") }
                     TextButton(onClick = { linkMenu = null; go(link) }) { Text("Open") }
                 }
             },

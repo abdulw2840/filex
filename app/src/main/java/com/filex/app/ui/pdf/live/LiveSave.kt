@@ -182,7 +182,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Folder, null, tint = cs.primary)
                 Spacer(Modifier.width(10.dp))
-                Text(dir.removePrefix(StorageRoots.internal).ifEmpty { "Internal storage" }.removePrefix("/"), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                Text(StorageRoots.shown(dir), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 TextButton(onClick = { folders = true }) { Text("Change") }
             }
             if (s.fromVault) Hint("This comes from your vault. The saved file won't be in it: anyone who gets to that folder can open it" + (if (kind == Kind.PDF) ", unless you protect it with a password." else "."))
@@ -266,7 +266,7 @@ private fun Ended(t: TaskState, made: List<File>, s: LiveSession, all: Boolean, 
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(if (ok) "Saved ${first?.name}" else if (failed != null) "It wasn't saved" else "Cancelled, nothing was saved", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-            val where = first?.parent?.removePrefix(StorageRoots.internal)?.removePrefix("/")?.ifEmpty { "Internal storage" }
+            val where = first?.parent?.let(StorageRoots::shown)
             val text = if (ok) listOfNotNull(facts?.let { (now, before) -> Format.size(now) + if (before > 0 && now < before * 0.95) " (was ${Format.size(before)})" else "" }, where).joinToString(" · ") else failed?.message
             if (!text.isNullOrEmpty()) Text(text, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
         }

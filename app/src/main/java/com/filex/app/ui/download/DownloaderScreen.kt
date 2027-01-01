@@ -314,7 +314,7 @@ internal fun AddDownloadDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
-                    Text(dir.removePrefix(StorageRoots.internal).ifEmpty { "Internal storage" }, style = MaterialTheme.typography.bodySmall,
+                    Text(StorageRoots.shown(dir), style = MaterialTheme.typography.bodySmall,
                         maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
                     TextButton(onClick = { picking = true }) { Text("Change") }
                 }

@@ -278,7 +278,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Rounded.Folder, null, tint = cs.primary)
                                 Spacer(Modifier.width(10.dp))
-                                Text(settings.dir.removePrefix(StorageRoots.internal).ifEmpty { "Internal storage" }, style = MaterialTheme.typography.bodyMedium,
+                                Text(StorageRoots.shown(settings.dir), style = MaterialTheme.typography.bodyMedium,
                                     maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
                                 TextButton(onClick = { pickDir = true }) { Text("Change", maxLines = 1, softWrap = false) }
                             }
@@ -372,7 +372,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                                 trailingIcon = { if (aliasDraft != settings.alias && aliasDraft.isNotBlank()) TextButton(onClick = { save(settings.copy(alias = aliasDraft.trim())); ls.announce() }) { Text("Save") } })
                             OutlinedButton(onClick = { pickDir = true }, modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-                                Text(settings.dir.removePrefix(StorageRoots.internal).ifEmpty { "Internal storage" }, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                                Text(StorageRoots.shown(settings.dir), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                             }
                         }
                     }

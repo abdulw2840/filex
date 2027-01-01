@@ -63,7 +63,7 @@ fun TaskDialog(t: TaskState, onBackground: () -> Unit, onCancel: () -> Unit) {
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 t.destination?.let {
-                    Text("to $it", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                    Text("to ${com.filex.app.core.fs.StorageRoots.shown(it)}", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 }
                 TaskProgress(t)
             }

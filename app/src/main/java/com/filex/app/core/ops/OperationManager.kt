@@ -181,6 +181,8 @@ class OperationManager(
         // Registered before it can run: a cancel/pause right after starting must find the job.
         val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             val run = Run(id)
+            // Speed and time left go on counting while a slow drive keeps the copy waiting.
+            val beat = launch { while (true) { delay(500); run.beat() } }
             try {
                 run.body()
                 run.finish(TaskStatus.Done)
@@ -192,6 +194,7 @@ class OperationManager(
             } catch (e: Throwable) {
                 run.finish(TaskStatus.Failed(e.message ?: e.javaClass.simpleName))
             } finally {
+                beat.cancel()
                 pauseHandlers.remove(id)
                 jobs.remove(id)
                 conflicts.remove(id)
@@ -247,6 +250,10 @@ class OperationManager(
             val snapshot = state.copy(errors = errorsNow(), touchedDirs = touchedNow(), speed = speed.coerceAtLeast(0), pausable = pauseHandler != null)
             _tasks.update { list -> list.map { if (it.id == id) snapshot else it } }
         }
+
+        /** Nothing new to tell, but time went by. */
+        @Synchronized
+        fun beat() { if (state.status is TaskStatus.Running && state.totalBytes > 0) publish() }
 
         fun finish(status: TaskStatus) {
             synchronized(this) { state = state.copy(status = status, currentName = "") }
@@ -683,6 +690,7 @@ class OperationManager(
             var stamp = 0L
             var total = 0L
             val removable = destVolume?.root?.startsWith("/storage/emulated") == false
+            val flush = Flush(removable)
             // Moved, the copy is soon the only one: it has to be on the storage before the original goes, also if the battery dies.
             val fullSync = removable || item.size >= (if (moving) 1L else 16L) * 1024 * 1024
             var attempt = 0
@@ -699,14 +707,13 @@ class OperationManager(
                             java.io.FileOutputStream(dest).also { created = true }.use { fos ->
                                 val outCh = fos.channel
                                 val size = inCh.size()
-                                var sinceSync = 0L
                                 while (written < size) {
                                     currentCoroutineContext().ensureActive()
-                                    val n = inCh.transferTo(written, minOf(8L * 1024 * 1024, size - written), outCh)
+                                    val n = inCh.transferTo(written, minOf(flush.piece, size - written), outCh)
                                     if (n <= 0) break
-                                    written += n; sinceSync += n
+                                    written += n
+                                    flush.wrote(fos, n)
                                     addBytes(n)
-                                    if (removable && sinceSync >= 64L * 1024 * 1024) { forceToDisk(fos, full = false); sinceSync = 0 }
                                 }
                                 if (written < size) throw IOException("${item.name}: copy stopped early")
                                 if (fullSync) forceToDisk(fos, full = true)
@@ -714,7 +721,6 @@ class OperationManager(
                         }
                     } else fs.openRead(item.path).use { input ->
                         fs.openWrite(dest).also { created = true }.use { out -> out.wholeOrNothing {
-                            var sinceSync = 0L
                             // Past the size this item said it holds (a single .gz, or an archive entry with a false
                             // size), the space check before the copy no longer covers it: stop before the storage fills.
                             val guard = com.filex.app.core.fs.SpaceGuard { fs.freeSpace(PathUtils.parent(dest) ?: "/") }
@@ -724,9 +730,8 @@ class OperationManager(
                                 if (n < 0) break
                                 out.write(buf, 0, n)
                                 written += n
-                                sinceSync += n
+                                flush.wrote(out, n.toLong())
                                 addBytes(n.toLong())
-                                if (removable && sinceSync >= 64L * 1024 * 1024) { forceToDisk(out, full = false); sinceSync = 0 }
                                 if (written > item.size) guard.wrote(n.toLong())
                             }
                             out.flush()
@@ -774,6 +779,28 @@ class OperationManager(
         private fun isFatal(e: Throwable): Boolean {
             val m = (e.message ?: "").lowercase()
             return listOf("enospc", "no space", "erofs", "read-only", "eacces", "permission", "efbig", "too large", "enametoolong", "enoent", "no such file").any { it in m }
+        }
+
+        /**
+         * A card or USB drive takes data far slower than Android hands it over: without waiting for it, the progress would race
+         * ahead and then stand still for seconds. So it's written through in small steps, each as big as the drive manages in
+         * about a third of a second: the numbers stay live, and pulling the drive early costs little.
+         */
+        private inner class Flush(private val on: Boolean) {
+            private var step = 4L shl 20
+            private var open = 0L
+            /** How much to hand over at once. */
+            val piece: Long get() = if (on) minOf(step, 4L shl 20) else 8L shl 20
+            fun wrote(out: java.io.OutputStream, n: Long) {
+                if (!on) return
+                open += n
+                if (open < step) return
+                val from = System.nanoTime()
+                forceToDisk(out, full = false)
+                val ms = (System.nanoTime() - from) / 1_000_000
+                open = 0
+                step = when { ms > 500 -> maxOf(step / 2, 1L shl 20); ms < 180 -> minOf(step * 2, 64L shl 20); else -> step }
+            }
         }
 
         private fun forceToDisk(out: java.io.OutputStream, full: Boolean) {

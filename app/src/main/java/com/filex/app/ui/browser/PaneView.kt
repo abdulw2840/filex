@@ -304,6 +304,12 @@ private fun crumbs(path: String): List<Crumb> {
         rest = path.removePrefix(internal)
         var acc = internal
         rest.split('/').filter { it.isNotEmpty() }.forEach { acc = "$acc/$it"; out += Crumb(it, acc) }
+    } else if (StorageRoots.driveOf(path) != null) {
+        // A USB drive or SD card: from its name on, not from where Android keeps it (/mnt/media_rw/…).
+        val (root, name) = StorageRoots.driveOf(path)!!
+        out += Crumb(name, root)
+        var acc = root
+        path.removePrefix(root).split('/').filter { it.isNotEmpty() }.forEach { acc = "$acc/$it"; out += Crumb(it, acc) }
     } else {
         out += Crumb("/", "/")
         var acc = ""

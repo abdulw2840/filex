@@ -167,7 +167,7 @@ private fun OutputRow(dir: String?, onPick: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(10.dp))
-        Text(dir?.removePrefix(StorageRoots.internal)?.ifEmpty { "Internal storage" } ?: "Same folder as each file",
+        Text(dir?.let(StorageRoots::shown) ?: "Same folder as each file",
             style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
         TextButton(onClick = onPick) { Text("Change") }
     }
@@ -202,7 +202,7 @@ private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String
     val detail = when {
         !done -> t?.errors?.firstOrNull()
         !t?.errors.isNullOrEmpty() -> "${Format.count(t?.errors.orEmpty().size, "problem")}: ${t?.errors?.first()}"
-        else -> folder?.removePrefix(StorageRoots.internal)?.ifEmpty { "Internal storage" }
+        else -> folder?.let(StorageRoots::shown)
     }
     // Shown in the bottom bar right above the button that started the job (see ActionBar).
     MediaResult.current = MediaDone(com.filex.app.ui.common.ToolResult(id, done, title, detail), if (done) folder else null, if (done) file else null, onShowFolder, locate)

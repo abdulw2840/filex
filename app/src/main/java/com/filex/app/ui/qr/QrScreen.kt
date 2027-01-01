@@ -225,7 +225,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                     file
                 }
             }
-            res.onSuccess { file -> if (share) Intents.share(context, listOf(file.path)) else scope.launch { snackbar.showSaved("Saved ${file.name} in ${file.parent}", file.path, locate) } }
+            res.onSuccess { file -> if (share) Intents.share(context, listOf(file.path)) else scope.launch { snackbar.showSaved("Saved ${file.name} in ${StorageRoots.shown(file.parent.orEmpty())}", file.path, locate) } }
                 .onFailure { say(it.message ?: "Couldn't save") }
         }
     }
@@ -327,7 +327,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                 com.filex.app.ui.common.OptionGrid(listOf(512 to "Small · 512 px", 1024 to "Medium · 1024 px", 2048 to "Large · 2048 px"), sizePx) { sizePx = it }
                 OutlinedTextField(outName, { outName = it }, singleLine = true, label = { Text("File name") }, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(outDir, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                    Text(StorageRoots.shown(outDir), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                     OutlinedButton(onClick = { picker = Picker.FOLDER }) { Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Browse") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

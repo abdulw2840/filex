@@ -281,7 +281,7 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
                             (path?.let { PathUtils.name(it) } ?: "Untitled") + if (modified) " •" else "",
                             maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
                         )
-                        path?.let { Text(PathUtils.parent(it) ?: "", maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall) }
+                        path?.let { Text(com.filex.app.core.fs.StorageRoots.shown(PathUtils.parent(it) ?: ""), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall) }
                     }
                 },
                 // Only Save and ⋮ up here so the file name has room; editing tools sit in the bar below.
@@ -434,7 +434,7 @@ private fun SaveAsDialog(fs: FileSystem, initialName: String, initialDir: String
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text("Folder", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                Text(dir, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                Text(com.filex.app.core.fs.StorageRoots.shown(dir), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 TextButton(onClick = { picking = true }) { Text("Change folder") }
             }
         },

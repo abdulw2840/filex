@@ -181,6 +181,13 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { vm.watchServers() } }
+    LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { vm.watchDrives() } }
+    LaunchedEffect(Unit) {
+        vm.driveIn.collect { d ->
+            val r = snackbar.showSnackbar("${d.label} connected", actionLabel = "Open", duration = SnackbarDuration.Long)
+            if (r == SnackbarResult.ActionPerformed) vm.navigateActive(d.path)
+        }
+    }
     LaunchedEffect(Unit) { vm.savedFile.collect { p -> snackbar.showSaved("Saved ${PathUtils.name(p)}", p) { vm.locate(it) } } }
     LaunchedEffect(Unit) {
         vm.renamed.collect { done ->
@@ -200,12 +207,13 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     }
 
     // ---- Back: selection → search → parent folder (until a storage root) → exit
-    val atRoot = active.path == "/" || roots.any { it.path == active.path } || active.path == StorageRoots.internal ||
-        com.filex.app.core.fs.RemotePaths.isServerList(active.path)
-    BackHandler(enabled = active.selectionMode || searching || !atRoot) {
+    // The top of a drive, of "/" or the list of servers leads to the phone's own storage; only from there Back leaves filex.
+    val atTop = active.path == "/" || roots.any { it.path == active.path } || com.filex.app.core.fs.RemotePaths.isServerList(active.path)
+    BackHandler(enabled = active.selectionMode || searching || active.path != StorageRoots.internal) {
         when {
             active.selectionMode -> vm.activePane.clearSelection()
             searching -> closeSearch()
+            atTop -> vm.navigateActive(StorageRoots.internal)
             else -> vm.activePane.up()
         }
     }
@@ -686,7 +694,7 @@ private fun MainTopBar(
             // Tap the title area: "Jump to path".
             Column(Modifier.clip(MaterialTheme.shapes.small).clickable { jump = true }) {
                 Text(
-                    if (state.path == StorageRoots.internal) "Internal storage" else com.filex.app.core.fs.RemotePaths.title(state.path) ?: PathUtils.name(state.path),
+                    com.filex.app.core.fs.RemotePaths.title(state.path) ?: StorageRoots.friendlyName(state.path),
                     style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 // No "0 folders, 0 files" while loading or after an error.

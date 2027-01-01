@@ -74,7 +74,8 @@ fun FilePickerDialog(
         },
         text = {
             Column {
-                Text(com.filex.app.core.fs.RemotePaths.shown(state.path), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                PickerPlaces(state.path, top = com.filex.app.core.fs.RemotePaths.isServerList(state.path), onUp = { pane.up() }) { pane.navigate(it) }
+                Text(com.filex.app.core.fs.StorageRoots.shown(state.path), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 if (picked.isNotEmpty()) Text(
                     "${picked.size} selected: " + picked.joinToString { PathUtils.name(it) },
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 2, overflow = TextOverflow.Ellipsis,

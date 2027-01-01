@@ -76,7 +76,8 @@ fun FolderPickerDialog(fs: FileSystem, start: String, onDismiss: () -> Unit, mem
         },
         text = {
             Column {
-                Text(com.filex.app.core.fs.RemotePaths.shown(state.path), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                PickerPlaces(state.path, top = servers, onUp = { pane.up() }) { pane.navigate(it) }
+                Text(com.filex.app.core.fs.StorageRoots.shown(state.path), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 // Up to 360 dp, less on short / landscape screens so the buttons stay visible.
                 LazyColumn(Modifier.fillMaxWidth().weight(1f).heightIn(max = 360.dp)) {
