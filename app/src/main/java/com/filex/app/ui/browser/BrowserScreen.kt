@@ -169,9 +169,9 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         chosen.filter { !it.path.contains("!/") && java.io.File(it.path).canRead() }.map { it.path }
                     }
                     when {
-                        ok.isEmpty() -> android.widget.Toast.makeText(context, if (chosen.isEmpty()) "Folders can't be shared. Select files." else "These files can't be shared directly (inside an archive or only readable with root). Copy them to normal storage first.", android.widget.Toast.LENGTH_LONG).show()
+                        ok.isEmpty() -> launch { snackbar.showSnackbar(if (chosen.isEmpty()) "Folders can't be shared. Select files." else "These files can't be shared directly (inside an archive or only readable with root). Copy them to normal storage first.", duration = SnackbarDuration.Long) }
                         else -> {
-                            if (ok.size < chosen.size) android.widget.Toast.makeText(context, "Sharing ${ok.size} of ${chosen.size} files; the others can't be shared directly.", android.widget.Toast.LENGTH_LONG).show()
+                            if (ok.size < chosen.size) launch { snackbar.showSnackbar("Sharing ${ok.size} of ${chosen.size} files; the others can't be shared directly.") }
                             Intents.share(context, ok)
                         }
                     }

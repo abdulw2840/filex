@@ -331,10 +331,10 @@ internal fun LiveNotices(s: LiveSession, modifier: Modifier) {
         enter = slideInVertically(motionSpatial()) { it } + fadeIn(motionEffects()), exit = slideOutVertically(motionSpatial()) { it } + fadeOut(motionEffects()),
     ) {
         val x = shown ?: return@AnimatedVisibility
-        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface, shadowElevation = 6.dp) {
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.onSurface, shadowElevation = 6.dp) {
             Row(Modifier.padding(start = 18.dp, end = if (x.action != null) 6.dp else 18.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(x.text, Modifier.weight(1f, fill = false).padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
-                if (x.action != null) TextButton(onClick = { s.notice = null; x.run() }) { Text(x.action, color = MaterialTheme.colorScheme.inversePrimary) }
+                if (x.action != null) TextButton(onClick = { s.notice = null; x.run() }) { Text(x.action, color = MaterialTheme.colorScheme.primary) }
             }
         }
     }
