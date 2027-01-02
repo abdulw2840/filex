@@ -26,7 +26,7 @@ jobs:
         id: sets
         run: |
           case "$GITHUB_REF_NAME" in
-            looks-quick/*) echo "sets=[{\"name\":\"quick\",\"looks\":\"dark,light-glass-fog\",\"pages\":\"${GITHUB_REF_NAME#looks-quick/}\"}]" ;;
+            looks-quick/*) echo "sets=[{\"name\":\"quick\",\"looks\":\"dark,light-glass-fog,black-glass-fog\",\"pages\":\"${GITHUB_REF_NAME#looks-quick/}\"}]" ;;
             *) echo "sets=$(jq -c . .github/looks.json)" ;;
           esac >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4
