@@ -1,5 +1,8 @@
 package com.filex.app.ui.vault
 
+import com.filex.app.ui.common.Tray
+import com.filex.app.ui.common.TrayItem
+import com.filex.app.ui.common.TrayTone
 import com.filex.app.ui.common.scrolls
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
@@ -482,13 +485,14 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
             if (!selecting) ExtendedFloatingActionButton(onClick = { dialog = VaultDialog.Add }, icon = { Icon(Icons.Rounded.Add, null) }, text = { Text("Add files") })
         },
         bottomBar = {
-            if (selecting) Surface(color = cs.surfaceContainer) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().height(60.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    BarAction(Icons.Rounded.Restore, "Restore") { dialog = VaultDialog.Restore }
-                    BarAction(Icons.Rounded.Download, "Export copy") { dialog = VaultDialog.Export }
-                    BarAction(Icons.Rounded.DeleteForever, "Delete") { dialog = VaultDialog.Delete }
-                }
-            }
+            if (selecting) Tray(
+                listOf(
+                    TrayItem(Icons.Rounded.Restore, "Restore") { dialog = VaultDialog.Restore },
+                    TrayItem(Icons.Rounded.Download, "Export copy") { dialog = VaultDialog.Export },
+                    TrayItem(Icons.Rounded.DeleteForever, "Delete", tone = TrayTone.DANGER) { dialog = VaultDialog.Delete },
+                ),
+                names = true,
+            )
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
@@ -572,17 +576,6 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
         )
         VaultDialog.Recovery -> RecoverySetupDialog(remember { vault.recoveryQuestion() }, { dialog = null }) { msg -> dialog = null; scope.launch { snackbar.showSnackbar(msg) } }
         VaultDialog.ChangePin -> ChangePinDialog({ dialog = null }) { msg -> dialog = null; scope.launch { snackbar.showSnackbar(msg) } }
-    }
-}
-
-@Composable
-private fun BarAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    Column(
-        Modifier.clip(RoundedCornerShape(16.dp)).combinedClickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, null)
-        Text(label, style = MaterialTheme.typography.labelSmall)
     }
 }
 
