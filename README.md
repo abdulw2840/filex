@@ -50,8 +50,8 @@ filex is something to have in place of MT Manager, which is closed source and us
 </p>
 
 <p align="center">
-  <img src="docs/fuzzy-search.gif" width="300" alt="Fuzzy search in filex"><br>
-  <b>Fuzzy search:</b> finds any file, in every folder, even with typos.
+  <img src="docs/tour.webp" width="300" alt="filex in motion: quick actions, two panes, movable tools, dark and light"><br>
+  <b>filex in motion:</b> quick actions, two panes, tools you arrange, dark and light.
 </p>
 
 ### Files
@@ -241,16 +241,20 @@ See what fills your phone, clear what you don't need, and decide what your apps 
 
 <table>
 <tr>
-<td align="center" width="50%"><img src="docs/screenshots/01-wallpaper.png" width="100%"><br><sub>Your wallpaper behind your files</sub></td>
-<td align="center" width="50%"><img src="docs/screenshots/02-dual-wallpaper.png" width="100%"><br><sub>Dual pane, two folders side by side</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/01-wallpaper.png" width="100%" alt="One pane with a background picture behind the files"><br><sub>Your picture behind your files</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/02-dual-wallpaper.png" width="100%" alt="Two panes side by side over a background picture"><br><sub>Two panes, one move</sub></td>
 </tr>
 <tr>
-<td align="center" width="50%"><img src="docs/screenshots/04-single-dark.png" width="100%"><br><sub>Single pane, dark theme</sub></td>
-<td align="center" width="50%"><img src="docs/screenshots/03-dual-dark.png" width="100%"><br><sub>Dual pane, dark theme</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/04-single-dark.png" width="100%" alt="One pane in the dark glass theme"><br><sub>Glass theme</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/03-dual-dark.png" width="100%" alt="Two panes in the dark glass theme"><br><sub>Glass theme, dual pane</sub></td>
 </tr>
 <tr>
-<td align="center" width="50%"><img src="docs/screenshots/05-teledrive.png" width="100%"><br><sub>TeleDrive: your Telegram account as cloud storage</sub></td>
-<td align="center" width="50%"><img src="docs/screenshots/08-pdf-tools.png" width="100%"><br><sub>PDF tools, fully offline</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/09-light.png" width="100%" alt="One pane in the light theme"><br><sub>Light theme</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/dual-light.webp" width="100%" alt="Two panes in the light theme"><br><sub>Light theme, dual pane</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/screenshots/05-teledrive.png" width="100%" alt="TeleDrive, choosing where to keep files"><br><sub>TeleDrive: your Telegram as a drive</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/pdf-tools.webp" width="100%" alt="The list of PDF tools"><br><sub>PDF tools, fully offline</sub></td>
 </tr>
 </table>
 
@@ -259,20 +263,32 @@ See what fills your phone, clear what you don't need, and decide what your apps 
 
 <table>
 <tr>
-<td align="center" width="50%"><img src="docs/screenshots/09-light.png" width="100%"><br><sub>Light theme</sub></td>
-<td align="center" width="50%"><img src="docs/screenshots/10-menu.png" width="100%"><br><sub>Side menu: storage, TeleDrive and every tool</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/menu.webp" width="100%" alt="The side menu"><br><sub>Side menu: storage, cloud and every tool</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/arrange-tools.webp" width="100%" alt="Arranging the tools in the side menu"><br><sub>Move and resize your tools</sub></td>
 </tr>
 <tr>
-<td align="center" width="50%"><img src="docs/screenshots/13-ftp-servers.png" width="100%"><br><sub>FTP &amp; SFTP: your servers, like folders</sub></td>
-<td align="center" width="50%"><img src="docs/screenshots/14-share-phone.png" width="100%"><br><sub>Share this phone with a computer or another phone</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/dock.webp" width="100%" alt="Settings of the quick actions dock"><br><sub>Quick actions dock: you pick the buttons</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/root.webp" width="100%" alt="An app data folder next to internal storage"><br><sub>Root: app data next to your files</sub></td>
 </tr>
 <tr>
-<td align="center" width="50%"><img src="docs/screenshots/06-storage-analyzer.png" width="100%"><br><sub>Storage analyzer: see what takes up space</sub></td>
-<td align="center" width="50%"><img src="docs/screenshots/07-clean-up.png" width="100%"><br><sub>Clean up caches, junk, empty folders and duplicates</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/downloader.webp" width="100%" alt="The downloader at work"><br><sub>Downloader: up to 16 connections per file</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/storage-analyzer.webp" width="100%" alt="The storage analyzer"><br><sub>Storage analyzer: see what takes up space</sub></td>
 </tr>
 <tr>
-<td align="center" width="50%"><img src="docs/screenshots/11-settings.png" width="100%"><br><sub>Settings: theme, panes and fuzzy search</sub></td>
-<td align="center" width="50%"><img src="docs/screenshots/12-settings-more.png" width="100%"><br><sub>Recycle bin, vault lock and backup</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/vault.webp" width="100%" alt="The vault"><br><sub>Vault: locked with AES-256</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/live-pdf.webp" width="100%" alt="The tools of the live PDF editor"><br><sub>Live PDF: everything for a page, in one place</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/screenshots/compress.webp" width="100%" alt="The compress window"><br><sub>Compress: every option explained</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/terminal.webp" width="100%" alt="The terminal with two tabs"><br><sub>Terminal with tabs</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/screenshots/14-share-phone.png" width="100%" alt="LocalSend, ready to receive"><br><sub>LocalSend: receive from phones nearby</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/ftp-servers.webp" width="100%" alt="The page for FTP and SFTP servers"><br><sub>FTP &amp; SFTP: your servers, like folders</sub></td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="docs/screenshots/look.webp" width="100%" alt="Settings for colors, theme and glass"><br><sub>Colors, themes and glass</sub></td>
+<td align="center" width="50%"><img src="docs/screenshots/bars.webp" width="100%" alt="Settings for the bars and the dock"><br><sub>Choose your top bar, button bar and dock</sub></td>
 </tr>
 </table>
 
