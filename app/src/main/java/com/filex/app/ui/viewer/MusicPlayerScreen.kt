@@ -274,8 +274,11 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
                 }
             }
         }
+        // Held sideways there's just enough height for all of it if every row is a little lower.
+        val low = com.filex.app.ui.common.lowWindow()
+        val tall = if (low) 56.dp else 72.dp
         val controls: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
-            Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().padding(top = if (low) 2.dp else 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, modifier = Modifier.basicMarquee(),
@@ -287,7 +290,7 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
                 )
             }
 
-            Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(top = if (low) 2.dp else 12.dp)) {
                 val frac = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
                 Slider(
                     value = if (dragging) dragValue else frac,
@@ -306,20 +309,20 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
                 }
             }
 
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(top = if (low) 4.dp else 8.dp, bottom = if (low) 4.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { c.seekTo((c.currentPosition - 10_000).coerceAtLeast(0)) }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds") }
-                Step(Icons.Rounded.SkipPrevious, "Previous", Modifier.weight(1f)) { c.seekToPrevious() }
+                Step(Icons.Rounded.SkipPrevious, "Previous", tall, Modifier.weight(1f)) { c.seekToPrevious() }
                 // Round while it waits, squarer while it plays.
                 val corner by animateDpAsState(if (playing) 22.dp else 36.dp, motionFastSpatial(), label = "corner")
                 Surface(
                     onClick = { if (playing) c.pause() else { if (c.playbackState == Player.STATE_ENDED) c.seekTo(0); if (c.playbackState == Player.STATE_IDLE) c.prepare(); c.play() } },
                     shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = Modifier.weight(1.5f),
                 ) {
-                    Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(tall), contentAlignment = Alignment.Center) {
                         Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", Modifier.size(40.dp))
                     }
                 }
-                Step(Icons.Rounded.SkipNext, "Next", Modifier.weight(1f), enabled = c.hasNextMediaItem() || duration > 0) { c.seekToNext() }
+                Step(Icons.Rounded.SkipNext, "Next", tall, Modifier.weight(1f), enabled = c.hasNextMediaItem() || duration > 0) { c.seekToNext() }
                 IconButton(onClick = { c.seekTo(c.currentPosition + 10_000) }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds") }
             }
         }
@@ -373,12 +376,12 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Step(icon: ImageVector, name: String, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+private fun Step(icon: ImageVector, name: String, tall: androidx.compose.ui.unit.Dp, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Surface(
         onClick = onClick, enabled = enabled, shape = RoundedCornerShape(22.dp), color = cs.surfaceContainerHigh,
         contentColor = if (enabled) cs.onSurface else cs.onSurface.copy(alpha = 0.38f), modifier = modifier,
-    ) { Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) { Icon(icon, name, Modifier.size(32.dp)) } }
+    ) { Box(Modifier.fillMaxWidth().height(tall), contentAlignment = Alignment.Center) { Icon(icon, name, Modifier.size(32.dp)) } }
 }
 
 /** What's playing and what comes next. A tap plays it. */
