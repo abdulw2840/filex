@@ -87,6 +87,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.filex.app.ui.common.pane
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -485,7 +486,7 @@ private fun PlaceIcon(icon: ImageVector, selected: Boolean, size: androidx.compo
 private fun HalfPlace(icon: ImageVector, label: String, hint: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Row(
-        modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(cs.surfaceContainer).hereMark(selected)
+        modifier.pane(androidx.compose.foundation.shape.RoundedCornerShape(18.dp), cs.surfaceContainer).hereMark(selected)
             .combinedClickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

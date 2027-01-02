@@ -52,6 +52,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.filex.app.ui.common.FilledField
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -334,7 +335,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                 Text("A new shape keeps the middle of the picture.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             ImgMode.WATERMARK -> Card("Watermark") {
-                OutlinedTextField(markText, { markText = it.take(80) }, singleLine = true, label = { Text("Text, e.g. © Your name") }, modifier = Modifier.fillMaxWidth())
+                FilledField(markText, { markText = it.take(80) }, singleLine = true, label = { Text("Text, e.g. © Your name") }, modifier = Modifier.fillMaxWidth())
                 Text("Where", style = MaterialTheme.typography.labelMedium)
                 Choices(com.filex.app.core.media.Corner.entries.map { it to it.label }, markCorner) { markCorner = it }
                 Text("Size", style = MaterialTheme.typography.labelMedium)
@@ -351,7 +352,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
             }
             ImgMode.DETAILS -> Card("Photo details") {
                 com.filex.app.core.media.MediaEdits.DETAIL_TAGS.forEach { (tag, label) ->
-                    OutlinedTextField(details[tag] ?: "", { details[tag] = it }, singleLine = true, label = { Text(label) }, modifier = Modifier.fillMaxWidth())
+                    FilledField(details[tag] ?: "", { details[tag] = it }, singleLine = true, label = { Text(label) }, modifier = Modifier.fillMaxWidth())
                 }
                 about.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Text(
@@ -381,7 +382,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
         }
         Card("Save to") {
             OutputRow(outDir) { pickingDir = true }
-            OutlinedTextField(suffix, { suffix = it.take(30) }, label = { Text("Add to file names") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            FilledField(suffix, { suffix = it.take(30) }, label = { Text("Add to file names") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 supportingText = { Text(if (mode == ImgMode.STITCH) "Saved as first-image$suffix.jpg" else "photo.jpg → photo$suffix.${when (mode) { ImgMode.CONVERT -> if (job.format == ImageFormat.SAME) "jpg" else job.format.ext; ImgMode.TARGET -> "jpg"; else -> "jpg" }}") })
         }
     }
@@ -674,7 +675,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 }
                 VideoAction.FILTER -> Choices(com.filex.app.core.media.VideoFilter.entries.map { it to it.label }, look) { look = it }
                 VideoAction.WATERMARK -> {
-                    OutlinedTextField(markText, { markText = it.take(80) }, singleLine = true, label = { Text(if (markPic != null) "Text (a picture is chosen)" else "Watermark text") },
+                    FilledField(markText, { markText = it.take(80) }, singleLine = true, label = { Text(if (markPic != null) "Text (a picture is chosen)" else "Watermark text") },
                         enabled = markPic == null, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(markPic?.let { File(it).name } ?: "Or use a picture (a logo)", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)

@@ -31,6 +31,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.filex.app.ui.common.FilledField
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -542,7 +543,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    FilledField(
                         host,
                         { v ->
                             // A whole address pasted in (sftp://me@nas:2222/home) fills the form.
@@ -555,7 +556,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                         shape = MaterialTheme.shapes.large, modifier = Modifier.weight(1f),
                     )
-                    OutlinedTextField(
+                    FilledField(
                         port, { v -> port = v.filter { it.isDigit() }.take(5); test = null }, label = { Text("Port") }, singleLine = true,
                         isError = portError != null, supportingText = if (portError != null) ({ Text(portError) }) else null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
@@ -572,13 +573,13 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                 if (isFtp) FxSwitchRow("Log in as a guest", "Anonymous, for public servers", anonymous) { anonymous = it; test = null }
                 com.filex.app.ui.theme.Unfold(!guest) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
+                        FilledField(
                             user, { user = it.filterNot { c -> c == '\n' || c == '\r' }; test = null }, label = { Text("User name") }, singleLine = true,
                             isError = tried && userError != null, supportingText = if (tried && userError != null) ({ Text(userError) }) else null,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false),
                             shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
                         )
-                        OutlinedTextField(
+                        FilledField(
                             password, { password = it; test = null }, label = { Text(if (protocol == RemoteProtocol.SFTP) "Password (optional with a key)" else "Password") }, singleLine = true,
                             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
@@ -608,7 +609,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                     }
                     keyError?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
                     com.filex.app.ui.theme.Unfold(shownKey != null) {
-                        OutlinedTextField(
+                        FilledField(
                             passphrase, { passphrase = it; keyError = null; test = null }, label = { Text("Key passphrase (if it has one)") }, singleLine = true,
                             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
@@ -630,11 +631,11 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                 }
                 com.filex.app.ui.theme.Unfold(advanced) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
+                        FilledField(
                             name, { name = it }, label = { Text("Name (optional)") }, placeholder = { Text(host.ifBlank { "My NAS" }) }, singleLine = true,
                             shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
                         )
-                        OutlinedTextField(
+                        FilledField(
                             startPath, { startPath = it.filterNot { c -> c == '\n' || c == '\r' } }, label = { Text("Open in folder (optional)") }, placeholder = { Text("The server's home folder") },
                             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                             shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
@@ -848,7 +849,7 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
                 }
                 HorizontalDivider()
                 FxLabel("Login")
-                OutlinedTextField(
+                FilledField(
                     userText, { v -> userText = v.trim(); if (userText.isNotEmpty()) change(config.copy(user = userText)) }, enabled = !locked,
                     label = { Text("User name") }, singleLine = true, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
                 )
@@ -933,7 +934,7 @@ private fun LoginRows(config: ShareConfig, shown: Boolean, onShown: (Boolean) ->
 private fun PortField(text: String, enabled: Boolean, onChange: (String) -> Unit) {
     val n = text.toIntOrNull()
     val bad = n == null || n !in 1024..65535
-    OutlinedTextField(
+    FilledField(
         text, { v -> onChange(v.filter { it.isDigit() }.take(5)) }, enabled = enabled, label = { Text("Port") }, singleLine = true,
         isError = bad, supportingText = if (bad) ({ Text("1024 to 65535") }) else null,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

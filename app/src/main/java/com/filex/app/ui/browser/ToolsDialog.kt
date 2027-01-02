@@ -26,7 +26,7 @@ import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -131,7 +131,7 @@ private fun SplitDialog(item: FileItem, onDismiss: () -> Unit, onSplit: (Long) -
                 Text("${item.name} · ${Format.size(item.size)}", maxLines = 2, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)
                 Text("Part size", style = MaterialTheme.typography.labelLarge)
                 com.filex.app.ui.common.OptionGrid(presets.map { (label, b) -> b as Long? to label }, if (custom.isEmpty()) pick else null, columns = 3, showCheck = false) { pick = it; custom = "" }
-                OutlinedTextField(
+                FilledField(
                     custom, { custom = it.filter(Char::isDigit).take(7) }, singleLine = true, label = { Text("Or size in MB") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
                 )
@@ -162,10 +162,10 @@ private fun PasswordToolDialog(decrypt: Boolean, count: Int, onDismiss: () -> Un
                     else "Makes a locked .enc copy of ${if (count == 1) "this file" else "each of the $count files"}. The original stays. Without the password the copy can't be opened.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                OutlinedTextField(pw, { pw = it }, singleLine = true, label = { Text("Password") },
+                FilledField(pw, { pw = it }, singleLine = true, label = { Text("Password") },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                if (!decrypt) OutlinedTextField(again, { again = it }, singleLine = true, label = { Text("Repeat password") },
+                if (!decrypt) FilledField(again, { again = it }, singleLine = true, label = { Text("Repeat password") },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
                     isError = again.isNotEmpty() && again != pw, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                 // Why the button is still greyed out.

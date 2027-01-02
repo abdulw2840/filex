@@ -23,7 +23,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.filex.app.ui.common.FilledField
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -127,7 +127,7 @@ private fun PasswordDialog(a: RemotePrompt.Ask.Password) {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (a.user.isNotEmpty()) "Password for ${a.user}" else "Password", style = MaterialTheme.typography.bodyMedium)
                 if (a.wrong) Text("Wrong user name or password. Try again.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(
+                FilledField(
                     text, { text = it }, singleLine = true, label = { Text("Password") },
                     visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
@@ -157,7 +157,7 @@ private fun QuestionDialog(a: RemotePrompt.Ask.Question) {
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(a.prompt.trim().ifEmpty { "The server asks for more information" }, style = MaterialTheme.typography.bodyMedium)
-                OutlinedTextField(
+                FilledField(
                     text, { text = it }, singleLine = true,
                     visualTransformation = if (a.echo) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = if (a.echo) KeyboardType.Text else KeyboardType.Password, imeAction = ImeAction.Go),

@@ -539,7 +539,7 @@ internal fun PdfPasswordDialog(name: String, error: String?, checking: Boolean, 
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("\"$name\" is protected. Enter its password to open it.", style = MaterialTheme.typography.bodyMedium)
-                androidx.compose.material3.OutlinedTextField(
+                com.filex.app.ui.common.FilledField(
                     pw, { pw = it; typed = true }, singleLine = true, label = { Text("Password") }, isError = wrong != null,
                     supportingText = wrong?.let { { Text(it) } },
                     visualTransformation = if (show) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),

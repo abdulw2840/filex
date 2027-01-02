@@ -108,6 +108,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.filex.app.ui.common.pane
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -460,7 +461,7 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, onClose: () ->
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Row(
         Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().height(52.dp)
-            .clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainerHigh).padding(start = 16.dp),
+            .pane(RoundedCornerShape(26.dp), cs.surfaceContainerHigh).padding(start = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.Search, null, tint = cs.onSurfaceVariant)

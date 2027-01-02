@@ -32,7 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -410,7 +410,7 @@ private fun SaveAsDialog(fs: FileSystem, initialName: String, initialDir: String
         title = { Text("Save as") },
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                FilledField(
                     name, { name = it; existsWarned = null }, singleLine = true,
                     label = { Text("File name (any extension)") },
                     isError = error != null || existsWarned != null,

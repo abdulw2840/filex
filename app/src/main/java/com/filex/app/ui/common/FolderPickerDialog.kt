@@ -127,7 +127,7 @@ private fun NewFolderDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("New folder") },
         text = {
-            androidx.compose.material3.OutlinedTextField(
+            FilledField(
                 name, { name = it }, singleLine = true, label = { Text("Folder name") },
                 isError = clean.isNotEmpty() && !ok, modifier = Modifier.fillMaxWidth(),
             )

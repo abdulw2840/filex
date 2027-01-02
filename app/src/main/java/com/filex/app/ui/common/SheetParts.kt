@@ -30,6 +30,10 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +88,19 @@ fun FxField(
     visualTransformation = hidden, keyboardOptions = KeyboardOptions(keyboardType = keyboard),
 )
 
+/** What a text field is filled with in a window that has the usual color itself: a step further. */
+internal val LocalFieldColor = compositionLocalOf<Color?> { null }
+
+@Composable
+private fun fieldColor(): Color = LocalFieldColor.current ?: MaterialTheme.colorScheme.surfaceContainerHigh
+
+@Composable
+private fun fieldColors(container: Color) = TextFieldDefaults.colors(
+    focusedContainerColor = container, unfocusedContainerColor = container, disabledContainerColor = container, errorContainerColor = container,
+    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+    disabledIndicatorColor = Color.Transparent, errorIndicatorColor = Color.Transparent,
+)
+
 /** The look of [FxField] with everything a text field can do. [container]: a step lighter than what it lies on. */
 @Composable
 fun FilledField(
@@ -92,16 +109,28 @@ fun FilledField(
     trailingIcon: (@Composable () -> Unit)? = null, suffix: (@Composable () -> Unit)? = null, supportingText: (@Composable () -> Unit)? = null,
     isError: Boolean = false, visualTransformation: VisualTransformation = VisualTransformation.None, keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default, minLines: Int = 1, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
-    shape: Shape = RoundedCornerShape(18.dp), container: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    shape: Shape = RoundedCornerShape(18.dp), container: Color = fieldColor(), textStyle: TextStyle = LocalTextStyle.current, prefix: (@Composable () -> Unit)? = null,
 ) = TextField(
     value, onValueChange, modifier = modifier, enabled = enabled, singleLine = singleLine, label = label, placeholder = placeholder, leadingIcon = leadingIcon,
     trailingIcon = trailingIcon, suffix = suffix, supportingText = supportingText, isError = isError, visualTransformation = visualTransformation,
-    keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, minLines = minLines, maxLines = maxLines, shape = shape,
-    colors = TextFieldDefaults.colors(
-        focusedContainerColor = container, unfocusedContainerColor = container, disabledContainerColor = container, errorContainerColor = container,
-        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-        disabledIndicatorColor = Color.Transparent, errorIndicatorColor = Color.Transparent,
-    ),
+    keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, minLines = minLines, maxLines = maxLines, shape = shape, colors = fieldColors(container),
+    textStyle = textStyle, prefix = prefix,
+)
+
+/** The same for a text whose cursor or selection matters too. */
+@Composable
+fun FilledField(
+    value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, singleLine: Boolean = false,
+    label: (@Composable () -> Unit)? = null, placeholder: (@Composable () -> Unit)? = null, leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null, suffix: (@Composable () -> Unit)? = null, supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false, visualTransformation: VisualTransformation = VisualTransformation.None, keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default, minLines: Int = 1, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    shape: Shape = RoundedCornerShape(18.dp), container: Color = fieldColor(), textStyle: TextStyle = LocalTextStyle.current,
+) = TextField(
+    value, onValueChange, modifier = modifier, enabled = enabled, singleLine = singleLine, label = label, placeholder = placeholder, leadingIcon = leadingIcon,
+    trailingIcon = trailingIcon, suffix = suffix, supportingText = supportingText, isError = isError, visualTransformation = visualTransformation,
+    keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, minLines = minLines, maxLines = maxLines, shape = shape, colors = fieldColors(container),
+    textStyle = textStyle,
 )
 
 /** One choice out of a few, as chips in a row that scrolls sideways when they don't fit. */

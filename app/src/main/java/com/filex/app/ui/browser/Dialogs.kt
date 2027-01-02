@@ -30,7 +30,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -103,7 +103,7 @@ fun NewItemDialog(onDismiss: () -> Unit, onFolder: (String) -> Unit, onFile: (St
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 com.filex.app.ui.common.OptionGrid(listOf(true to "Folder", false to "File"), folder) { folder = it }
-                OutlinedTextField(
+                FilledField(
                     value = value,
                     onValueChange = { value = it },
                     singleLine = true,
@@ -134,7 +134,7 @@ fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () ->
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
+            FilledField(
                 value = value,
                 onValueChange = { value = it },
                 singleLine = true,
@@ -398,7 +398,7 @@ fun PasswordDialog(archive: String, error: String?, checking: Boolean, onDismiss
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(PathUtils.name(archive), style = MaterialTheme.typography.bodyMedium)
-                OutlinedTextField(
+                FilledField(
                     value = password, onValueChange = { password = it }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
@@ -473,7 +473,7 @@ fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
                     }
                     else -> {
                         val matched = com.filex.app.core.util.Checksums.match(r, compare)
-                        OutlinedTextField(
+                        FilledField(
                             compare, { compare = it.trim() }, singleLine = true,
                             label = { Text("Verify: paste a checksum") },
                             trailingIcon = if (compare.isNotEmpty()) ({

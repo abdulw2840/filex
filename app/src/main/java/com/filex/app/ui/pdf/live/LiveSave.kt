@@ -30,7 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import com.filex.app.ui.common.FilledField
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -175,7 +175,7 @@ internal fun LiveSaveSheet(s: LiveSession, only: Set<Long>?, onDismiss: () -> Un
                 Row { Spacer(Modifier.weight(1f)); TextButton(onClick = { graph.operations.cancel(run) }) { Text("Cancel") } }
                 return@Column
             }
-            OutlinedTextField(
+            FilledField(
                 name, { name = it }, Modifier.fillMaxWidth().onlyWhenTapped(), singleLine = true, label = { Text("Name") }, suffix = { if (kind.ext.isNotEmpty()) Text(kind.ext) }, isError = nameError != null,
                 supportingText = nameError?.let { { Text(it) } }, shape = MaterialTheme.shapes.large,
             )

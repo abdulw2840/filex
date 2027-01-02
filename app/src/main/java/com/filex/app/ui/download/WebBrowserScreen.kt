@@ -39,6 +39,7 @@ import com.filex.app.ui.common.AlertDialog
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.filex.app.ui.common.FilledField
 import androidx.compose.ui.draw.clip
 import com.filex.app.ui.common.wallpaper
 import androidx.compose.ui.platform.LocalContext
@@ -1032,7 +1033,7 @@ private fun HistorySheet(entries: List<String>, onOpen: (String) -> Unit, onRemo
             Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             if (entries.isNotEmpty()) TextButton(onClick = onClearAll) { Text("Clear all") }
         }
-        OutlinedTextField(
+        FilledField(
             q, { q = it }, singleLine = true, placeholder = { Text("Search history") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
             shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         )

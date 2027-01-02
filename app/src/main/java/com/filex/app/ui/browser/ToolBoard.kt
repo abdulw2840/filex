@@ -79,6 +79,7 @@ import com.filex.app.core.fs.StorageRoot
 import com.filex.app.core.recorder.RecorderService
 import com.filex.app.data.ToolsLayout
 import com.filex.app.ui.common.OptionGrid
+import com.filex.app.ui.common.pane
 import com.filex.app.ui.theme.Unfold
 import com.filex.app.ui.theme.motionFastEffects
 import com.filex.app.ui.theme.motionFastSpatial
@@ -390,7 +391,7 @@ private fun Tile(
                 if (live) drawCircle(mark, 8.dp.toPx(), Offset(this.size.width - 6.dp.toPx(), this.size.height - 6.dp.toPx()))
                 else drawRoundRect(mark, Offset(this.size.width - 5.dp.toPx(), this.size.height / 2 - 11.dp.toPx()), Size(10.dp.toPx(), 22.dp.toPx()), CornerRadius(5.dp.toPx()))
             }
-        }.background(bg, RoundedCornerShape(corner.coerceAtLeast(0.dp))),
+        }.pane(RoundedCornerShape(corner.coerceAtLeast(0.dp)), bg),
     ) {
         when {
             size.h == 2 -> Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {

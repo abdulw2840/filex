@@ -45,7 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Slider
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
@@ -445,7 +445,7 @@ private fun ContentsSheet(s: LiveSession, onDismiss: () -> Unit) {
         var title by remember { mutableStateOf("Page ${s.index + 1}") }
         com.filex.app.ui.common.AlertDialog(
             onDismissRequest = { adding = false }, title = { Text("Bookmark page ${s.index + 1}") },
-            text = { OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name") }) },
+            text = { FilledField(title, { title = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name") }) },
             confirmButton = {
                 TextButton(enabled = title.isNotBlank(), onClick = {
                     // Kept in the order of the pages.

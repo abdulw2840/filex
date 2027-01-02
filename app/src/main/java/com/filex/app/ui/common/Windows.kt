@@ -62,7 +62,8 @@ fun AlertDialog(
     properties: DialogProperties = DialogProperties(),
 ) = PlainAlertDialog(
     onDismissRequest = onDismissRequest, confirmButton = { BlurBehindWindow(); confirmButton() }, modifier = modifier, dismissButton = dismissButton,
-    icon = icon, title = title, text = text?.let { { OwnWindow(it) } }, containerColor = windowColor(LocalSolid.current.surfaceContainerHigh), properties = properties,
+    icon = icon, title = title,
+    text = text?.let { { CompositionLocalProvider(LocalFieldColor provides MaterialTheme.colorScheme.surfaceContainerHighest) { OwnWindow(it) } } }, containerColor = windowColor(LocalSolid.current.surfaceContainerHigh), properties = properties,
 )
 
 @Composable

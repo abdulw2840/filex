@@ -44,7 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
+import com.filex.app.ui.common.FilledField
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -118,9 +118,9 @@ internal fun TypingBar(s: LiveSession, id: Long, low: Boolean, modifier: Modifie
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (!low) Dots(listOf(0xFF000000, 0xFF1565C0, 0xFFD32F2F, 0xFF2E7D32, 0xFF6A1B9A, 0xFFFFFFFF).map { it.toInt() }, t.color) { s.textColor = it; s.liveReplace(t.copy(color = it)) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                FilledField(
                     value, { value = it; s.type(t, it.text, free, fresh) }, Modifier.weight(1f).focusRequester(focus),
-                    placeholder = { Text("Type your text") }, maxLines = if (low) 1 else 4, shape = MaterialTheme.shapes.large,
+                    placeholder = { Text("Type your text") }, maxLines = if (low) 1 else 4, container = com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHighest,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 )
                 Spacer(Modifier.width(8.dp))
@@ -150,9 +150,9 @@ internal fun AnswerBar(s: LiveSession, from: PageFrom.Pdf, spot: PdfEdits.Spot, 
         onSpot(f, x)
     }
     val line = @Composable { m: Modifier ->
-        OutlinedTextField(
+        FilledField(
             value, { value = it; s.answer(key, it.text) }, m.focusRequester(focus), label = { Text(spot.field.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            singleLine = !spot.field.multiline, maxLines = if (spot.field.multiline && !low) 4 else 1, shape = MaterialTheme.shapes.large,
+            singleLine = !spot.field.multiline, maxLines = if (spot.field.multiline && !low) 4 else 1, container = com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHighest,
             keyboardOptions = KeyboardOptions(imeAction = if (spot.field.multiline) ImeAction.Default else ImeAction.Next), keyboardActions = KeyboardActions(onNext = { go(at + 1) }),
         )
     }
@@ -206,10 +206,10 @@ internal fun InfoDialog(s: LiveSession, onDismiss: () -> Unit) {
             val n = now
             if (n == null) LoadingIndicator()
             else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(n.title, { now = n.copy(title = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Title") })
-                OutlinedTextField(n.author, { now = n.copy(author = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Author") })
-                OutlinedTextField(n.subject, { now = n.copy(subject = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Subject") })
-                OutlinedTextField(n.keywords, { now = n.copy(keywords = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Keywords") })
+                FilledField(n.title, { now = n.copy(title = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Title") })
+                FilledField(n.author, { now = n.copy(author = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Author") })
+                FilledField(n.subject, { now = n.copy(subject = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Subject") })
+                FilledField(n.keywords, { now = n.copy(keywords = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Keywords") })
                 Hint("Written into the PDF: anyone who gets it can read this.")
             }
         },
@@ -341,7 +341,7 @@ internal fun SignSheet(s: LiveSession, photo: File?, onPhoto: () -> Unit, onDism
                     }
                     if (lines.isEmpty() && line.isEmpty()) Text("Sign here", Modifier.align(Alignment.Center), color = Color.LightGray, style = MaterialTheme.typography.titleMedium)
                 }
-                SignBy.TYPE -> OutlinedTextField(typed, { typed = it.replace("\n", "") }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Your name") }, shape = MaterialTheme.shapes.large,
+                SignBy.TYPE -> FilledField(typed, { typed = it.replace("\n", "") }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Your name") }, shape = MaterialTheme.shapes.large,
                     textStyle = androidx.compose.ui.text.TextStyle(fontFamily = androidx.compose.ui.text.font.FontFamily(LiveFonts.typeface(Face.HAND)), fontSize = 30.sp, color = MaterialTheme.colorScheme.onSurface))
                 SignBy.PHOTO -> Box(
                     Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(20.dp)).background(Color.White).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)).clickable(onClick = onPhoto),

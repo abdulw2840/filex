@@ -49,7 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.filex.app.ui.common.FilledField
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -289,7 +289,7 @@ private fun HidePanel(s: LiveSession, head: Head, body: Body) {
             val there = !short && clean.isNotEmpty() && s.doc.words.any { PdfSearch.squash(it) == PdfSearch.squash(clean) }
             fun add() { if (clean.isNotEmpty() && !short && !there) { s.edit { it.copy(words = it.words + clean) }; word = "" } }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                FilledField(
                     word, { word = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Word or phrase") }, isError = short,
                     supportingText = if (short) ({ Text("At least 2 letters") }) else if (there) ({ Text("Already in the list") }) else null, shape = MaterialTheme.shapes.large,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }),
@@ -343,7 +343,7 @@ private fun WatermarkPanel(s: LiveSession, does: LiveActions, head: Head, body: 
         when (shown) {
             0 -> if (w.image == null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(w.text, { t -> set { it.copy(text = t) } }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Your text") }, shape = MaterialTheme.shapes.large)
+                    FilledField(w.text, { t -> set { it.copy(text = t) } }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Your text") }, shape = MaterialTheme.shapes.large)
                     Spacer(Modifier.width(8.dp))
                     FilledTonalIconButton(onClick = does.watermarkPicture, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.AddPhotoAlternate, "A picture instead") }
                 }
@@ -378,7 +378,7 @@ private fun WatermarkPages(s: LiveSession, w: WatermarkSpec, n: Int) {
     }
     if (how == 2) {
         val wrong = if (w.pages.split(',').any { it.trim() == "-" }) "Write a page before or after the \"-\"" else runCatching { PdfTools.parsePages(w.pages, n) }.exceptionOrNull()?.message
-        OutlinedTextField(
+        FilledField(
             w.pages, { t -> s.live { d -> d.copy(watermark = d.watermark?.copy(pages = t)) } }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Pages, like 1, 3-5") }, isError = wrong != null,
             supportingText = { Text(wrong ?: if (w.pages.isBlank()) "Empty: all pages" else "Of $n pages") }, shape = MaterialTheme.shapes.large,
         )
@@ -471,7 +471,7 @@ private fun Line(label: String, text: String, side: Int, onText: (String) -> Uni
         typed = TextFieldValue(typed.text.replaceRange(a, b, new), TextRange(a + new.length))
         onText(typed.text)
     }
-    OutlinedTextField(typed, { typed = it; if (it.text != text) onText(it.text) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(label) }, shape = MaterialTheme.shapes.large)
+    FilledField(typed, { typed = it; if (it.text != text) onText(it.text) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(label) }, shape = MaterialTheme.shapes.large)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Segments(sides, side, Modifier.width(132.dp), onSide)
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

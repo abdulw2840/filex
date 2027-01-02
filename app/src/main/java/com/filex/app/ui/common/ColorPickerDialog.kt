@@ -23,7 +23,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -276,7 +275,7 @@ private fun ValueBoxes(argb: Int, showAlpha: Boolean, onRgb: (Int) -> Unit, onAl
     if (hexNow != lastHex) { lastHex = hexNow; if (parseHex(hexText, showAlpha) != argb) hexText = hexNow }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Color(argb)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)))
-        OutlinedTextField(
+        FilledField(
             hexText,
             { t ->
                 hexText = t.removePrefix("#").filter { it.isLetterOrDigit() }.take(if (showAlpha) 8 else 6).uppercase()
@@ -300,7 +299,7 @@ private fun ValueBoxes(argb: Int, showAlpha: Boolean, onRgb: (Int) -> Unit, onAl
 private fun ChannelBox(name: String, v: Int, modifier: Modifier, onValue: (Int) -> Unit) {
     var text by remember { mutableStateOf(v.toString()) }
     if (text.toIntOrNull() != v && text.isNotEmpty()) text = v.toString()
-    OutlinedTextField(
+    FilledField(
         text,
         { t -> text = t.filter { it.isDigit() }.take(3); text.toIntOrNull()?.let { onValue(it.coerceIn(0, 255)) } },
         modifier, singleLine = true, label = { Text(name, Modifier.fillMaxWidth(), textAlign = TextAlign.Center) },

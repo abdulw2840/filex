@@ -66,7 +66,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.OutlinedTextField
+import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -828,7 +828,7 @@ private fun JumpToPathDialog(current: String, onDismiss: () -> Unit, onGo: (Stri
         onDismissRequest = onDismiss,
         title = { Text("Jump to path") },
         text = {
-            androidx.compose.material3.OutlinedTextField(
+            com.filex.app.ui.common.FilledField(
                 text, { text = it }, label = { Text("Folder or file path") }, maxLines = 4,
                 trailingIcon = {
                     IconButton(onClick = { clip.getText()?.text?.trim()?.let { text = androidx.compose.ui.text.input.TextFieldValue(it, androidx.compose.ui.text.TextRange(it.length)) } }) {

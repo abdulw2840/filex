@@ -12,7 +12,7 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -91,7 +91,7 @@ fun SsaidDialog(pkg: String, label: String, onDismiss: () -> Unit) {
                     if (s.original != null && s.original != s.current) Text(
                         "Original: ${s.original}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                     )
-                    OutlinedTextField(
+                    FilledField(
                         edit, { edit = it.filter { c -> c.isLetterOrDigit() }.take(16).lowercase() }, singleLine = true,
                         label = { Text("New Android ID (16 characters, 0-9 a-f)") },
                         isError = edit.isNotEmpty() && !Ssaid.valid(edit),

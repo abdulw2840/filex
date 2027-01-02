@@ -260,7 +260,7 @@ private fun VaultSettings() {
                         "destroys that lock, and then nobody can open the vault, not even with the right PIN. Take your files out first if you plan to do that."
                     else "The vault will open with just your PIN again, also after reinstalling filex. Copied vault files could then be attacked by guessing the PIN.",
                 )
-                if (!on) androidx.compose.material3.OutlinedTextField(
+                if (!on) com.filex.app.ui.common.FilledField(
                     pin, { v -> pin = v.filter(Char::isDigit).take(12) }, label = { Text("Your vault PIN") }, singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),

@@ -42,6 +42,7 @@ import com.filex.app.ui.common.UnderTray
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.filex.app.ui.common.FilledField
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -373,7 +374,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                 else -> {
                     item {
                         Card("General") {
-                            OutlinedTextField(aliasDraft, { aliasDraft = it.take(40) }, singleLine = true, label = { Text("Device name") }, modifier = Modifier.fillMaxWidth(),
+                            FilledField(aliasDraft, { aliasDraft = it.take(40) }, singleLine = true, label = { Text("Device name") }, modifier = Modifier.fillMaxWidth(),
                                 trailingIcon = { if (aliasDraft != settings.alias && aliasDraft.isNotBlank()) TextButton(onClick = { save(settings.copy(alias = aliasDraft.trim())); ls.announce() }) { Text("Save") } })
                             OutlinedButton(onClick = { pickDir = true }, modifier = Modifier.fillMaxWidth()) {
                                 Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
@@ -386,7 +387,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                             com.filex.app.ui.common.FxSwitchRow("Receive server", "Port ${com.filex.app.core.localsend.LocalSend.PORT} · " + if (encrypted) "encrypted (HTTPS)" else "not encrypted", running) { on ->
                                 if (on) LocalSendService.start(context) else LocalSendService.stop(context)
                             }
-                            OutlinedTextField(pinDraft, { pinDraft = it.take(12) }, singleLine = true, label = { Text("PIN for senders (optional)") }, modifier = Modifier.fillMaxWidth(),
+                            FilledField(pinDraft, { pinDraft = it.take(12) }, singleLine = true, label = { Text("PIN for senders (optional)") }, modifier = Modifier.fillMaxWidth(),
                                 visualTransformation = if (showPin) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                 leadingIcon = { IconButton(onClick = { showPin = !showPin }) { Icon(if (showPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showPin) "Hide the PIN" else "Show the PIN") } },
                                 trailingIcon = { if (pinDraft != settings.pin) TextButton(onClick = { save(settings.copy(pin = pinDraft.trim())) }) { Text("Save") } },
@@ -427,7 +428,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
         AlertDialog(
             onDismissRequest = { writingText = false },
             title = { Text("Send text") },
-            text = { OutlinedTextField(text, { text = it }, label = { Text("Message or link") }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)) },
+            text = { FilledField(text, { text = it }, label = { Text("Message or link") }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)) },
             confirmButton = {
                 TextButton(enabled = text.isNotBlank(), onClick = {
                     val time = java.text.SimpleDateFormat("HH.mm.ss", java.util.Locale.US).format(java.util.Date())
@@ -457,7 +458,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
             onDismissRequest = { manualIp = false },
             title = { Text("Add device by IP") },
             text = {
-                OutlinedTextField(addr, { addr = it.trim() }, singleLine = true, label = { Text("IP address (e.g. 192.168.1.42)") },
+                FilledField(addr, { addr = it.trim() }, singleLine = true, label = { Text("IP address (e.g. 192.168.1.42)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), isError = err != null, supportingText = { err?.let { Text(it) } })
             },
             confirmButton = {
@@ -478,7 +479,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
         AlertDialog(
             onDismissRequest = { pinFor = null },
             title = { Text("PIN for ${p.alias}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            text = { OutlinedTextField(pin, { pin = it }, singleLine = true, label = { Text("PIN set on the other device") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)) },
+            text = { FilledField(pin, { pin = it }, singleLine = true, label = { Text("PIN set on the other device") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)) },
             confirmButton = { TextButton(enabled = pin.isNotEmpty(), onClick = { pinFor = null; sendTo(p, pin) }) { Text("Send") } },
             dismissButton = { TextButton(onClick = { pinFor = null }) { Text("Cancel") } },
         )

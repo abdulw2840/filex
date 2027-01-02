@@ -36,6 +36,7 @@ import com.filex.app.ui.common.TopAppBar
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.filex.app.ui.common.FilledField
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -214,7 +215,7 @@ private fun RecoverDialog(question: String, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(question, style = MaterialTheme.typography.titleSmall)
-                OutlinedTextField(answer, { answer = it }, label = { Text("Your answer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                FilledField(answer, { answer = it }, label = { Text("Your answer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 PinField(pin, "New PIN (6–12 digits)") { pin = it }
                 PinField(again, "New PIN again") { again = it }
                 when {
@@ -249,7 +250,7 @@ private fun RecoverDialog(question: String, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun PinField(v: String, label: String, on: (String) -> Unit) = OutlinedTextField(
+private fun PinField(v: String, label: String, on: (String) -> Unit) = FilledField(
     v, { on(it.filter(Char::isDigit).take(12)) }, label = { Text(label) }, singleLine = true,
     visualTransformation = PasswordVisualTransformation(),
     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
@@ -297,8 +298,8 @@ private fun RecoverySetupDialog(current: String?, onDismiss: () -> Unit, onDone:
                         DropdownMenuItem(text = { Text("Write my own question…") }, onClick = { custom = true; question = ""; pick = false })
                     }
                 }
-                if (custom) OutlinedTextField(question, { question = it.take(120) }, label = { Text("Your question") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(answer, { answer = it.take(80) }, label = { Text("Answer") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                if (custom) FilledField(question, { question = it.take(120) }, label = { Text("Your question") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                FilledField(answer, { answer = it.take(80) }, label = { Text("Answer") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     supportingText = {
                         val short = answer.isNotEmpty() && answer.filter { it.isLetterOrDigit() }.length < com.filex.app.core.vault.Vault.MIN_ANSWER
                         Text(if (short) "Use at least ${com.filex.app.core.vault.Vault.MIN_ANSWER} letters or digits" else "Capitals and spaces don't matter")
@@ -769,7 +770,7 @@ private fun ChangePinDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     @Composable
-    fun field(v: String, label: String, on: (String) -> Unit) = OutlinedTextField(
+    fun field(v: String, label: String, on: (String) -> Unit) = FilledField(
         v, { on(it.filter(Char::isDigit).take(12)) }, label = { Text(label) }, singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
