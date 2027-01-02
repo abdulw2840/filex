@@ -9,7 +9,8 @@
 
 <p align="center">
   <a href="https://github.com/abdulw2840/filex/releases/latest"><img src="docs/readme/download.svg" width="300" alt="Download the latest filex APK"></a>
-  <a href="https://t.me/filexFM"><img src="docs/readme/telegram.svg" width="300" alt="News and support on Telegram: @filexFM"></a>
+  <a href="https://t.me/filexFM"><img src="docs/readme/telegram.svg" width="300" alt="News and support on Telegram: @filexFM"></a><br>
+  <a href="https://rookieenough.github.io/Orion-Data/app/?id=filex"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" height="66" alt="Get filex on Orion Store"></a>
 </p>
 
 <p align="center">
@@ -64,7 +65,7 @@ Single or dual pane, switched in one tap. With two panes, whatever you copy, mov
 - Batch rename: replace, add, number or change letters with every new name shown first, or use templates: `{P}` name, `{S}` extension, `{T}` date, `{N}` / `{zN}` counters, `{AN}` `{AP}` `{AV}` `{AC}` APK details
 - Recycle bin, bookmarks, sorting and thumbnails for photos and videos
 - Search every folder at once, with optional fuzzy search that forgives typos
-- Press and hold an item to select it; the menu has the rest, sorted: share, LocalSend, TeleDrive, vault, compress, properties, checksum and more tools
+- Press and hold a file to select it: a small dock has your quick actions (you choose which), and the menu has the rest, sorted: share, LocalSend, TeleDrive, vault, compress, properties, checksum and more tools
 - Shows up in Android's own file picker, so other apps can open files through filex
 
 </details>
@@ -84,8 +85,10 @@ Single or dual pane, switched in one tap. With two panes, whatever you copy, mov
 <details>
 <summary><b>Everyday</b></summary>
 
-- Tools in the side menu as tiles you move and resize like quick settings, or as folding groups
-- Light, dark and pure black themes, your own wallpaper, Material 3 Expressive animations you can turn off, and a themed icon
+- Light, dark and pure black themes, and a glass theme with see-through cards over your own background picture
+- Your color: a preset, your own, or the ones of your wallpaper
+- Two top bars and six button bars to choose from, Material 3 Expressive animations you can turn off, and a themed icon
+- Tools in the side menu as tiles you move and resize like quick settings, as one even board, or as folding groups
 - Updates arrive in the app: once a day it reads the newest version number from GitHub, and downloads and installs a new version only when you tap Update. The daily check can be turned off
 - Settings backup to a single file, without vault, saved servers, logins or passwords
 - Bug report with device info and the last crash, made on the phone and shared only by you
@@ -164,7 +167,7 @@ Documents, photos, video, audio and QR codes, all processed on your phone. Every
 
 - PDF viewer: search, select and copy text, tap links; shows filled-in forms and highlights from other apps
 - Word, Excel and PowerPoint (DOCX, XLSX, PPTX), OpenDocument and RTF
-- EPUB reader that remembers your place
+- EPUB reader that remembers your place, with text size and light, sepia or dark pages
 - Markdown, CSV tables, text editor
 - PDF tools: annotate, fill forms, sign, redact, merge, split, organise and insert pages, watermark, page numbers, headers and footers, bookmarks, compare, compress, protect and unlock, PDF to images or text and back
 
@@ -176,6 +179,7 @@ Documents, photos, video, audio and QR codes, all processed on your phone. Every
 - **Images:** resize, convert, fit a file size, crop and rotate, watermark, stitch, remove location or all photo metadata (keeps the date)
 - **Video:** trim, crop, compress, filters, watermark, join clips, extract audio
 - **Audio:** convert to MP3 or M4A, join, split, fades, volume and normalize, ringtone maker
+- **Players:** videos with double tap to jump, speed, sound track and subtitles; music with a queue and a sleep timer
 - Voice recorder
 - QR studio: scan a code or read one from a picture, use it, edit it and save it again, or design your own with colours, shapes and a logo (PNG and SVG)
 
@@ -276,7 +280,7 @@ See what fills your phone, clear what you don't need, and decide what your apps 
 
 ## Get it
 
-**[Download the APK](https://github.com/abdulw2840/filex/releases/latest)** on Android 8.0 or newer, and open it. Root and Shizuku are optional. From then on filex can update itself.
+**[Download the APK](https://github.com/abdulw2840/filex/releases/latest)** on Android 8.0 or newer, and open it, or get it from the **[Orion Store](https://rookieenough.github.io/Orion-Data/app/?id=filex)**. Root and Shizuku are optional. From then on filex can update itself.
 
 Every release is signed with the same key. To check a download yourself:
 
