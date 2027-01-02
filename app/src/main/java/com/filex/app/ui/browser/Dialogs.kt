@@ -1,5 +1,7 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.material.icons.rounded.DeleteForever
+import com.filex.app.ui.common.JoinedRow
 import com.filex.app.ui.common.scrolls
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.foundation.background
@@ -21,17 +23,9 @@ import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.Inventory2
-import androidx.compose.material.icons.rounded.VisibilityOff
 import com.filex.app.ui.common.AlertDialog
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.FilledField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,8 +53,6 @@ import com.filex.app.core.fs.FileTypes
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.ops.TreeMeasure
 import com.filex.app.core.ops.TreeStats
-import com.filex.app.data.SortBy
-import com.filex.app.data.SortOptions
 import com.filex.app.util.Format
 import com.filex.app.util.Intents
 
@@ -164,7 +156,7 @@ fun DeleteDialog(items: List<FileItem>, toBin: Boolean, canBin: (String) -> Bool
         onDismissRequest = onDismiss,
         title = { Text("Delete ${if (items.size == 1) "\"${items[0].name}\"" else "${items.size} items"}?", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
-            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(
                     when {
                         allPermanent -> "Deleted for good, including everything inside folders. This can't be undone." +
@@ -174,7 +166,10 @@ fun DeleteDialog(items: List<FileItem>, toBin: Boolean, canBin: (String) -> Bool
                         else -> "Moved to the recycle bin. You can restore them from there."
                     },
                 )
-                if (toBin && forGood != items.size) CheckRow("Delete permanently instead", permanent) { permanent = it }
+                if (toBin && forGood != items.size) JoinedRow(
+                    androidx.compose.material.icons.Icons.Rounded.DeleteForever, "Delete permanently", "Skips the recycle bin and frees the space now", first = true, last = true,
+                    on = permanent, onClick = { permanent = !permanent },
+                )
             }
         },
         confirmButton = {
@@ -211,43 +206,6 @@ fun TransferDialog(
             }
         },
     )
-}
-
-@Composable
-fun SortDialog(current: SortOptions, onDismiss: () -> Unit, onApply: (SortOptions) -> Unit) {
-    var opts by remember { mutableStateOf(current) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Sort by") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                SortBy.entries.forEach { by ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { opts = opts.copy(by = by) }.padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = opts.by == by, onClick = { opts = opts.copy(by = by) })
-                        Text(by.name.lowercase().replaceFirstChar { it.uppercase() })
-                    }
-                }
-                CheckRow("Descending", !opts.ascending) { opts = opts.copy(ascending = !it) }
-                CheckRow("Folders first", opts.foldersFirst) { opts = opts.copy(foldersFirst = it) }
-            }
-        },
-        confirmButton = { TextButton(onClick = { onApply(opts) }) { Text("Apply") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onChange(!checked) },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked, onCheckedChange = onChange)
-        Text(label)
-    }
 }
 
 @Composable
@@ -522,64 +480,4 @@ fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
-}
-
-/** One "Extract" dialog: where to, into its own folder or not, and whether to delete the archive. */
-@Composable
-fun ExtractDialog(
-    item: FileItem, here: String, other: String?, onDismiss: () -> Unit,
-    onExtract: (dest: String, intoFolder: Boolean, deleteAfter: Boolean) -> Unit,
-) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val graph = (ctx.applicationContext as com.filex.app.FilexApp).graph
-    // 0 = this folder, 1 = other pane, 2 = chosen folder
-    // With two panes it goes to the other pane unless you choose otherwise.
-    var where by remember { mutableStateOf(if (other != null && other != here) 1 else 0) }
-    var picked by remember { mutableStateOf<String?>(null) }
-    var picking by remember { mutableStateOf(false) }
-    var intoFolder by remember { mutableStateOf(true) }
-    var deleteAfter by remember { mutableStateOf(false) }
-    val base = archiveBaseName(item.name)
-    val dest = when (where) { 1 -> other ?: here; 2 -> picked ?: here; else -> here }
-    val cs = MaterialTheme.colorScheme
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Extract") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(item.name, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
-                @Composable
-                fun choice(i: Int, title: String, sub: String?, onPick: () -> Unit = { where = i }) {
-                    Row(
-                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-                            .background(if (where == i) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                            .clickable(onClick = onPick).padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = where == i, onClick = onPick)
-                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(title, style = MaterialTheme.typography.bodyLarge)
-                            sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis) }
-                        }
-                    }
-                }
-                choice(0, "This folder", com.filex.app.core.fs.StorageRoots.friendlyName(here))
-                if (other != null && other != here) choice(1, "Other pane", com.filex.app.core.fs.StorageRoots.friendlyName(other))
-                choice(2, "Choose a folder…", picked?.let { com.filex.app.core.fs.StorageRoots.friendlyName(it) } ?: "Pick where to extract") { where = 2; picking = true }
-                androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                CheckRow("Put it in a folder named \"$base\"", intoFolder) { intoFolder = it }
-                CheckRow("Delete the archive afterwards", deleteAfter) { deleteAfter = it }
-                Text(
-                    "Goes to: " + (if (intoFolder) PathUtils.join(dest, base) else dest),
-                    style = MaterialTheme.typography.labelSmall, color = cs.primary, maxLines = 2,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis, modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = { onExtract(dest, intoFolder, deleteAfter) }) { Text("Extract") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-    if (picking) com.filex.app.ui.common.FolderPickerDialog(graph.fs, picked ?: here, { picking = false; if (picked == null) where = 0 }, memoryKey = "extract-to") { p ->
-        picked = p; where = 2; picking = false
-    }
 }

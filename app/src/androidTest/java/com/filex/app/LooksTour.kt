@@ -191,6 +191,11 @@ class LooksTour {
             page("search") { tap("Filter"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("img"); settle(900); shot("search"); back(); back() }
             page("batch") { pick("IMG_0001.jpg", "IMG_0002.jpg", "IMG_0003.jpg"); tap("Batch rename"); shot("batch"); back() }
             page("delete") { pick("notes.txt"); tap("Delete"); shot("delete"); back() }
+            page("extract") { pick("backup.zip"); tap("More"); tap("Extract"); shot("extract"); back() }
+            page("conflict") {
+                File(home, "Documents/notes.txt").apply { writeText("Older.\n"); setLastModified(1_780_000_000_000L) }
+                pick("notes.txt"); ui { vm.transferTo(false, File(home, "Documents").path) }; settle(1500); shot("conflict"); tap("Stop")
+            }
             page("properties") { pick("Annual report 2026.pdf"); tap("Properties"); shot("properties"); back() }
             page("tools") { pick("notes.txt"); tap("More tools"); shot("tools"); back() }
             page("dock-names") { runBlocking { graph.settings.setDockNames(true) }; pick("Camera", "backup.zip"); shot("dock-names"); runBlocking { graph.settings.setDockNames(false) } }
@@ -241,7 +246,10 @@ class LooksTour {
         page("pdf-tools") { open(Screen.PdfTools(emptyList(), home.path)); shot("pdf-tools"); if (all) { swipeUp(); shot("pdf-tools-2") } }
         page("media-tools") { open(Screen.MediaTools()); shot("media-tools"); if (all) { swipeUp(); shot("media-tools-2") } }
         page("apps") { open(Screen.AppManager, 6000); shot("apps"); if (all) { tap("filex", 2500); shot("apps-one") } }
-        page("music") { open(Screen.Music(listOf(File(home, "Slow morning.wav").path), 0), 2500); shot("music") }
+        page("music") {
+            open(Screen.Music(listOf(File(home, "Slow morning.wav").path), 0), 2500); shot("music")
+            if (all) { tap("Sleep"); shot("music-sleep"); back() }
+        }
         if (!all) return
         page("drive-sign-in") { drive(false); open(Screen.TeleDrive(DriveRequest.Browse)); shot("drive-sign-in"); swipeUp(); shot("drive-sign-in-2"); drive(true) }
         page("vault-pin") { graph.vault.lock(); open(Screen.Vault()); shot("vault-pin") }
@@ -265,6 +273,7 @@ class LooksTour {
         page("recorder") { open(Screen.Recorder); shot("recorder") }
         page("bin") { open(Screen.RecycleBin); shot("bin"); tap("old 1.txt"); shot("bin-picked") }
         page("pdf-tool") { open(Screen.PdfTools(listOf(File(home, "Annual report 2026.pdf").path), home.path)); reach("Watermark"); tap("Watermark", 1800); shot("pdf-tool") }
+        page("pdf-smaller") { open(Screen.PdfTools(listOf(File(home, "Annual report 2026.pdf").path), home.path)); reach("Compress PDF"); tap("Compress PDF", 1800); shot("pdf-smaller") }
         page("net") { open(Screen.Net()); shot("net"); tap("Share"); shot("net-share"); tap("Servers"); tap("Add a server"); shot("net-add"); back() }
         page("wifi-dns") { open(Screen.WifiDns); shot("wifi-dns") }
         page("localsend") { open(Screen.LocalSend(listOf(File(home, "notes.txt").path)), 2000); shot("localsend"); tap("Settings"); shot("localsend-settings"); tap("Receive"); shot("localsend-receive") }

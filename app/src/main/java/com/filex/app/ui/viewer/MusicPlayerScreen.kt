@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.filex.app.ui.common.FxChip
+import com.filex.app.ui.common.OptionGrid
 import com.filex.app.ui.common.scrolls
 import com.filex.app.ui.common.wallpaper
 import android.content.ComponentName
@@ -61,7 +62,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -393,20 +393,20 @@ private fun QueueDialog(c: MediaController, tick: Int, onDismiss: () -> Unit) {
                     val now = i == current
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .background(if (now) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                            .background(if (now) cs.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                             .clickable { c.seekTo(i, 0L); c.play() }
                             .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("${i + 1}", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.widthIn(min = 28.dp))
+                        Text("${i + 1}", style = MaterialTheme.typography.labelMedium, color = if (now) cs.onPrimaryContainer else cs.onSurfaceVariant, modifier = Modifier.widthIn(min = 28.dp))
                         Text(
                             (item.mediaMetadata.title ?: item.mediaMetadata.displayTitle ?: PathUtils.name(item.mediaId)).toString(),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyMedium, color = if (now) cs.onPrimaryContainer else cs.onSurface,
                             fontWeight = if (now) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                         )
                         if (!now) IconButton(onClick = { c.removeMediaItem(i) }) { Icon(Icons.Rounded.Close, "Remove from queue", Modifier.size(18.dp)) }
-                        else Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.MusicNote, null, Modifier.size(18.dp), tint = cs.primary) }
+                        else Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.MusicNote, null, Modifier.size(18.dp), tint = cs.onPrimaryContainer) }
                     }
                 }
             }
@@ -429,26 +429,13 @@ private fun SleepDialog(sleepAt: Long?, stopAfterTrack: Boolean, onDismiss: () -
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
-                options.forEach { m ->
-                    val selected = when (m) {
-                        0 -> sleepAt == null && !stopAfterTrack
-                        -1 -> stopAfterTrack
-                        else -> false
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
-                            when (m) {
-                                0 -> { PlaybackService.sleepAt.value = null; PlaybackService.stopAfterTrack.value = false }
-                                -1 -> { PlaybackService.sleepAt.value = null; PlaybackService.stopAfterTrack.value = true }
-                                else -> { PlaybackService.stopAfterTrack.value = false; PlaybackService.sleepAt.value = System.currentTimeMillis() + m * 60_000L }
-                            }
-                            onDismiss()
-                        },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(12.dp))
-                        Text(when (m) { 0 -> "Off"; -1 -> "End of current track"; else -> "$m minutes" })
-                    }
+                OptionGrid<Int?>(
+                    options.map { m -> m to when (m) { 0 -> "Off"; -1 -> "After this track"; else -> "$m minutes" } },
+                    when { stopAfterTrack -> -1; sleepAt == null -> 0; else -> null },
+                ) { m ->
+                    PlaybackService.stopAfterTrack.value = m == -1
+                    PlaybackService.sleepAt.value = if (m == null || m <= 0) null else System.currentTimeMillis() + m * 60_000L
+                    onDismiss()
                 }
             }
         },

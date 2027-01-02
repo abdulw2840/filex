@@ -2,7 +2,6 @@ package com.filex.app.ui.browser
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -32,7 +31,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -42,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import com.filex.app.R
 import com.filex.app.ui.common.BusyIndicator
 import com.filex.app.ui.common.FilledField
+import com.filex.app.ui.common.fieldColor
+import com.filex.app.ui.common.pane
 import com.filex.app.ui.theme.motionFastEffects
 import com.filex.app.ui.theme.motionFastSpatial
 
@@ -78,7 +78,7 @@ private fun SearchSwitch(icon: ImageVector, label: String, on: Boolean, outer: B
     val cs = MaterialTheme.colorScheme
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
-    val bg by animateColorAsState(if (on) cs.primaryContainer else cs.surfaceContainerHigh, motionFastEffects(), label = "bg")
+    val bg by animateColorAsState(if (on) cs.primaryContainer else fieldColor(), motionFastEffects(), label = "bg")
     val ink by animateColorAsState(if (on) cs.onPrimaryContainer else cs.onSurfaceVariant, motionFastEffects(), label = "ink")
     val far by animateDpAsState(if (pressed) 14.dp else 23.dp, motionFastSpatial(), label = "far")
     val near by animateDpAsState(if (pressed) 14.dp else if (on) 23.dp else 8.dp, motionFastSpatial(), label = "near")
@@ -86,7 +86,7 @@ private fun SearchSwitch(icon: ImageVector, label: String, on: Boolean, outer: B
     val shape = if (outer) RoundedCornerShape(topStart = near.safe(), topEnd = near.safe(), bottomEnd = near.safe(), bottomStart = far.safe())
     else RoundedCornerShape(topStart = near.safe(), topEnd = near.safe(), bottomStart = near.safe(), bottomEnd = far.safe())
     Row(
-        modifier.clip(shape).background(bg).toggleable(on, touch, ripple(), role = Role.Switch) { onClick() }.heightIn(min = 46.dp).padding(horizontal = 12.dp),
+        modifier.pane(shape, bg).toggleable(on, touch, ripple(), role = Role.Switch) { onClick() }.heightIn(min = 46.dp).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(if (on) Icons.Rounded.Check else icon, null, Modifier.size(19.dp), tint = ink)

@@ -2,6 +2,8 @@
 
 package com.filex.app.ui.apps
 
+import androidx.compose.material.icons.rounded.Save
+import com.filex.app.ui.common.JoinedRow
 import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.scrolls
 import android.content.Intent
@@ -80,7 +82,6 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import com.filex.app.ui.common.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -90,7 +91,6 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
@@ -423,9 +423,9 @@ fun AppManagerScreen(onClose: () -> Unit) {
                             if (c.apps.all { it.system }) "System apps can't be removed without root or Shizuku." else "System apps are skipped: they need root or Shizuku.",
                             color = cs.error,
                         )
-                        if (ui.root) Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { keep = !keep }, verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(keep, { keep = it }); Text("Keep app data")
-                        }
+                        if (ui.root) JoinedRow(
+                            Icons.Rounded.Save, "Keep app data", "It's still there when the app is installed again", first = true, last = true, on = keep, onClick = { keep = !keep },
+                        )
                     }
                 },
                 confirmButton = {

@@ -1,10 +1,18 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import com.filex.app.ui.common.BalancedGrid
+import com.filex.app.ui.common.JoinedRow
+import com.filex.app.ui.common.Surface
+import com.filex.app.ui.common.fieldColor
 import com.filex.app.ui.common.scrolls
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import com.filex.app.ui.common.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.ModalBottomSheet
@@ -71,6 +78,7 @@ fun TaskDialog(t: TaskState, onBackground: () -> Unit, onCancel: () -> Unit) {
     )
 }
 
+/** Two files or folders want the same name: both side by side, and what can be done about it. */
 @Composable
 fun ConflictDialog(
     req: ConflictRequest,
@@ -79,42 +87,52 @@ fun ConflictDialog(
 ) {
     // Keyed on the request: a new conflict starts unchecked, so the last choice isn't applied silently.
     var all by remember(req) { mutableStateOf(false) }
-    val mergeable = req.sourceIsDir && req.targetIsDir
+    val folders = req.sourceIsDir && req.targetIsDir
+    val files = !req.sourceIsDir && !req.targetIsDir
+    // Memory cards keep time in steps of two seconds.
+    val age = if (files && req.sourceModified > 0 && req.targetModified > 0) req.sourceModified - req.targetModified else 0L
     AlertDialog(
         onDismissRequest = {},
-        title = { Text("\"${req.name}\" already exists", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+        title = { Text("“${req.name}” already exists", maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
-            Column(
-                Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("in ${req.targetDir}", style = MaterialTheme.typography.bodySmall)
-                if (!req.sourceIsDir && !req.targetIsDir) {
-                    Text("New: ${Format.size(req.sourceSize)}, ${Format.date(req.sourceModified)}", style = MaterialTheme.typography.bodyMedium)
-                    Text("Existing: ${Format.size(req.targetSize)}, ${Format.date(req.targetModified)}", style = MaterialTheme.typography.bodyMedium)
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("in " + com.filex.app.core.fs.StorageRoots.shown(req.targetDir), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Rival("Coming in", req.sourceIsDir, req.sourceSize, req.sourceModified, newer = age > 2000, left = true, Modifier.weight(1f).fillMaxHeight())
+                    Rival("Already there", req.targetIsDir, req.targetSize, req.targetModified, newer = age < -2000, left = false, Modifier.weight(1f).fillMaxHeight())
                 }
-                // The whole row toggles, not just the small box.
-                Row(
-                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { all = !all },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(all, onCheckedChange = null, modifier = Modifier.padding(12.dp))
-                    Text("Do this for all conflicts")
-                }
-                // Wraps onto a second line on narrow screens / big fonts instead of squeezing the labels.
-                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onCancelTask) { Text("Stop") }
-                    TextButton(onClick = { onAnswer(ConflictChoice.SKIP, all) }) { Text("Skip") }
-                    TextButton(onClick = { onAnswer(ConflictChoice.KEEP_BOTH, all) }) { Text("Keep both") }
-                }
+                if (folders) Text("Merging puts both together. Files with the same name are asked about.", style = MaterialTheme.typography.bodySmall)
+                JoinedRow(
+                    Icons.Rounded.DoneAll, "Do this for all conflicts",
+                    when { files -> "All files that are already there"; folders -> "All folders that are already there"; else -> null },
+                    first = true, last = true, on = all, onClick = { all = !all },
+                )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onAnswer(ConflictChoice.OVERWRITE, all) }) {
-                Text(if (mergeable) "Merge" else "Replace")
+            BalancedGrid {
+                FilledTonalButton(onClick = { onAnswer(ConflictChoice.SKIP, all) }) { Text("Skip") }
+                FilledTonalButton(onClick = { onAnswer(ConflictChoice.KEEP_BOTH, all) }) { Text("Keep both") }
+                TextButton(onClick = onCancelTask) { Text("Stop") }
+                Button(onClick = { onAnswer(ConflictChoice.OVERWRITE, all) }) { Text(if (folders) "Merge" else "Replace") }
             }
         },
     )
+}
+
+/** One of the two: how big it is and from when. */
+@Composable
+private fun Rival(label: String, folder: Boolean, size: Long, modified: Long, newer: Boolean, left: Boolean, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val l = if (left) 20.dp else 5.dp; val r = if (left) 5.dp else 20.dp
+    Surface(shape = RoundedCornerShape(topStart = l, bottomStart = l, topEnd = r, bottomEnd = r), color = fieldColor(), modifier = modifier) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+            Text(if (folder) "Folder" else Format.size(size), style = MaterialTheme.typography.titleMedium)
+            if (modified > 0) Text(Format.date(modified), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            if (newer) Text("Newer", style = MaterialTheme.typography.labelLarge, color = cs.primary)
+        }
+    }
 }
 
 @Composable

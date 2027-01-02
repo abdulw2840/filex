@@ -3,6 +3,7 @@ package com.filex.app.ui.common
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.Button
@@ -115,6 +117,13 @@ private fun fieldColors(container: Color) = TextFieldDefaults.colors(
     disabledIndicatorColor = Color.Transparent, errorIndicatorColor = Color.Transparent,
 )
 
+/** On a page of the glass theme a field has the edge that everything there has. [alone]: nothing is written below it, the edge would go around that too. */
+@Composable
+private fun Modifier.fieldEdge(shape: Shape, alone: Boolean): Modifier {
+    val edge = if (alone && !LocalInPane.current) glassEdge() else null
+    return if (edge != null) border(edge, shape) else this
+}
+
 /** The look of [FxField] with everything a text field can do. [container]: a step lighter than what it lies on. */
 @Composable
 fun FilledField(
@@ -125,7 +134,7 @@ fun FilledField(
     keyboardActions: KeyboardActions = KeyboardActions.Default, minLines: Int = 1, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     shape: Shape = RoundedCornerShape(18.dp), container: Color = fieldColor(), textStyle: TextStyle = LocalTextStyle.current, prefix: (@Composable () -> Unit)? = null,
 ) = TextField(
-    value, onValueChange, modifier = modifier, enabled = enabled, singleLine = singleLine, label = label, placeholder = placeholder, leadingIcon = leadingIcon,
+    value, onValueChange, modifier = modifier.fieldEdge(shape, alone = supportingText == null), enabled = enabled, singleLine = singleLine, label = label, placeholder = placeholder, leadingIcon = leadingIcon,
     trailingIcon = trailingIcon, suffix = suffix, supportingText = supportingText, isError = isError, visualTransformation = visualTransformation,
     keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, minLines = minLines, maxLines = maxLines, shape = shape, colors = fieldColors(container),
     textStyle = textStyle, prefix = prefix,
@@ -141,7 +150,7 @@ fun FilledField(
     keyboardActions: KeyboardActions = KeyboardActions.Default, minLines: Int = 1, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     shape: Shape = RoundedCornerShape(18.dp), container: Color = fieldColor(), textStyle: TextStyle = LocalTextStyle.current,
 ) = TextField(
-    value, onValueChange, modifier = modifier, enabled = enabled, singleLine = singleLine, label = label, placeholder = placeholder, leadingIcon = leadingIcon,
+    value, onValueChange, modifier = modifier.fieldEdge(shape, alone = supportingText == null), enabled = enabled, singleLine = singleLine, label = label, placeholder = placeholder, leadingIcon = leadingIcon,
     trailingIcon = trailingIcon, suffix = suffix, supportingText = supportingText, isError = isError, visualTransformation = visualTransformation,
     keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, minLines = minLines, maxLines = maxLines, shape = shape, colors = fieldColors(container),
     textStyle = textStyle,
@@ -215,6 +224,44 @@ fun FolderRow(path: String, onPick: () -> Unit, modifier: Modifier = Modifier, t
     }
 }
 
+/** One of several that take more than a word to explain. */
+class Pick<T>(val value: T, val title: String, val hint: String? = null, val icon: ImageVector? = null)
+
+/** Choices with a line of explanation each, as a joined list. The chosen one takes color, rounds off all around and gets a tick. */
+@Composable
+fun <T> PickList(options: List<Pick<T>>, value: T?, modifier: Modifier = Modifier, hintLines: Int = Int.MAX_VALUE, onPick: (T) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column(modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        options.forEachIndexed { i, o ->
+            val on = o.value == value
+            val bg by animateColorAsState(if (on) cs.primaryContainer else fieldColor(), motionFastEffects(), label = "bg")
+            val ink by animateColorAsState(if (on) cs.onPrimaryContainer else cs.onSurface, motionFastEffects(), label = "ink")
+            val soft by animateColorAsState(if (on) cs.onPrimaryContainer else cs.onSurfaceVariant, motionFastEffects(), label = "soft")
+            val top by animateDpAsState(if (on || i == 0) 20.dp else 5.dp, motionFastSpatial(), label = "top")
+            val bottom by animateDpAsState(if (on || i == options.lastIndex) 20.dp else 5.dp, motionFastSpatial(), label = "bottom")
+            val t = top.coerceAtLeast(0.dp); val b = bottom.coerceAtLeast(0.dp)
+            Surface(shape = RoundedCornerShape(t, t, b, b), color = bg, contentColor = ink, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().selectable(on, role = Role.RadioButton) { onPick(o.value) }.heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (o.icon != null) { Icon(o.icon, null, Modifier.size(22.dp), tint = soft); Spacer(Modifier.width(16.dp)) }
+                    Column(Modifier.weight(1f)) {
+                        Text(o.title, style = MaterialTheme.typography.bodyLarge)
+                        if (o.hint != null) Text(
+                            o.hint, style = MaterialTheme.typography.bodySmall, color = soft, maxLines = hintLines,
+                            overflow = if (hintLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.MiddleEllipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    // Its room is always there: the text doesn't wrap anew once it's chosen.
+                    Box(Modifier.size(22.dp)) { if (on) Icon(Icons.Rounded.Check, null) }
+                }
+            }
+        }
+    }
+}
+
 /** The corners of a row in a joined list: round at the two ends, nearly square in between. Rows sit 2 dp apart. */
 fun joinedShape(first: Boolean, last: Boolean): Shape {
     val top = if (first) 20.dp else 5.dp; val bottom = if (last) 20.dp else 5.dp
@@ -227,24 +274,24 @@ fun joinedShape(first: Boolean, last: Boolean): Shape {
  */
 @Composable
 fun JoinedRow(
-    icon: ImageVector, title: String, hint: String?, first: Boolean, last: Boolean, on: Boolean? = null, open: Boolean = on == true,
+    icon: ImageVector, title: String, hint: String?, first: Boolean, last: Boolean, on: Boolean? = null, open: Boolean = on == true, enabled: Boolean = true,
     onClick: () -> Unit, content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(shape = joinedShape(first, last), color = fieldColor(), modifier = Modifier.fillMaxWidth()) {
         Column {
             Row(
-                Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 60.dp).padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).heightIn(min = 60.dp).padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(icon, null, Modifier.size(22.dp), tint = if (on == true) cs.primary else cs.onSurfaceVariant)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.bodyLarge)
+                    Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) Color.Unspecified else cs.onSurfaceVariant)
                     if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
                 Spacer(Modifier.width(12.dp))
-                if (on != null) Switch(on, { onClick() })
+                if (on != null) Switch(on, { onClick() }, enabled = enabled)
                 else {
                     val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, motionSpatial(), label = "turn")
                     Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = turn }, tint = cs.onSurfaceVariant)

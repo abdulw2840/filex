@@ -13,10 +13,11 @@ import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.runtime.key
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import com.filex.app.ui.common.Pick
+import com.filex.app.ui.common.PickList
 import sh.calvin.reorderable.ReorderableColumn
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,19 +27,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Icon
@@ -50,7 +45,6 @@ import androidx.compose.material3.Slider
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -339,26 +333,21 @@ private fun RasterizePanel(ws: PdfWorkspace, grayscale: Boolean) {
         value = primary?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { it.length() } }
     }
     if (!grayscale) SectionCard("Method") {
-        listOf(true to "Keep text (recommended)", false to "Flatten pages (smallest)").forEach { (v, label) ->
-            Row(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).selectable(keepText == v, role = androidx.compose.ui.semantics.Role.RadioButton) { keepText = v }, verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.RadioButton(keepText == v, null, Modifier.padding(horizontal = 12.dp))
-                Text(label, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
+        PickList(
+            listOf(
+                Pick(true, "Keep text", "Text, links and fonts stay as they are; only the pictures inside are made smaller"),
+                Pick(false, "Flatten pages", "Smallest. Every page becomes a picture, so its text can't be selected any more"),
+            ),
+            keepText,
+        ) { keepText = it }
     }
     SectionCard(if (grayscale) "Quality" else "Compression") {
-        CompressPreset.entries.forEach { p ->
-            Row(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).selectable(preset == p, role = androidx.compose.ui.semantics.Role.RadioButton) { preset = p }, verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.RadioButton(preset == p, null, Modifier.padding(horizontal = 12.dp))
-                Text(p.label, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        Text(
-            (if (!grayscale && keepText) "Text, links and fonts stay as they are; only the pictures inside are made smaller."
-            else "Pages are re-rendered as images, so text is no longer selectable in the result.") +
-                (originalSize?.let { "\nOriginal size: ${Format.size(it)}" } ?: ""),
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        PickList(CompressPreset.entries.map { Pick(it, it.label.substringBefore(" · "), it.label.substringAfter(" · ", "").ifEmpty { null }) }, preset) { preset = it }
+        val notes = listOfNotNull(
+            if (grayscale) "Every page becomes a picture, so its text can't be selected any more." else null,
+            originalSize?.let { "Original size: ${Format.size(it)}" },
         )
+        if (notes.isNotEmpty()) Text(notes.joinToString("\n"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     SideEffect {
         ws.factory = { o, _, _ ->

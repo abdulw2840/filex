@@ -1,6 +1,8 @@
 package com.filex.app.ui.permission
 
 import androidx.compose.animation.togetherWith
+import com.filex.app.ui.common.Pick
+import com.filex.app.ui.common.PickList
 import com.filex.app.ui.common.pane
 import kotlinx.coroutines.launch
 import android.Manifest
@@ -14,7 +16,6 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -207,19 +208,19 @@ fun OnboardingScreen(onDone: () -> Unit) {
                 }
 
                 Section(stringResource(R.string.onb_deleting))
-                Choice(
+                PickList(
                     listOf(
-                        Triple(true, stringResource(R.string.onb_bin), stringResource(R.string.onb_bin_text)),
-                        Triple(false, stringResource(R.string.onb_delete_now), stringResource(R.string.onb_delete_now_text)),
+                        Pick(true, stringResource(R.string.onb_bin), stringResource(R.string.onb_bin_text)),
+                        Pick(false, stringResource(R.string.onb_delete_now), stringResource(R.string.onb_delete_now_text)),
                     ),
                     bin,
                 ) { bin = it }
 
                 Section(stringResource(R.string.onb_vault_security))
-                Choice(
+                PickList(
                     listOf(
-                        Triple(false, stringResource(R.string.onb_standard), stringResource(R.string.onb_standard_text)),
-                        Triple(true, stringResource(R.string.onb_hardened), stringResource(R.string.onb_hardened_text)),
+                        Pick(false, stringResource(R.string.onb_standard), stringResource(R.string.onb_standard_text)),
+                        Pick(true, stringResource(R.string.onb_hardened), stringResource(R.string.onb_hardened_text)),
                     ),
                     hardened,
                 ) { hardened = it }
@@ -268,30 +269,6 @@ fun OnboardingScreen(onDone: () -> Unit) {
 
 @Composable
 private fun Section(t: String) = Text(t, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
-
-/** Two side-by-side option cards; the picked one is outlined. */
-@Composable
-private fun Choice(options: List<Triple<Boolean, String, String>>, value: Boolean, onPick: (Boolean) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(IntrinsicSize.Min)) {
-        options.forEach { (v, title, sub) ->
-            val on = v == value
-            Surface(
-                shape = RoundedCornerShape(20.dp), color = if (on) cs.primaryContainer else cs.surfaceContainerLow, onClick = { onPick(v) },
-                modifier = Modifier.weight(1f).fillMaxHeight().border(2.dp, if (on) cs.primary else cs.surfaceContainerLow, RoundedCornerShape(20.dp)),
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = on, onClick = { onPick(v) }, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(title, style = MaterialTheme.typography.titleSmall)
-                    }
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = if (on) cs.onPrimaryContainer else cs.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}
 
 // ------------------------------------------------------------------------------------------ tour pages
 

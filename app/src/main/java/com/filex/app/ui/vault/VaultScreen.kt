@@ -1,6 +1,8 @@
 package com.filex.app.ui.vault
 
 import com.filex.app.ui.common.PageGrid
+import com.filex.app.ui.common.Pick
+import com.filex.app.ui.common.PickList
 import com.filex.app.ui.common.Tray
 import com.filex.app.ui.common.TrayItem
 import com.filex.app.ui.common.TrayTone
@@ -818,21 +820,13 @@ private fun SecurityChoiceDialog(default: Boolean, onPick: (Boolean) -> Unit) {
         title = { Text("Vault security") },
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                listOf(
-                    Triple(false, "Standard", "Encrypted with your PIN. Can be opened again after reinstalling filex."),
-                    Triple(true, "Hardened", "Also locked to this phone's security chip. Copied vault files are useless on any other device."),
-                ).forEach { (v, title, sub) ->
-                    val on = hardened == v
-                    Surface(shape = RoundedCornerShape(18.dp), color = if (on) cs.primaryContainer else cs.surfaceContainerHighest, onClick = { hardened = v }) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(on, { hardened = v })
-                            Column(Modifier.weight(1f)) {
-                                Text(title, style = MaterialTheme.typography.titleSmall)
-                                Text(sub, style = MaterialTheme.typography.bodySmall, color = if (on) cs.onPrimaryContainer else cs.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
+                PickList(
+                    listOf(
+                        Pick(false, "Standard", "Encrypted with your PIN. Can be opened again after reinstalling filex."),
+                        Pick(true, "Hardened", "Also locked to this phone's security chip. Copied vault files are useless on any other device."),
+                    ),
+                    hardened,
+                ) { hardened = it }
                 if (hardened) Text(
                     "Risky: uninstalling filex, clearing its data or resetting the phone makes a Hardened vault impossible to open, even with the right PIN.",
                     style = MaterialTheme.typography.bodySmall, color = cs.error,

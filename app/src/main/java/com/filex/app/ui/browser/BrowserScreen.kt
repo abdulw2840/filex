@@ -1,5 +1,7 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import com.filex.app.ui.common.JoinedRow
 import com.filex.app.ui.common.scrolls
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
@@ -16,7 +18,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.filex.app.ui.common.showSaved
 import com.filex.app.ui.common.wallpaper
 import androidx.compose.foundation.background
-import androidx.compose.ui.draw.paint
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,7 +57,6 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material3.Badge
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.foundation.layout.height
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
@@ -68,7 +68,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
@@ -492,7 +491,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         is BrowserDialog.Tools -> ToolsDialog(d.items, vm) { dialog = null }
         is BrowserDialog.BatchRename -> BatchRenameDialog(d.items.map { it.path }, { dialog = null }) { dialog = null; vm.batchRename(it) }
         BrowserDialog.New -> NewItemDialog({ dialog = null }, onFolder = { vm.createFolder(it); dialog = null }, onFile = { vm.createFile(it); dialog = null })
-        is BrowserDialog.ExtractTo -> ExtractDialog(
+        is BrowserDialog.ExtractTo -> ExtractSheet(
             d.item, here = vm.activePane.path, other = if (dual) vm.otherPane.path.takeUnless { it.contains("!/") } else null, onDismiss = { dialog = null },
         ) { dest, intoFolder, deleteAfter -> dialog = null; vm.extractTo(d.item, dest, intoFolder, deleteAfter) }
         BrowserDialog.NewFolder -> NameDialog("New folder", "", "Create", { dialog = null }) { vm.createFolder(it); dialog = null }
@@ -512,7 +511,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
         is BrowserDialog.Compress -> CompressSheet(d.items, if (dual) vm.otherPane.path.takeUnless { it.contains("!/") } else null, vm.recycleBinEnabled == true, { dialog = null }) { opts ->
             vm.compressWith(d.items.map { it.path }, opts); dialog = null
         }
-        BrowserDialog.Sort -> SortDialog(settings.sort, { dialog = null }) { vm.setSort(it); dialog = null }
+        BrowserDialog.Sort -> SortSheet(settings.sort, { dialog = null }) { vm.setSort(it); dialog = null }
     }
 
     // ---- Encrypted archives: panes report it, the ViewModel owns the single prompt.
@@ -607,18 +606,12 @@ fun ScriptPrompt(vm: BrowserViewModel) {
             icon = { Icon(Icons.Rounded.Terminal, null) },
             title = { Text(com.filex.app.core.fs.PathUtils.name(path), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
             text = {
-                Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text("Run this script in the terminal, or open it in the editor.")
-                    Row(
-                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(enabled = rootOk) { asRoot = !asRoot },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        androidx.compose.material3.Checkbox(asRoot, { asRoot = it }, enabled = rootOk)
-                        Column {
-                            Text("Run as root")
-                            if (!rootOk) Text("Root isn't available", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
+                    JoinedRow(
+                        Icons.Rounded.AdminPanelSettings, "Run as root", if (rootOk) "With full access to the whole phone" else "Root isn't available", first = true, last = true,
+                        on = asRoot, enabled = rootOk, onClick = { asRoot = !asRoot },
+                    )
                 }
             },
             confirmButton = {
