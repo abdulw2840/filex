@@ -63,7 +63,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
+import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -243,7 +243,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = {
-                    Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
+                    Column {
                         Text("QR studio")
                         Text("Scan, edit, design · offline", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

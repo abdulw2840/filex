@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.AlertDialog
 import com.filex.app.ui.common.TopAppBar
 import androidx.compose.runtime.*
@@ -115,19 +116,9 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
             )
         },
         bottomBar = {
-            // Two buttons over the list, nothing drawn around them.
-            val floating = ButtonDefaults.elevatedButtonElevation(defaultElevation = 6.dp, pressedElevation = 3.dp)
-            Row(
-                Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilledTonalButton(onClick = onBrowser, modifier = Modifier.weight(1f).height(56.dp), shape = RoundedCornerShape(20.dp), contentPadding = PaddingValues(horizontal = 12.dp), elevation = floating) {
-                    Icon(Icons.Rounded.Language, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Browser", maxLines = 1)
-                }
-                Button(
-                    onClick = { adding = clipboardUrl(context) ?: "" }, modifier = Modifier.weight(1.6f).height(56.dp), shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp), elevation = floating,
-                ) { Icon(Icons.Rounded.Add, null, Modifier.size(22.dp)); Spacer(Modifier.width(8.dp)); Text("New download", maxLines = 1) }
+            com.filex.app.ui.common.FloatingActions {
+                com.filex.app.ui.common.FloatingButton("Browser", Modifier.weight(1f), Icons.Rounded.Language, onClick = onBrowser)
+                com.filex.app.ui.common.FloatingButton("New download", Modifier.weight(1.6f), Icons.Rounded.Add, main = true) { adding = clipboardUrl(context) ?: "" }
             }
         },
     ) { pad ->

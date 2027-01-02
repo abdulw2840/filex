@@ -64,8 +64,8 @@ internal fun LiveBar(s: LiveSession, r: LiveReading, onBack: () -> Unit, onSave:
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
         title = {
             val fade = motionFastEffects<Float>()
-            Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
-                AnimatedContent(title, transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) }, label = "title") { Text(it, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = com.filex.app.ui.common.barTitle()) }
+            Column {
+                AnimatedContent(title, transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) }, label = "title") { Text(it, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleMedium) }
                 Text(under, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },

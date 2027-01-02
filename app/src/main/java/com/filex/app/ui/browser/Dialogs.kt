@@ -492,7 +492,7 @@ fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
                         )
                         r.forEach { (algo, value) ->
                             val hit = algo == matched
-                            androidx.compose.material3.Surface(
+                            com.filex.app.ui.common.Surface(
                                 shape = MaterialTheme.shapes.large,
                                 color = if (hit) cs.tertiaryContainer else cs.surfaceContainerHighest,
                                 modifier = Modifier.fillMaxWidth(),

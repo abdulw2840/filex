@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.PathUtils
+import com.filex.app.ui.common.fadesAtEnds
 import com.filex.app.core.fs.RemotePaths
 import com.filex.app.core.fs.StorageRoots
 
@@ -84,9 +85,14 @@ fun PaneView(
     Column(
         modifier
             .background(
-                // The inactive pane keeps a light scrim too, so its text stays readable over the picture.
-                if (com.filex.app.ui.common.WallpaperState.on) (if (highlight) cs.surface.copy(alpha = 0.3f) else cs.surface.copy(alpha = 0.12f))
-                else if (highlight || !dual) cs.surface else cs.surfaceContainerLow
+                when {
+                    // The pane that's in use is a pane of glass; the other one lies open.
+                    com.filex.app.ui.theme.LocalLook.current.glass -> if (highlight) cs.surfaceContainerLowest else Color.Transparent
+                    // The inactive pane keeps a light scrim too, so its text stays readable over the picture.
+                    com.filex.app.ui.common.WallpaperState.on -> cs.surface.copy(alpha = if (highlight) 0.3f else 0.12f)
+                    highlight || !dual -> cs.surface
+                    else -> cs.surfaceContainerLow
+                },
             )
             // Observe (not consume) the first touch anywhere in the pane to make it active.
             .pointerInput(Unit) {
@@ -322,16 +328,16 @@ private fun PathBar(path: String, isActive: Boolean, onNavigate: (String) -> Uni
     val state = rememberLazyListState()
     LaunchedEffect(path) { state.scrollToItem((list.size - 1).coerceAtLeast(0)) }
     val cs = MaterialTheme.colorScheme
-    // Under a top bar that floats, a strip from edge to edge would spoil it: the path is a pill of its own there.
-    val top = com.filex.app.ui.theme.LocalLook.current.top
-    val floats = top == com.filex.app.data.TopStyle.FLOATING || top == com.filex.app.data.TopStyle.PIECES
+    // Under a top bar that floats, a strip from edge to edge would spoil it: the path is a pill of its own there, in both panes.
+    val floats = com.filex.app.ui.theme.LocalLook.current.top == com.filex.app.data.TopStyle.FLOATING
     LazyRow(
         state = state,
+        contentPadding = PaddingValues(horizontal = if (floats) 8.dp else 4.dp),
         modifier = Modifier.fillMaxWidth()
-            .then(if (floats) Modifier.padding(horizontal = 6.dp, vertical = 2.dp).clip(RoundedCornerShape(20.dp)) else Modifier)
+            .then(if (floats) Modifier.padding(horizontal = 6.dp, vertical = 2.dp).clip(RoundedCornerShape(18.dp)) else Modifier)
             .heightIn(min = if (floats) 36.dp else 40.dp)
-            .background(if (isActive) cs.secondaryContainer else if (floats) cs.surfaceContainer.copy(alpha = 0f) else cs.surfaceContainer)
-            .padding(horizontal = 4.dp),
+            .background(if (isActive) cs.secondaryContainer else cs.surfaceContainer)
+            .fadesAtEnds(state),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         itemsIndexed(list, key = { _, c -> c.path }) { i, c ->

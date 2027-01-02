@@ -4,7 +4,9 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import com.filex.app.data.TopStyle
 import com.filex.app.data.TrayStyle
 
@@ -14,21 +16,83 @@ data class Look(val tray: TrayStyle = TrayStyle.PILL, val top: TopStyle = TopSty
 val LocalLook = staticCompositionLocalOf { Look() }
 
 /**
- * The theme's colours before glass thinned them. For whatever lies over other content and has to hide it: in the glass
- * theme the surfaceContainer colours of MaterialTheme are see-through.
+ * The colours for whatever lies over other content and has to hide it: in the glass theme those of MaterialTheme are
+ * see-through. Without that theme they're the same.
  */
 val LocalSolid = staticCompositionLocalOf { lightColorScheme() }
 
-/** The surfaces as panes of glass over the soft colours of [com.filex.app.ui.common.wallpaper]. Pages themselves stay solid. */
+/**
+ * The surfaces as panes of glass over [com.filex.app.ui.common.wallpaper]. In the dark a pane only ever lightens what it
+ * lies on, the higher the more, so a card never becomes a dark box on a bright picture. Coloured containers are tinted
+ * glass. Text is a little stronger than usual: what's behind it isn't one plain colour.
+ */
 internal fun ColorScheme.glass(dark: Boolean): ColorScheme {
-    fun pane(c: Color, white: Float, alpha: Float) = lerp(c, Color.White, white).copy(alpha = alpha)
-    return if (dark) copy(
-        surfaceContainerLowest = pane(surfaceContainerLowest, 0.02f, 0.40f), surfaceContainerLow = pane(surfaceContainerLow, 0.05f, 0.50f),
-        surfaceContainer = pane(surfaceContainer, 0.06f, 0.54f), surfaceContainerHigh = pane(surfaceContainerHigh, 0.08f, 0.58f),
-        surfaceContainerHighest = pane(surfaceContainerHighest, 0.10f, 0.62f),
-    ) else copy(
-        surfaceContainerLowest = pane(surfaceContainerLowest, 0.7f, 0.50f), surfaceContainerLow = pane(surfaceContainerLow, 0.6f, 0.55f),
-        surfaceContainer = pane(surfaceContainer, 0.4f, 0.58f), surfaceContainerHigh = pane(surfaceContainerHigh, 0.15f, 0.62f),
-        surfaceContainerHighest = pane(surfaceContainerHighest, 0f, 0.66f),
+    fun pane(alpha: Float) = lerp(Color.White, primary, 0.14f).copy(alpha = alpha)
+    fun tinted(c: Color, alpha: Float) = c.copy(alpha = alpha)
+    if (dark) {
+        // On true black there's nothing behind a pane to lighten: it has to be seen by itself there.
+        val more = if (background == Color.Black) 0.02f else 0f
+        return copy(
+            onSurface = lerp(onSurface, Color.White, 0.5f), onSurfaceVariant = lerp(onSurfaceVariant, Color.White, 0.45f),
+            surfaceContainerLowest = pane(0.045f), surfaceContainerLow = pane(0.08f + more), surfaceContainer = pane(0.10f + more),
+            surfaceContainerHigh = pane(0.13f + more), surfaceContainerHighest = pane(0.18f + more), surfaceVariant = pane(0.18f + more),
+            primaryContainer = tinted(primaryContainer, 0.62f), secondaryContainer = tinted(lerp(secondaryContainer, secondary, 0.12f), 0.58f),
+            tertiaryContainer = tinted(tertiaryContainer, 0.62f), errorContainer = tinted(errorContainer, 0.66f),
+        )
+    }
+    return copy(
+        onSurface = lerp(onSurface, Color.Black, 0.3f), onSurfaceVariant = lerp(onSurfaceVariant, Color.Black, 0.3f),
+        surfaceContainerLowest = tinted(Color.White, 0.74f), surfaceContainerLow = tinted(Color.White, 0.58f), surfaceContainer = tinted(Color.White, 0.50f),
+        surfaceContainerHigh = tinted(lerp(surfaceContainerHigh, primary, 0.05f), 0.62f), surfaceContainerHighest = tinted(lerp(surfaceContainerHighest, primary, 0.09f), 0.68f),
+        surfaceVariant = tinted(lerp(surfaceContainerHighest, primary, 0.09f), 0.68f),
+        primaryContainer = tinted(primaryContainer, 0.72f), secondaryContainer = tinted(secondaryContainer, 0.72f),
+        tertiaryContainer = tinted(tertiaryContainer, 0.70f), errorContainer = tinted(errorContainer, 0.74f),
     )
 }
+
+/** [glass] as solid colours: what each pane looks like on [ground], the page on the whole. So a window has the colour of the cards. */
+internal fun ColorScheme.solidOn(ground: Color): ColorScheme = copy(
+    surfaceContainerLowest = surfaceContainerLowest.compositeOver(ground), surfaceContainerLow = surfaceContainerLow.compositeOver(ground),
+    surfaceContainer = surfaceContainer.compositeOver(ground), surfaceContainerHigh = surfaceContainerHigh.compositeOver(ground),
+    surfaceContainerHighest = surfaceContainerHighest.compositeOver(ground), surfaceVariant = surfaceVariant.compositeOver(ground),
+    primaryContainer = primaryContainer.compositeOver(ground), secondaryContainer = secondaryContainer.compositeOver(ground),
+    tertiaryContainer = tertiaryContainer.compositeOver(ground), errorContainer = errorContainer.compositeOver(ground),
+)
+
+/** What a picture is like under text: its brightest and its darkest part (single sparks don't count), and its colour on the whole. */
+data class PictureTone(val bright: Color, val dark: Color, val average: Color)
+
+/** How well one of the two can be read on the other: from 1, not at all, to 21. */
+internal fun contrast(a: Color, b: Color): Float {
+    val x = a.luminance() + 0.05f; val y = b.luminance() + 0.05f
+    return if (x > y) x / y else y / x
+}
+
+/**
+ * How strongly the background picture shows: as much as the user wants ([wish]). In the glass theme never so much that
+ * text can't be read, wherever it lies and whatever the picture is: there the cards let it through too.
+ */
+internal fun ColorScheme.pictureStrength(wish: Float, tone: PictureTone?, glass: Boolean): Float {
+    if (tone == null || !glass) return wish
+    val panes = listOf(surfaceContainerLow, surfaceContainerHigh, surfaceContainerHighest)
+    var a = wish
+    while (a > FAINTEST) {
+        val fits = listOf(tone.bright, tone.dark).all { part ->
+            val page = part.copy(alpha = a).compositeOver(background)
+            (panes.map { it.compositeOver(page) } + page).all {
+                contrast(onSurface, it) >= READABLE && contrast(onSurfaceVariant, it) >= READABLE && contrast(primary, it) >= STRONG
+            }
+        }
+        if (fits) return a
+        a -= 0.01f
+    }
+    return minOf(wish, FAINTEST)
+}
+
+/** What text needs at least, by the accessibility rules; and what headings and icons need. */
+internal const val READABLE = 4.5f
+internal const val STRONG = 3f
+private const val FAINTEST = 0.08f
+
+/** The page's colour on the whole: the theme's own, with as much of the picture as shows. */
+internal fun ColorScheme.ground(tone: PictureTone?, strength: Float): Color = if (tone == null) background else tone.average.copy(alpha = strength).compositeOver(background)

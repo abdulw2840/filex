@@ -36,7 +36,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
+import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -276,10 +276,10 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = ::requestClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = {
-                    Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
+                    Column {
                         Text(
                             (path?.let { PathUtils.name(it) } ?: "Untitled") + if (modified) " •" else "",
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = com.filex.app.ui.common.barTitle(),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
                         )
                         path?.let { Text(com.filex.app.core.fs.StorageRoots.shown(PathUtils.parent(it) ?: ""), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall) }
                     }

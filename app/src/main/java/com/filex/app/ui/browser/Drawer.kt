@@ -76,7 +76,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.Surface
+import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -152,10 +152,10 @@ fun BrowserDrawer(
         drawerContainerColor = com.filex.app.ui.common.wallpaperContainer(MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-            // The buttons stand on the same line as the letters of "filex".
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, bottom = 8.dp)) {
+            // The buttons stand on the line of the last letters beside them: ROOT, or "filex" when there's nothing below it.
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, bottom = 10.dp)) {
                 Column(
-                    Modifier.weight(1f).alignBy(androidx.compose.ui.layout.FirstBaseline).onGloballyPositioned { c ->
+                    Modifier.weight(1f).alignBy(androidx.compose.ui.layout.LastBaseline).onGloballyPositioned { c ->
                         val on = c.positionInWindow().x + c.size.width > 0f
                         if (on != drawerVisible) drawerVisible = on
                     },
@@ -196,7 +196,7 @@ fun BrowserDrawer(
             val update by com.filex.app.core.update.Updates.available.collectAsState()
             update?.let { u ->
                 val cs = MaterialTheme.colorScheme
-                androidx.compose.material3.Surface(
+                com.filex.app.ui.common.Surface(
                     onClick = { com.filex.app.ui.common.UpdateUi.open.value = true },
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp), color = cs.primaryContainer,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -304,8 +304,8 @@ fun BrowserDrawer(
 private fun Shortcuts(
     modifier: Modifier, onBin: () -> Unit, onVault: (() -> Unit)?, onTheme: ((androidx.compose.ui.geometry.Offset) -> Unit)?, onSettings: () -> Unit,
 ) = Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-    Shortcut("Recycle bin", onBin, first = true) { Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(20.dp)) }
-    if (onVault != null) Shortcut("Vault", onVault) { Icon(Icons.Rounded.Lock, null, Modifier.size(20.dp)) }
+    Shortcut("Recycle bin", onBin, first = true) { Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(18.dp)) }
+    if (onVault != null) Shortcut("Vault", onVault) { Icon(Icons.Rounded.Lock, null, Modifier.size(18.dp)) }
     if (onTheme != null) {
         // The real current look (follows "System" too). Sun in dark mode, moon in light mode; it spins as it changes.
         val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -326,11 +326,11 @@ private fun Shortcuts(
                 label = "themeIcon",
             ) { dark ->
                 val spin by androidx.compose.animation.core.animateFloatAsState(if (dark) 360f else 0f, grow, label = "spin")
-                Icon(if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, null, Modifier.size(20.dp).graphicsLayer { rotationZ = spin })
+                Icon(if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, null, Modifier.size(18.dp).graphicsLayer { rotationZ = spin })
             }
         }
     }
-    Shortcut("Settings", onSettings, last = true) { Icon(Icons.Rounded.Settings, null, Modifier.size(20.dp)) }
+    Shortcut("Settings", onSettings, last = true) { Icon(Icons.Rounded.Settings, null, Modifier.size(18.dp)) }
 }
 
 @Composable
@@ -341,13 +341,13 @@ private fun Shortcut(
     val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
     val spring = com.filex.app.ui.theme.motionFastSpatial<androidx.compose.ui.unit.Dp>()
-    val inner by androidx.compose.animation.core.animateDpAsState(if (pressed) 17.dp else 6.dp, spring, label = "inner")
-    val wide by androidx.compose.animation.core.animateDpAsState(if (pressed) 50.dp else 46.dp, spring, label = "wide")
-    val start = if (first) 17.dp else inner.coerceAtLeast(0.dp)
-    val end = if (last) 17.dp else inner.coerceAtLeast(0.dp)
-    // 34 dp tall; a finger just above or below it still counts.
+    val inner by androidx.compose.animation.core.animateDpAsState(if (pressed) 14.dp else 5.dp, spring, label = "inner")
+    val wide by androidx.compose.animation.core.animateDpAsState(if (pressed) 44.dp else 40.dp, spring, label = "wide")
+    val start = if (first) 14.dp else inner.coerceAtLeast(0.dp)
+    val end = if (last) 14.dp else inner.coerceAtLeast(0.dp)
+    // 28 dp tall; a finger just above or below it still counts.
     Box(
-        modifier.size(wide.coerceAtLeast(0.dp), 34.dp)
+        modifier.size(wide.coerceAtLeast(0.dp), 28.dp)
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(topStart = start, bottomStart = start, topEnd = end, bottomEnd = end))
             .background(cs.secondaryContainer)
             .clickable(touch, androidx.compose.material3.ripple(), role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)

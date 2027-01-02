@@ -20,7 +20,6 @@ import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,7 +38,7 @@ import com.filex.app.ui.theme.motionSpatial
 class ToolResult(val key: Long, val ok: Boolean, val title: String, val detail: String? = null)
 
 /**
- * The result of a tool job (saved, failed, cancelled) with its actions (Show, Open, Share), inside the bottom bar
+ * The result of a tool job (saved, failed, cancelled) with its actions (Show, Open, Share), floating over the page
  * just above the button that was tapped: it can't be hidden behind that button or behind a sheet. It slides in and
  * out on the theme's springs. [actions] lays its buttons out; nothing shows while [result] is null.
  */
@@ -59,7 +58,7 @@ fun ResultStrip(result: ToolResult?, onDismiss: () -> Unit, actions: @Composable
             shape = RoundedCornerShape(20.dp),
             color = if (r.ok) cs.secondaryContainer else cs.errorContainer,
             contentColor = if (r.ok) cs.onSecondaryContainer else cs.onErrorContainer,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

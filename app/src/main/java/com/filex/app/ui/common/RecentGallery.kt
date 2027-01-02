@@ -83,8 +83,8 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
     }
     androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
         columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(110.dp),
-        contentPadding = PaddingValues(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + LocalTrayRoom.current),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         items(list.size, key = { list[it] }) { i ->
@@ -93,7 +93,7 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
             val isVideo = kind(p, isDir) == FileKind.VIDEO
                         var menu by remember { mutableStateOf(false) }
             Box(
-                Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                Modifier.aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
                     .combinedClickable(onClick = { if (isDir) onShowFolder(p) else onOpen(list, i) }, onLongClick = { menu = true }),
                 contentAlignment = Alignment.Center,
             ) {

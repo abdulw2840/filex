@@ -75,8 +75,8 @@ private fun ViewerFrame(path: String, onClose: () -> Unit, onEdit: () -> Unit, a
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = {
-                    Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
-                        Text(PathUtils.name(path), maxLines = 1, overflow = TextOverflow.Ellipsis, style = com.filex.app.ui.common.barTitle())
+                    Column {
+                        Text(PathUtils.name(path), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                         Text(com.filex.app.core.fs.StorageRoots.shown(PathUtils.parent(path) ?: ""), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall)
                     }
                 },

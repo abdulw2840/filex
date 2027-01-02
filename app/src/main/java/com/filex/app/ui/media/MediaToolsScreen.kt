@@ -1,7 +1,6 @@
 package com.filex.app.ui.media
 
 import androidx.compose.material.icons.rounded.HideSource
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.Button
@@ -42,7 +41,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.TopAppBar
+import com.filex.app.ui.common.FloatingActions
+import com.filex.app.ui.common.FloatingButton
+import com.filex.app.ui.common.MorphTab
+import com.filex.app.ui.common.MorphTabs
+import com.filex.app.ui.common.UnderTray
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -113,22 +118,10 @@ fun MediaToolsScreen(
     }
     Scaffold(
         modifier = Modifier.wallpaper(), containerColor = com.filex.app.ui.common.wallpaperContainer(),
-        // Lifted above each tab's bottom action button (52 dp + 24 dp padding) so it never hides it.
-        // Lifted above each tab's bottom bar (measured, so it fits whatever the bar holds).
+        // Above the tab's floating button (measured, so it fits whatever is there), which covers the system's bar too.
         snackbarHost = {
-            val lift = with(androidx.compose.ui.platform.LocalDensity.current) { MediaResult.barHeight.toDp() }
-            com.filex.app.ui.common.FxSnackbarHost(snackbar, Modifier.padding(bottom = if (tab == 3) 0.dp else lift))
-        },
-        // Big bottom tabs: easy to reach with a thumb.
-        bottomBar = {
-            androidx.compose.material3.NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                listOf(
-                    Triple("Images", Icons.Rounded.Image, 0), Triple("Video", Icons.Rounded.Movie, 1),
-                    Triple("Audio", Icons.Rounded.MusicNote, 2), Triple("Recent", Icons.Rounded.PhotoLibrary, 3),
-                ).forEach { (name, icon, i) ->
-                    NavigationBarItem(tab == i, { tab = i }, icon = { Icon(icon, null) }, label = { Text(name) })
-                }
-            }
+            val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            com.filex.app.ui.common.FxSnackbarHost(snackbar, Modifier.padding(bottom = (actionRoom() - inset).coerceAtLeast(0.dp)))
         },
         topBar = {
             TopAppBar(
@@ -139,7 +132,14 @@ fun MediaToolsScreen(
     ) { pad ->
         // Each tab keeps its picked files and options while another tab is shown.
         val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-        Column(Modifier.padding(pad).consumeWindowInsets(pad).fillMaxSize()) {
+        UnderTray(pad) { rest -> Column(Modifier.padding(rest).consumeWindowInsets(rest).fillMaxSize()) {
+            MorphTabs(
+                listOf(
+                    MorphTab(0, Icons.Rounded.Image, "Images"), MorphTab(1, Icons.Rounded.Movie, "Video"),
+                    MorphTab(2, Icons.Rounded.MusicNote, "Audio"), MorphTab(3, Icons.Rounded.PhotoLibrary, "Recent"),
+                ),
+                tab, { tab = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp), fill = true,
+            )
             tabStates.SaveableStateProvider(tab) {
                 when (tab) {
                     0 -> ImageTab(images, snackbar, onShowFolder)
@@ -148,7 +148,7 @@ fun MediaToolsScreen(
                     else -> com.filex.app.ui.common.RecentGallery("media", onOpen, onLocate, onShowFolder)
                 }
             }
-        }
+        } }
     }
 }
 
@@ -205,11 +205,11 @@ private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String
         !t?.errors.isNullOrEmpty() -> "${Format.count(t?.errors.orEmpty().size, "problem")}: ${t?.errors?.first()}"
         else -> folder?.let(StorageRoots::shown)
     }
-    // Shown in the bottom bar right above the button that started the job (see ActionBar).
+    // Shown right above the button that started the job (see ActionBar).
     MediaResult.current = MediaDone(com.filex.app.ui.common.ToolResult(id, done, title, detail), if (done) folder else null, if (done) file else null, onShowFolder, locate)
 }
 
-/** The last finished job of the media tools, and the bottom bar's height (for the snackbar). */
+/** The last finished job of the media tools, and how high the floating button and what's above it are. */
 private object MediaResult {
     var current by mutableStateOf<MediaDone?>(null)
     var barHeight by mutableIntStateOf(0)
@@ -280,7 +280,11 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
             Icons.Rounded.Transform to "Change format: JPG, PNG or WebP",
             Icons.Rounded.LocationOff to "Remove where a photo was taken",
         ), "Add images") { picking = true } else {
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Box(Modifier.weight(1f)) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + actionRoom()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         com.filex.app.ui.common.HeroCard(Icons.Rounded.Image, if (files.isEmpty()) "Images" else "${files.size} image${if (files.size == 1) "" else "s"}", if (files.isEmpty()) "Resize, convert or clean up photos" else Format.size(totalSize)) {
             if (files.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(files, key = { it }) { p ->
@@ -381,11 +385,17 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                 supportingText = { Text(if (mode == ImgMode.STITCH) "Saved as first-image$suffix.jpg" else "photo.jpg → photo$suffix.${when (mode) { ImgMode.CONVERT -> if (job.format == ImageFormat.SAME) "jpg" else job.format.ext; ImgMode.TARGET -> "jpg"; else -> "jpg" }}") })
         }
     }
-    ActionBar {
-        Button(
+    ActionBar(Modifier.align(Alignment.BottomCenter)) {
+        val n = Format.count(files.size, "image")
+        FloatingButton(
+            when (mode) {
+                ImgMode.LOCATION -> "Remove location"; ImgMode.ALL_INFO -> "Remove info"; ImgMode.TARGET -> "Shrink $n"
+                ImgMode.CROP -> if (cropRatio == 0f) "Turn $n" else "Crop $n"; ImgMode.WATERMARK -> "Mark $n"; ImgMode.STITCH -> "Stitch $n"
+                ImgMode.DETAILS -> "Save details"; ImgMode.CONVERT -> "Convert $n"
+            },
             enabled = files.isNotEmpty() && !(mode == ImgMode.STITCH && files.size < 2) && !(mode == ImgMode.WATERMARK && markText.isBlank()) &&
                 !(mode == ImgMode.CROP && cropRatio == 0f && turn == 0 && !mirror),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            modifier = Modifier.weight(1f), icon = Icons.Rounded.AutoFixHigh, main = true,
             onClick = go@{
                 val list = files
                 val j = job; val strip = stripOnly; val stripKind = stripMode; val dir = outDir; val sfx = suffix
@@ -469,14 +479,8 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                     }, onShowFolder, app)
                 }
             },
-        ) {
-            Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp))
-            Text(when (mode) {
-                ImgMode.LOCATION -> "Remove location"; ImgMode.ALL_INFO -> "Remove info"; ImgMode.TARGET -> "Fit ${files.size}"
-                ImgMode.CROP -> "Crop ${files.size}"; ImgMode.WATERMARK -> "Watermark ${files.size}"; ImgMode.STITCH -> "Stitch ${files.size}"
-                ImgMode.DETAILS -> "Save details"; ImgMode.CONVERT -> "Convert ${files.size}"
-            })
-        }
+        )
+    }
     }
     }
     }
@@ -563,7 +567,11 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
             Icons.Rounded.ContentCut to "Trim the start and end",
             Icons.Rounded.MusicNote to "Save just the sound as MP3 or M4A",
         ), "Choose video") { picking = true } else {
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Box(Modifier.weight(1f)) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + actionRoom()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         com.filex.app.ui.common.HeroCard(Icons.Rounded.Movie, "Video", "Trim, shrink or take the sound out", tone = com.filex.app.ui.common.TileTone.TERTIARY) {
             val f = file
             if (f == null) Text("Pick a video to work on", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -697,15 +705,16 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         Card("Save to") { OutputRow(outDir) { pickingDir = true } }
         Text("Runs in the background: progress shows in Tasks and the notification.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    ActionBar {
-        Button(
+    ActionBar(Modifier.align(Alignment.BottomCenter)) {
+        FloatingButton(
+            action.label,
             // "This video has no sound": extracting it would only make an empty file.
             enabled = file != null && info != null && !((action == VideoAction.AUDIO || action == VideoAction.MUTE) && info?.hasAudio == false) &&
                 !(action == VideoAction.ROTATE && turn == 0 && !flip) &&
                 !(action == VideoAction.CROP && info?.let { com.filex.app.core.media.MediaEdits.crop(ratio, it.width, it.height) } == null) &&
                 !(action == VideoAction.WATERMARK && markText.isBlank() && markPic == null) &&
                 !(action == VideoAction.JOIN && clips.isEmpty()),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            modifier = Modifier.weight(1f), icon = Icons.Rounded.AutoFixHigh, main = true,
             onClick = go@{
                 val src = File(file!!)
                 val i = info!!
@@ -770,7 +779,8 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                 MediaJobs.started.tryEmit(id)
                 scope.launch { report(id, snackbar, folder.path, "Saved ${dest.name}", onShowFolder, app, dest.path, locate) }
             },
-        ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(action.label) }
+        )
+    }
     }
     }
     }
@@ -788,15 +798,17 @@ private fun time(ms: Long): String {
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
 
-/** The action button stays at the bottom, the same place on every tab. */
+/** The button that starts the job floats at the bottom, the same place on every tab; how the last one went stands above it. */
 @Composable
-private fun ActionBar(content: @Composable () -> Unit) {
+private fun ActionBar(modifier: Modifier, button: @Composable RowScope.() -> Unit) {
     val context = LocalContext.current
     // Kept while the result panel slides away, so its buttons don't vanish first.
     var lastDone by remember { mutableStateOf(MediaResult.current) }
     androidx.compose.runtime.SideEffect { MediaResult.current?.let { lastDone = it } }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.onSizeChanged { MediaResult.barHeight = it.height }) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { MediaResult.barHeight = 0 } }
+    FloatingActions(
+        modifier.onSizeChanged { MediaResult.barHeight = it.height },
+        above = {
             com.filex.app.ui.common.ResultStrip(MediaResult.current?.result, onDismiss = { MediaResult.current = null }) { _ ->
                 val d = MediaResult.current ?: lastDone ?: return@ResultStrip
                 val folder = d.folder ?: return@ResultStrip
@@ -813,11 +825,14 @@ private fun ActionBar(content: @Composable () -> Unit) {
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth()) { content() }
-        }
-    }
+        },
+        buttons = button,
+    )
 }
 
+/** How much of a tab's end its floating button covers (and the system's own bar). */
+@Composable
+private fun actionRoom() = with(androidx.compose.ui.platform.LocalDensity.current) { MediaResult.barHeight.toDp() }
 
 /** Tells the screen which job to show progress for. */
 private object MediaJobs {
@@ -879,7 +894,11 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
             Icons.Rounded.ContentCut to "Trim a ringtone or clip",
             Icons.Rounded.Movie to "Turn it into a video with a picture",
         ), "Choose audio") { picking = true } else {
-    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Box(Modifier.weight(1f)) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + actionRoom()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         com.filex.app.ui.common.HeroCard(Icons.Rounded.MusicNote, "Audio", "Convert, trim or turn into a video", tone = com.filex.app.ui.common.TileTone.SECONDARY) {
             val f = file
             if (f == null) Text("Pick a sound file to work on", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -979,10 +998,11 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         }
         Card("Save to") { OutputRow(outDir) { pickingDir = true } }
     }
-    ActionBar {
-        Button(
+    ActionBar(Modifier.align(Alignment.BottomCenter)) {
+        FloatingButton(
+            action.label,
             enabled = file != null && info != null && !(action == AudioAction.JOIN && clips.isEmpty()) && !(action == AudioAction.FADE && fadeIn == 0 && fadeOut == 0),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            modifier = Modifier.weight(1f), icon = Icons.Rounded.AutoFixHigh, main = true,
             onClick = go@{
                 val src = File(file!!)
                 val i = info!!
@@ -1091,7 +1111,8 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     }, onShowFolder, app, dest.path, locate)
                 }
             },
-        ) { Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp)); Text(action.label) }
+        )
+    }
     }
     }
     }
@@ -1111,7 +1132,7 @@ private fun ColumnScope.EmptyHero(icon: androidx.compose.ui.graphics.vector.Imag
     val cs = MaterialTheme.colorScheme
     val angle = com.filex.app.ui.theme.endless(0f, 360f, 24_000)
     Column(
-        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
+        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 16.dp + com.filex.app.ui.common.LocalTrayRoom.current),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Spacer(Modifier.weight(1f, fill = false).height(8.dp))

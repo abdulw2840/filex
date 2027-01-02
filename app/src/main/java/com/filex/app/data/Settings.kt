@@ -31,11 +31,8 @@ enum class TrayStyle(val label: String, val hint: String) {
 }
 /** The bar at the top of every screen. */
 enum class TopStyle(val label: String, val hint: String) {
-    FLAT("Flat", "From edge to edge"),
+    FLAT("Simple", "From edge to edge, as filex always had it"),
     FLOATING("Floating", "One rounded bar with room around it"),
-    PIECES("Separate pieces", "Menu, title and buttons each float alone"),
-    CENTERED("Centered", "The title stands in the middle"),
-    BIG("Big title", "A large title below the buttons"),
 }
 enum class SortBy { NAME, SIZE, DATE, TYPE }
 
@@ -60,6 +57,10 @@ data class Settings(
     val glass: Boolean = false,
     val trayStyle: TrayStyle = TrayStyle.PILL,
     val topStyle: TopStyle = TopStyle.FLAT,
+    /** Quick actions that float above the button bar while files are selected, and whether their names stand below the icons. */
+    val dock: Boolean = true,
+    val dockNames: Boolean = false,
+    val dockActions: List<DockAction> = DockAction.STANDARD,
     val dualPane: Boolean = true,
     val showHidden: Boolean = false,
     val thumbnails: Boolean = true,
@@ -105,6 +106,9 @@ class SettingsRepository(private val context: Context) {
         val glass = booleanPreferencesKey("glass")
         val trayStyle = stringPreferencesKey("tray_style")
         val topStyle = stringPreferencesKey("top_style")
+        val dock = booleanPreferencesKey("dock")
+        val dockNames = booleanPreferencesKey("dock_names")
+        val dockActions = stringPreferencesKey("dock_actions")
         val dual = booleanPreferencesKey("dual_pane")
         val hidden = booleanPreferencesKey("show_hidden")
         val thumbs = booleanPreferencesKey("thumbnails")
@@ -140,6 +144,9 @@ class SettingsRepository(private val context: Context) {
         glass = this[K.glass] ?: false,
         trayStyle = enumOr(this[K.trayStyle], TrayStyle.PILL),
         topStyle = enumOr(this[K.topStyle], TopStyle.FLAT),
+        dock = this[K.dock] ?: true,
+        dockNames = this[K.dockNames] ?: false,
+        dockActions = DockAction.read(this[K.dockActions]),
         dualPane = this[K.dual] ?: true,
         showHidden = this[K.hidden] ?: false,
         thumbnails = this[K.thumbs] ?: true,
@@ -204,7 +211,7 @@ class SettingsRepository(private val context: Context) {
             "confirm_delete" to 'b', "remember_folders" to 'b', "colors_from_picture" to 'b', "wallpaper_alpha" to 'f',
             "sort_by" to 's', "sort_asc" to 'b', "folders_first" to 'b', "bookmarks" to 'S', "fuzzy_search" to 'b',
             "pure_black" to 'b', "animations" to 'b', "opening_animation" to 'b', "theme_button" to 'b', "tools_layout" to 's', "accent" to 's',
-            "tray_style" to 's', "top_style" to 's', "glass" to 'b',
+            "tray_style" to 's', "top_style" to 's', "glass" to 'b', "dock" to 'b', "dock_names" to 'b', "dock_actions" to 's',
         )
     }
 
@@ -224,6 +231,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setGlass(v: Boolean) = context.store.edit { it[K.glass] = v }
     suspend fun setTrayStyle(v: TrayStyle) = context.store.edit { it[K.trayStyle] = v.name }
     suspend fun setTopStyle(v: TopStyle) = context.store.edit { it[K.topStyle] = v.name }
+    suspend fun setDock(v: Boolean) = context.store.edit { it[K.dock] = v }
+    suspend fun setDockNames(v: Boolean) = context.store.edit { it[K.dockNames] = v }
+    suspend fun setDockActions(v: List<DockAction>) = context.store.edit { it[K.dockActions] = DockAction.write(v) }
     suspend fun setThemeButton(v: Boolean) = context.store.edit { it[K.themeButton] = v }
     suspend fun setDualPane(v: Boolean) = context.store.edit { it[K.dual] = v }
     suspend fun setShowHidden(v: Boolean) = context.store.edit { it[K.hidden] = v }

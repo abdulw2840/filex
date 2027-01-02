@@ -3,6 +3,7 @@ package com.filex.app.ui.terminal
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.draw.drawBehind
 import com.filex.app.ui.common.drawCropped
+import com.filex.app.ui.common.wallpaper
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.DropdownMenu
 import com.filex.app.ui.common.AlertDialog
 import androidx.compose.runtime.*
@@ -299,7 +301,7 @@ private fun TerminalUnavailable(onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val cs = androidx.compose.material3.MaterialTheme.colorScheme
     androidx.compose.foundation.layout.Box(
-        Modifier.fillMaxSize().background(cs.surface).systemBarsPadding().padding(32.dp),
+        Modifier.fillMaxSize().background(cs.surface).wallpaper().systemBarsPadding().padding(32.dp),
         contentAlignment = androidx.compose.ui.Alignment.Center,
     ) {
         androidx.compose.foundation.layout.Column(

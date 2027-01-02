@@ -18,7 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,18 +44,23 @@ import com.filex.app.ui.common.TaskSheet
 import com.filex.app.ui.common.canBlur
 import com.filex.app.ui.common.joinedShape
 
-/** Settings → Appearance: how the bars at the top and the bottom look, each picked from a sheet with small pictures. */
+/** Settings → Appearance: how the bars at the top and the bottom look, each picked from a sheet with small pictures, and what the dock holds. */
 @Composable
 internal fun BarStyles(s: Settings, vm: BrowserViewModel) {
     var open by rememberSaveable { mutableIntStateOf(0) }
     Choice("Top bar", s.topStyle.label, { top(s.topStyle, it) }) { open = 1 }
     Choice("Button bar", s.trayStyle.label, { tray(s.trayStyle, it) }) { open = 2 }
+    Choice(
+        "Quick actions dock", if (!s.dock || s.dockActions.isEmpty()) "Off" else "${com.filex.app.util.Format.count(s.dockActions.size, "button")} above the bar while files are selected",
+        { dock(s.dock && s.dockActions.isNotEmpty(), it) },
+    ) { open = 3 }
     when (open) {
         1 -> StyleSheet("Top bar", "At the top of every screen", TopStyle.entries, s.topStyle, { it.label }, { it.hint }, { t, ink -> top(t, ink) }, vm::setTopStyle) { open = 0 }
         2 -> StyleSheet(
             "Button bar", "In the file browser, TeleDrive and the vault", TrayStyle.entries, s.trayStyle, { it.label },
             { if (it == TrayStyle.GLASS && !canBlur) "Slightly see-through. The blur needs Android 12." else it.hint }, { t, ink -> tray(t, ink) }, vm::setTrayStyle,
         ) { open = 0 }
+        3 -> com.filex.app.ui.browser.DockSheet(s, vm) { open = 0 }
     }
 }
 
@@ -136,16 +141,17 @@ private fun DrawScope.tray(t: TrayStyle, ink: Inks) {
     }
 }
 
+private fun DrawScope.dock(on: Boolean, ink: Inks) {
+    files(ink, 5f)
+    if (on) { piece(ink.bar, 18f, 27f, 56f, 12f, 6f); for (i in 0..4) dot(ink.main, 26f + i * 10f, 33f, 2.6f) }
+    piece(ink.bar, 6f, 42f, 80f, 13f, 6.5f)
+    for (i in 0..4) dot(ink.mark, 15f + i * 15.5f, 48.5f)
+}
+
 private fun DrawScope.top(t: TopStyle, ink: Inks) {
     fun name(x: Float, y: Float, w: Float, h: Float = 3f) = piece(ink.mark, x, y, w, h, h / 2f)
     when (t) {
         TopStyle.FLAT -> { piece(ink.bar, 0f, 0f, 92f, 16f, 0f); dot(ink.mark, 9f, 8f); name(17f, 6.5f, 30f); dot(ink.mark, 74f, 8f); dot(ink.mark, 83f, 8f); files(ink, 22f) }
         TopStyle.FLOATING -> { piece(ink.bar, 5f, 4f, 82f, 15f, 7.5f); dot(ink.mark, 13f, 11.5f); name(21f, 10f, 28f); dot(ink.mark, 70f, 11.5f); dot(ink.mark, 79f, 11.5f); files(ink, 24f) }
-        TopStyle.PIECES -> {
-            piece(ink.bar, 5f, 4f, 15f, 15f, 7.5f); dot(ink.mark, 12.5f, 11.5f); piece(ink.bar, 23f, 4f, 39f, 15f, 7.5f); name(30f, 10f, 22f)
-            piece(ink.bar, 65f, 4f, 22f, 15f, 7.5f); dot(ink.mark, 72f, 11.5f); dot(ink.mark, 80f, 11.5f); files(ink, 24f)
-        }
-        TopStyle.CENTERED -> { piece(ink.bar, 0f, 0f, 92f, 16f, 0f); dot(ink.mark, 9f, 8f); name(31f, 6.5f, 30f); dot(ink.mark, 83f, 8f); files(ink, 22f) }
-        TopStyle.BIG -> { piece(ink.bar, 0f, 0f, 92f, 26f, 0f); dot(ink.mark, 9f, 7f); dot(ink.mark, 74f, 7f); dot(ink.mark, 83f, 7f); name(8f, 15f, 44f, 5f); files(ink, 32f) }
     }
 }

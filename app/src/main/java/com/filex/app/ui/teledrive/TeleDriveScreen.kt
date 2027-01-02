@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.DropdownMenu
 import com.filex.app.ui.common.AlertDialog
 import com.filex.app.ui.common.TopAppBar
@@ -363,7 +364,7 @@ private fun DriveBrowser(
             } else {
                 TopAppBar(
                     title = {
-                        Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
+                        Column {
                             Text(if (folder == "/") "TeleDrive" else DrivePaths.name(folder), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (folder != "/") chat?.let {
                                 Text(it.title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -391,13 +392,7 @@ private fun DriveBrowser(
             }
         },
         floatingActionButton = {
-            if (!selecting && !uploading) {
-                ExtendedFloatingActionButton(
-                    onClick = { dialog = DriveDialog.Upload },
-                    icon = { Icon(Icons.Rounded.CloudUpload, null) },
-                    text = { Text("Upload") },
-                )
-            }
+            if (!selecting && !uploading) com.filex.app.ui.common.MainButton(Icons.Rounded.CloudUpload, "Upload") { dialog = DriveDialog.Upload }
         },
         bottomBar = {
             when {

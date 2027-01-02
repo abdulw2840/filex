@@ -20,8 +20,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.filex.app.data.ThemeMode
+import com.filex.app.ui.common.WallpaperState
+import com.filex.app.ui.common.softPicture
 
-private val Dark = darkColorScheme(
+internal val Dark = darkColorScheme(
     primary = Color(0xFFA8C7FA), onPrimary = Color(0xFF062E6F),
     primaryContainer = Color(0xFF0842A0), onPrimaryContainer = Color(0xFFD3E3FD),
     secondary = Color(0xFFBFC6DC), secondaryContainer = Color(0xFF3F4759),
@@ -32,7 +34,7 @@ private val Dark = darkColorScheme(
     surfaceContainerHighest = Color(0xFF33353A),
 )
 
-private val Light = lightColorScheme(
+internal val Light = lightColorScheme(
     primary = Color(0xFF0B57D0), onPrimary = Color.White,
     primaryContainer = Color(0xFFD3E3FD), onPrimaryContainer = Color(0xFF041E49),
     secondary = Color(0xFF565F71), secondaryContainer = Color(0xFFDAE2F9),
@@ -76,14 +78,21 @@ fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = n
     }
     val own = androidx.compose.runtime.remember(accent, dark) { accentScheme(accent, dark) } ?: if (dark) Dark else Light
     val fromPicture = androidx.compose.runtime.remember(seed, dark) { seed?.let { com.materialkolor.dynamicColorScheme(seedColor = Color(it), isDark = dark) } }
-    val base = when {
-        picture != null && fromPicture != null -> fromPicture
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        else -> own
+    // Kept while nothing about them changes: new colours have every page built again.
+    val phone = androidx.compose.runtime.remember(ctx, androidx.compose.ui.platform.LocalConfiguration.current, dynamicColor, dark) {
+        if (!dynamicColor || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) null else if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
     }
-    val solid = if (dark && pureBlack) base.pureBlack() else base
-    val scheme = if (look.glass) solid.glass(dark) else solid
+    val base = if (picture != null && fromPicture != null) fromPicture else phone ?: own
+    val plain = androidx.compose.runtime.remember(base, dark, pureBlack) { if (dark && pureBlack) base.pureBlack() else base }
+    // The background picture is looked at once: how it reads under text, and softened for the glass theme.
+    val path = WallpaperState.path
+    androidx.compose.runtime.LaunchedEffect(path) { WallpaperState.soft = if (path.isEmpty()) null else softPicture(ctx.applicationContext, path) }
+    val tone = WallpaperState.soft?.takeIf { it.path == path }?.tone
+    val scheme = androidx.compose.runtime.remember(plain, look.glass, dark) { if (look.glass) plain.glass(dark) else plain }
+    val wish = if (look.glass && tone != null) WallpaperState.alpha else 0f
+    val solid = androidx.compose.runtime.remember(scheme, tone, wish) {
+        if (look.glass) scheme.solidOn(scheme.ground(tone, scheme.pictureStrength(wish, tone, glass = true))) else plain
+    }
     MaterialExpressiveTheme(
         colorScheme = scheme,
         motionScheme = MotionScheme.expressive(),
@@ -101,7 +110,7 @@ fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = n
  * True black behind everything (AMOLED pixels switch off). Cards and sheets keep a faint tint of the theme's
  * own colour, so the layering stays visible and dynamic / picture colours still show through.
  */
-private fun androidx.compose.material3.ColorScheme.pureBlack(): androidx.compose.material3.ColorScheme {
+internal fun androidx.compose.material3.ColorScheme.pureBlack(): androidx.compose.material3.ColorScheme {
     fun dim(c: Color, keep: Float) = androidx.compose.ui.graphics.lerp(Color.Black, c, keep)
     return copy(
         background = Color.Black, surface = Color.Black, surfaceDim = Color.Black,

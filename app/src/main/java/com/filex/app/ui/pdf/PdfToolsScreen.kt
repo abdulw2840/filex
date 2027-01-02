@@ -65,12 +65,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
+import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.Tab
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.TextButton
 import com.filex.app.ui.common.TopAppBar
+import com.filex.app.ui.common.FloatingActions
+import com.filex.app.ui.common.FloatingButton
+import com.filex.app.ui.common.FloatingCard
+import com.filex.app.ui.common.LocalTrayRoom
+import com.filex.app.ui.common.UnderTray
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -186,7 +191,7 @@ fun PdfToolsScreen(
             TopAppBar(
                 navigationIcon = { IconButton(onClick = ::close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = {
-                    Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
+                    Column {
                         Text(ws?.tool?.title ?: if (homeTab == 1) "Recent" else "PDF tools", maxLines = 1)
                         Text(
                             ws?.tool?.subtitle ?: if (preselected.isNotEmpty()) "${com.filex.app.util.Format.count(preselected.size, "file")} selected" else "Offline, nothing leaves your phone",
@@ -197,48 +202,45 @@ fun PdfToolsScreen(
             )
         },
         bottomBar = { ws?.let { w ->
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
-                Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    // The finished job's result, right above the button that started it.
-                    PdfResult(
-                        finished?.takeIf { it.id == runId && shownResult != it.id && !(running?.isActive ?: false) }, results, context,
-                        onShowFolder = { dir -> shownResult = finished?.id; onShowFolder(dir) },
-                    ) { shownResult = finished?.id }
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp)) }
-                    val r = running
-                    if (r != null && r.isActive) {
-                        // Progress lives here, always visible, however long the page list is.
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(r.currentName.ifEmpty { "Working…" }, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(6.dp))
-                                LinearWavyProgressIndicator(progress = { r.progress ?: 0f }, modifier = Modifier.fillMaxWidth())
-                            }
-                            TextButton(onClick = { graph.operations.cancel(r.id) }) { Text("Cancel") }
+            FloatingActions(above = {
+                // The finished job's result, right above the button that started it.
+                PdfResult(
+                    finished?.takeIf { it.id == runId && shownResult != it.id && !(running?.isActive ?: false) }, results, context,
+                    onShowFolder = { dir -> shownResult = finished?.id; onShowFolder(dir) },
+                ) { shownResult = finished?.id }
+                error?.let { FloatingCard { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) } }
+            }) {
+                val r = running
+                // Progress lives here, always visible, however long the page list is.
+                if (r != null && r.isActive) FloatingCard(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(r.currentName.ifEmpty { "Working…" }, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(6.dp))
+                            LinearWavyProgressIndicator(progress = { r.progress ?: 0f }, modifier = Modifier.fillMaxWidth())
                         }
-                    } else Button(
-                        modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(20.dp),
-                        onClick = {
-                            error = null
-                            // Validate the options first (same factory, throwaway target), then ask where to save.
-                            try {
-                                (w.factory ?: throw IllegalArgumentException("Not ready")).invoke(File(w.outDir, "check.pdf"), File(w.outDir), "check")
-                                askSave = true
-                            } catch (e: IllegalArgumentException) {
-                                error = e.message
-                            }
-                        },
-                    ) { Text(w.tool.title) }
+                        TextButton(onClick = { graph.operations.cancel(r.id) }) { Text("Cancel") }
+                    }
+                } else FloatingButton(w.tool.title, Modifier.weight(1f), main = true) {
+                    error = null
+                    // Validate the options first (same factory, throwaway target), then ask where to save.
+                    try {
+                        (w.factory ?: throw IllegalArgumentException("Not ready")).invoke(File(w.outDir, "check.pdf"), File(w.outDir), "check")
+                        askSave = true
+                    } catch (e: IllegalArgumentException) {
+                        error = e.message
+                    }
                 }
             }
         } },
-    ) { padding ->
+    ) { padding -> UnderTray(padding) { rest ->
         val w = ws
-        if (w == null) Column(Modifier.padding(padding).fillMaxSize()) {
+        if (w == null) Column(Modifier.padding(rest).fillMaxSize()) {
             if (homeTab == 1) com.filex.app.ui.common.RecentGallery("pdf", onOpen, onLocate, onShowFolder)
             else LazyVerticalGrid(
                 GridCells.Fixed(2), Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + LocalTrayRoom.current),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(span = { GridItemSpan(2) }) { LiveCard(onLive) }
                 item(span = { GridItemSpan(2) }) {
@@ -272,15 +274,14 @@ fun PdfToolsScreen(
         } else {
             w.Observe()
             Column(
-                Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.padding(rest).fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + LocalTrayRoom.current),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (!w.tool.multiInput) SingleInputCard(w) { pick = Pick.PRIMARY }
                 ToolPanel(w) { pick = when (w.tool) { PdfTool.WATERMARK -> Pick.STAMP; PdfTool.INSERT_PAGES -> Pick.EXTRA; else -> Pick.MORE } }
-                Spacer(Modifier.height(8.dp))
             }
         }
-    }
+    } }
 
     val w = ws
     if (w != null && askSave) SaveAsDialog(w, onBrowse = { pick = Pick.FOLDER }, onDismiss = { askSave = false }) {

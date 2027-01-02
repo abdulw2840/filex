@@ -1,6 +1,7 @@
 package com.filex.app.ui.common
 
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -91,7 +92,7 @@ fun Modifier.glass(shape: Shape): Modifier {
     val behind = LocalBehind.current
     val back = rememberBackdrop()
     val tint = LocalSolid.current.surfaceContainerHigh
-    val edge = cs.onSurface.copy(alpha = 0.16f)
+    val edge = glassEdge() ?: BorderStroke(1.dp, cs.onSurface.copy(alpha = 0.14f))
     val soft = with(LocalDensity.current) { 20.dp.toPx() }
     val blurred = rememberGraphicsLayer()
     val effect = remember(soft) { BlurEffect(soft, soft, TileMode.Clamp) }
@@ -107,7 +108,7 @@ fun Modifier.glass(shape: Shape): Modifier {
                 translate(-at.x, -at.y) { back(Size(from.size.width.toFloat(), from.size.height.toFloat())); drawLayer(source) }
             }
             drawLayer(blurred)
-            drawRect(tint.copy(alpha = 0.62f))
+            drawRect(tint.copy(alpha = 0.60f))
         } else drawRect(tint.copy(alpha = 0.94f))
-    }.border(1.dp, edge, shape)
+    }.border(edge, shape)
 }

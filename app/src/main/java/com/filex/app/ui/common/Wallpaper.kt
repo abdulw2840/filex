@@ -11,15 +11,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.luminance
 import com.filex.app.ui.theme.LocalLook
+import com.filex.app.ui.theme.pictureStrength
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
@@ -28,6 +32,9 @@ import androidx.compose.ui.unit.dp
 object WallpaperState {
     var path by mutableStateOf("")
     var alpha by mutableFloatStateOf(0.35f)
+
+    /** The picture softened, and what it's like under text; null while it's being looked at, or without one. */
+    var soft by mutableStateOf<SoftPicture?>(null)
 
     /** Something is drawn behind the pages: the picture, or the soft colours of the glass theme. */
     val on: Boolean
@@ -43,18 +50,35 @@ fun Modifier.wallpaper(): Modifier {
     return this.drawBehind { back(size) }
 }
 
-/** What's behind a page of the given size. Glass over a page draws it once more, to blur it. */
+/** How strongly the picture shows right now: what the user chose, or as much of it as still lets everything be read. */
+@Composable
+internal fun pictureStrength(): Float {
+    val cs = MaterialTheme.colorScheme
+    val tone = WallpaperState.soft?.tone; val wish = WallpaperState.alpha; val glass = LocalLook.current.glass
+    return remember(cs, tone, wish, glass) { cs.pictureStrength(wish, tone, glass) }
+}
+
+/**
+ * What's behind a page of the given size. With a picture, the glass theme shows it softened, as through frosted glass: then
+ * everything on the page is a pane over the same soft picture. Glass over a page draws this once more, to blur it.
+ */
 @Composable
 internal fun rememberBackdrop(): DrawScope.(Size) -> Unit {
     val cs = MaterialTheme.colorScheme
     val p = WallpaperState.path
-    val alpha = WallpaperState.alpha
-    val painter = if (p.isEmpty()) null else rememberWallpaperPainter(p)
     val glass = LocalLook.current.glass
+    val soft = WallpaperState.soft?.takeIf { it.path == p }
+    val alpha = pictureStrength()
+    val painter = when {
+        p.isEmpty() || glass && soft == null -> null
+        glass -> remember(soft) { BitmapPainter(soft!!.image, filterQuality = FilterQuality.Medium) }
+        else -> rememberWallpaperPainter(p)
+    }
     return { area ->
         drawRect(cs.background, size = area)
         if (painter != null) drawCropped(painter, alpha, area)
-        else if (glass) {
+        // True black stays true black: the panes alone are the glass there.
+        else if (glass && p.isEmpty() && cs.background != Color.Black) {
             // As strong as it can be with small text still easy to read right on it.
             val dark = cs.background.luminance() < 0.5f
             val far = maxOf(area.width, area.height * 0.62f)
@@ -116,7 +140,7 @@ fun FxPullToRefresh(
         // A small bubble that slides down with the finger (the stock one is too big).
         indicator = {
             val f = if (isRefreshing) 1f else st.distanceFraction.coerceIn(0f, 1f)
-            if (f > 0f) androidx.compose.material3.Surface(
+            if (f > 0f) com.filex.app.ui.common.Surface(
                 shape = androidx.compose.foundation.shape.CircleShape,
                 color = com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHigh, shadowElevation = 3.dp,
                 modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter).graphicsLayer {

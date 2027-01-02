@@ -20,8 +20,9 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.ModalBottomSheet
-import androidx.compose.material3.Surface
+import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -42,10 +43,10 @@ internal class SheetGroup(val title: String, val actions: List<SheetAction>)
 
 /**
  * Everything that can be done with what's selected and has no button of its own in the bar: where it can go as four big
- * buttons, the rest in small groups by what it's for. Groups with nothing in them aren't there.
+ * buttons, the rest in small groups by what it's for. Groups with nothing in them aren't there. [last] stands alone at the end.
  */
 @Composable
-internal fun SelectionSheet(items: List<FileItem>, send: List<SheetAction>, groups: List<SheetGroup>, onDismiss: () -> Unit) {
+internal fun SelectionSheet(items: List<FileItem>, send: List<SheetAction>, groups: List<SheetGroup>, last: SheetAction, onDismiss: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
@@ -59,6 +60,9 @@ internal fun SelectionSheet(items: List<FileItem>, send: List<SheetAction>, grou
                     Text(g.title, style = MaterialTheme.typography.labelLarge, color = cs.primary, modifier = Modifier.padding(start = 4.dp))
                     BalancedGrid { g.actions.forEach { a -> Small(a) { onDismiss(); a.run() } } }
                 }
+            }
+            TextButton(onClick = { onDismiss(); last.run() }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Icon(last.icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(last.label)
             }
         }
     }

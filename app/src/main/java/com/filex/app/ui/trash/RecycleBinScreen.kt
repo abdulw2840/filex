@@ -11,9 +11,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.DropdownMenu
 import com.filex.app.ui.common.AlertDialog
 import com.filex.app.ui.common.TopAppBar
+import com.filex.app.ui.common.LocalTrayRoom
+import com.filex.app.ui.common.Tray
+import com.filex.app.ui.common.TrayItem
+import com.filex.app.ui.common.TrayTone
+import com.filex.app.ui.common.UnderTray
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,10 +96,10 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
             TopAppBar(
                 title = {
                     if (selected.isNotEmpty()) Text("${selected.size} selected")
-                    else Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
+                    else Column {
                         Text("Recycle bin")
                         Text(
-                            "${list.size} item${if (list.size == 1) "" else "s"} · ${Format.size(list.sumOf { it.size })}" +
+                            "${Format.count(list.size, "item")} · ${Format.size(list.sumOf { it.size })}" +
                                 (if (bin.retentionDays > 0) " · kept ${Format.count(bin.retentionDays, "day")}" else ""),
                             style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
                         )
@@ -110,16 +116,15 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
             )
         },
         bottomBar = {
-            if (selected.isNotEmpty()) Surface(color = cs.surfaceContainer) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { confirm = sel }, enabled = !running, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.DeleteForever, null); Spacer(Modifier.width(6.dp)); Text("Delete")
-                    }
-                    Button(onClick = { run(OpKind.RESTORE, sel, "Restored ${Format.count(sel.size, "item")}") { bin.restore(sel, this) } }, enabled = !running, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Restore, null); Spacer(Modifier.width(6.dp)); Text("Restore")
-                    }
-                }
-            }
+            if (selected.isNotEmpty()) Tray(
+                listOf(
+                    TrayItem(Icons.Rounded.Restore, "Restore", enabled = !running) {
+                        run(OpKind.RESTORE, sel, "Restored ${Format.count(sel.size, "item")}") { bin.restore(sel, this) }
+                    },
+                    TrayItem(Icons.Rounded.DeleteForever, "Delete for good", "Delete", TrayTone.DANGER, enabled = !running) { confirm = sel },
+                ),
+                names = true,
+            )
         },
     ) { pad ->
         when {
@@ -136,7 +141,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
                     style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
                 )
             }
-            else -> LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
+            else -> UnderTray(pad) { rest -> LazyColumn(Modifier.padding(rest).fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp + LocalTrayRoom.current)) {
                 items(list, key = { it.id }) { e ->
                     val on = e.id in selected
                     val toggle = { selected = if (on) selected - e.id else selected + e.id }
@@ -174,7 +179,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
                         }
                     }
                 }
-            }
+            } }
         }
     }
 

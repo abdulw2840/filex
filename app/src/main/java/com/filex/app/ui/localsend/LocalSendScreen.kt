@@ -1,7 +1,7 @@
 package com.filex.app.ui.localsend
 
 import com.filex.app.ui.common.scrolls
-import androidx.compose.material3.Surface
+import com.filex.app.ui.common.Surface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material3.HorizontalDivider
@@ -35,6 +35,10 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import com.filex.app.ui.common.AlertDialog
 import com.filex.app.ui.common.TopAppBar
+import com.filex.app.ui.common.LocalTrayRoom
+import com.filex.app.ui.common.MorphTab
+import com.filex.app.ui.common.MorphTabs
+import com.filex.app.ui.common.UnderTray
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,7 +155,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
             TopAppBar(
                 navigationIcon = { IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = {
-                    Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
+                    Column {
                         Text("LocalSend", fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(
                             "$ip:${com.filex.app.core.localsend.LocalSend.PORT} · " + if (running) "receiving" else "offline",
@@ -167,21 +171,20 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                 },
             )
         },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(tab == 0, { tab = 0 }, icon = { Icon(Icons.Rounded.Download, null) }, label = { Text("Receive", maxLines = 1) })
-                NavigationBarItem(tab == 1, { tab = 1 }, icon = {
-                    BadgedBox(badge = { if (files.isNotEmpty()) Badge { Text("${files.size}") } }) { Icon(Icons.Rounded.Upload, null) }
-                }, label = { Text("Send", maxLines = 1) })
-                NavigationBarItem(tab == 2, { tab = 2 }, icon = { Icon(Icons.Rounded.Settings, null) }, label = { Text("Settings", maxLines = 1) })
-            }
-        },
-    ) { pad ->
+    ) { pad -> UnderTray(pad) { rest -> Column(Modifier.padding(rest).fillMaxSize()) {
+      MorphTabs(
+          listOf(
+              MorphTab(0, Icons.Rounded.Download, "Receive", if (running) "On" else "Off", "Receive"),
+              MorphTab(1, Icons.Rounded.Upload, "Send", if (files.isEmpty()) "Nothing picked" else Format.count(files.size, "item"), if (files.isEmpty()) "Send" else "Send ${files.size}"),
+              MorphTab(2, Icons.Rounded.Settings, "Settings"),
+          ),
+          tab, { tab = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp), fill = true,
+      )
       // Pull down on the Send tab to look for devices again.
-      com.filex.app.ui.common.FxPullToRefresh(isRefreshing = tab == 1 && scanning, onRefresh = { if (tab == 1) scanNow() }, modifier = Modifier.padding(pad).fillMaxSize()) {
+      com.filex.app.ui.common.FxPullToRefresh(isRefreshing = tab == 1 && scanning, onRefresh = { if (tab == 1) scanNow() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + LocalTrayRoom.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Live transfers, on every tab.
@@ -293,7 +296,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                         Card("Selection") {
                             if (files.isEmpty()) Text("Nothing selected yet.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                             else {
-                                Text("${files.size} item${if (files.size == 1) "" else "s"}", style = MaterialTheme.typography.bodyMedium)
+                                Text(Format.count(files.size, "item"), style = MaterialTheme.typography.bodyMedium)
                                 androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     items(files, key = { it }) { p ->
                                         InputChip(selected = false, onClick = { files = files - p },
@@ -409,7 +412,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
             }
         }
       }
-    }
+    } } }
 
     // ---------------------------------------------------------------- dialogs
     if (picking) FilePickerDialog(graph.fs, StorageRoots.internal, emptySet(), multiple = true, title = "Files to send", onDismiss = { picking = false }, memoryKey = "localsend") { p ->
@@ -523,7 +526,7 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
     AlertDialog(
         onDismissRequest = {},
         icon = { Icon(Icons.Rounded.Download, null) },
-        title = { Text("${o.sender.alias} wants to send you ${o.files.size} file${if (o.files.size == 1) "" else "s"}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+        title = { Text("${o.sender.alias} wants to send you ${Format.count(o.files.size, "file")}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (o.doubtful) Doubt()

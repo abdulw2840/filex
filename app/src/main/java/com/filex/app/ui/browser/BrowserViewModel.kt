@@ -462,13 +462,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openLocalSend(paths: List<String>) {
         if (serverListGuard(null, paths)) return
-        activePane.clearSelection()
         fromServer(paths) { go(Screen.LocalSend(it)) }
     }
 
     fun openMediaTools(paths: List<String>) {
         if (serverListGuard(null, paths)) return
-        activePane.clearSelection()
         fromServer(paths) { go(Screen.MediaTools(it)) }
     }
 
@@ -478,7 +476,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             say("Files on a server can't go into the vault directly: copy them to this phone first")
             return
         }
-        activePane.clearSelection()
         go(Screen.Vault(paths))
     }
 
@@ -489,7 +486,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun openScreen(s: Screen) { go(s) }
     fun openTeleDrive(uploadPaths: List<String> = emptyList()) {
         if (serverListGuard(null, uploadPaths)) return
-        activePane.clearSelection()
         if (uploadPaths.isEmpty()) { go(Screen.TeleDrive(com.filex.app.ui.teledrive.DriveRequest.Browse)); return }
         // Files on a server go to TeleDrive from a downloaded copy.
         fromServer(uploadPaths) { go(Screen.TeleDrive(com.filex.app.ui.teledrive.DriveRequest.UploadPaths(it))) }
@@ -1017,7 +1013,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** Extracts into a folder the user picked, inside a sub-folder named after the archive. */
     fun extractTo(item: FileItem, dest: String, intoFolder: Boolean = true, deleteAfter: Boolean = false) {
         if (readOnlyGuard(dest) || serverListGuard(dest, listOf(item.path))) return
-        activePane.clearSelection()
         val folder = if (intoFolder) archiveBaseName(item.name) else null
         viewModelScope.launch(failed) {
             // On a server: the archive reader needs the file on this phone, so it's downloaded first (with progress).
@@ -1178,7 +1173,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             say("With files on a server, pick ZIP (one file); other formats need the files on this phone")
             return
         }
-        activePane.clearSelection()
         viewModelScope.launch(failed) { compressGroups(paths, o, dir) }
     }
 
@@ -1441,7 +1435,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun toolTask(title: String, dir: String, body: suspend com.filex.app.core.ops.TaskContext.() -> Unit) {
         if (readOnlyGuard(dir)) return
-        panes.forEach { it.clearSelection() }
         show(operations.custom(com.filex.app.core.ops.OpKind.TOOL, title, dir) { body(); touched(dir) })
     }
 
@@ -1476,7 +1469,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun swapNames(a: String, b: String) = viewModelScope.launch(failed) {
         if (readOnlyGuard(a, b) || localOnlyGuard(a, b)) return@launch
-        panes.forEach { it.clearSelection() }
         val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.swapNames(File(a), File(b)) } }
         panes.forEach { it.refresh() }
         say(r.exceptionOrNull()?.message ?: "Names swapped")
@@ -1485,7 +1477,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun createSymlink(target: String, name: String) = viewModelScope.launch(failed) {
         val dir = activePane.path
         if (readOnlyGuard(dir) || localOnlyGuard(dir, target)) return@launch
-        panes.forEach { it.clearSelection() }
         val r = withContext(Dispatchers.IO) { runCatching { com.filex.app.core.tools.FileTools.symlink(File(target), File(dir), name, com.filex.app.core.apps.RootShell.privileged()) } }
         panes.forEach { it.refresh() }
         say(r.exceptionOrNull()?.message ?: "Link created")
@@ -1515,7 +1506,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             .setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(context, com.filex.app.R.mipmap.ic_launcher))
             .setIntent(intent)
             .build()
-        panes.forEach { it.clearSelection() }
         val ok = androidx.core.content.pm.ShortcutManagerCompat.isRequestPinShortcutSupported(context) &&
             androidx.core.content.pm.ShortcutManagerCompat.requestPinShortcut(context, info, null)
         if (!ok) say("Your home screen doesn't accept shortcuts")
@@ -1634,6 +1624,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setGlass(v: Boolean) = saveSetting { it.setGlass(v) }
     fun setTrayStyle(v: com.filex.app.data.TrayStyle) = saveSetting { it.setTrayStyle(v) }
     fun setTopStyle(v: com.filex.app.data.TopStyle) = saveSetting { it.setTopStyle(v) }
+    fun setDock(v: Boolean) = saveSetting { it.setDock(v) }
+    fun setDockNames(v: Boolean) = saveSetting { it.setDockNames(v) }
+    fun setDockActions(v: List<com.filex.app.data.DockAction>) = saveSetting { it.setDockActions(v) }
     fun setThemeButton(v: Boolean) = saveSetting { it.setThemeButton(v) }
     fun setAccent(id: String) = saveSetting { it.setColors(id, fromPhone = false, fromPicture = false) }
     fun setColorsFromPhone() = saveSetting { it.setColors(null, fromPhone = true, fromPicture = false) }
@@ -1678,6 +1671,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun toggleBookmark(path: String) = saveSetting { it.toggleBookmark(path) }
+    /** From a menu or the dock. What it did is said: the folder itself looks the same afterwards. */
+    fun bookmark(path: String) {
+        val had = path in settings.value.bookmarks
+        toggleBookmark(path)
+        say(if (had) "Bookmark removed" else "Bookmarked: you'll find it in the side menu")
+    }
 }
 
 /** Where copies of files from servers are kept in the cache (for viewers, other apps and tools). */

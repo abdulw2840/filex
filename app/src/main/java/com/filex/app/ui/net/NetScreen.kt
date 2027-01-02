@@ -16,9 +16,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.DropdownMenu
 import com.filex.app.ui.common.AlertDialog
 import com.filex.app.ui.common.TopAppBar
+import com.filex.app.ui.common.FloatingActions
+import com.filex.app.ui.common.FloatingButton
+import com.filex.app.ui.common.LocalTrayRoom
+import com.filex.app.ui.common.MainButton
+import com.filex.app.ui.common.MorphTab
+import com.filex.app.ui.common.MorphTabs
+import com.filex.app.ui.common.UnderTray
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -126,22 +134,21 @@ fun NetScreen(page: com.filex.app.ui.Screen.Net, onClose: () -> Unit, onOpenServ
             )
         },
         floatingActionButton = {
-            if (tab == 0 && servers.isNotEmpty()) ExtendedFloatingActionButton(
-                onClick = { editing = Edit(null, null) },
-                icon = { Icon(Icons.Rounded.Add, null) }, text = { Text("Add server") },
-            )
+            if (tab == 0 && servers.isNotEmpty()) MainButton(Icons.Rounded.Add, "Add server") { editing = Edit(null, null) }
         },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(tab == 0, { tab = 0 }, icon = { Icon(Icons.Rounded.Dns, null) }, label = { Text("Servers", maxLines = 1) })
-                NavigationBarItem(tab == 1, { tab = 1 }, icon = { Icon(Icons.Rounded.WifiTethering, null) }, label = { Text("Share this phone", maxLines = 1) })
-            }
-        },
-    ) { pad ->
+    ) { pad -> UnderTray(pad) { rest -> Column(Modifier.padding(rest).fillMaxSize()) {
+        val sharing by graph.share.state.collectAsState()
+        MorphTabs(
+            listOf(
+                MorphTab(0, Icons.Rounded.Dns, "Servers", if (servers.isEmpty()) "None yet" else "${servers.size} saved", "Servers"),
+                MorphTab(1, Icons.Rounded.WifiTethering, "Share this phone", if (sharing.running) "On" else "Off", "Share"),
+            ),
+            tab, { tab = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), fill = true,
+        )
         when (tab) {
             0 -> LazyColumn(
-                Modifier.padding(pad).fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+                Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 88.dp + LocalTrayRoom.current),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (servers.isEmpty()) item("empty") {
@@ -182,9 +189,9 @@ fun NetScreen(page: com.filex.app.ui.Screen.Net, onClose: () -> Unit, onOpenServ
                     )
                 }
             }
-            else -> SharePage(Modifier.padding(pad).consumeWindowInsets(pad), ::say)
+            else -> SharePage(Modifier.weight(1f).consumeWindowInsets(pad), ::say)
         }
-    }
+    } } }
 }
 
 /** [server] null = a new one ([url]: an address to start from; [scanned]: read from a QR code elsewhere). [scan]: opens the scanner first. */
@@ -476,27 +483,22 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
         },
         bottomBar = {
             // Lifted above the keyboard; the test result sits here, always in view.
-            Surface(color = cs.surfaceContainer) {
-                Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    com.filex.app.ui.theme.Unfold(test != null) { TestCard(test, startPath, onRefuse = { test = null }, onTrust = { r ->
-                        trusted = r.ask.fingerprint
-                        trustedFor = r.address
-                        runTest()
-                    }) }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedButton(onClick = ::runTest, enabled = test != TestResult.Running, modifier = Modifier.weight(1f)) { Text("Test") }
-                        Button(
-                            onClick = {
-                                tried = true
-                                if (!valid) return@Button
-                                val s = build()
-                                scope.launch {
-                                    val err = withContext(Dispatchers.IO) { runCatching { store.save(s, keyBytes, dropKey && keyBytes == null) }.exceptionOrNull() }
-                                    if (err == null) onClose(s) else test = TestResult.Failed(err.message ?: "Couldn't save")
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) { Text(if (initial == null && updating) "Update" else "Save") }
+            FloatingActions(above = {
+                com.filex.app.ui.theme.Unfold(test != null) { TestCard(test, startPath, onRefuse = { test = null }, onTrust = { r ->
+                    trusted = r.ask.fingerprint
+                    trustedFor = r.address
+                    runTest()
+                }) }
+            }) {
+                FloatingButton("Test", Modifier.weight(1f), Icons.Rounded.NetworkCheck, enabled = test != TestResult.Running, onClick = ::runTest)
+                FloatingButton(if (initial == null && updating) "Update" else "Save", Modifier.weight(1.6f), Icons.Rounded.Check, main = true) {
+                    tried = true
+                    if (valid) {
+                        val s = build()
+                        scope.launch {
+                            val err = withContext(Dispatchers.IO) { runCatching { store.save(s, keyBytes, dropKey && keyBytes == null) }.exceptionOrNull() }
+                            if (err == null) onClose(s) else test = TestResult.Failed(err.message ?: "Couldn't save")
+                        }
                     }
                 }
             }
@@ -504,8 +506,8 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
     ) { pad ->
         // A plain scrolling column (not a lazy list): a field being typed in is never dropped when the keyboard
         // opens, and the focused field is scrolled into view by itself.
-        Column(
-            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        UnderTray(pad) { rest -> Column(
+            Modifier.padding(rest).fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + LocalTrayRoom.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FilledTonalButton(onClick = { scanning = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
@@ -661,7 +663,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                     }
                 }
             }
-        }
+        } }
     }
 }
 
@@ -672,24 +674,24 @@ private fun TestCard(shown: TestResult?, startPath: String, onRefuse: () -> Unit
     var test by remember { mutableStateOf(shown) }
     if (shown != null) test = shown
     when (val r = test) {
-        TestResult.Running -> Surface(shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        TestResult.Running -> Surface(shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerHigh, shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 LoadingIndicator(Modifier.size(32.dp)); Spacer(Modifier.width(12.dp)); Text("Connecting…")
             }
         }
-        is TestResult.Ok -> Surface(shape = RoundedCornerShape(20.dp), color = cs.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
+        is TestResult.Ok -> Surface(shape = RoundedCornerShape(20.dp), color = cs.tertiaryContainer, shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.CheckCircle, null, tint = cs.onTertiaryContainer); Spacer(Modifier.width(12.dp))
                 Text("Connected. It opens in ${startPath.ifBlank { r.home }}.", color = cs.onTertiaryContainer)
             }
         }
-        is TestResult.Failed -> Surface(shape = RoundedCornerShape(20.dp), color = cs.errorContainer, modifier = Modifier.fillMaxWidth()) {
+        is TestResult.Failed -> Surface(shape = RoundedCornerShape(20.dp), color = cs.errorContainer, shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.ErrorOutline, null, tint = cs.onErrorContainer); Spacer(Modifier.width(12.dp))
                 Text(r.message, Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState()), color = cs.onErrorContainer)
             }
         }
-        is TestResult.Trust -> Surface(shape = RoundedCornerShape(20.dp), color = if (r.ask.changed) cs.errorContainer else cs.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        is TestResult.Trust -> Surface(shape = RoundedCornerShape(20.dp), color = if (r.ask.changed) cs.errorContainer else cs.secondaryContainer, shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth()) {
             // Scrolls on its own: with the keyboard open or big text it must not push the buttons off the screen.
             Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val what = if (r.ask.kind == TrustAsk.Kind.HOST_KEY) "key" else "certificate"
@@ -754,7 +756,7 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
     }
 
     Column(
-        modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + LocalTrayRoom.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         run {

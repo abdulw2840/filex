@@ -2,12 +2,12 @@ package com.filex.app.ui.common
 
 import android.view.View
 import android.view.WindowManager
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -24,10 +24,6 @@ import androidx.compose.material3.DropdownMenu as PlainDropdownMenu
 import androidx.compose.material3.ModalBottomSheet as PlainModalBottomSheet
 
 // Windows over a page. They take what Material's own take; in the glass theme they let the page through, blurred.
-
-/** The faint light edge of a pane of glass; null without the glass theme. */
-@Composable
-fun glassEdge(): BorderStroke? = if (LocalLook.current.glass) BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)) else null
 
 /** [solid] for a window: see-through only where Android blurs the page behind it, or text over text couldn't be read. */
 @Composable
@@ -66,7 +62,7 @@ fun AlertDialog(
     properties: DialogProperties = DialogProperties(),
 ) = PlainAlertDialog(
     onDismissRequest = onDismissRequest, confirmButton = { BlurBehindWindow(); confirmButton() }, modifier = modifier, dismissButton = dismissButton,
-    icon = icon, title = title, text = text, containerColor = windowColor(LocalSolid.current.surfaceContainerHigh), properties = properties,
+    icon = icon, title = title, text = text?.let { { OwnWindow(it) } }, containerColor = windowColor(LocalSolid.current.surfaceContainerHigh), properties = properties,
 )
 
 @Composable
@@ -78,7 +74,11 @@ fun ModalBottomSheet(
 ) = PlainModalBottomSheet(
     onDismissRequest = onDismissRequest, modifier = modifier, sheetState = sheetState,
     containerColor = windowColor(LocalSolid.current.surfaceContainerLow), contentColor = MaterialTheme.colorScheme.onSurface,
-) { BlurBehindWindow(); content() }
+) { BlurBehindWindow(); OwnWindow { content() } }
+
+/** A window of its own knows nothing of the page behind it: glass in it has nothing to blur. And it's a pane itself, so what's in it needs no edges. */
+@Composable
+internal fun OwnWindow(content: @Composable () -> Unit) = CompositionLocalProvider(LocalBehind provides remember { Behind() }, LocalInPane provides true, content = content)
 
 /** A menu is small and lies right on a list, so it stays solid. */
 @Composable

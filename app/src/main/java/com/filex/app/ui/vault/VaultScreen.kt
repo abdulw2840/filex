@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.DropdownMenu
 import com.filex.app.ui.common.AlertDialog
 import com.filex.app.ui.common.TopAppBar
@@ -285,7 +286,7 @@ private fun RecoverySetupDialog(current: String?, onDismiss: () -> Unit, onDone:
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Box {
-                    OutlinedCard(onClick = { pick = true }, modifier = Modifier.fillMaxWidth()) {
+                    Surface(onClick = { pick = true }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(if (custom) "My own question" else question, Modifier.weight(1f))
                             Icon(Icons.Rounded.ArrowDropDown, null)
@@ -446,7 +447,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
             TopAppBar(
                 title = {
                     if (selecting) Text("${selected.size} selected")
-                    else Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
+                    else Column {
                         Text("Vault", fontWeight = FontWeight.SemiBold)
                         Text(
                             if (vault.missingCount > 0) "${vault.missingCount} listed file${if (vault.missingCount == 1) "" else "s"} can't be found in the vault folder"
@@ -485,7 +486,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
             )
         },
         floatingActionButton = {
-            if (!selecting) ExtendedFloatingActionButton(onClick = { dialog = VaultDialog.Add }, icon = { Icon(Icons.Rounded.Add, null) }, text = { Text("Add files") })
+            if (!selecting) com.filex.app.ui.common.MainButton(Icons.Rounded.Add, "Add files") { dialog = VaultDialog.Add }
         },
         bottomBar = {
             if (selecting) Tray(
@@ -545,7 +546,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
         VaultDialog.Restore -> AlertDialog(
             onDismissRequest = { dialog = null },
             icon = { Icon(Icons.Rounded.Restore, null) },
-            title = { Text("Restore ${selItems.size} item${if (selItems.size == 1) "" else "s"}?") },
+            title = { Text("Restore ${com.filex.app.util.Format.count(selItems.size, "item")}?") },
             text = { Text("They're decrypted back to the folders they came from and leave the vault.") },
             confirmButton = { TextButton(onClick = {
                 dialog = null

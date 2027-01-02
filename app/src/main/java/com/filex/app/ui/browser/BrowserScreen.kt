@@ -3,19 +3,11 @@ package com.filex.app.ui.browser
 import com.filex.app.ui.common.scrolls
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.SendToMobile
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Unarchive
-import androidx.compose.material.icons.rounded.FolderZip
-import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -39,14 +31,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Deselect
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Send
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Compress
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -86,7 +70,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
+import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.filex.app.ui.common.TopAppBar
@@ -120,6 +104,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ButtonDefaults
+import com.filex.app.core.fs.FileKind
+import com.filex.app.data.DockAction
+import com.filex.app.ui.common.Dock
 import com.filex.app.ui.common.Tray
 import com.filex.app.ui.common.TrayItem
 import com.filex.app.ui.common.TrayTone
@@ -168,7 +155,6 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 val chosen = active.selectedItems.filter { !it.isDirectory }
                 // Files on a server are downloaded first (with progress), then shared.
                 if (chosen.any { com.filex.app.core.fs.RemotePaths.isInside(it.path) }) {
-                    vm.activePane.clearSelection()
                     vm.fromServer(chosen.map { it.path }) { Intents.share(context, it) }
                 } else scope.launch {
                     // Checking files can block on slow storage: off the main thread.
@@ -246,6 +232,39 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     val copyPaths: (List<com.filex.app.core.fs.FileItem>) -> Unit = { items ->
         Intents.copyText(context, "path", items.joinToString("\n") { com.filex.app.core.fs.RemotePaths.url(it.path) ?: it.path })
     }
+    /** What can be done with the files selected now, for the dock and for More. What doesn't fit them isn't in it. */
+    val can: Map<DockAction, () -> Unit> = remember(active.selection, active.items) {
+        val sel = active.selectedItems
+        val paths = sel.map { it.path }
+        val kinds = sel.mapTo(HashSet()) { com.filex.app.core.fs.FileTypes.kindOf(it) }
+        val one = sel.singleOrNull()
+        val file = one?.takeIf { !it.isDirectory }
+        val archive = file?.takeIf { ArchivePaths.isArchive(it.name) && !ArchivePaths.isInside(it.path) && (it.extension != "bin" || it.name.equals("payload.bin", true)) }
+        if (sel.isEmpty()) emptyMap() else buildMap {
+            put(DockAction.SHARE, shareSel)
+            put(DockAction.LOCALSEND) { vm.openLocalSend(paths) }
+            put(DockAction.TELEDRIVE) { vm.openTeleDrive(paths) }
+            put(DockAction.VAULT) { vm.openVault(paths) }
+            put(DockAction.COMPRESS) { dialog = BrowserDialog.Compress(sel) }
+            if (archive != null) {
+                put(DockAction.EXTRACT) { dialog = BrowserDialog.ExtractTo(archive) }
+                put(DockAction.LOOK_INSIDE) { vm.activePane.clearSelection(); vm.openAsArchive(archive) }
+            }
+            if (file != null) {
+                put(DockAction.OPEN_WITH) { vm.openExternal(file.path, chooser = true) }
+                put(DockAction.TEXT_EDITOR) { vm.openEditor(file.path) }
+                put(DockAction.CHECKSUM) { dialog = BrowserDialog.Checksum(file) }
+            }
+            if (kinds.all { it == FileKind.PDF || it == FileKind.IMAGE }) put(DockAction.PDF_TOOLS) { vm.openPdfTools(paths) }
+            if (kinds.all { it == FileKind.IMAGE || it == FileKind.VIDEO || it == FileKind.AUDIO }) put(DockAction.MEDIA_TOOLS) { vm.openMediaTools(paths) }
+            put(DockAction.PROPERTIES) { dialog = BrowserDialog.Properties(sel) }
+            put(DockAction.COPY_PATH) { copyPaths(sel) }
+            if (one?.isDirectory == true) put(DockAction.BOOKMARK) { vm.bookmark(one.path) }
+            put(DockAction.TOOLS) { dialog = BrowserDialog.Tools(sel) }
+        }
+    }
+    var editDock by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (editDock) DockSheet(settings, vm) { editDock = false }
     val servers by (context.applicationContext as FilexApp).graph.remoteStore.servers.collectAsState()
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -318,7 +337,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         onTasks = { showTasks = true },
                         onSort = { dialog = BrowserDialog.Sort },
                         onToggleHidden = { vm.setShowHidden(!settings.showHidden) },
-                        onBookmark = { vm.toggleBookmark(active.path) },
+                        onBookmark = { vm.bookmark(active.path) },
                         onSettings = onOpenSettings,
                         onTerminalHere = { vm.openScreen(com.filex.app.ui.Screen.Terminal(active.path.takeUnless { it.contains("!/") || com.filex.app.core.fs.RemotePaths.isInside(it) })) },
                         onTermuxHere = { termuxHere(active.path) },
@@ -353,12 +372,16 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                     clip?.let { c ->
                         PasteBar(c, onCancel = vm::clearClip, onPaste = vm::paste)
                     }
+                    // Stays for as long as something is selected, whatever was done with it.
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = active.selectionMode && settings.dock && settings.dockActions.isNotEmpty(),
+                        enter = androidx.compose.animation.scaleIn(com.filex.app.ui.theme.motionFastSpatial(), 0.7f, androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)) +
+                            androidx.compose.animation.fadeIn(com.filex.app.ui.theme.motionFastEffects()),
+                        exit = androidx.compose.animation.fadeOut(com.filex.app.ui.theme.motionFastEffects()),
+                    ) { Dock(settings.dockActions.map { a -> TrayItem(a.icon, a.label, enabled = a in can) { can[a]?.invoke() } }, settings.dockNames) }
                     if (active.selectionMode) {
                         SelectionBottomBar(
-                            items = active.selectedItems,
-                            count = active.selection.size,
-                            dual = dual,
-                            isSingleDir = active.selectedItems.singleOrNull()?.isDirectory == true,
+                            items = active.selectedItems, count = active.selection.size, dual = dual, can = can,
                             onCopy = { if (dual) dialog = BrowserDialog.Transfer(false, active.selectedItems.size, vm.otherPane.path) else vm.clipSelection(false) },
                             onMove = { if (dual) dialog = BrowserDialog.Transfer(true, active.selectedItems.size, vm.otherPane.path) else vm.clipSelection(true) },
                             onDelete = {
@@ -369,42 +392,9 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                                 val sel = active.selectedItems
                                 if (sel.isNotEmpty()) dialog = if (sel.size == 1) BrowserDialog.Rename(sel[0]) else BrowserDialog.BatchRename(sel)
                             },
-                            onMediaTools = { vm.openMediaTools(active.selectedItems.map { it.path }) },
-                            mediaCapable = active.selectedItems.isNotEmpty() && active.selectedItems.all {
-                                val k = com.filex.app.core.fs.FileTypes.kindOf(it)
-                                k == com.filex.app.core.fs.FileKind.IMAGE || k == com.filex.app.core.fs.FileKind.VIDEO || k == com.filex.app.core.fs.FileKind.AUDIO
-                            },
-                            onShare = shareSel,
-                            onProperties = { dialog = BrowserDialog.Properties(active.selectedItems) },
-                            onCopyPath = { copyPaths(active.selectedItems) },
-                            onOpenWith = { active.selectedItems.singleOrNull()?.let { vm.openExternal(it.path, chooser = true) } },
-                            onOpenInEditor = { active.selectedItems.singleOrNull()?.let { vm.activePane.clearSelection(); vm.openEditor(it.path) } },
-                            archiveItem = active.selectedItems.singleOrNull()
-                                ?.takeIf { !it.isDirectory && ArchivePaths.isArchive(it.name) && !ArchivePaths.isInside(it.path) && (it.extension != "bin" || it.name.equals("payload.bin", true)) },
-                            onArchive = { action ->
-                                val item = active.selectedItems.firstOrNull()
-                                if (item != null) when (action) {
-                                    ArchiveAction.OPEN -> { vm.activePane.clearSelection(); vm.openAsArchive(item) }
-                                    ArchiveAction.EXTRACT_HERE -> vm.extract(item, toOtherPane = false, intoFolder = false)
-                                    ArchiveAction.EXTRACT_FOLDER -> vm.extract(item, toOtherPane = false, intoFolder = true)
-                                    ArchiveAction.EXTRACT_OTHER -> vm.extract(item, toOtherPane = true, intoFolder = true)
-                                    ArchiveAction.EXTRACT_PICK -> { dialog = BrowserDialog.ExtractTo(item) }
-                                }
-                            },
-                            onCompress = { dialog = BrowserDialog.Compress(active.selectedItems) },
-                            pdfCapable = active.selectedItems.isNotEmpty() && active.selectedItems.all {
-                                val k = com.filex.app.core.fs.FileTypes.kindOf(it)
-                                k == com.filex.app.core.fs.FileKind.PDF || k == com.filex.app.core.fs.FileKind.IMAGE
-                            },
-                            onPdfTools = { val paths = active.selectedItems.map { it.path }; vm.activePane.clearSelection(); vm.openPdfTools(paths) },
-                            onTeleDrive = { vm.openTeleDrive(active.selectedItems.map { it.path }) },
-                            onLocalSend = { vm.openLocalSend(active.selectedItems.map { it.path }) },
-                            onChecksum = { active.selectedItems.singleOrNull()?.let { dialog = BrowserDialog.Checksum(it) } },
-                            onTools = { dialog = BrowserDialog.Tools(active.selectedItems) },
-                            onVault = { vm.openVault(active.selectedItems.map { it.path }) },
                             onClipCopy = { vm.clipSelection(false) },
                             onClipCut = { vm.clipSelection(true) },
-                            onBookmark = { active.selectedItems.singleOrNull()?.let { vm.toggleBookmark(it.path); vm.activePane.clearSelection() } },
+                            onEditDock = { editDock = true },
                         )
                     } else {
                         MainBottomBar(
@@ -668,29 +658,29 @@ private fun MainTopBar(
         title = {
             var jump by remember { mutableStateOf(false) }
             // Tap the title area: "Jump to path".
-            Column(Modifier.clip(MaterialTheme.shapes.small).clickable { jump = true }, horizontalAlignment = com.filex.app.ui.common.barSide()) {
+            Column(Modifier.clip(MaterialTheme.shapes.small).clickable { jump = true }) {
                 Text(
                     com.filex.app.core.fs.RemotePaths.title(state.path) ?: StorageRoots.friendlyName(state.path),
-                    style = com.filex.app.ui.common.barTitle(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 // No "0 folders, 0 files" while loading or after an error.
                 val counts = when {
                     state.loading -> "Loading…"
                     state.error != null -> null
-                    else -> "${state.folderCount} folders, ${state.fileCount} files"
+                    else -> "${Format.count(state.folderCount, "folder")}, ${Format.count(state.fileCount, "file")}"
                 }
-                counts?.let {
-                    Text(
-                        it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                // Three lines don't fit the bar's height with large fonts: the free-space line goes first (the side menu shows it too).
-                if (state.total > 0 && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.15f) Text(
-                    "${Format.size(state.free)} free of ${Format.size(state.total)}",
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                // Three lines don't fit a floating bar, nor any bar with large fonts: what's free stands behind the counts there,
+                // as far as there's room (the side menu shows it too).
+                val two = com.filex.app.ui.theme.LocalLook.current.top == com.filex.app.data.TopStyle.FLOATING || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
+                val free = if (state.total > 0) "${Format.size(state.free)} free" else null
+                @Composable fun line(text: String) = Text(
+                    text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                if (two) listOfNotNull(counts, free).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { line(it) }
+                else {
+                    counts?.let { line(it) }
+                    free?.let { line("$it of ${Format.size(state.total)}") }
+                }
             }
             if (jump) JumpToPathDialog(state.path, { jump = false }) { jump = false; onJump(it) }
         },
@@ -769,71 +759,31 @@ private fun MainBottomBar(
 
 @Composable
 private fun SelectionBottomBar(
-    items: List<com.filex.app.core.fs.FileItem>,
-    count: Int,
-    dual: Boolean,
-    isSingleDir: Boolean,
-    onCopy: () -> Unit,
-    onMove: () -> Unit,
-    onDelete: () -> Unit,
-    onRename: () -> Unit,
-    onShare: () -> Unit,
-    onProperties: () -> Unit,
-    onCopyPath: () -> Unit,
-    onOpenWith: () -> Unit,
-    onClipCopy: () -> Unit,
-    onClipCut: () -> Unit,
-    onBookmark: () -> Unit,
-    archiveItem: com.filex.app.core.fs.FileItem?,
-    onArchive: (ArchiveAction) -> Unit,
-    onCompress: () -> Unit,
-    onOpenInEditor: () -> Unit,
-    pdfCapable: Boolean,
-    onPdfTools: () -> Unit,
-    onTeleDrive: () -> Unit,
-    onVault: () -> Unit,
-    onChecksum: () -> Unit,
-    onTools: () -> Unit,
-    onLocalSend: () -> Unit,
-    onMediaTools: () -> Unit,
-    mediaCapable: Boolean,
+    items: List<com.filex.app.core.fs.FileItem>, count: Int, dual: Boolean, can: Map<DockAction, () -> Unit>,
+    onCopy: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit, onClipCopy: () -> Unit, onClipCut: () -> Unit, onEditDock: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
-    if (more) SelectionSheet(
-        items,
-        send = listOf(
-            SheetAction(Icons.Rounded.Share, "Share", onShare),
-            SheetAction(Icons.Rounded.SendToMobile, "LocalSend", onLocalSend),
-            SheetAction(Icons.Rounded.CloudUpload, "TeleDrive", onTeleDrive),
-            SheetAction(Icons.Rounded.Lock, "Vault", onVault),
-        ),
-        groups = listOf(
-            SheetGroup("Open", listOfNotNull(
-                SheetAction(Icons.AutoMirrored.Rounded.OpenInNew, "Open with…", onOpenWith).takeIf { count == 1 && !isSingleDir },
-                SheetAction(Icons.Rounded.EditNote, "Text editor", onOpenInEditor).takeIf { count == 1 && !isSingleDir },
-                SheetAction(Icons.Rounded.PictureAsPdf, "PDF tools", onPdfTools).takeIf { pdfCapable },
-                SheetAction(Icons.Rounded.AutoFixHigh, "Media tools", onMediaTools).takeIf { mediaCapable },
-            )),
-            SheetGroup("Archive", listOfNotNull(
-                SheetAction(Icons.Rounded.Compress, "Compress", onCompress),
-                SheetAction(Icons.Rounded.Unarchive, "Extract…") { onArchive(ArchiveAction.EXTRACT_PICK) }.takeIf { archiveItem != null },
-                SheetAction(Icons.Rounded.FolderZip, "Look inside") { onArchive(ArchiveAction.OPEN) }.takeIf { archiveItem != null },
-            )),
-            SheetGroup("Details", listOfNotNull(
-                SheetAction(Icons.Rounded.Info, "Properties", onProperties),
-                SheetAction(Icons.Rounded.Link, if (count == 1) "Copy path" else "Copy paths", onCopyPath),
-                SheetAction(Icons.Rounded.Fingerprint, "Checksum", onChecksum).takeIf { count == 1 && !isSingleDir },
-                SheetAction(Icons.Rounded.BookmarkAdd, "Bookmark", onBookmark).takeIf { count == 1 && isSingleDir },
-                SheetAction(Icons.Rounded.Build, "More tools", onTools),
-            )),
-            // With two panes Copy and Move in the bar go to the other one; these are for any other folder.
-            SheetGroup("Paste somewhere else", if (!dual) emptyList() else listOf(
-                SheetAction(Icons.Rounded.ContentCopy, "Copy", onClipCopy),
-                SheetAction(Icons.Rounded.ContentCut, "Cut", onClipCut),
-            )),
-        ),
-        onDismiss = { more = false },
-    )
+    if (more) {
+        fun pick(vararg of: DockAction) = of.mapNotNull { a ->
+            can[a]?.let { run -> SheetAction(a.icon, when (a) { DockAction.COPY_PATH -> if (count == 1) a.label else "Copy paths"; DockAction.EXTRACT, DockAction.OPEN_WITH -> a.label + "…"; else -> a.label }, run) }
+        }
+        SelectionSheet(
+            items,
+            send = pick(DockAction.SHARE, DockAction.LOCALSEND, DockAction.TELEDRIVE, DockAction.VAULT),
+            groups = listOf(
+                SheetGroup("Open", pick(DockAction.OPEN_WITH, DockAction.TEXT_EDITOR, DockAction.PDF_TOOLS, DockAction.MEDIA_TOOLS)),
+                SheetGroup("Archive", pick(DockAction.COMPRESS, DockAction.EXTRACT, DockAction.LOOK_INSIDE)),
+                SheetGroup("Details", pick(DockAction.PROPERTIES, DockAction.COPY_PATH, DockAction.CHECKSUM, DockAction.BOOKMARK, DockAction.TOOLS)),
+                // With two panes Copy and Move in the bar go to the other one; these are for any other folder.
+                SheetGroup("Paste somewhere else", if (!dual) emptyList() else listOf(
+                    SheetAction(Icons.Rounded.ContentCopy, "Copy", onClipCopy),
+                    SheetAction(Icons.Rounded.ContentCut, "Cut", onClipCut),
+                )),
+            ),
+            last = SheetAction(Icons.Rounded.Widgets, "Edit the dock", onEditDock),
+            onDismiss = { more = false },
+        )
+    }
     Tray(
         listOf(
             TrayItem(Icons.Rounded.ContentCopy, "Copy", onClick = onCopy),
@@ -864,9 +814,6 @@ private fun PasteBar(clip: Clip, onCancel: () -> Unit, onPaste: () -> Unit) {
         }
     }
 }
-
-
-enum class ArchiveAction { OPEN, EXTRACT_HERE, EXTRACT_FOLDER, EXTRACT_OTHER, EXTRACT_PICK }
 
 /** Type or paste a path (to a folder or a file) and go there. */
 @Composable

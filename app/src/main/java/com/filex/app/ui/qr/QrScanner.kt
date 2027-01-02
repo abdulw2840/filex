@@ -1,5 +1,6 @@
 package com.filex.app.ui.qr
 
+import com.filex.app.ui.common.wallpaper
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -43,7 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
+import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import com.filex.app.ui.common.TopAppBar
 import androidx.compose.runtime.Composable
@@ -179,7 +180,7 @@ fun QrScanner(title: String, hint: String, onClose: () -> Unit, accept: (String)
                 ) {
                     Text(problem ?: hint, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                 }
-            } else Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            } else Surface(Modifier.fillMaxSize().wallpaper(), color = com.filex.app.ui.common.wallpaperContainer(MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Rounded.PhotoCamera, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
                     Text(

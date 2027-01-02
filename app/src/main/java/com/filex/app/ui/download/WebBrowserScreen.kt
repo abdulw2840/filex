@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.DropdownMenu
 import com.filex.app.ui.common.ModalBottomSheet
 import com.filex.app.ui.common.AlertDialog
@@ -719,11 +720,9 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                 }
             }
             // Files the page loaded or linked: one tap away, with the page's login cookies.
-            if (!tab.home && tab.found.isNotEmpty() && popupOffer == null && offered == null) ExtendedFloatingActionButton(
-                onClick = { showFound = true }, icon = { Icon(Icons.Rounded.Download, null) },
-                text = { Text(if (tab.found.size == 1) "1 file found" else "${tab.found.size} files found") },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-            )
+            if (!tab.home && tab.found.isNotEmpty() && popupOffer == null && offered == null) com.filex.app.ui.common.MainButton(
+                Icons.Rounded.Download, if (tab.found.size == 1) "1 file found" else "${tab.found.size} files found", Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            ) { showFound = true }
             offered?.takeIf { it !== tab }?.let { t ->
                 PageNote("Kept a pop-up in the background", (t.shown ?: t.coming)?.let { Uri.parse(it).host } ?: "It didn't say where it leads", Modifier.align(Alignment.BottomCenter)) {
                     TextButton(onClick = { tabs.indexOf(t).takeIf { it >= 0 }?.let { current = it }; offered = null }) { Text("Show it") }

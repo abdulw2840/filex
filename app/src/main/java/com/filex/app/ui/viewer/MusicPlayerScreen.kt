@@ -1,6 +1,7 @@
 package com.filex.app.ui.viewer
 
 import com.filex.app.ui.common.scrolls
+import com.filex.app.ui.common.wallpaper
 import android.content.ComponentName
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -143,7 +144,7 @@ fun MusicPlayerScreen(page: com.filex.app.ui.Screen.Music, onClose: () -> Unit) 
     val cs = MaterialTheme.colorScheme
     val c = controller
     if (c == null) {
-        Box(Modifier.fillMaxSize().background(cs.surface), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().background(cs.surface).wallpaper(), contentAlignment = Alignment.Center) {
             if (failed != null) Text(failed!!, color = cs.error, modifier = Modifier.padding(24.dp))
             else androidx.compose.material3.LoadingIndicator()
         }
@@ -198,7 +199,7 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
 
     LaunchedEffect(count) { if (count == 0) onClose() }
 
-    Column(Modifier.fillMaxSize().background(cs.surface).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(cs.surface).wallpaper().statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back (keeps playing)") }
             Column(Modifier.weight(1f)) {

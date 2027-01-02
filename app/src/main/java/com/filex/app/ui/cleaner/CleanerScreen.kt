@@ -57,7 +57,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
+import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.filex.app.ui.common.TopAppBar
@@ -71,8 +71,12 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
+import com.filex.app.ui.common.FloatingActions
+import com.filex.app.ui.common.FloatingButton
+import com.filex.app.ui.common.LocalTrayRoom
+import com.filex.app.ui.common.MorphTab
+import com.filex.app.ui.common.MorphTabs
+import com.filex.app.ui.common.UnderTray
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.runtime.LaunchedEffect
@@ -277,13 +281,12 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
             val res = ui.results
             if (res != null && tab != 0 && ui.done == null && !ui.cleaning) {
                 val items = vm.selectedItems()
-                Surface(color = cs.surfaceContainer) {
-                    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedButton(onClick = vm::scan, modifier = Modifier.weight(1f)) { Text("Rescan") }
-                        Button(onClick = { confirm = true }, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f)) {
-                            Text("Clean ${Format.size(items.sumOf { it.size })}")
-                        }
-                    }
+                FloatingActions {
+                    FloatingButton("Rescan", Modifier.weight(1f), Icons.Rounded.Refresh, onClick = vm::scan)
+                    FloatingButton(
+                        if (items.isEmpty()) "Nothing ticked" else "Clean ${Format.size(items.sumOf { it.size })}", Modifier.weight(1.6f),
+                        Icons.Rounded.CleaningServices, main = true, enabled = items.isNotEmpty(),
+                    ) { confirm = true }
                 }
             }
         },
@@ -305,11 +308,15 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
                 OutlinedButton(onClick = vm::stopCleaning) { Text("Stop") }
             }
             ui.done != null -> CleanDone(ui.done!!, Modifier.padding(padding), onScan = backToOverview, onClose = backToOverview)
-            else -> Column(Modifier.padding(padding).fillMaxSize()) {
-                PrimaryTabRow(selectedTabIndex = tab) {
-                    Tab(tab == 0, { tab = 0 }, text = { Text("Overview") })
-                    Tab(tab == 1, { tab = 1 }, text = { Text("Clean up") })
-                }
+            else -> UnderTray(padding) { rest -> Column(Modifier.padding(rest).fillMaxSize()) {
+                val found = remember(res) { res?.values?.sumOf { l -> l.sumOf { it.size } } }
+                MorphTabs(
+                    listOf(
+                        MorphTab(0, Icons.Rounded.Storage, "Overview", if (ui.total > 0) "${(ui.total - ui.free) * 100 / ui.total}% used" else "…", "Overview"),
+                        MorphTab(1, Icons.Rounded.CleaningServices, "Clean up", if (found != null) Format.size(found) else if (ui.scanning) "Scanning…" else "Not scanned", "Clean up"),
+                    ),
+                    tab, { tab = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), fill = true,
+                )
                 when {
                     tab == 0 -> AnalyzerOverview(
                         ui, Modifier.weight(1f), onLocate, onShowFolder,
@@ -330,7 +337,7 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
                     }
                     else -> CleanUpList(res, ui, expanded, { expanded = it }, vm, Modifier.weight(1f))
                 }
-            }
+            } }
         }
     }
 
@@ -587,7 +594,7 @@ private fun CleanUpList(
         }
         return
     }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + LocalTrayRoom.current)) {
         item(key = "found") {
             Text("Found ${Format.size(total)} in ${Format.count(found, "item")}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
         }
@@ -697,7 +704,10 @@ private fun AnalyzerOverview(
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    LazyColumn(modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(
+        modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + LocalTrayRoom.current),
+    ) {
         item {
             Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow) {
                 Column(Modifier.padding(16.dp)) {
@@ -782,7 +792,8 @@ private fun AnalyzerOverview(
                             },
                     ) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        val track = cs.surfaceContainerHighest
+                        // Drawn in pieces that overlap, so it mustn't be see-through.
+                        val track = com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHighest
                         val rim = cs.outlineVariant
                         androidx.compose.foundation.Canvas(
                             Modifier.padding(end = cylRight).width(cylW + cylPad * 2).height(250.dp)
@@ -845,7 +856,7 @@ private fun AnalyzerOverview(
                         }
                         // Legend, top to bottom in the same order as the cylinder. Tapping a row only selects it.
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            (stack.reversed() + Slice(null, "Free", ui.free, cs.surfaceContainerHighest)).forEach { sl ->
+                            (stack.reversed() + Slice(null, "Free", ui.free, com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHighest)).forEach { sl ->
                                 val on = sl.label == (pointed ?: picked)
                                 val inCylinder = sl.label != "Free"
                                 Row(

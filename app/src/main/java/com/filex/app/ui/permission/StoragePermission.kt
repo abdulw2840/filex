@@ -1,5 +1,6 @@
 package com.filex.app.ui.permission
 
+import com.filex.app.ui.common.wallpaper
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -20,7 +21,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -47,7 +48,7 @@ fun PermissionScreen(onResult: () -> Unit) {
         }
         if (ok && StoragePermission.granted(context)) onResult()
     }
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+    Surface(Modifier.fillMaxSize().wallpaper(), color = com.filex.app.ui.common.wallpaperContainer(MaterialTheme.colorScheme.surface)) {
         Column(
             Modifier.fillMaxSize().padding(32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),

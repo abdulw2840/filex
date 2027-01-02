@@ -27,7 +27,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilledTonalButton
 import com.filex.app.ui.common.FilledField
-import androidx.compose.material3.Surface
+import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -232,7 +232,7 @@ fun OutputFields(ws: PdfWorkspace, onBrowse: () -> Unit) {
             isError = err != null, supportingText = err?.let { { Text(it) } },
             modifier = Modifier.fillMaxWidth(),
         )
-        androidx.compose.material3.Surface(
+        com.filex.app.ui.common.Surface(
             onClick = onBrowse, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth(),
         ) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {

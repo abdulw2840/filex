@@ -1,9 +1,10 @@
 name: Pictures of every page
 
 # Opens filex's pages on an emulator, in the looks people can choose, and keeps pictures of them.
+# looks-check only builds and runs the unit tests.
 on:
   push:
-    branches: [looks]
+    branches: [looks, looks-check]
   workflow_dispatch:
 
 permissions:
@@ -29,7 +30,7 @@ jobs:
       - name: Build the app and its tests
         run: |
           chmod +x gradlew
-          env -u CI ./gradlew assembleDebug assembleDebugAndroidTest -PtestAbi=x86_64 --console=plain
+          env -u CI ./gradlew assembleDebug assembleDebugAndroidTest testDebugUnitTest -PtestAbi=x86_64 --console=plain
       - uses: actions/upload-artifact@v4
         with:
           name: looks-apks
@@ -40,6 +41,7 @@ jobs:
 
   pictures:
     needs: build
+    if: github.ref_name == 'looks'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
