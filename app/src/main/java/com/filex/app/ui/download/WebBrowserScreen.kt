@@ -1,5 +1,12 @@
 package com.filex.app.ui.download
 
+import androidx.compose.foundation.lazy.itemsIndexed
+import com.filex.app.ui.common.BalancedGrid
+import com.filex.app.ui.common.GridAction
+import com.filex.app.ui.common.InfoSheet
+import com.filex.app.ui.common.JoinedAction
+import com.filex.app.ui.common.JoinedRow
+import com.filex.app.ui.common.TaskSheet
 import com.filex.app.ui.common.pane
 import com.filex.app.ui.common.showSaved
 import androidx.compose.ui.focus.onFocusChanged
@@ -613,7 +620,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             }
         }
     }
-    if (adDialog) AdBlockDialog(adBlock, tab.host, { adDialog = false }) { tab.web?.reload() }
+    if (adDialog) AdBlockSheet(adBlock, tab.host, { adDialog = false }) { tab.web?.reload() }
     // The address bar sits at the top with the tab counter and the menu; nothing else on screen.
     Scaffold(
         modifier = if (tab.home) Modifier.wallpaper() else Modifier, containerColor = if (tab.home) com.filex.app.ui.common.wallpaperContainer() else cs.background,
@@ -758,28 +765,18 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
             } else Unit
         }
     }
-    if (showFound) AlertDialog(
-        onDismissRequest = { showFound = false },
-        icon = { Icon(Icons.Rounded.Download, null) },
-        title = { Text("Files on this page") },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                items(tab.found.toList().asReversed()) { u ->
-                    val name = com.filex.app.core.download.DownloadNames.guess(u, null, null)
-                    Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
-                            showFound = false
-                            pending = PageDownload(u, name, headersFor(u, null, tab.web))
-                        }.padding(vertical = 8.dp, horizontal = 4.dp),
-                    ) {
-                        Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-                        Text(Uri.parse(u).host.orEmpty(), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                    }
+    if (showFound) TaskSheet("Files on this page", "Tap one to download it", { showFound = false }) {
+        val found = tab.found.toList().asReversed()
+        LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            itemsIndexed(found) { i, u ->
+                val name = com.filex.app.core.download.DownloadNames.guess(u, null, null)
+                JoinedAction(Icons.Rounded.Download, name, Uri.parse(u).host.orEmpty(), i == 0, i == found.lastIndex) {
+                    showFound = false
+                    pending = PageDownload(u, name, headersFor(u, null, tab.web))
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = { showFound = false }) { Text("Close") } },
-    )
+        }
+    }
 
     if (showTabs) TabsSheet(
         tabs, current,
@@ -848,21 +845,22 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     }
     pending?.let { p -> AddDownloadDialog(p.url, { pending = null }, { pending = null; Intents.toast(context, "Downloading…") }, p.headers, p.name) }
     linkMenu?.let { link ->
-        AlertDialog(
-            onDismissRequest = { linkMenu = null },
-            title = { Text("Link", maxLines = 1) },
-            text = { Text(link, style = MaterialTheme.typography.bodySmall, maxLines = 4) },
-            confirmButton = {
-                TextButton(onClick = { linkMenu = null; pending = PageDownload(link, null, headersFor(link, null, tab.web)) }) { Text("Download") }
-            },
-            dismissButton = {
-                FlowRow(horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { linkMenu = null; Intents.copyText(context, "link", link); Intents.toast(context, "Link copied") }) { Text("Copy") }
-                    TextButton(onClick = { linkMenu = null; newTab(link, tab) }) { Text("New tab") }
-                    TextButton(onClick = { linkMenu = null; go(link) }) { Text("Open") }
+        InfoSheet({ linkMenu = null }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(cs.primaryContainer), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Link, null, tint = cs.onPrimaryContainer) }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(Uri.parse(link).host?.removePrefix("www.") ?: "Link", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    Text(link, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
-            },
-        )
+            }
+            BalancedGrid {
+                GridAction("Open", { linkMenu = null; go(link) }, icon = Icons.Rounded.OpenInBrowser)
+                GridAction("New tab", { linkMenu = null; newTab(link, tab) }, icon = Icons.Rounded.Add)
+                GridAction("Copy link", { linkMenu = null; Intents.copyText(context, "link", link); Intents.toast(context, "Link copied") }, icon = Icons.Rounded.ContentCopy)
+                GridAction("Download", { linkMenu = null; pending = PageDownload(link, null, headersFor(link, null, tab.web)) }, icon = Icons.Rounded.Download)
+            }
+        }
     }
 }
 
@@ -1091,46 +1089,41 @@ private fun TabsSheet(
 }
 
 @Composable
-private fun AdBlockDialog(ab: com.filex.app.core.download.AdBlock, host: String?, onDismiss: () -> Unit, onChanged: () -> Unit) {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+private fun AdBlockSheet(ab: com.filex.app.core.download.AdBlock, host: String?, onDismiss: () -> Unit, onChanged: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
     var on by remember { mutableStateOf(ab.enabled) }
     var auto by remember { mutableStateOf(ab.autoUpdate) }
     var allowHere by remember { mutableStateOf(ab.isAllowedSite(host)) }
     var status by remember { mutableStateOf(listStatus(ab)) }
     var busy by remember { mutableStateOf(false) }
-    com.filex.app.ui.common.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Ad blocker") },
-        text = {
-            androidx.compose.foundation.layout.Column {
-                @Composable fun row(label: String, sub: String?, v: Boolean, set: (Boolean) -> Unit) =
-                    androidx.compose.foundation.layout.Row(
-                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    ) {
-                        androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
-                            Text(label)
-                            if (sub != null) Text(sub, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        androidx.compose.material3.Switch(v, set)
-                    }
-                row("Block ads and trackers", null, on) { on = it; ab.enabled = it; onChanged() }
-                row("Update the list every week", null, auto) { auto = it; ab.autoUpdate = it }
-                if (host != null) row("Allow ads on this site", host.removePrefix("www."), allowHere) { allowHere = it; ab.setAllowedSite(host, it); onChanged() }
-                Text(status, style = androidx.compose.material3.MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+    val works = on && !allowHere
+    InfoSheet(onDismiss) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(if (works) cs.primaryContainer else cs.surfaceContainerHighest), contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.Shield, null, tint = if (works) cs.onPrimaryContainer else cs.onSurfaceVariant) }
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Ad blocker", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text(if (!on) "Off" else if (allowHere) "Off on this site" else "On", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             }
-        },
-        confirmButton = {
-            androidx.compose.material3.TextButton(enabled = !busy, onClick = {
-                busy = true; status = "Updating…"
-                scope.launch {
-                    status = runCatching { ab.update() }.fold({ listStatus(ab) }, { "Update failed: ${it.message}" })
-                    busy = false
-                }
-            }) { Text("Update now") }
-        },
-        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            JoinedRow(Icons.Rounded.Block, "Block ads and trackers", "On every page you open here", first = true, last = host == null, on = on, onClick = { on = !on; ab.enabled = on; onChanged() })
+            if (host != null) JoinedRow(
+                Icons.Rounded.Public, "Allow ads on this site", host.removePrefix("www."), first = false, last = true, on = allowHere, enabled = on,
+                onClick = { allowHere = !allowHere; ab.setAllowedSite(host, allowHere); onChanged() },
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            JoinedRow(Icons.Rounded.EventRepeat, "Update the list every week", null, first = true, last = false, on = auto, onClick = { auto = !auto; ab.autoUpdate = auto })
+            JoinedAction(Icons.Rounded.Refresh, if (busy) "Updating…" else "Update the list now", status, first = false, last = true, enabled = !busy) {
+                busy = true
+                scope.launch { status = runCatching { ab.update() }.fold({ listStatus(ab) }, { "Update failed: ${it.message}" }); busy = false }
+            }
+        }
+    }
 }
 
 private fun listStatus(ab: com.filex.app.core.download.AdBlock) =

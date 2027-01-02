@@ -1,5 +1,7 @@
 package com.filex.app.ui.editor
 
+import com.filex.app.ui.common.SheetActions
+import com.filex.app.ui.common.TaskSheet
 import com.filex.app.ui.common.scrolls
 import com.filex.app.ui.common.FindBar
 import com.filex.app.ui.common.pane
@@ -34,7 +36,6 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
@@ -405,31 +406,24 @@ private fun SaveAsDialog(fs: FileSystem, initialName: String, initialDir: String
     var existsWarned by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val error = PathUtils.validateName(name)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Save as") },
-        text = {
-            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledField(
-                    name, { name = it; existsWarned = null }, singleLine = true,
-                    label = { Text("File name (any extension)") },
-                    isError = error != null || existsWarned != null,
-                    supportingText = { Text(error ?: existsWarned?.let { "That name is taken. Tap Save again to replace the file" } ?: "e.g. script.py, Main.kt, notes.md") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                com.filex.app.ui.common.FolderRow(com.filex.app.core.fs.StorageRoots.shown(dir), { picking = true })
+    TaskSheet("Save as", null, onDismiss) {
+        Column(Modifier.weight(1f, fill = false).scrolls(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledField(
+                name, { name = it; existsWarned = null }, singleLine = true,
+                label = { Text("File name") },
+                isError = error != null || existsWarned != null,
+                supportingText = { Text(error ?: existsWarned?.let { "That name is taken. Tap Save again to replace the file" } ?: "With any ending, like script.py, Main.kt or notes.md") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            com.filex.app.ui.common.FolderRow(com.filex.app.core.fs.StorageRoots.shown(dir), { picking = true })
+        }
+        SheetActions("Save", error == null, onDismiss) {
+            val target = PathUtils.join(dir, name.trim())
+            scope.launch {
+                val exists = withContext(Dispatchers.IO) { runCatching { fs.exists(target) }.getOrDefault(false) }
+                if (exists && existsWarned != target) existsWarned = target else onSave(target)
             }
-        },
-        confirmButton = {
-            TextButton(enabled = error == null, onClick = {
-                val target = PathUtils.join(dir, name.trim())
-                scope.launch {
-                    val exists = withContext(Dispatchers.IO) { runCatching { fs.exists(target) }.getOrDefault(false) }
-                    if (exists && existsWarned != target) existsWarned = target else onSave(target)
-                }
-            }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+        }
+    }
     if (picking) FolderPickerDialog(fs, dir, onDismiss = { picking = false }) { dir = it; picking = false; existsWarned = null }
 }

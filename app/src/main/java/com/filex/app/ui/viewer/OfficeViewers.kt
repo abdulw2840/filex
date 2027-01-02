@@ -1,5 +1,12 @@
 package com.filex.app.ui.viewer
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import com.filex.app.ui.common.Surface
+import com.filex.app.ui.common.TaskSheet
+import com.filex.app.ui.common.fieldColor
+import com.filex.app.ui.common.joinedShape
 import com.filex.app.ui.common.scrolls
 import android.annotation.SuppressLint
 import android.content.Context
@@ -11,16 +18,13 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,23 +36,18 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.List
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TextFields
-import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import com.filex.app.ui.common.TopAppBar
 import com.filex.app.ui.common.softWallpaper
 import androidx.compose.runtime.Composable
@@ -64,9 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -347,53 +344,50 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
 
     if (showToc && book != null) {
         val list = rememberLazyListState(initialFirstVisibleItemIndex = book.toc.indexOfLast { it.chapter <= chapter }.coerceAtLeast(0))
-        AlertDialog(
-            onDismissRequest = { showToc = false },
-            title = { Text("Contents") },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 460.dp), state = list) {
-                    itemsIndexed(book.toc) { _, e ->
-                        val current = e.chapter == chapter
-                        Text(
-                            e.title,
-                            fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                .clickable { fragment = e.fragment; chapter = e.chapter; showToc = false }
-                                .padding(start = (12 + e.depth * 16).dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                        )
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showToc = false }) { Text("Close") } },
-        )
-    }
-    if (showLook) AlertDialog(
-        onDismissRequest = { showLook = false },
-        icon = { Icon(Icons.Rounded.TextFields, null) },
-        title = { Text("Reading") },
-        text = {
-            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Text size · $zoom%", style = MaterialTheme.typography.labelLarge)
-                Slider(
-                    value = zoom.toFloat(), valueRange = 70f..200f, steps = 12,
-                    onValueChange = { zoom = it.toInt() },
-                    onValueChangeFinished = { prefs.edit().putInt("zoom", zoom).apply() },
-                )
-                Text("Theme", style = MaterialTheme.typography.labelLarge)
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ReaderTheme.entries.forEach { t ->
-                        com.filex.app.ui.common.FxChip(
-                            t.label, theme == t, onClick = { theme = t; prefs.edit().putString("theme", t.name).apply() },
-                            leading = { Box(Modifier.size(14.dp).clip(RoundedCornerShape(7.dp)).background(Color(t.bg)).background(Color(t.fg).copy(alpha = 0.15f)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(7.dp))) },
-                        )
+        val cs = MaterialTheme.colorScheme
+        TaskSheet("Contents", null, { showToc = false }) {
+            LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                itemsIndexed(book.toc) { i, e ->
+                    val here = e.chapter == chapter
+                    Surface(
+                        onClick = { fragment = e.fragment; chapter = e.chapter; showToc = false }, shape = joinedShape(i == 0, i == book.toc.lastIndex),
+                        color = if (here) cs.primaryContainer else fieldColor(), contentColor = if (here) cs.onPrimaryContainer else cs.onSurface, modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.heightIn(min = 52.dp).padding(start = (16 + e.depth * 16).dp, end = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(e.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = { showLook = false }) { Text("Done") } },
-    )
+        }
+    }
+    // The page shows every change behind the sheet.
+    if (showLook) TaskSheet("Reading", null, { showLook = false }) {
+        val cs = MaterialTheme.colorScheme
+        Column(Modifier.weight(1f, fill = false).scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Text size", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = cs.primary)
+                Text("$zoom%", style = MaterialTheme.typography.labelLarge)
+            }
+            Slider(
+                value = zoom.toFloat(), valueRange = 70f..200f, steps = 12,
+                onValueChange = { zoom = it.toInt() },
+                onValueChangeFinished = { prefs.edit().putInt("zoom", zoom).apply() },
+            )
+            Text("Page", style = MaterialTheme.typography.titleSmall, color = cs.primary)
+            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReaderTheme.entries.forEach { t ->
+                    val on = theme == t
+                    val shape = RoundedCornerShape(if (on) 16.dp else 24.dp)
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 64.dp).clip(shape).background(Color(t.bg)).border(if (on) 3.dp else 1.dp, if (on) cs.primary else cs.outlineVariant, shape)
+                            .selectable(on, role = Role.RadioButton) { theme = t; prefs.edit().putString("theme", t.name).apply() },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(t.label, style = MaterialTheme.typography.titleSmall, color = Color(t.fg)) }
+                }
+            }
+        }
+    }
 }
 
 /** Writes ".filex_<name>" beside [chapter] with reader CSS injected into <head>. */

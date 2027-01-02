@@ -1,6 +1,11 @@
 package com.filex.app.ui.localsend
 
 import com.filex.app.ui.common.PageList
+import com.filex.app.ui.common.SecretField
+import com.filex.app.ui.common.SheetActions
+import com.filex.app.ui.common.TaskSheet
+import com.filex.app.ui.common.fieldColor
+import com.filex.app.ui.common.joinedShape
 import com.filex.app.ui.common.pane
 import com.filex.app.ui.common.scrolls
 import com.filex.app.ui.common.Surface
@@ -16,7 +21,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.LoadingIndicator
 import kotlinx.coroutines.flow.first
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
@@ -417,30 +421,25 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     if (pickDir) FolderPickerDialog(graph.fs, settings.dir, { pickDir = false }, memoryKey = "localsend-dir") { d -> pickDir = false; save(settings.copy(dir = d)) }
     if (writingText) {
         var text by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { writingText = false },
-            title = { Text("Send text") },
-            text = { FilledField(text, { text = it }, label = { Text("Message or link") }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)) },
-            confirmButton = {
-                TextButton(enabled = text.isNotBlank(), onClick = {
-                    val time = java.text.SimpleDateFormat("HH.mm.ss", java.util.Locale.US).format(java.util.Date())
-                    val body = text
-                    writingText = false
-                    scope.launch {
-                        val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            runCatching {
-                                val dir = File(context.cacheDir, "localsend").apply { mkdirs() }
-                                // Two messages in the same second are two files.
-                                val free = generateSequence(1) { it + 1 }.map { File(dir, if (it == 1) "Message $time.txt" else "Message $time ($it).txt") }.first { it.createNewFile() }
-                                free.also { it.writeText(body) }
-                            }.getOrNull()
-                        }
-                        if (f != null) files = (files + f.path).distinct() else snackbar.showSnackbar("Couldn't add the message")
+        TaskSheet("Send text", "A message or a link, sent along with your files", { writingText = false }) {
+            FilledField(text, { text = it }, Modifier.weight(1f, fill = false).fillMaxWidth(), label = { Text("Message or link") }, minLines = 4, maxLines = 12)
+            SheetActions("Add", text.isNotBlank(), { writingText = false }) {
+                val time = java.text.SimpleDateFormat("HH.mm.ss", java.util.Locale.US).format(java.util.Date())
+                val body = text
+                writingText = false
+                scope.launch {
+                    val f = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            val dir = File(context.cacheDir, "localsend").apply { mkdirs() }
+                            // Two messages in the same second are two files.
+                            val free = generateSequence(1) { it + 1 }.map { File(dir, if (it == 1) "Message $time.txt" else "Message $time ($it).txt") }.first { it.createNewFile() }
+                            free.also { it.writeText(body) }
+                        }.getOrNull()
                     }
-                }) { Text("Add") }
-            },
-            dismissButton = { TextButton(onClick = { writingText = false }) { Text("Cancel") } },
-        )
+                    if (f != null) files = (files + f.path).distinct() else snackbar.showSnackbar("Couldn't add the message")
+                }
+            }
+        }
     }
     if (manualIp) {
         var addr by remember { mutableStateOf(if ('.' in ip) ip.substringBeforeLast('.') + "." else "") }
@@ -471,7 +470,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
         AlertDialog(
             onDismissRequest = { pinFor = null },
             title = { Text("PIN for ${p.alias}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            text = { FilledField(pin, { pin = it }, singleLine = true, label = { Text("PIN set on the other device") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)) },
+            text = { SecretField(pin, "PIN set on the other device", { pin = it }, onAction = { if (pin.isNotEmpty()) { pinFor = null; sendTo(p, pin) } }) },
             confirmButton = { TextButton(enabled = pin.isNotEmpty(), onClick = { pinFor = null; sendTo(p, pin) }) { Text("Send") } },
             dismissButton = { TextButton(onClick = { pinFor = null }) { Text("Cancel") } },
         )
@@ -521,11 +520,14 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
         icon = { Icon(Icons.Rounded.Download, null) },
         title = { Text("${o.sender.alias} wants to send you ${Format.count(o.files.size, "file")}", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         text = {
-            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("${Format.size(o.files.sumOf { it.size })} from ${o.sender.model ?: o.sender.ip}", style = MaterialTheme.typography.bodyMedium)
                 if (o.doubtful) Doubt()
-                Text("${Format.size(o.files.sumOf { it.size })} · ${o.sender.model ?: o.sender.ip}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                o.files.take(8).forEach { Text("• ${com.filex.app.util.PlainText.line(it.name, 200)} (${Format.size(it.size)})", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
-                if (o.files.size > 8) Text("…and ${o.files.size - 8} more", style = MaterialTheme.typography.bodySmall)
+                val shown = o.files.take(if (o.files.size > 6) 5 else 6)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    shown.forEachIndexed { i, f -> OfferedFile(com.filex.app.util.PlainText.line(f.name, 200), Format.size(f.size), i == 0, i == shown.lastIndex && shown.size == o.files.size) }
+                    if (shown.size < o.files.size) OfferedFile("${o.files.size - shown.size} more", Format.size(o.files.drop(shown.size).sumOf { it.size }), first = false, last = true)
+                }
             }
         },
         confirmButton = { Button(onClick = { onAnswer(true) }) { Text("Accept") } },
@@ -533,8 +535,16 @@ private fun OfferDialog(o: Offer, onAnswer: (Boolean) -> Unit) {
     )
 }
 
-
-
+@Composable
+private fun OfferedFile(name: String, size: String, first: Boolean, last: Boolean) {
+    Surface(shape = joinedShape(first, last), color = fieldColor(), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            Spacer(Modifier.width(12.dp))
+            Text(size, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
 
 @Composable
 private fun Doubt() {

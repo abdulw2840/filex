@@ -3,15 +3,18 @@ package com.filex.app.ui.apps
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Save
 import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import com.filex.app.ui.common.CopyButton
+import com.filex.app.ui.common.Fact
+import com.filex.app.ui.common.FactList
 import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,6 +35,10 @@ import com.filex.app.core.apps.Ssaid
 import com.filex.app.ui.common.BalancedGrid
 import com.filex.app.ui.common.BusyIndicator
 import com.filex.app.ui.common.GridAction
+import com.filex.app.ui.common.SheetActions
+import com.filex.app.ui.common.Surface
+import com.filex.app.ui.common.TaskSheet
+import com.filex.app.ui.common.scrolls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,53 +78,48 @@ fun SsaidDialog(pkg: String, label: String, onDismiss: () -> Unit) {
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Android ID · $label", maxLines = 2) },
-        text = {
-            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                val s = state
-                if (busy && s == null) BusyIndicator(Modifier.fillMaxWidth())
-                if (s != null) {
-                    Text("Now: ${s.current ?: "not created yet (the app hasn't asked for it)"}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                    if (s.pending != null && s.pending != s.current) Text(
-                        "Waiting to apply: ${s.pending}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = cs.primary,
-                    )
-                    if (s.stale) Text(
-                        "Android changed its ID list after you saved (apps were installed or removed), so your change was not put in place: " +
-                            "it would have undone those changes. Save it again.",
-                        style = MaterialTheme.typography.bodySmall, color = cs.error,
-                    )
-                    if (s.original != null && s.original != s.current) Text(
-                        "Original: ${s.original}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                    )
-                    FilledField(
-                        edit, { edit = it.filter { c -> c.isLetterOrDigit() }.take(16).lowercase() }, singleLine = true,
-                        label = { Text("New Android ID (16 characters, 0-9 a-f)") },
-                        isError = edit.isNotEmpty() && !Ssaid.valid(edit),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    BalancedGrid {
-                        GridAction("Random", { edit = Ssaid.random() }, icon = Icons.Rounded.Casino)
-                        GridAction("Save", { val id = edit; act { Ssaid.set(ctx, pkg, uid!!, id) } }, icon = Icons.Rounded.Save, enabled = !busy && Ssaid.valid(edit))
-                        GridAction("Restore original", { act(resetEdit = true) { Ssaid.restore(ctx, pkg, uid!!) } }, icon = Icons.Rounded.Restore, enabled = !busy)
-                    }
-                    if (s.hasPending) {
+    TaskSheet("Android ID", label, onDismiss) {
+        val s = state
+        Column(Modifier.weight(1f, fill = false).scrolls(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (busy && s == null) BusyIndicator(Modifier.fillMaxWidth())
+            if (s != null) {
+                FactList(listOfNotNull(
+                    if (s.current != null) Fact("Now", s.current, mono = true, end = { CopyButton("Android ID", s.current) }) else Fact("Now", "Not created yet", note = "The app hasn't asked for it"),
+                    if (s.pending != null && s.pending != s.current) Fact("Waiting to apply", s.pending, mono = true, lit = true) else null,
+                    if (s.original != null && s.original != s.current) Fact("Original", s.original, mono = true) else null,
+                ))
+                if (s.stale) Text(
+                    "Android changed its ID list after you saved (apps were installed or removed), so your change was not put in place: " +
+                        "it would have undone those changes. Save it again.",
+                    style = MaterialTheme.typography.bodyMedium, color = cs.error,
+                )
+                FilledField(
+                    edit, { edit = it.filter { c -> c.isLetterOrDigit() }.take(16).lowercase() }, singleLine = true,
+                    label = { Text("New Android ID") }, supportingText = { Text("16 characters, 0-9 and a-f") },
+                    isError = edit.isNotEmpty() && !Ssaid.valid(edit),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                BalancedGrid {
+                    GridAction("Random", { edit = Ssaid.random() }, icon = Icons.Rounded.Casino)
+                    GridAction("Restore original", { act(resetEdit = true) { Ssaid.restore(ctx, pkg, uid!!) } }, icon = Icons.Rounded.Restore, enabled = !busy)
+                }
+                if (s.hasPending) Surface(shape = RoundedCornerShape(20.dp), color = cs.secondaryContainer, contentColor = cs.onSecondaryContainer, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             "Saved changes take effect after a reboot, or now by restarting Android's interface " +
                                 "(all apps close, like a quick reboot). Then force-stop or reopen the app.",
-                            style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
                         )
                         GridAction("Apply now", { confirmApply = true }, Modifier.fillMaxWidth(), icon = Icons.Rounded.RestartAlt, enabled = !busy)
                     }
                 }
-                error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+            error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodyMedium) }
+        }
+        SheetActions("Save", enabled = !busy && s != null && Ssaid.valid(edit), onCancel = onDismiss, cancel = "Close") { val id = edit; act { Ssaid.set(ctx, pkg, uid!!, id) } }
+    }
 
     if (confirmApply) AlertDialog(
         onDismissRequest = { confirmApply = false },

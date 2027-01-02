@@ -274,8 +274,8 @@ class LooksTour {
         page("media-tools") { open(Screen.MediaTools()); shot("media-tools"); if (all) { swipeUp(); shot("media-tools-2") } }
         page("apps") { open(Screen.AppManager, 6000); shot("apps"); if (all) { tap("filex", 2500); shot("apps-one") } }
         page("music") {
-            open(Screen.Music(listOf(File(home, "Slow morning.wav").path), 0), 2500); shot("music")
-            if (all) { tap("Sleep"); shot("music-sleep"); back() }
+            open(Screen.Music(listOf(File(home, "Slow morning.wav").path, File(home, "Music and recordings/Evening walk.wav").path), 0), 2500); shot("music")
+            if (all) { tap("Queue"); shot("music-queue"); back(); tap("Sleep"); shot("music-sleep"); back() }
         }
         if (!all) return
         page("drive-sign-in") { drive(false); open(Screen.TeleDrive(DriveRequest.Browse)); shot("drive-sign-in"); swipeUp(); shot("drive-sign-in-2"); drive(true) }
@@ -294,6 +294,16 @@ class LooksTour {
             open(Screen.Editor(File(home, "main.kt").path, home.path), 2500); shot("editor")
             tap("Find"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("day"); settle(900); shot("editor-find")
         }
+        page("save-as") { open(Screen.Editor(File(home, "main.kt").path, home.path), 2500); tap("More"); tap("Save as…"); shot("save-as"); back() }
+        page("book") {
+            open(Screen.Document(File(home, "Documents/The quiet coast.epub").path), 3500); shot("book")
+            tap("Contents"); shot("book-contents"); back(); tap("Text size & theme"); shot("book-look"); back()
+        }
+        page("vault-windows") {
+            graph.vault.unlock("123456"); open(Screen.Vault(), 2500)
+            tap("More"); tap("Change PIN"); shot("vault-change-pin"); back(); tap("More"); tap("Recovery question"); shot("vault-recovery"); back()
+        }
+        page("report") { open(Screen.Settings); tap("About"); tap("Report a problem", 1800); shot("report"); back() }
         page("image") { open(Screen.Images(listOf(File(home, "IMG_0001.jpg").path, File(home, "IMG_0002.jpg").path), 0), 1800); shot("image") }
         page("table") { open(Screen.Table(File(home, "prices.csv").path)); shot("table") }
         page("markdown") { open(Screen.Markdown(File(home, "README.md").path)); shot("markdown") }
@@ -303,9 +313,9 @@ class LooksTour {
         page("pdf-smaller") { open(Screen.PdfTools(listOf(File(home, "Annual report 2026.pdf").path), home.path)); reach("Compress PDF"); tap("Compress PDF", 1800); shot("pdf-smaller") }
         page("net") { open(Screen.Net()); shot("net"); tap("Share"); shot("net-share"); tap("Servers"); tap("Add a server"); shot("net-add"); back() }
         page("wifi-dns") { open(Screen.WifiDns); shot("wifi-dns") }
-        page("localsend") { open(Screen.LocalSend(listOf(File(home, "notes.txt").path)), 2000); shot("localsend"); tap("Settings"); shot("localsend-settings"); tap("Receive"); shot("localsend-receive") }
+        page("localsend") { open(Screen.LocalSend(listOf(File(home, "notes.txt").path)), 2000); shot("localsend"); tap("Text"); shot("localsend-text"); back(); tap("Settings"); shot("localsend-settings"); tap("Receive"); shot("localsend-receive") }
         page("terminal") { open(Screen.Terminal(home.path), 2500); shot("terminal") }
-        page("browser") { open(Screen.Browser, 2500); shot("browser") }
+        page("browser") { open(Screen.Browser, 2500); shot("browser"); tap("Menu"); tap("Ad blocker: on · 0 blocked"); shot("ad-blocker"); back() }
         page("installer") { open(Screen.Installer(File(home, "filex.apk").path), 3500); shot("installer"); ui { vm.stack.back() } }
         page("choose-folder") { open(Screen.Qr()); tap("Save"); tap("Change"); shot("choose-folder"); back() }
         page("choose-file") { open(Screen.Qr()); tap("Read a picture"); shot("choose-file"); back() }
@@ -338,8 +348,23 @@ class LooksTour {
         File(home, "main.kt").writeText("package holiday\n\n/** How long it takes. */\nfun main() {\n    val days = 5\n    repeat(days) { day ->\n        println(\"Day \${day + 1}: walk\")\n    }\n}\n")
         File(ctx.packageCodePath).copyTo(File(home, "filex.apk"), true)
         java.util.zip.ZipOutputStream(File(home, "backup.zip").outputStream()).use { z -> for (i in 1..3) { z.putNextEntry(java.util.zip.ZipEntry("photo $i.txt")); z.write(ByteArray(4000)); z.closeEntry() } }
-        song(File(home, "Slow morning.wav"))
+        song(File(home, "Slow morning.wav")); song(File(home, "Music and recordings/Evening walk.wav"), 12)
+        book(File(home, "Documents/The quiet coast.epub"))
         for (i in 1..3) { val f = File(sd, "Download/old $i.txt").apply { writeText("x".repeat(4000 * i)) }; runCatching { graph.recycleBin.moveOne(f.path) } }
+    }
+
+    private fun book(f: File) = java.util.zip.ZipOutputStream(f.outputStream()).use { z ->
+        fun put(name: String, text: String) { z.putNextEntry(java.util.zip.ZipEntry(name)); z.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n".takeIf { name != "mimetype" }.orEmpty() + text).toByteArray()); z.closeEntry() }
+        val parts = listOf("The harbor", "A letter", "Northbound", "Snow", "The lighthouse", "Home again")
+        put("mimetype", "application/epub+zip")
+        put("META-INF/container.xml", "<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"book.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>")
+        put("book.opf", "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"2.0\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>The quiet coast</dc:title></metadata><manifest><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>" +
+            parts.indices.joinToString("") { "<item id=\"c$it\" href=\"c$it.xhtml\" media-type=\"application/xhtml+xml\"/>" } + "</manifest><spine toc=\"ncx\">" + parts.indices.joinToString("") { "<itemref idref=\"c$it\"/>" } + "</spine></package>")
+        put("toc.ncx", "<ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\"><navMap>" +
+            parts.withIndex().joinToString("") { (i, t) -> "<navPoint id=\"n$i\" playOrder=\"${i + 1}\"><navLabel><text>$t</text></navLabel><content src=\"c$i.xhtml\"/></navPoint>" } + "</navMap></ncx>")
+        parts.forEachIndexed { i, t ->
+            put("c$i.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>$t</title></head><body><h1>$t</h1>" + "<p>The boats came in early that morning, and nobody spoke until the last rope was tied. Gulls stood along the wall as if they were waiting for news.</p>".repeat(6) + "</body></html>")
+        }
     }
 
     private fun song(f: File, seconds: Int = 30) = RandomAccessFile(f, "rw").use { r ->

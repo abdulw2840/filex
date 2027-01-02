@@ -1,10 +1,19 @@
 package com.filex.app.ui.common
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Icon
 import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,31 +49,29 @@ fun CrashReportDialog() {
     AlertDialog(
         // A stray tap outside or Back only hides it for now; the report is deleted only after Copy, Share or Close.
         onDismissRequest = { report = null },
+        icon = { Icon(Icons.Rounded.BugReport, null) },
         title = { Text("filex crashed last time") },
         text = {
-            Column {
-                Text("Copy or share this report so the problem can be fixed.", style = MaterialTheme.typography.bodySmall)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Copy or share this report so the problem can be fixed.", style = MaterialTheme.typography.bodyMedium)
                 Text(
                     text, fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp,
-                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(max = 300.dp).pane(RoundedCornerShape(16.dp), fieldColor())
+                        .verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp),
                 )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                scope.launch {
-                    // A full phone can't write the file: say so and keep the report (Copy still works).
-                    val f = withContext(Dispatchers.IO) { runCatching { File(context.cacheDir, "share/filex-crash.txt").apply { parentFile?.mkdirs(); writeText(text) } } }
-                    f.onSuccess { Intents.share(context, listOf(it.path)); done() }
-                        .onFailure { Intents.toast(context, "Couldn't share: ${it.message ?: "the phone's storage may be full"}. Copy works.") }
+                BalancedGrid {
+                    GridAction("Copy", { Intents.copyText(context, "filex crash", text); done() }, icon = Icons.Rounded.ContentCopy)
+                    GridAction("Share", {
+                        scope.launch {
+                            // A full phone can't write the file: say so and keep the report (Copy still works).
+                            val f = withContext(Dispatchers.IO) { runCatching { File(context.cacheDir, "share/filex-crash.txt").apply { parentFile?.mkdirs(); writeText(text) } } }
+                            f.onSuccess { Intents.share(context, listOf(it.path)); done() }
+                                .onFailure { Intents.toast(context, "Couldn't share: ${it.message ?: "the phone's storage may be full"}. Copy works.") }
+                        }
+                    }, icon = Icons.Rounded.Share)
                 }
-            }) { Text("Share") }
-        },
-        dismissButton = {
-            Column {
-                TextButton(onClick = { Intents.copyText(context, "filex crash", text); done() }) { Text("Copy") }
-                TextButton(onClick = ::done) { Text("Close") }
             }
         },
+        confirmButton = { TextButton(onClick = ::done) { Text("Close") } },
     )
 }

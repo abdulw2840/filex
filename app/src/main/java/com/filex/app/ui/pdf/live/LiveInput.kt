@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.InsertPageBreak
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -45,6 +44,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.ModalBottomSheet
 import com.filex.app.ui.common.FilledField
+import com.filex.app.ui.common.SheetActions
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -96,6 +96,7 @@ import com.filex.app.ui.common.BalancedGrid
 import com.filex.app.ui.common.FxSwitchRow
 import com.filex.app.ui.common.GridAction
 import com.filex.app.ui.common.OptionGrid
+import com.filex.app.ui.common.TaskSheet
 import com.filex.app.ui.common.sheetSides
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -199,23 +200,17 @@ internal fun InfoDialog(s: LiveSession, onDismiss: () -> Unit) {
     }
     val start = s.doc.info ?: file
     var now by remember(start) { mutableStateOf(start) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Details") },
-        text = {
-            val n = now
-            if (n == null) LoadingIndicator()
-            else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledField(n.title, { now = n.copy(title = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Title") })
-                FilledField(n.author, { now = n.copy(author = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Author") })
-                FilledField(n.subject, { now = n.copy(subject = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Subject") })
-                FilledField(n.keywords, { now = n.copy(keywords = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Keywords") })
-                Hint("Written into the PDF: anyone who gets it can read this.")
-            }
-        },
-        confirmButton = { TextButton(onClick = { now?.let { n -> if (n != start) s.edit { it.copy(info = n) } }; onDismiss() }) { Text("Done") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+    TaskSheet("Details", "Written into the PDF: anyone who gets it can read this.", onDismiss) {
+        val n = now
+        if (n == null) LoadingIndicator(Modifier.align(Alignment.CenterHorizontally))
+        else Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledField(n.title, { now = n.copy(title = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Title") })
+            FilledField(n.author, { now = n.copy(author = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Author") })
+            FilledField(n.subject, { now = n.copy(subject = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Subject") })
+            FilledField(n.keywords, { now = n.copy(keywords = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Keywords") })
+        }
+        SheetActions("Done", n != null, onDismiss) { now?.let { k -> if (k != start) s.edit { it.copy(info = k) } }; onDismiss() }
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ signatures

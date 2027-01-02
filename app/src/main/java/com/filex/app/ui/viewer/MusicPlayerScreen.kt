@@ -3,8 +3,13 @@ package com.filex.app.ui.viewer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.GraphicEq
 import com.filex.app.ui.common.FxChip
 import com.filex.app.ui.common.OptionGrid
+import com.filex.app.ui.common.Surface
+import com.filex.app.ui.common.TaskSheet
+import com.filex.app.ui.common.fieldColor
+import com.filex.app.ui.common.joinedShape
 import com.filex.app.ui.common.scrolls
 import com.filex.app.ui.common.wallpaper
 import android.content.ComponentName
@@ -15,7 +20,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,7 +57,6 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
-import com.filex.app.ui.common.AlertDialog
 import com.filex.app.ui.common.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
@@ -64,7 +67,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -373,74 +375,63 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
         }
     }
 
-    if (showQueue) QueueDialog(c, tick, onDismiss = { showQueue = false })
-    if (showSleep) SleepDialog(sleepAt, stopAfterTrack, onDismiss = { showSleep = false })
+    if (showQueue) QueueSheet(c, tick, onDismiss = { showQueue = false })
+    if (showSleep) SleepSheet(sleepAt, stopAfterTrack, onDismiss = { showSleep = false })
 }
 
+/** What's playing and what comes next. A tap plays it. */
 @Composable
-private fun QueueDialog(c: MediaController, tick: Int, onDismiss: () -> Unit) {
+private fun QueueSheet(c: MediaController, tick: Int, onDismiss: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     @Suppress("UNUSED_EXPRESSION") tick
     val current = c.currentMediaItemIndex
     val items = (0 until c.mediaItemCount).map { c.getMediaItemAt(it) }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (current - 2).coerceAtLeast(0))
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Queue · ${items.size}") },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 420.dp), state = list) {
-                itemsIndexed(items, key = { i, it -> "$i:${it.mediaId}" }) { i, item ->
-                    val now = i == current
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .background(if (now) cs.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                            .clickable { c.seekTo(i, 0L); c.play() }
-                            .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("${i + 1}", style = MaterialTheme.typography.labelMedium, color = if (now) cs.onPrimaryContainer else cs.onSurfaceVariant, modifier = Modifier.widthIn(min = 28.dp))
+    TaskSheet("Queue", "${current + 1} of ${items.size} is playing", onDismiss) {
+        LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            itemsIndexed(items, key = { i, it -> "$i:${it.mediaId}" }) { i, item ->
+                val now = i == current
+                Surface(
+                    onClick = { c.seekTo(i, 0L); c.play() }, shape = joinedShape(i == 0, i == items.lastIndex), color = if (now) cs.primaryContainer else fieldColor(),
+                    contentColor = if (now) cs.onPrimaryContainer else cs.onSurface, modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.widthIn(min = 32.dp)) {
+                            if (now) Icon(Icons.Rounded.GraphicEq, "Playing now", Modifier.size(20.dp))
+                            else Text("${i + 1}", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant, maxLines = 1)
+                        }
                         Text(
                             (item.mediaMetadata.title ?: item.mediaMetadata.displayTitle ?: PathUtils.name(item.mediaId)).toString(),
-                            style = MaterialTheme.typography.bodyMedium, color = if (now) cs.onPrimaryContainer else cs.onSurface,
-                            fontWeight = if (now) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 4.dp, end = 12.dp),
                         )
-                        if (!now) IconButton(onClick = { c.removeMediaItem(i) }) { Icon(Icons.Rounded.Close, "Remove from queue", Modifier.size(18.dp)) }
-                        else Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.MusicNote, null, Modifier.size(18.dp), tint = cs.onPrimaryContainer) }
+                        if (!now) IconButton(onClick = { c.removeMediaItem(i) }) { Icon(Icons.Rounded.Close, "Remove from queue", Modifier.size(18.dp), tint = cs.onSurfaceVariant) }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+        }
+    }
 }
 
 @Composable
-private fun SleepDialog(sleepAt: Long?, stopAfterTrack: Boolean, onDismiss: () -> Unit) {
+private fun SleepSheet(sleepAt: Long?, stopAfterTrack: Boolean, onDismiss: () -> Unit) {
     val options = listOf(0, 5, 15, 30, 45, 60, 90, -1)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.Bedtime, null) },
-        title = { Text("Sleep timer") },
-        text = {
-            Column(Modifier.scrolls()) {
-                if (sleepAt != null) Text(
-                    "Pauses in ${time((sleepAt - System.currentTimeMillis()).coerceAtLeast(0))}",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                OptionGrid<Int?>(
-                    options.map { m -> m to when (m) { 0 -> "Off"; -1 -> "After this track"; else -> "$m minutes" } },
-                    when { stopAfterTrack -> -1; sleepAt == null -> 0; else -> null },
-                ) { m ->
-                    PlaybackService.stopAfterTrack.value = m == -1
-                    PlaybackService.sleepAt.value = if (m == null || m <= 0) null else System.currentTimeMillis() + m * 60_000L
-                    onDismiss()
-                }
+    val says = when {
+        stopAfterTrack -> "Pauses when this track is over"
+        sleepAt != null -> "Pauses in ${time((sleepAt - System.currentTimeMillis()).coerceAtLeast(0))}"
+        else -> "Pauses the music by itself"
+    }
+    TaskSheet("Sleep timer", says, onDismiss) {
+        Column(Modifier.weight(1f, fill = false).scrolls()) {
+            OptionGrid<Int?>(
+                options.map { m -> m to when (m) { 0 -> "Off"; -1 -> "After this track"; else -> "$m minutes" } },
+                when { stopAfterTrack -> -1; sleepAt == null -> 0; else -> null },
+            ) { m ->
+                PlaybackService.stopAfterTrack.value = m == -1
+                PlaybackService.sleepAt.value = if (m == null || m <= 0) null else System.currentTimeMillis() + m * 60_000L
+                onDismiss()
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+        }
+    }
 }
 
 private fun speedLabel(s: Float) = (if (s % 1f == 0f) "%.1f×" else "%s×").format(if (s % 1f == 0f) s else s.toString().trimEnd('0'))

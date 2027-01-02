@@ -1,5 +1,7 @@
 package com.filex.app.ui.net
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
 import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.scrolls
 import androidx.compose.material.icons.rounded.GppBad
@@ -23,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,12 +67,9 @@ import com.filex.app.core.qr.QrPayload
 import com.filex.app.core.qr.QrRenderer
 import com.filex.app.core.qr.QrStyle
 import com.filex.app.core.qr.QrType
-import com.filex.app.ui.common.BalancedGrid
 import com.filex.app.ui.common.BusyIndicator
 import com.filex.app.ui.common.FxCard
-import com.filex.app.ui.common.FxLabel
 import com.filex.app.ui.common.GridAction
-import com.filex.app.ui.common.OptionButton
 import com.filex.app.ui.common.wallpaper
 import com.filex.app.ui.common.wallpaperContainer
 import com.filex.app.util.Intents
@@ -237,9 +235,9 @@ fun WifiDnsScreen(onClose: () -> Unit) {
             onDismissRequest = { qrFor = null },
             title = { Text(w.ssid, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().scrolls()) {
-                    bmp?.let { Image(it, "Wi-Fi QR code", Modifier.size(260.dp)) }
-                    Text("Scan with another phone's camera to join.", style = MaterialTheme.typography.bodySmall)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth().scrolls()) {
+                    bmp?.let { Image(it, "Wi-Fi QR code", Modifier.size(248.dp).clip(RoundedCornerShape(28.dp))) }
+                    Text("Scan it with another phone's camera to join", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                 }
             },
             confirmButton = { TextButton(onClick = { qrFor = null }) { Text("Close") } },

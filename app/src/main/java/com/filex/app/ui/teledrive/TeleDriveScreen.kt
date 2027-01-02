@@ -1,5 +1,7 @@
 package com.filex.app.ui.teledrive
 
+import com.filex.app.ui.common.Fact
+import com.filex.app.ui.common.FactList
 import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.pageScroll
 import com.filex.app.ui.common.scrolls
@@ -583,9 +585,9 @@ private fun DriveBrowser(
                 icon = { Icon(Icons.Rounded.Warning, null) },
                 title = { Text("Too large for Telegram") },
                 text = {
-                    Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Telegram stores files up to $limitGb GB each${if (me.premium) "" else " (4 GB with Premium)"}. These will be skipped:")
-                        d.big.forEach { (n, size) -> Text("• $n · ${Format.size(size)}", style = MaterialTheme.typography.bodySmall) }
+                        FactList(d.big.map { (n, size) -> Fact(Format.size(size), n) })
                         Text(
                             "Tip: split it into parts smaller than the limit first, then upload the parts.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

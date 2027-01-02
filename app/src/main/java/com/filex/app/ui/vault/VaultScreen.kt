@@ -1,8 +1,11 @@
 package com.filex.app.ui.vault
 
+import com.filex.app.ui.common.JoinedRow
 import com.filex.app.ui.common.PageGrid
 import com.filex.app.ui.common.Pick
 import com.filex.app.ui.common.PickList
+import com.filex.app.ui.common.SheetActions
+import com.filex.app.ui.common.TaskSheet
 import com.filex.app.ui.common.Tray
 import com.filex.app.ui.common.TrayItem
 import com.filex.app.ui.common.TrayTone
@@ -210,45 +213,48 @@ private fun RecoverDialog(question: String, onDismiss: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var wait by remember { mutableLongStateOf(vault.lockoutRemaining()) }
     LaunchedEffect(wait) { if (wait > 0) { delay(1000); wait = vault.lockoutRemaining() } }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.Key, null) },
-        title = { Text("Reset your PIN") },
-        text = {
-            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(question, style = MaterialTheme.typography.titleSmall)
-                FilledField(answer, { answer = it }, label = { Text("Your answer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                PinField(pin, "New PIN (6–12 digits)") { pin = it }
-                PinField(again, "New PIN again") { again = it }
+    TaskSheet("Reset your PIN", "Answer your question, then choose a new PIN", onDismiss) {
+        Column(Modifier.weight(1f, fill = false).scrolls(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(question, style = MaterialTheme.typography.titleMedium)
+            FilledField(answer, { answer = it }, label = { Text("Your answer") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            PinField(pin, "New PIN (6–12 digits)") { pin = it }
+            PinField(again, "New PIN again") { again = it }
+            Problem(
                 when {
-                    wait > 0 -> Text("Too many wrong tries. Wait ${(wait + 999) / 1000} s.", color = MaterialTheme.colorScheme.error)
-                    error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
-                    again.isNotEmpty() && pin != again -> Text("The new PINs don't match", color = MaterialTheme.colorScheme.error)
+                    wait > 0 -> "Too many wrong tries. Wait ${(wait + 999) / 1000} s."
+                    error != null -> error
+                    again.isNotEmpty() && pin != again -> "The new PINs don't match"
+                    else -> null
+                }, busy,
+            )
+        }
+        SheetActions(
+            "Reset PIN", !busy && wait == 0L && answer.isNotBlank() && pin.length >= com.filex.app.core.vault.Vault.MIN_NEW_PIN && pin == again, onDismiss,
+        ) {
+            busy = true; error = null
+            scope.launch {
+                try {
+                    withContext(Dispatchers.Default) { vault.recover(answer, pin) }
+                    onDismiss()
+                } catch (e: com.filex.app.core.vault.VaultWaitException) {
+                    wait = e.waitMs
+                } catch (e: WrongPinException) {
+                    wait = vault.lockoutRemaining()
+                    error = "That answer isn't right"
+                } catch (e: Exception) {
+                    error = e.message ?: "Couldn't change the PIN"
                 }
-                if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
+                busy = false
             }
-        },
-        confirmButton = {
-            TextButton(enabled = !busy && wait == 0L && answer.isNotBlank() && pin.length >= com.filex.app.core.vault.Vault.MIN_NEW_PIN && pin == again, onClick = {
-                busy = true; error = null
-                scope.launch {
-                    try {
-                        withContext(Dispatchers.Default) { vault.recover(answer, pin) }
-                        onDismiss()
-                    } catch (e: com.filex.app.core.vault.VaultWaitException) {
-                        wait = e.waitMs
-                    } catch (e: WrongPinException) {
-                        wait = vault.lockoutRemaining()
-                        error = "That answer isn't right"
-                    } catch (e: Exception) {
-                        error = e.message ?: "Couldn't change the PIN"
-                    }
-                    busy = false
-                }
-            }) { Text("Reset PIN") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+        }
+    }
+}
+
+/** What's wrong with what was typed, or that filex is busy with it. */
+@Composable
+private fun Problem(what: String?, busy: Boolean) {
+    if (what != null) Text(what, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+    if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
 }
 
 @Composable
@@ -278,69 +284,49 @@ private fun RecoverySetupDialog(current: String?, onDismiss: () -> Unit, onDone:
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var pick by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.Key, null) },
-        title = { Text("Recovery question") },
-        text = {
-            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "If you forget your PIN, answering this resets it. Pick something only you know: anyone who can answer it can open the vault.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Box {
-                    Surface(onClick = { pick = true }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (custom) "My own question" else question, Modifier.weight(1f))
-                            Icon(Icons.Rounded.ArrowDropDown, null)
-                        }
-                    }
-                    DropdownMenu(pick, { pick = false }) {
-                        QUESTIONS.forEach { q -> DropdownMenuItem(text = { Text(q) }, onClick = { question = q; custom = false; pick = false }) }
-                        DropdownMenuItem(text = { Text("Write my own question…") }, onClick = { custom = true; question = ""; pick = false })
-                    }
+    TaskSheet("Recovery question", "Resets a forgotten PIN. Anyone who can answer it can open the vault, so pick something only you know.", onDismiss) {
+        Column(Modifier.weight(1f, fill = false).scrolls(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val own = "My own question"
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                JoinedRow(Icons.Rounded.Key, if (custom) own else question, "Tap for another one", first = true, last = true, open = pick, onClick = { pick = !pick }) {
+                    PickList(QUESTIONS.map { Pick(it, it) } + Pick(own, own), if (custom) own else question) { q -> custom = q == own; question = if (custom) "" else q; pick = false }
                 }
-                if (custom) FilledField(question, { question = it.take(120) }, label = { Text("Your question") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                FilledField(answer, { answer = it.take(80) }, label = { Text("Answer") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    supportingText = {
-                        val short = answer.isNotEmpty() && answer.filter { it.isLetterOrDigit() }.length < com.filex.app.core.vault.Vault.MIN_ANSWER
-                        Text(if (short) "Use at least ${com.filex.app.core.vault.Vault.MIN_ANSWER} letters or digits" else "Capitals and spaces don't matter")
-                    })
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
             }
-        },
-        confirmButton = {
-            TextButton(enabled = !busy && question.isNotBlank() && answer.filter { it.isLetterOrDigit() }.length >= com.filex.app.core.vault.Vault.MIN_ANSWER, onClick = {
+            if (custom) FilledField(question, { question = it.take(120) }, label = { Text("Your question") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            FilledField(answer, { answer = it.take(80) }, label = { Text("Answer") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                supportingText = {
+                    val short = answer.isNotEmpty() && answer.filter { it.isLetterOrDigit() }.length < com.filex.app.core.vault.Vault.MIN_ANSWER
+                    Text(if (short) "Use at least ${com.filex.app.core.vault.Vault.MIN_ANSWER} letters or digits" else "Capitals and spaces don't matter")
+                })
+            Problem(error, busy)
+            if (current != null) TextButton(enabled = !busy, onClick = {
                 busy = true; error = null
                 scope.launch {
                     try {
-                        withContext(Dispatchers.Default) { vault.setRecovery(question, answer) }
-                        onDone("Recovery question saved")
-                    } catch (e: Exception) { error = e.message ?: "Couldn't save it" }
+                        withContext(Dispatchers.IO) { vault.removeRecovery() }
+                        onDone("Recovery question removed")
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        error = e.message ?: "Couldn't remove it"
+                    }
                     busy = false
                 }
-            }) { Text("Save") }
-        },
-        dismissButton = {
-            Row {
-                if (current != null) TextButton(enabled = !busy, onClick = {
-                    busy = true; error = null
-                    scope.launch {
-                        try {
-                            withContext(Dispatchers.IO) { vault.removeRecovery() }
-                            onDone("Recovery question removed")
-                        } catch (e: Exception) {
-                            if (e is CancellationException) throw e
-                            error = e.message ?: "Couldn't remove it"
-                        }
-                        busy = false
-                    }
-                }) { Text("Remove") }
-                TextButton(onClick = onDismiss) { Text(if (current == null) "Not now" else "Cancel") }
+            }) { Text("Remove the question", color = MaterialTheme.colorScheme.error) }
+        }
+        SheetActions(
+            "Save", !busy && question.isNotBlank() && answer.filter { it.isLetterOrDigit() }.length >= com.filex.app.core.vault.Vault.MIN_ANSWER, onDismiss,
+            cancel = if (current == null) "Not now" else "Cancel",
+        ) {
+            busy = true; error = null
+            scope.launch {
+                try {
+                    withContext(Dispatchers.Default) { vault.setRecovery(question, answer) }
+                    onDone("Recovery question saved")
+                } catch (e: Exception) { error = e.message ?: "Couldn't save it" }
+                busy = false
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -771,42 +757,28 @@ private fun ChangePinDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
     var again by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    @Composable
-    fun field(v: String, label: String, on: (String) -> Unit) = FilledField(
-        v, { on(it.filter(Char::isDigit).take(12)) }, label = { Text(label) }, singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
-    )
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Change PIN") },
-        text = {
-            Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                field(old, "Current PIN") { old = it }
-                field(new, "New PIN (6–12 digits)") { new = it }
-                field(again, "New PIN again") { again = it }
-                (error ?: "The new PINs don't match".takeIf { again.isNotEmpty() && new != again })?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth())
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = !busy && old.length >= 4 && new.length >= com.filex.app.core.vault.Vault.MIN_NEW_PIN && new == again, onClick = {
-                busy = true; error = null
-                scope.launch {
-                    try {
-                        withContext(Dispatchers.Default) { vault.changePin(old, new) }
-                        onDone("PIN changed")
-                    } catch (e: WrongPinException) {
-                        error = "The current PIN is wrong"
-                    } catch (e: Exception) {
-                        error = e.message ?: "Couldn't change the PIN"
-                    }
-                    busy = false
+    TaskSheet("Change PIN", "The vault's files stay as they are", onDismiss) {
+        Column(Modifier.weight(1f, fill = false).scrolls(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PinField(old, "Current PIN") { old = it }
+            PinField(new, "New PIN (6–12 digits)") { new = it }
+            PinField(again, "New PIN again") { again = it }
+            Problem(error ?: "The new PINs don't match".takeIf { again.isNotEmpty() && new != again }, busy)
+        }
+        SheetActions("Change PIN", !busy && old.length >= 4 && new.length >= com.filex.app.core.vault.Vault.MIN_NEW_PIN && new == again, onDismiss) {
+            busy = true; error = null
+            scope.launch {
+                try {
+                    withContext(Dispatchers.Default) { vault.changePin(old, new) }
+                    onDone("PIN changed")
+                } catch (e: WrongPinException) {
+                    error = "The current PIN is wrong"
+                } catch (e: Exception) {
+                    error = e.message ?: "Couldn't change the PIN"
                 }
-            }) { Text("Change") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+                busy = false
+            }
+        }
+    }
 }
 
 /** Asked once per vault: Standard (PIN only) or Hardened (also locked to this phone's security chip). */
