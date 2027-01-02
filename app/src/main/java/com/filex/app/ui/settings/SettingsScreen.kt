@@ -10,7 +10,6 @@ import androidx.compose.material.icons.rounded.Image
 import com.filex.app.ui.common.wallpaper
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -76,6 +75,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
         ) {
             com.filex.app.ui.common.FxCard("Appearance") {
+                ColorChoice(s, vm)
                 com.filex.app.ui.common.FxLabel("Theme")
                 com.filex.app.ui.common.OptionGrid(ThemeMode.entries.map { it to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.themeMode) { vm.setTheme(it) }
                 Toggle("Pure black", "True black backgrounds in dark mode, for AMOLED screens", s.pureBlack, vm::setPureBlack)
@@ -84,13 +84,6 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
                 Toggle("Theme button in the side menu", "Switches between light and dark, beside Settings", s.themeButton, vm::setThemeButton)
                 Toggle("Opening animation", "The folder opens and filex appears through it when you start the app", s.openingAnimation, vm::setOpeningAnimation)
                 Toggle("Animations", "Screens slide, folders glide, rows move into place. Off: everything switches instantly.", s.animations, vm::setAnimations)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    Toggle("Dynamic color", "Use colors from your phone's wallpaper", s.dynamicColor, vm::setDynamicColor)
-                }
-                if (s.wallpaper.isNotEmpty()) Toggle(
-                    "Colors from background picture", "Build the app's colors from the picture you chose below, instead of the phone wallpaper",
-                    s.colorsFromPicture, vm::setColorsFromPicture,
-                )
             }
             com.filex.app.ui.common.FxCard("Browser") {
                 Toggle("Dual pane", "Two folders side by side. Turn off for one full-width pane.", s.dualPane, vm::setDualPane)

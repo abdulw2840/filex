@@ -28,6 +28,8 @@ data class Settings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     /** Colors from the phone's wallpaper; off until it's switched on. */
     val dynamicColor: Boolean = false,
+    /** The app's own colour when neither wallpaper nor picture gives it: "" = filex blue, "mono", or "#RRGGBB". */
+    val accent: String = "",
     /** Dark mode with true black backgrounds (AMOLED screens). */
     val pureBlack: Boolean = false,
     /** Screen, folder and app-opening animations; off = everything switches instantly. */
@@ -73,6 +75,7 @@ class SettingsRepository(private val context: Context) {
     private object K {
         val theme = stringPreferencesKey("theme")
         val dynamic = booleanPreferencesKey("dynamic_color")
+        val accent = stringPreferencesKey("accent")
         val pureBlack = booleanPreferencesKey("pure_black")
         val animations = booleanPreferencesKey("animations")
         val opening = booleanPreferencesKey("opening_animation")
@@ -104,6 +107,7 @@ class SettingsRepository(private val context: Context) {
     private fun Preferences.toSettings() = Settings(
         themeMode = enumOr(this[K.theme], ThemeMode.SYSTEM),
         dynamicColor = this[K.dynamic] ?: false,
+        accent = this[K.accent] ?: "",
         pureBlack = this[K.pureBlack] ?: false,
         animations = this[K.animations] ?: true,
         openingAnimation = this[K.opening] ?: false,
@@ -172,7 +176,7 @@ class SettingsRepository(private val context: Context) {
             "theme" to 's', "dynamic_color" to 'b', "dual_pane" to 'b', "show_hidden" to 'b', "thumbnails" to 'b',
             "confirm_delete" to 'b', "remember_folders" to 'b', "colors_from_picture" to 'b', "wallpaper_alpha" to 'f',
             "sort_by" to 's', "sort_asc" to 'b', "folders_first" to 'b', "bookmarks" to 'S', "fuzzy_search" to 'b',
-            "pure_black" to 'b', "animations" to 'b', "opening_animation" to 'b', "theme_button" to 'b', "tools_layout" to 's',
+            "pure_black" to 'b', "animations" to 'b', "opening_animation" to 'b', "theme_button" to 'b', "tools_layout" to 's', "accent" to 's',
         )
     }
 
@@ -180,7 +184,11 @@ class SettingsRepository(private val context: Context) {
         v?.let { runCatching { enumValueOf<E>(it) }.getOrNull() } ?: def
 
     suspend fun setTheme(v: ThemeMode) = context.store.edit { it[K.theme] = v.name }
-    suspend fun setDynamicColor(v: Boolean) = context.store.edit { it[K.dynamic] = v }
+    /** One source of colours at a time: the phone's wallpaper, the background picture, or else [accent] (null = keep the saved one). */
+    suspend fun setColors(accent: String?, fromPhone: Boolean, fromPicture: Boolean) = context.store.edit {
+        it[K.dynamic] = fromPhone; it[K.colorsFromPicture] = fromPicture
+        if (accent != null) it[K.accent] = accent
+    }
     suspend fun setPureBlack(v: Boolean) = context.store.edit { it[K.pureBlack] = v }
     suspend fun setAnimations(v: Boolean) = context.store.edit { it[K.animations] = v }
     suspend fun setOpeningAnimation(v: Boolean) = context.store.edit { it[K.opening] = v }
@@ -194,7 +202,6 @@ class SettingsRepository(private val context: Context) {
     suspend fun setRememberFolders(v: Boolean) = context.store.edit { it[K.remember] = v }
     suspend fun setWallpaper(v: String) = context.store.edit { it[K.wallpaper] = v }
     suspend fun setWallpaperAlpha(v: Float) = context.store.edit { it[K.wallpaperAlpha] = v }
-    suspend fun setColorsFromPicture(v: Boolean) = context.store.edit { it[K.colorsFromPicture] = v }
     /** Any change (prompt, search chip, Settings) answers the first-search question too. */
     suspend fun setFuzzySearch(v: Boolean) = context.store.edit {
         it[K.fuzzy] = v

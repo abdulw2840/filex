@@ -434,8 +434,8 @@ private fun DriveBrowser(
                 }
             }
         },
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
+    ) { pad -> com.filex.app.ui.common.UnderTray(pad) { rest ->
+        Column(Modifier.padding(rest).fillMaxSize()) {
             if (folder != "/") DriveCrumbs(folder) { folder = it; filter = null; clearSel() }
             filter?.let { q ->
                 FilledField(
@@ -460,7 +460,7 @@ private fun DriveBrowser(
                 onRefresh = { if (!refreshing) scope.launch { refreshing = true; runCatching { drive.rescan() }.onFailure { say(it.message ?: "Couldn't refresh") }; refreshing = false } },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp + com.filex.app.ui.common.LocalTrayRoom.current), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (folder == "/" && filter == null && !selecting) item(key = "cloud") { CloudCard(chat, me.name, idx, known = index != null) { dialog = DriveDialog.Storage } }
                     if (folder != "/" && !selecting) item(key = "..") {
                         DriveRow(null, "Up", DrivePaths.parent(folder)?.let { if (it == "/") "TeleDrive" else DrivePaths.name(it) } ?: "TeleDrive", true, true, false, {}) {
@@ -517,7 +517,7 @@ private fun DriveBrowser(
                 }
             }
         }
-    }
+    } }
 
     // ---------------------------------------------------------------- dialogs
     when (val d = dialog) {
@@ -733,7 +733,7 @@ private fun UploadHereBar(request: DriveRequest, folder: String, preparing: Bool
     }
     val cs = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
-        Surface(shape = RoundedCornerShape(28.dp), color = cs.secondaryContainer, contentColor = cs.onSecondaryContainer, modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+        Surface(shape = RoundedCornerShape(28.dp), color = cs.secondaryContainer, contentColor = cs.onSecondaryContainer, shadowElevation = 6.dp, modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
             Row(Modifier.padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Upload ${Format.count(count, "item")}", style = MaterialTheme.typography.titleSmall)

@@ -52,7 +52,7 @@ private val ExpressiveShapes = Shapes(
 )
 
 @Composable
-fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = null, pureBlack: Boolean = false, content: @Composable () -> Unit) {
+fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = null, pureBlack: Boolean = false, accent: String = "", content: @Composable () -> Unit) {
     val dark = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
@@ -72,24 +72,15 @@ fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = n
     }
     // Seed color picked from the background picture (vibrant first), then a full Material You scheme from it.
     val seed by androidx.compose.runtime.produceState<Int?>(null, picture) {
-        value = picture?.let { p ->
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching {
-                    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 }
-                    val bmp = android.graphics.BitmapFactory.decodeFile(p, opts) ?: return@runCatching null
-                    val pal = androidx.palette.graphics.Palette.from(bmp).maximumColorCount(24).generate()
-                    bmp.recycle()
-                    (pal.vibrantSwatch ?: pal.dominantSwatch ?: pal.mutedSwatch)?.rgb
-                }.getOrNull()
-            }
-        }
+        value = picture?.let { pictureSeed(it) }
     }
+    val own = androidx.compose.runtime.remember(accent, dark) { accentScheme(accent, dark) } ?: if (dark) Dark else Light
+    val fromPicture = androidx.compose.runtime.remember(seed, dark) { seed?.let { com.materialkolor.dynamicColorScheme(seedColor = Color(it), isDark = dark) } }
     val base = when {
-        picture != null && seed != null -> com.materialkolor.dynamicColorScheme(seedColor = androidx.compose.ui.graphics.Color(seed!!), isDark = dark)
+        picture != null && fromPicture != null -> fromPicture
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        dark -> Dark
-        else -> Light
+        else -> own
     }
     val scheme = if (dark && pureBlack) base.pureBlack() else base
     MaterialExpressiveTheme(

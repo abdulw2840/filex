@@ -1632,13 +1632,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setOpeningAnimation(v: Boolean) = saveSetting { it.setOpeningAnimation(v) }
     fun setToolsLayout(v: com.filex.app.data.ToolsLayout) = saveSetting { it.setToolsLayout(v) }
     fun setThemeButton(v: Boolean) = saveSetting { it.setThemeButton(v) }
-    fun setDynamicColor(v: Boolean) = saveSetting { it.setDynamicColor(v); if (v) it.setColorsFromPicture(false) }
+    fun setAccent(id: String) = saveSetting { it.setColors(id, fromPhone = false, fromPicture = false) }
+    fun setColorsFromPhone() = saveSetting { it.setColors(null, fromPhone = true, fromPicture = false) }
+    fun setColorsFromPicture() = saveSetting { it.setColors(null, fromPhone = false, fromPicture = true) }
     fun setThumbnails(v: Boolean) = saveSetting { it.setThumbnails(v) }
     fun setConfirmDelete(v: Boolean) = saveSetting { it.setConfirmDelete(v) }
     fun setRememberFolders(v: Boolean) = saveSetting { it.setRememberFolders(v) }
     fun setWallpaperAlpha(v: Float) = saveSetting { it.setWallpaperAlpha(v) }
-    /** Only one color source at a time: the picture or the phone wallpaper. */
-    fun setColorsFromPicture(v: Boolean) = saveSetting { it.setColorsFromPicture(v); if (v) it.setDynamicColor(false) }
 
     /** Copies the picked picture into app storage (new name each time so it reloads) and uses it as the background. */
     fun setWallpaper(uri: android.net.Uri?) = viewModelScope.launch(failed) {

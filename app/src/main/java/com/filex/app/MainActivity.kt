@@ -223,7 +223,7 @@ class MainActivity : ComponentActivity() {
         Thread { runCatching { com.filex.app.util.Shortcuts.signOldPinned(applicationContext) } }.apply { priority = Thread.MIN_PRIORITY }.start()
         setContent {
             val settings by vm.settings.collectAsState()
-            FilexTheme(settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }, settings.pureBlack) {
+            FilexTheme(settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }, settings.pureBlack, settings.accent) {
             val motion = remember { motionPrefs.getBoolean("on", true) }.let { early -> if (vm.settingsLoaded) settings.animations else early }
             androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.theme.LocalMotion provides motion) {
             var revealing by remember { mutableStateOf(opening) }

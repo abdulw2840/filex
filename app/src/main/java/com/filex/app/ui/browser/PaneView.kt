@@ -190,7 +190,7 @@ private fun FileList(
     val matcher = remember(state.filter, state.fuzzy) {
         state.filter.trim().takeIf { it.isNotEmpty() }?.let { com.filex.app.core.search.NameMatcher.compile(it, state.fuzzy) }
     }
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp + com.filex.app.ui.common.LocalTrayRoom.current)) {
         if (parent != null) {
             item(key = "..") { UpRow(dual) { controller.up() } }  // stays put in selection mode (no list jump)
         }

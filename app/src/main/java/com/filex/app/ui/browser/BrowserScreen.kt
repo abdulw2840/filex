@@ -421,7 +421,8 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             },
         ) { padding ->
             // The keyboard (while searching) pushes the list up instead of covering the results.
-            Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize()) {
+            com.filex.app.ui.common.UnderTray(padding) { rest ->
+            Column(Modifier.padding(rest).consumeWindowInsets(rest).imePadding().fillMaxSize()) {
                 if (searching) {
                     OutlinedTextField(
                         value = active.filter,
@@ -488,6 +489,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+            }
             }
         }
     }
@@ -881,7 +883,7 @@ private fun SelectionBottomBar(
 private fun PasteBar(clip: Clip, onCancel: () -> Unit, onPaste: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp), contentAlignment = Alignment.Center) {
-        Surface(shape = RoundedCornerShape(28.dp), color = cs.tertiaryContainer, contentColor = cs.onTertiaryContainer, modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+        Surface(shape = RoundedCornerShape(28.dp), color = cs.tertiaryContainer, contentColor = cs.onTertiaryContainer, shadowElevation = 6.dp, modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
             Row(Modifier.padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (clip.cut) Icons.Rounded.ContentCut else Icons.Rounded.ContentCopy, null, Modifier.size(20.dp))
                 Spacer(Modifier.width(12.dp))

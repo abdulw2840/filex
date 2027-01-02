@@ -494,8 +494,8 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
                 names = true,
             )
         },
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
+    ) { pad -> com.filex.app.ui.common.UnderTray(pad) { rest ->
+        Column(Modifier.padding(rest).fillMaxSize()) {
             com.filex.app.ui.common.MorphTabs(
                 listOf(com.filex.app.ui.common.MorphTab(0, Icons.Rounded.GridView, "All", "${items.size}")) + VaultCategory.entries.map { c ->
                     com.filex.app.ui.common.MorphTab(c.ordinal + 1, c.icon, c.label, "${byCategory[c]?.size ?: 0}")
@@ -524,7 +524,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
                 )
             }
         }
-    }
+    } }
 
     when (dialog) {
         null -> Unit
@@ -635,7 +635,7 @@ private fun VaultPage(
     val (media, files) = remember(items) { items.partition(::isMedia) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(108.dp),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp + com.filex.app.ui.common.LocalTrayRoom.current),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxSize(),
     ) {

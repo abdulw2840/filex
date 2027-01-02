@@ -39,6 +39,9 @@ import androidx.compose.ui.unit.dp
 import com.filex.app.ui.theme.motionFastEffects
 import com.filex.app.ui.theme.motionFastSpatial
 
+/** How much of the bottom of a list a floating bar (and the system's own) covers. */
+val LocalTrayRoom = androidx.compose.runtime.compositionLocalOf { 0.dp }
+
 enum class TrayTone { PLAIN, MAIN, DANGER }
 
 /** A button of a [Tray]. [label] is also what a screen reader says; [short] is what's written under the icon. */
@@ -46,14 +49,26 @@ class TrayItem(
     val icon: ImageVector, val label: String, val short: String = label, val tone: TrayTone = TrayTone.PLAIN, val enabled: Boolean = true, val onClick: () -> Unit,
 )
 
+/** A screen's content that runs on behind its floating bar: gets the Scaffold's [padding] without the bottom, which becomes [LocalTrayRoom]. */
+@Composable
+fun UnderTray(padding: androidx.compose.foundation.layout.PaddingValues, content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit) {
+    val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val rest = androidx.compose.foundation.layout.PaddingValues(
+        start = padding.calculateLeftPadding(dir).takeIf { dir == androidx.compose.ui.unit.LayoutDirection.Ltr } ?: padding.calculateRightPadding(dir),
+        top = padding.calculateTopPadding(),
+        end = padding.calculateRightPadding(dir).takeIf { dir == androidx.compose.ui.unit.LayoutDirection.Ltr } ?: padding.calculateLeftPadding(dir),
+    )
+    androidx.compose.runtime.CompositionLocalProvider(LocalTrayRoom provides padding.calculateBottomPadding()) { content(rest) }
+}
+
 /**
- * The buttons at the bottom of a screen: one rounded bar with a little room around it. It has its own space, so nothing
- * is ever hidden behind it. [names]: the names stand under the icons.
+ * The buttons at the bottom of a screen: one rounded bar that floats over the list, with nothing drawn around it. The list
+ * leaves [LocalTrayRoom] free at its end, so its last row can always be scrolled clear. [names]: the names stand under the icons.
  */
 @Composable
 fun Tray(items: List<TrayItem>, names: Boolean, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
-        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp, modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
             Row(Modifier.padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 items.forEach { TrayButton(it, names, Modifier.weight(if (it.tone == TrayTone.MAIN) 1.4f else 1f)) }
             }
