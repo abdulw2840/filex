@@ -2,6 +2,7 @@
 
 package com.filex.app.ui.apps
 
+import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.scrolls
 import android.content.Intent
 import android.net.Uri
@@ -40,7 +41,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -265,7 +265,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                     isRefreshing = ui.loading && ui.apps.isNotEmpty(), onRefresh = vm::reload,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 ) {
-                    LazyColumn(
+                    PageList(
                         Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = (if (selecting) 112.dp else 24.dp) + com.filex.app.ui.common.LocalTrayRoom.current),
                         verticalArrangement = Arrangement.spacedBy(2.dp),

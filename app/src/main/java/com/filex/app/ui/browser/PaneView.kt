@@ -42,6 +42,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.filex.app.ui.common.pane
+import com.filex.app.ui.common.softTop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
@@ -198,7 +200,7 @@ private fun FileList(
     }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
     val time = timeFits(maxWidth, dual)
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp + com.filex.app.ui.common.LocalTrayRoom.current)) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize().softTop(listState), contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp + com.filex.app.ui.common.LocalTrayRoom.current)) {
         if (parent != null) {
             item(key = "..") { UpRow(dual) { controller.up() } }  // stays put in selection mode (no list jump)
         }
@@ -334,13 +336,13 @@ private fun PathBar(path: String, isActive: Boolean, onNavigate: (String) -> Uni
     val cs = MaterialTheme.colorScheme
     // Under a top bar that floats, a strip from edge to edge would spoil it: the path is a pill of its own there, in both panes.
     val floats = com.filex.app.ui.theme.LocalLook.current.top == com.filex.app.data.TopStyle.FLOATING
+    val color = if (isActive) cs.secondaryContainer else cs.surfaceContainer
     LazyRow(
         state = state,
         contentPadding = PaddingValues(horizontal = if (floats) 8.dp else 4.dp),
         modifier = Modifier.fillMaxWidth()
-            .then(if (floats) Modifier.padding(horizontal = 6.dp, vertical = 2.dp).clip(RoundedCornerShape(18.dp)) else Modifier)
+            .then(if (floats) Modifier.padding(horizontal = 6.dp, vertical = 2.dp).pane(RoundedCornerShape(18.dp), color) else Modifier.background(color))
             .heightIn(min = if (floats) 36.dp else 40.dp)
-            .background(if (isActive) cs.secondaryContainer else cs.surfaceContainer)
             .fadesAtEnds(state),
         verticalAlignment = Alignment.CenterVertically,
     ) {

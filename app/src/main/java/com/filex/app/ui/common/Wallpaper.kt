@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.luminance
+import com.filex.app.ui.theme.LocalLayers
 import com.filex.app.ui.theme.LocalLook
 import com.filex.app.ui.theme.pictureStrength
 import androidx.compose.ui.layout.ContentScale
@@ -62,11 +63,15 @@ fun Modifier.softWallpaper(): Modifier = if (LocalLook.current.glass) wallpaper(
 @Composable
 fun softWallpaperContainer(): Color = if (LocalLook.current.glass) Color.Transparent else MaterialTheme.colorScheme.background
 
-/** How strongly the picture shows right now: what the user chose, or as much of it as still lets everything be read. */
+/** The colors of the page, also inside a card, which has its own in the light glass theme. */
 @Composable
-internal fun pictureStrength(): Float {
-    val cs = MaterialTheme.colorScheme
-    val tone = WallpaperState.soft?.tone(cs.background.luminance() < 0.5f); val wish = WallpaperState.alpha; val glass = LocalLook.current.glass
+private fun pageColors() = LocalLayers.current?.page ?: MaterialTheme.colorScheme
+
+/** How strongly the picture shows right now: what the user chose ([wish]), or as much of it as still lets everything be read. */
+@Composable
+internal fun pictureStrength(wish: Float = WallpaperState.alpha): Float {
+    val cs = pageColors()
+    val tone = WallpaperState.soft?.tone(cs.background.luminance() < 0.5f); val glass = LocalLook.current.glass
     return remember(cs, tone, wish, glass) { cs.pictureStrength(wish, tone, glass) }
 }
 
@@ -76,7 +81,7 @@ internal fun pictureStrength(): Float {
  */
 @Composable
 internal fun rememberBackdrop(): DrawScope.(Size) -> Unit {
-    val cs = MaterialTheme.colorScheme
+    val cs = pageColors()
     val p = WallpaperState.path
     val glass = LocalLook.current.glass
     val soft = WallpaperState.soft?.takeIf { it.path == p }

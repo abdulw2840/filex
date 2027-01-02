@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
@@ -17,6 +16,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import com.filex.app.ui.common.JoinedChoice
+import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.DropdownMenu
 import com.filex.app.ui.common.AlertDialog
@@ -61,6 +61,7 @@ import com.filex.app.ui.common.FxSwitchRow
 import com.filex.app.ui.common.HeroCard
 import com.filex.app.ui.common.OptionButton
 import com.filex.app.ui.common.BalancedGrid
+import com.filex.app.ui.common.pageScroll
 import com.filex.app.ui.common.wallpaper
 import com.filex.app.util.Intents
 import kotlinx.coroutines.Dispatchers
@@ -148,7 +149,7 @@ fun NetScreen(page: com.filex.app.ui.Screen.Net, onClose: () -> Unit, onOpenServ
             tab, { tab = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), fill = true,
         )
         when (tab) {
-            0 -> LazyColumn(
+            0 -> PageList(
                 Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 88.dp + LocalTrayRoom.current),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -509,7 +510,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
         // A plain scrolling column (not a lazy list): a field being typed in is never dropped when the keyboard
         // opens, and the focused field is scrolled into view by itself.
         UnderTray(pad) { rest -> Column(
-            Modifier.padding(rest).fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + LocalTrayRoom.current),
+            Modifier.padding(rest).fillMaxSize().pageScroll().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + LocalTrayRoom.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FilledTonalButton(onClick = { scanning = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
@@ -748,7 +749,7 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
     }
 
     Column(
-        modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + LocalTrayRoom.current),
+        modifier.fillMaxSize().imePadding().pageScroll().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + LocalTrayRoom.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         run {

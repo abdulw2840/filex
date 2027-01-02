@@ -85,7 +85,7 @@ internal fun AddDownloadDialog(
     TaskSheet("New download", if (valid) host(url.trim()) else "Paste a link to a file", onDismiss) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FxField(
-                url, "Link", { url = it }, keyboard = KeyboardType.Uri, placeholder = "https://",
+                url, "Link", { url = it }, keyboard = KeyboardType.Uri, placeholder = "https://", hint = openLink(url),
                 trailing = {
                     if (url.isEmpty()) IconButton(onClick = { clipboardUrl(context)?.let { url = it } }) { Icon(Icons.Rounded.ContentPaste, "Paste") }
                     else IconButton(onClick = { url = "" }) { Icon(Icons.Rounded.Close, "Clear the link") }
@@ -155,6 +155,10 @@ private fun Found(name: String, probe: Probe?, checking: Boolean, error: String?
 }
 
 /** A fresh link for a download that failed: it goes on from where it stopped. */
+/** What's to be known about a link that isn't encrypted; null for one that is. */
+private fun openLink(url: String): String? =
+    if (url.trim().startsWith("http://", ignoreCase = true)) "Not encrypted: others on the same network could read or change this download" else null
+
 @Composable
 internal fun NewLinkSheet(id: Long, onDismiss: () -> Unit) {
     val context = LocalContext.current
@@ -164,7 +168,7 @@ internal fun NewLinkSheet(id: Long, onDismiss: () -> Unit) {
     var err by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     TaskSheet("New link", "Get a fresh link to the same file from its website. What's already downloaded is kept.", onDismiss) {
-        FxField(link, "Link", { link = it; err = null }, keyboard = KeyboardType.Uri, error = err != null, hint = err)
+        FxField(link, "Link", { link = it; err = null }, keyboard = KeyboardType.Uri, error = err != null, hint = err ?: openLink(link))
         SheetActions(if (busy) "Checking…" else "Continue download", !busy && link.trim().startsWith("http"), onDismiss) {
             scope.launch {
                 busy = true

@@ -1,5 +1,7 @@
 package com.filex.app.ui.teledrive
 
+import com.filex.app.ui.common.PageList
+import com.filex.app.ui.common.pageScroll
 import com.filex.app.ui.common.scrolls
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.rounded.ArrowDropDown
@@ -17,10 +19,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -129,7 +129,7 @@ private fun SetupFlow(auth: DriveAuth) {
         }
     }
     Column(
-        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp).padding(bottom = com.filex.app.ui.common.LocalTrayRoom.current),
+        Modifier.fillMaxSize().imePadding().pageScroll().padding(20.dp).padding(bottom = com.filex.app.ui.common.LocalTrayRoom.current),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -458,7 +458,7 @@ private fun DriveBrowser(
                 onRefresh = { if (!refreshing) scope.launch { refreshing = true; runCatching { drive.rescan() }.onFailure { say(it.message ?: "Couldn't refresh") }; refreshing = false } },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp + com.filex.app.ui.common.LocalTrayRoom.current), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp + com.filex.app.ui.common.LocalTrayRoom.current), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (folder == "/" && filter == null && !selecting) item(key = "cloud") { CloudCard(chat, me.name, idx, known = index != null) { dialog = DriveDialog.Storage } }
                     if (folder != "/" && !selecting) item(key = "..") {
                         DriveRow(null, "Up", DrivePaths.parent(folder)?.let { if (it == "/") "TeleDrive" else DrivePaths.name(it) } ?: "TeleDrive", true, true, false, {}) {

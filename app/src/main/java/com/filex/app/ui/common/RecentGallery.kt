@@ -80,7 +80,7 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
         }
         return
     }
-    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+    PageGrid(
         columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(110.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + LocalTrayRoom.current),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),

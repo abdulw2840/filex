@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.animation.animateContentSize
+import com.filex.app.ui.common.pageScroll
 import com.filex.app.ui.common.pane
 import kotlinx.coroutines.sync.withLock
 import com.filex.app.ui.common.wallpaper
@@ -35,9 +36,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -277,7 +276,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
         ), "Add images") { picking = true } else {
     Box(Modifier.weight(1f)) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + actionRoom()),
+        Modifier.fillMaxSize().pageScroll().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + actionRoom()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         com.filex.app.ui.common.HeroCard(Icons.Rounded.Image, if (files.isEmpty()) "Images" else "${files.size} image${if (files.size == 1) "" else "s"}", if (files.isEmpty()) "Resize, convert or clean up photos" else Format.size(totalSize)) {
@@ -564,7 +563,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         ), "Choose video") { picking = true } else {
     Box(Modifier.weight(1f)) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + actionRoom()),
+        Modifier.fillMaxSize().pageScroll().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + actionRoom()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         com.filex.app.ui.common.HeroCard(Icons.Rounded.Movie, "Video", "Trim, shrink or take the sound out", tone = com.filex.app.ui.common.TileTone.TERTIARY) {
@@ -891,7 +890,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
         ), "Choose audio") { picking = true } else {
     Box(Modifier.weight(1f)) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + actionRoom()),
+        Modifier.fillMaxSize().pageScroll().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + actionRoom()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         com.filex.app.ui.common.HeroCard(Icons.Rounded.MusicNote, "Audio", "Convert, trim or turn into a video", tone = com.filex.app.ui.common.TileTone.SECONDARY) {
@@ -1129,7 +1128,7 @@ private fun ColumnScope.EmptyHero(icon: androidx.compose.ui.graphics.vector.Imag
     // Smaller on a low screen, so the button is in sight without scrolling.
     val art = if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 640) 92.dp else 148.dp
     Column(
-        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 16.dp + com.filex.app.ui.common.LocalTrayRoom.current),
+        Modifier.weight(1f).fillMaxWidth().pageScroll().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 16.dp + com.filex.app.ui.common.LocalTrayRoom.current),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Spacer(Modifier.weight(1f, fill = false).height(8.dp))

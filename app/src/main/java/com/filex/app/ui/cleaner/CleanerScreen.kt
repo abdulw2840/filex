@@ -2,6 +2,7 @@ package com.filex.app.ui.cleaner
 
 import android.content.Intent
 import androidx.compose.material3.FilledTonalButton
+import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.wallpaper
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -594,7 +595,7 @@ private fun CleanUpList(
         }
         return
     }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + LocalTrayRoom.current)) {
+    PageList(modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + LocalTrayRoom.current)) {
         item(key = "found") {
             Text("Found ${Format.size(total)} in ${Format.count(found, "item")}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(4.dp))
         }
@@ -732,7 +733,7 @@ private fun AnalyzerOverview(
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    LazyColumn(
+    PageList(
         modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp + LocalTrayRoom.current),
     ) {

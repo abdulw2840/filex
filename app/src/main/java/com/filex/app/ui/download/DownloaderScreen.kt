@@ -9,7 +9,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +17,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.AlertDialog
 import com.filex.app.ui.common.TopAppBar
@@ -124,7 +124,7 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
     ) { pad ->
         if (items.isEmpty()) { Welcome(Modifier.padding(pad)); return@Scaffold }
         com.filex.app.ui.common.UnderTray(pad) { rest ->
-        LazyColumn(Modifier.padding(rest).fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + com.filex.app.ui.common.LocalTrayRoom.current)) {
+        PageList(Modifier.padding(rest).fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + com.filex.app.ui.common.LocalTrayRoom.current)) {
             item(key = "now") {
                 if (active.isEmpty()) Rest(done, stopped.size)
                 else Now(
@@ -327,7 +327,7 @@ private fun Emblem(icon: ImageVector, size: Int) {
 @Composable
 private fun Welcome(modifier: Modifier) {
     val cs = MaterialTheme.colorScheme
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    PageList(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         item {
             Column(Modifier.fillMaxWidth().padding(top = 32.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Emblem(Icons.Rounded.Download, 112)

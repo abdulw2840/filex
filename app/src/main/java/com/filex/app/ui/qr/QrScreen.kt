@@ -2,6 +2,7 @@ package com.filex.app.ui.qr
 
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
+import com.filex.app.ui.common.pageScroll
 import com.filex.app.ui.common.showSaved
 import com.filex.app.ui.common.wallpaper
 import android.graphics.Bitmap
@@ -23,11 +24,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Message
@@ -254,7 +253,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
         },
     ) { padding -> com.filex.app.ui.common.UnderTray(padding) { rest ->
         Column(
-            Modifier.padding(rest).consumeWindowInsets(rest).imePadding().fillMaxSize().verticalScroll(rememberScrollState())
+            Modifier.padding(rest).consumeWindowInsets(rest).imePadding().fillMaxSize().pageScroll()
                 .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + com.filex.app.ui.common.LocalTrayRoom.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

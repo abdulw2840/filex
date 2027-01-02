@@ -32,6 +32,7 @@ import com.filex.app.core.rename.BatchRename
 import com.filex.app.core.rename.NameCase
 import com.filex.app.core.rename.RenamePreview
 import com.filex.app.core.rename.RenameRule
+import com.filex.app.ui.common.FxChip
 import com.filex.app.ui.common.FxField
 import com.filex.app.ui.common.FxSwitchRow
 import com.filex.app.ui.common.OptionGrid

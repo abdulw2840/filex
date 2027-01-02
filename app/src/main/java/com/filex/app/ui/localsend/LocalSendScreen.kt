@@ -1,5 +1,6 @@
 package com.filex.app.ui.localsend
 
+import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.pane
 import com.filex.app.ui.common.scrolls
 import com.filex.app.ui.common.Surface
@@ -24,7 +25,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.automirrored.rounded.Send
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -184,7 +184,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
       )
       // Pull down on the Send tab to look for devices again.
       com.filex.app.ui.common.FxPullToRefresh(isRefreshing = tab == 1 && scanning, onRefresh = { if (tab == 1) scanNow() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
-        LazyColumn(
+        PageList(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + LocalTrayRoom.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),

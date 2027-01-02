@@ -1,5 +1,6 @@
 package com.filex.app.ui.recorder
 
+import com.filex.app.ui.common.PageList
 import kotlinx.coroutines.launch
 import com.filex.app.ui.common.wallpaper
 import android.Manifest
@@ -13,7 +14,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -156,7 +156,7 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
     ) { pad -> com.filex.app.ui.common.UnderTray(pad) { rest ->
         // One scrolling page: the recorder card scrolls away and the recordings get the whole screen
         // (they used to scroll inside the small space left under the card).
-        LazyColumn(Modifier.padding(rest).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + com.filex.app.ui.common.LocalTrayRoom.current)) {
+        PageList(Modifier.padding(rest).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + com.filex.app.ui.common.LocalTrayRoom.current)) {
             // ---------------------------------------------------------------- recorder card
             item(key = "recorder") {
             Surface(

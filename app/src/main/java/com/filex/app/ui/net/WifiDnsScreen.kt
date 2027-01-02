@@ -1,5 +1,6 @@
 package com.filex.app.ui.net
 
+import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.scrolls
 import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.Shield
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -117,7 +117,7 @@ fun WifiDnsScreen(onClose: () -> Unit) {
             )
         },
     ) { pad -> com.filex.app.ui.common.UnderTray(pad) { rest ->
-        LazyColumn(
+        PageList(
             Modifier.padding(rest).fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp + com.filex.app.ui.common.LocalTrayRoom.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),

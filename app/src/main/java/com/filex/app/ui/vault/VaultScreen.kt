@@ -1,5 +1,6 @@
 package com.filex.app.ui.vault
 
+import com.filex.app.ui.common.PageGrid
 import com.filex.app.ui.common.Tray
 import com.filex.app.ui.common.TrayItem
 import com.filex.app.ui.common.TrayTone
@@ -19,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -638,7 +638,7 @@ private fun VaultPage(
         return
     }
     val (media, files) = remember(items) { items.partition(::isMedia) }
-    LazyVerticalGrid(
+    PageGrid(
         columns = GridCells.Adaptive(108.dp),
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp + com.filex.app.ui.common.LocalTrayRoom.current),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),

@@ -4,6 +4,8 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.ui.graphics.graphicsLayer
+import com.filex.app.ui.common.PageGrid
+import com.filex.app.ui.common.pageScroll
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -23,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -236,7 +237,7 @@ fun PdfToolsScreen(
         val w = ws
         if (w == null) Column(Modifier.padding(rest).fillMaxSize()) {
             if (homeTab == 1) com.filex.app.ui.common.RecentGallery("pdf", onOpen, onLocate, onShowFolder)
-            else LazyVerticalGrid(
+            else PageGrid(
                 GridCells.Fixed(2), Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + LocalTrayRoom.current),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -276,7 +277,7 @@ fun PdfToolsScreen(
         } else {
             w.Observe()
             Column(
-                Modifier.padding(rest).fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + LocalTrayRoom.current),
+                Modifier.padding(rest).fillMaxSize().pageScroll().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + LocalTrayRoom.current),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (!w.tool.multiInput) SingleInputCard(w) { pick = Pick.PRIMARY }

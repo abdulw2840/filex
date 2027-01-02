@@ -1,11 +1,11 @@
 package com.filex.app.ui.trash
 
+import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -141,7 +141,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
                     style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
                 )
             }
-            else -> UnderTray(pad) { rest -> LazyColumn(Modifier.padding(rest).fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp + LocalTrayRoom.current)) {
+            else -> UnderTray(pad) { rest -> PageList(Modifier.padding(rest).fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp + LocalTrayRoom.current)) {
                 items(list, key = { it.id }) { e ->
                     val on = e.id in selected
                     val toggle = { selected = if (on) selected - e.id else selected + e.id }

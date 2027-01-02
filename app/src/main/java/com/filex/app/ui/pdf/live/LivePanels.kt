@@ -6,7 +6,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -474,7 +473,7 @@ private fun Line(label: String, text: String, side: Int, onText: (String) -> Uni
         Segments(sides, side, Modifier.width(132.dp), onSide)
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for ((name, what) in listOf("Page" to "{n}", "Pages" to "{total}", "Date" to "{date}", "File" to "{file}")) Surface(
-                onClick = { insert(what) }, modifier = Modifier.weight(1f).height(48.dp), shape = CircleShape, color = Color.Transparent, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                onClick = { insert(what) }, modifier = Modifier.weight(1f).height(48.dp), shape = CircleShape, color = com.filex.app.ui.common.fieldColor(),
             ) { Box(Modifier.padding(horizontal = 6.dp), contentAlignment = Alignment.Center) { OneLine(name, MaterialTheme.colorScheme.onSurface, size = 13.sp) } }
         }
     }

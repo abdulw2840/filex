@@ -1,5 +1,6 @@
 package com.filex.app.ui.settings
 
+import com.filex.app.ui.common.pageScroll
 import com.filex.app.ui.common.scrolls
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +22,6 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import com.filex.app.ui.theme.pictureStrength
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import androidx.activity.compose.BackHandler
@@ -31,8 +31,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -86,7 +84,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
         // Every section is one card, the same as on the tool screens. Each tab starts at its top.
         androidx.compose.runtime.key(part) {
             Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalTrayRoom.current),
+                Modifier.weight(1f).fillMaxWidth().pageScroll().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalTrayRoom.current),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
             ) {
                 when (part) { Part.LOOK -> LookPart(s, vm); Part.FILES -> FilesPart(s, vm); Part.SAFETY -> SafetyPart(); Part.ABOUT -> { AboutSettings(); TourSettings() } }
@@ -314,9 +312,7 @@ private fun WallpaperSettings(path: String, alpha: Float, vm: com.filex.app.ui.b
             var v by androidx.compose.runtime.remember(alpha) { androidx.compose.runtime.mutableFloatStateOf(alpha.coerceIn(0.05f, 0.6f)) }
             Text("Visibility ${(v * 100).toInt()}%", style = androidx.compose.material3.MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
             androidx.compose.material3.Slider(v, { v = it }, valueRange = 0.05f..0.6f, onValueChangeFinished = { vm.setWallpaperAlpha(v) })
-            val tone = com.filex.app.ui.common.WallpaperState.soft?.tone
-            val glass = com.filex.app.ui.theme.LocalLook.current.glass
-            val most = androidx.compose.runtime.remember(cs, tone, glass) { cs.pictureStrength(1f, tone, glass) }
+            val most = com.filex.app.ui.common.pictureStrength(1f)
             com.filex.app.ui.theme.Unfold(v > most + 0.005f) {
                 Text(
                     "With Glass on, this picture shows at ${(most * 100).toInt()}% at most, so text on it stays readable.",
