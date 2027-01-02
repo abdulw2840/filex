@@ -126,7 +126,8 @@ fun TrackersDialog(pkg: String, label: String, onDismiss: () -> Unit, onChanged:
                         onClick = {
                             working = true
                             val block = want
-                            scope.launch {
+                            // Goes on when the sheet is closed meanwhile, so the app list hears about it.
+                            scope.launch(kotlinx.coroutines.NonCancellable) {
                                 val msg = withContext(Dispatchers.IO) {
                                     runCatching { if (block.isEmpty()) Trackers.restore(ctx, pkg) else Trackers.apply(ctx, r, block) }.getOrElse { it.message ?: "That didn't work" }
                                 }

@@ -51,7 +51,6 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
-import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.ui.draw.clip
@@ -74,7 +73,6 @@ import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material3.Badge
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
@@ -116,6 +114,15 @@ import com.filex.app.core.fs.StorageRoots
 import com.filex.app.core.ops.TaskStatus
 import com.filex.app.util.Format
 import com.filex.app.util.Intents
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ButtonDefaults
+import com.filex.app.ui.common.Tray
+import com.filex.app.ui.common.TrayItem
+import com.filex.app.ui.common.TrayTone
 import kotlinx.coroutines.launch
 
 @Composable
@@ -770,11 +777,6 @@ private fun SelectionTopBar(count: Int, allSelected: Boolean, onClose: () -> Uni
 }
 
 @Composable
-private fun BarButton(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(onClick = onClick, enabled = enabled) { Icon(icon, contentDescription = label) }
-}
-
-@Composable
 private fun MainBottomBar(
     dual: Boolean,
     onUp: () -> Unit,
@@ -783,16 +785,17 @@ private fun MainBottomBar(
     onRefresh: () -> Unit,
     onSyncOrSwap: () -> Unit,
 ) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(52.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            BarButton(Icons.Rounded.ArrowUpward, "Up", onClick = onUp)
-            BarButton(Icons.Rounded.Home, "Home", onClick = onHome)
-            BarButton(Icons.Rounded.CreateNewFolder, "New folder or file", onClick = onNew)
-            BarButton(Icons.Rounded.Refresh, "Refresh", onClick = onRefresh)
-            if (dual) BarButton(Icons.Rounded.SyncAlt, "Open same folder in other pane", onClick = onSyncOrSwap)
-            else BarButton(Icons.Rounded.SwapHoriz, "Switch to other pane", onClick = onSyncOrSwap)
-        }
-    }
+    Tray(
+        listOf(
+            TrayItem(Icons.Rounded.ArrowUpward, "Up", onClick = onUp),
+            TrayItem(Icons.Rounded.Home, "Home", onClick = onHome),
+            TrayItem(Icons.Rounded.Add, "New folder or file", tone = TrayTone.MAIN, onClick = onNew),
+            TrayItem(Icons.Rounded.Refresh, "Refresh", onClick = onRefresh),
+            if (dual) TrayItem(Icons.Rounded.SyncAlt, "Open same folder in other pane", onClick = onSyncOrSwap)
+            else TrayItem(Icons.Rounded.SwapHoriz, "Switch to other pane", onClick = onSyncOrSwap),
+        ),
+        names = false,
+    )
 }
 
 @Composable
@@ -862,29 +865,33 @@ private fun SelectionBottomBar(
         ),
         onDismiss = { more = false },
     )
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(52.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            BarButton(Icons.Rounded.ContentCopy, "Copy", onClick = onCopy)
-            BarButton(Icons.Rounded.ContentCut, "Move", onClick = onMove)
-            BarButton(Icons.Rounded.Delete, "Delete", onClick = onDelete)
-            BarButton(Icons.Rounded.DriveFileRenameOutline, if (count == 1) "Rename" else "Batch rename", onClick = onRename)
-            BarButton(Icons.Rounded.MoreVert, "More") { more = true }
-        }
-    }
+    Tray(
+        listOf(
+            TrayItem(Icons.Rounded.ContentCopy, "Copy", onClick = onCopy),
+            TrayItem(Icons.Rounded.ContentCut, "Move", onClick = onMove),
+            TrayItem(Icons.Rounded.DriveFileRenameOutline, if (count == 1) "Rename" else "Batch rename", short = "Rename", onClick = onRename),
+            TrayItem(Icons.Rounded.Delete, "Delete", tone = TrayTone.DANGER, onClick = onDelete),
+            TrayItem(Icons.Rounded.MoreHoriz, "More", onClick = { more = true }),
+        ),
+        names = true,
+    )
 }
 
 @Composable
 private fun PasteBar(clip: Clip, onCancel: () -> Unit, onPaste: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "${com.filex.app.util.Format.count(clip.paths.size, "item")} to ${if (clip.cut) "move" else "copy"}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onCancel) { Text("Cancel") }
-            Button(onClick = onPaste) { Text("Paste here") }
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = RoundedCornerShape(28.dp), color = cs.tertiaryContainer, contentColor = cs.onTertiaryContainer, modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+            Row(Modifier.padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (clip.cut) Icons.Rounded.ContentCut else Icons.Rounded.ContentCopy, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "${com.filex.app.util.Format.count(clip.paths.size, "item")} to ${if (clip.cut) "move" else "copy"}",
+                    style = MaterialTheme.typography.titleSmall, maxLines = 2, modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onCancel, colors = ButtonDefaults.textButtonColors(contentColor = cs.onTertiaryContainer)) { Text("Cancel") }
+                Button(onClick = onPaste, colors = ButtonDefaults.buttonColors(containerColor = cs.tertiary, contentColor = cs.onTertiary)) { Text("Paste here") }
+            }
         }
     }
 }
