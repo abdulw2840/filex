@@ -91,6 +91,17 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           disable-animations: false
           script: bash .github/scripts/looks.sh
+      - name: Make overviews
+        if: always()
+        run: |
+          pip3 install --quiet --break-system-packages pillow
+          python3 .github/scripts/sheets.py out/shots sheets
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sheets-${{ matrix.name }}
+          retention-days: 5
+          path: sheets/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
