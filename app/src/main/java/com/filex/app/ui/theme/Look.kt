@@ -10,7 +10,7 @@ import androidx.compose.ui.graphics.luminance
 import com.filex.app.data.TopStyle
 import com.filex.app.data.TrayStyle
 
-/** The shape of the bars, and whether everything is made of glass: Settings → Appearance. */
+/** The shape of the bars, and whether everything is made of glass: Settings → Look. */
 data class Look(val tray: TrayStyle = TrayStyle.PILL, val top: TopStyle = TopStyle.FLAT, val glass: Boolean = false)
 
 val LocalLook = staticCompositionLocalOf { Look() }
@@ -29,6 +29,14 @@ val LocalSolid = staticCompositionLocalOf { lightColorScheme() }
 internal fun ColorScheme.glass(dark: Boolean): ColorScheme {
     fun pane(alpha: Float) = lerp(Color.White, primary, 0.14f).copy(alpha = alpha)
     fun tinted(c: Color, alpha: Float) = c.copy(alpha = alpha)
+    // A page is never brighter or darker than this: its own text couldn't be read on it.
+    val pages = if (dark) listOf(Color.Black, Color(0.47f, 0.47f, 0.47f)) else listOf(Color.White, Color(0.45f, 0.45f, 0.45f))
+    // Some colours carry light text on a light page, or the other way round: those let less through.
+    fun tinted(c: Color, text: Color, least: Float): Color {
+        var a = least
+        while (a < 1f && pages.any { contrast(text, c.copy(alpha = a).compositeOver(it)) < READABLE }) a += 0.02f
+        return c.copy(alpha = a.coerceAtMost(1f))
+    }
     if (dark) {
         // On true black there's nothing behind a pane to lighten: it has to be seen by itself there.
         val more = if (background == Color.Black) 0.02f else 0f
@@ -36,8 +44,9 @@ internal fun ColorScheme.glass(dark: Boolean): ColorScheme {
             onSurface = lerp(onSurface, Color.White, 0.5f), onSurfaceVariant = lerp(onSurfaceVariant, Color.White, 0.45f),
             surfaceContainerLowest = pane(0.045f), surfaceContainerLow = pane(0.08f + more), surfaceContainer = pane(0.10f + more),
             surfaceContainerHigh = pane(0.13f + more), surfaceContainerHighest = pane(0.18f + more), surfaceVariant = pane(0.18f + more),
-            primaryContainer = tinted(primaryContainer, 0.62f), secondaryContainer = tinted(lerp(secondaryContainer, secondary, 0.12f), 0.58f),
-            tertiaryContainer = tinted(tertiaryContainer, 0.62f), errorContainer = tinted(errorContainer, 0.66f),
+            primaryContainer = tinted(primaryContainer, onPrimaryContainer, 0.62f),
+            secondaryContainer = tinted(lerp(secondaryContainer, secondary, 0.12f), onSecondaryContainer, 0.58f),
+            tertiaryContainer = tinted(tertiaryContainer, onTertiaryContainer, 0.62f), errorContainer = tinted(errorContainer, onErrorContainer, 0.66f),
         )
     }
     return copy(
@@ -45,8 +54,8 @@ internal fun ColorScheme.glass(dark: Boolean): ColorScheme {
         surfaceContainerLowest = tinted(Color.White, 0.74f), surfaceContainerLow = tinted(Color.White, 0.58f), surfaceContainer = tinted(Color.White, 0.50f),
         surfaceContainerHigh = tinted(lerp(surfaceContainerHigh, primary, 0.05f), 0.62f), surfaceContainerHighest = tinted(lerp(surfaceContainerHighest, primary, 0.09f), 0.68f),
         surfaceVariant = tinted(lerp(surfaceContainerHighest, primary, 0.09f), 0.68f),
-        primaryContainer = tinted(primaryContainer, 0.72f), secondaryContainer = tinted(secondaryContainer, 0.72f),
-        tertiaryContainer = tinted(tertiaryContainer, 0.70f), errorContainer = tinted(errorContainer, 0.74f),
+        primaryContainer = tinted(primaryContainer, onPrimaryContainer, 0.72f), secondaryContainer = tinted(secondaryContainer, onSecondaryContainer, 0.72f),
+        tertiaryContainer = tinted(tertiaryContainer, onTertiaryContainer, 0.70f), errorContainer = tinted(errorContainer, onErrorContainer, 0.74f),
     )
 }
 

@@ -111,7 +111,9 @@ class LooksTour {
     private fun swipeUp() { shell("input swipe 540 1700 540 700 250"); settle(900) }
 
     private fun tap(label: String, ms: Long = 900) {
-        val m = (hasContentDescription(label) or hasText(label)) and hasClickAction()
+        // A tab says its name and how many there are.
+        val tab = SemanticsMatcher("is the tab $label") { n -> n.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.any { it.startsWith("$label, ") } }
+        val m = (hasContentDescription(label) or hasText(label) or tab) and hasClickAction()
         val all = rule.onAllNodes(m).fetchSemanticsNodes()
         if (all.isEmpty()) {
             val inside = rule.onAllNodes(hasClickAction() and SemanticsMatcher("has $label in it") { n -> says(n, label) })
@@ -123,6 +125,7 @@ class LooksTour {
     }
     private fun says(n: androidx.compose.ui.semantics.SemanticsNode, label: String): Boolean =
         n.config.getOrElse(SemanticsProperties.Text) { emptyList() }.any { it.text == label } || n.children.any { says(it, label) }
+    private fun find(label: String) { runCatching { rule.onAllNodes(hasText(label)).onFirst().performScrollTo() }; settle(400) }
     private fun there(label: String) = rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
 
     private fun go(pane: Int, f: File) { ui { vm.setActive(pane); vm.panes[pane].navigate(f.path) }; settle(900) }
@@ -153,6 +156,8 @@ class LooksTour {
             val picture = listOf("fog", "sun", "night", "paper").firstOrNull { it in p }
             graph.settings.setWallpaper(picture?.let { File(ctx.filesDir, "tour-$it.jpg").apply { if (!isFile) backdrop(it, this) }.path } ?: "")
             graph.settings.setWallpaperAlpha(if ("strong" in p) 0.6f else 0.35f)
+            graph.settings.setTopStyle(if ("floating" in p) com.filex.app.data.TopStyle.FLOATING else com.filex.app.data.TopStyle.FLAT)
+            graph.settings.setDockNames("names" in p)
             graph.settings.setFuzzySearch(true)
             graph.settings.setDualPane(true)
         }
@@ -167,14 +172,17 @@ class LooksTour {
         page("files") { shot("files") }
         page("selected") { pick("IMG_0001.jpg", "IMG_0002.jpg"); shot("selected"); tap("More"); shot("selected-more"); back() }
         page("rename") { pick("notes.txt"); tap("Rename"); shot("rename"); back(); back() }
-        page("compress") { pick("IMG_0001.jpg", "notes.txt"); tap("More"); tap("Compress"); shot("compress"); back() }
+        page("compress") { pick("IMG_0001.jpg", "notes.txt"); tap("Compress"); shot("compress"); back() }
+        page("dock-edit") { open(Screen.Settings); find("Quick actions dock"); tap("Quick actions dock", 1400); shot("dock-edit"); back() }
         page("menu-more") { tap("More"); shot("menu-more"); back() }
         if (all) {
             page("search") { tap("Filter"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("img"); settle(900); shot("search"); back(); back() }
             page("batch") { pick("IMG_0001.jpg", "IMG_0002.jpg", "IMG_0003.jpg"); tap("Batch rename"); shot("batch"); back() }
             page("delete") { pick("notes.txt"); tap("Delete"); shot("delete"); back() }
-            page("properties") { pick("Annual report 2026.pdf"); tap("More"); tap("Properties"); shot("properties"); back() }
-            page("tools") { pick("notes.txt"); tap("More"); tap("More tools"); shot("tools"); back() }
+            page("properties") { pick("Annual report 2026.pdf"); tap("Properties"); shot("properties"); back() }
+            page("tools") { pick("notes.txt"); tap("More tools"); shot("tools"); back() }
+            page("dock-names") { runBlocking { graph.settings.setDockNames(true) }; pick("Camera", "backup.zip"); shot("dock-names"); runBlocking { graph.settings.setDockNames(false) } }
+            page("dock-dual") { runBlocking { graph.settings.setDualPane(true) }; settle(700); pick("IMG_0001.jpg"); shot("dock-dual"); runBlocking { graph.settings.setDualPane(false) } }
             page("sort") { tap("More"); tap("Sort…"); shot("sort"); back() }
             page("new") { tap("New folder or file"); shot("new"); back() }
             page("copied") { pick("notes.txt"); ui { vm.clipSelection(false) }; settle(); shot("copied"); ui { vm.clearClip() }; settle(300) }
@@ -183,12 +191,14 @@ class LooksTour {
         }
         page("settings") {
             open(Screen.Settings); shot("settings")
-            if (all) for (i in 2..6) { swipeUp(); shot("settings-$i") }
+            if (all) {
+                for (i in 2..4) { swipeUp(); shot("settings-$i") }
+                for (part in listOf("Files", "Safety", "About")) { tap(part); shot("settings-${part.lowercase()}"); swipeUp(); shot("settings-${part.lowercase()}-2") }
+            }
         }
         if (all) page("bars") {
             open(Screen.Settings)
-            runCatching { rule.onAllNodes(hasText("Top bar")).onFirst().performScrollTo() }; settle(400)
-            tap("Top bar"); shot("bars-top"); back(); tap("Button bar"); shot("bars-bottom"); back()
+            find("Top bar"); tap("Top bar"); shot("bars-top"); back(); tap("Button bar"); shot("bars-bottom"); back()
         }
         page("downloader") {
             downloads(); open(Screen.Downloader(), 3500); shot("downloader")
@@ -200,7 +210,7 @@ class LooksTour {
         page("vault") { graph.vault.unlock("123456"); open(Screen.Vault(), 2500); shot("vault") }
         page("qr") {
             open(Screen.Qr()); shot("qr")
-            if (all) { tap("Colours"); shot("qr-colours"); tap("Shape"); shot("qr-shape"); tap("Save"); shot("qr-save") }
+            if (all) { tap("Colors"); shot("qr-colors"); tap("Shape"); shot("qr-shape"); tap("Save"); shot("qr-save") }
         }
         page("pdf-tools") { open(Screen.PdfTools(emptyList(), home.path)); shot("pdf-tools"); if (all) { swipeUp(); shot("pdf-tools-2") } }
         page("media-tools") { open(Screen.MediaTools()); shot("media-tools"); if (all) { swipeUp(); shot("media-tools-2") } }
@@ -218,10 +228,11 @@ class LooksTour {
         page("table") { open(Screen.Table(File(home, "prices.csv").path)); shot("table") }
         page("markdown") { open(Screen.Markdown(File(home, "README.md").path)); shot("markdown") }
         page("recorder") { open(Screen.Recorder); shot("recorder") }
-        page("bin") { open(Screen.RecycleBin); shot("bin") }
-        page("net") { open(Screen.Net()); shot("net"); tap("Share this phone"); shot("net-share") }
+        page("bin") { open(Screen.RecycleBin); shot("bin"); tap("old 1.txt"); shot("bin-picked") }
+        page("pdf-tool") { open(Screen.PdfTools(listOf(File(home, "Annual report 2026.pdf").path), home.path)); find("Watermark"); tap("Watermark", 1800); shot("pdf-tool") }
+        page("net") { open(Screen.Net()); shot("net"); tap("Share"); shot("net-share"); tap("Servers"); tap("Add a server"); shot("net-add"); back() }
         page("wifi-dns") { open(Screen.WifiDns); shot("wifi-dns") }
-        page("localsend") { open(Screen.LocalSend(listOf(File(home, "notes.txt").path)), 2000); shot("localsend") }
+        page("localsend") { open(Screen.LocalSend(listOf(File(home, "notes.txt").path)), 2000); shot("localsend"); tap("Settings"); shot("localsend-settings"); tap("Receive"); shot("localsend-receive") }
         page("terminal") { open(Screen.Terminal(home.path), 2500); shot("terminal") }
         page("browser") { open(Screen.Browser, 2500); shot("browser") }
         page("installer") { open(Screen.Installer(File(home, "filex.apk").path), 3500); shot("installer"); ui { vm.stack.back() } }

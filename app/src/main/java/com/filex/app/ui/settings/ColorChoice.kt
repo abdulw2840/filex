@@ -94,10 +94,10 @@ internal fun ColorChoice(s: Settings, vm: BrowserViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Colours", style = MaterialTheme.typography.titleMedium)
-                Text((live + ready).firstOrNull { it.on }?.name ?: "From your background picture", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                Text((live + ready).firstOrNull { it.on }?.name ?: "From your background picture", style = MaterialTheme.typography.bodyLarge)
+                Text("The color everything else follows", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             }
-            FilledTonalIconButton(onClick = { mixing = true }) { Icon(Icons.Rounded.Palette, "Mix your own colour") }
+            FilledTonalIconButton(onClick = { mixing = true }) { Icon(Icons.Rounded.Palette, "Mix your own color") }
         }
         val first = (live + ready).indexOfFirst { it.on }
         // Starts where the chosen one is, with the one before it still in view.

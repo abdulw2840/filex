@@ -86,7 +86,11 @@ fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = n
     val plain = androidx.compose.runtime.remember(base, dark, pureBlack) { if (dark && pureBlack) base.pureBlack() else base }
     // The background picture is looked at once: how it reads under text, and softened for the glass theme.
     val path = WallpaperState.path
-    androidx.compose.runtime.LaunchedEffect(path) { WallpaperState.soft = if (path.isEmpty()) null else softPicture(ctx.applicationContext, path) }
+    androidx.compose.runtime.LaunchedEffect(path) {
+        WallpaperState.unreadable = false
+        WallpaperState.soft = if (path.isEmpty()) null else softPicture(ctx.applicationContext, path)
+        WallpaperState.unreadable = path.isNotEmpty() && WallpaperState.soft == null
+    }
     val tone = WallpaperState.soft?.takeIf { it.path == path }?.tone
     val scheme = androidx.compose.runtime.remember(plain, look.glass, dark) { if (look.glass) plain.glass(dark) else plain }
     val wish = if (look.glass && tone != null) WallpaperState.alpha else 0f

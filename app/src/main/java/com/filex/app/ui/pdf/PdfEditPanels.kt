@@ -234,7 +234,7 @@ fun HeaderFooterPanel(ws: PdfWorkspace) {
     var footerAlign by remember { mutableIntStateOf(1) }
     var size by remember { mutableFloatStateOf(10f) }
     var skipFirst by remember { mutableStateOf(false) }
-    val aligns = listOf(0 to "Left", 1 to "Centre", 2 to "Right")
+    val aligns = listOf(0 to "Left", 1 to "Center", 2 to "Right")
     SectionCard("Header") {
         FilledField(header, { header = it }, singleLine = true, label = { Text("Header (empty = none)") }, modifier = Modifier.fillMaxWidth())
         com.filex.app.ui.common.OptionGrid(aligns, headerAlign) { headerAlign = it }

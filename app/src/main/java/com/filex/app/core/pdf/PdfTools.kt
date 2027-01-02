@@ -73,8 +73,8 @@ enum class CompressPreset(val label: String, val dpi: Float, val quality: Int) {
 }
 
 enum class Anchor(val label: String, val nx: Float, val ny: Float) {
-    BOTTOM_RIGHT("Bottom right", 0.8f, 0.92f), BOTTOM_CENTER("Bottom centre", 0.5f, 0.92f), BOTTOM_LEFT("Bottom left", 0.2f, 0.92f),
-    TOP_RIGHT("Top right", 0.8f, 0.06f), TOP_CENTER("Top centre", 0.5f, 0.06f), TOP_LEFT("Top left", 0.2f, 0.06f), CENTER("Centre", 0.5f, 0.5f),
+    BOTTOM_RIGHT("Bottom right", 0.8f, 0.92f), BOTTOM_CENTER("Bottom center", 0.5f, 0.92f), BOTTOM_LEFT("Bottom left", 0.2f, 0.92f),
+    TOP_RIGHT("Top right", 0.8f, 0.06f), TOP_CENTER("Top center", 0.5f, 0.06f), TOP_LEFT("Top left", 0.2f, 0.06f), CENTER("Center", 0.5f, 0.5f),
 }
 
 data class WatermarkSpec(
@@ -681,7 +681,7 @@ object PdfTools {
             folder.deleteRecursively()
             throw IllegalStateException(if (skipped > 0) "The pictures in this PDF are in a format this phone can't read" else "This PDF has no pictures inside")
         }
-        if (raw > 0) task.warn("$raw picture${if (raw == 1) " was" else "s were"} saved just as stored: colours or see-through parts may look different from the PDF")
+        if (raw > 0) task.warn("$raw picture${if (raw == 1) " was" else "s were"} saved just as stored: colors or see-through parts may look different from the PDF")
         if (skipped > 0) task.warn("$skipped picture${if (skipped == 1) "" else "s"} couldn't be read (or ${if (skipped == 1) "is" else "are"} too big) and ${if (skipped == 1) "was" else "were"} left out")
         listOf(folder)
     }

@@ -185,7 +185,7 @@ class LiveUiTest : LiveUi() {
         fun seen(): Bitmap { settle(700); return sheet().let { (at, top) -> shot().let { Bitmap.createBitmap(it, (at.left + at.width * 0.14f).toInt(), (at.top + top).toInt() + 4, (at.width * 0.72f).toInt(), at.height.toInt() - 8) } } }
         rule.waitUntil(30_000) { s.doc.pages.all { s.renderer.photos(it.from) != null } }
         shot("11-cover")
-        assertTrue("it has colours", Samples.color(seen()) > 150)
+        assertTrue("it has colors", Samples.color(seen()) > 150)
         rule.onNodeWithContentDescription("Enhance page 1").performClick(); settle()
         shot("11a-enhance-cover")
         assertEquals("only opening it changes nothing", listOf(null, null, null, null), looks())
@@ -193,7 +193,7 @@ class LiveUiTest : LiveUi() {
         rule.onNodeWithText("Black & white").performClick(); settle()
         shot("11b-cover-black-and-white")
         assertEquals(listOf(Tone.INK, null, null, null), looks())
-        seen().let { b -> assertTrue("colour left on the cover: ${Samples.color(b)}", Samples.color(b) <= 6); assertTrue("it's all still there", Samples.dark(b, 0f, 0f, 1f, 1f, 140) > 2000) }
+        seen().let { b -> assertTrue("color left on the cover: ${Samples.color(b)}", Samples.color(b) <= 6); assertTrue("it's all still there", Samples.dark(b, 0f, 0f, 1f, 1f, 140) > 2000) }
         // The slider brings some of the colours back.
         rule.onNodeWithContentDescription("Strength").performTouchInput { click(Offset(width * 0.3f, height / 2f)) }; settle()
         assertTrue("${s.page!!.tone}", s.page!!.tone!!.strength < 0.6f)
@@ -205,7 +205,7 @@ class LiveUiTest : LiveUi() {
         shot("14b-all-pages")
         rule.onNodeWithContentDescription("Next page").performClick(); settle()
         shot("14-ink")
-        seen().let { b -> assertTrue("colour left on the photo: ${Samples.color(b)}", Samples.color(b) <= 6) }
+        seen().let { b -> assertTrue("color left on the photo: ${Samples.color(b)}", Samples.color(b) <= 6) }
         rule.onNodeWithText("Clean paper").performClick(); settle(); shot("13-paper")
         assertEquals("still all of them", List(4) { Tone.PAPER }, looks())
         // This page only.
@@ -437,9 +437,9 @@ class LiveUiTest : LiveUi() {
         // What there is besides its style: colours, and the same for everything on a page.
         rule.runOnIdle { s.selected = s.page!!.marks.first { it is LiveText }.id }; settle()
         shot("20-text-style")
-        rule.onNodeWithText("Colour").performClick(); settle(400)
+        rule.onNodeWithText("Color").performClick(); settle(400)
         rule.onNodeWithText("Background").performClick(); settle(400)
-        shot("20a-text-colours")
+        shot("20a-text-colors")
         rule.onNodeWithText("More").performClick(); settle(900)
         shot("20b-text-more")
         val alone = s.doc.pages.map { it.marks.size }

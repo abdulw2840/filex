@@ -240,7 +240,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                     item {
                         Card("Quick save") {
                             Text("When incoming files are accepted without asking.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                            com.filex.app.ui.common.OptionGrid(listOf("ask" to "Off", "favorites" to "Favourites", "all" to "On"), settings.autoAccept) { save(settings.copy(autoAccept = it)) }
+                            com.filex.app.ui.common.OptionGrid(listOf("ask" to "Off", "favorites" to "Favorites", "all" to "On"), settings.autoAccept) { save(settings.copy(autoAccept = it)) }
                         }
                     }
                     // Transfers right here (last 200): tap to open, hold to show in its folder. The chip switches the view.
@@ -362,7 +362,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                                 }
                                 // Only a device with its own certificate can be recognised again.
                                 if (p.https && fp.isNotEmpty()) IconButton(onClick = { save(settings.copy(favorites = if (fav) settings.favorites - fp else settings.favorites + fp)) }) {
-                                    Icon(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (fav) "Remove favourite" else "Favourite", tint = if (fav) cs.tertiary else cs.onSurfaceVariant)
+                                    Icon(if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (fav) "Remove favorite" else "Favorite", tint = if (fav) cs.tertiary else cs.onSurfaceVariant)
                                 }
                                 Button(onClick = { sendTo(p) }, enabled = files.isNotEmpty(), contentPadding = PaddingValues(horizontal = 16.dp)) { Text("Send", maxLines = 1, softWrap = false) }
                             }
@@ -395,7 +395,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                         }
                     }
                     item {
-                        Card("Favourites (${settings.favorites.size})") {
+                        Card("Favorites (${settings.favorites.size})") {
                             if (settings.favorites.isEmpty()) Text("Star a device in Send to trust it for Quick save.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                             settings.favorites.forEach { fp ->
                                 val name = peers.firstOrNull { it.fingerprint.equals(fp, ignoreCase = true) }?.alias ?: "#${fp.take(12).uppercase()}"

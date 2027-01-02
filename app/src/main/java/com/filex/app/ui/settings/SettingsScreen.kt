@@ -7,7 +7,21 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Image
+import com.filex.app.ui.common.FxCard
+import com.filex.app.ui.common.FxLabel
+import com.filex.app.ui.common.LocalTrayRoom
+import com.filex.app.ui.common.MorphTab
+import com.filex.app.ui.common.MorphTabs
+import com.filex.app.ui.common.OptionGrid
+import com.filex.app.ui.common.UnderTray
 import com.filex.app.ui.common.wallpaper
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.filex.app.ui.theme.pictureStrength
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import androidx.activity.compose.BackHandler
@@ -28,8 +42,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import com.filex.app.ui.common.TopAppBar
@@ -68,53 +80,83 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
             )
         },
-    ) { padding ->
-        // Every section is one card, the same as on the tool screens.
-        Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
-        ) {
-            com.filex.app.ui.common.FxCard("Appearance") {
-                ColorChoice(s, vm)
-                com.filex.app.ui.common.FxLabel("Theme")
-                com.filex.app.ui.common.OptionGrid(ThemeMode.entries.map { it to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.themeMode) { vm.setTheme(it) }
-                Toggle("Pure black", "True black backgrounds in dark mode, for AMOLED screens", s.pureBlack, vm::setPureBlack)
-                Toggle("Glass", "See-through cards, bars and windows over soft colors. What's behind the button bar and windows is blurred if the phone can do that.", s.glass, vm::setGlass)
-                BarStyles(s, vm)
-                com.filex.app.ui.common.FxLabel("Tools in the side menu")
-                com.filex.app.ui.common.OptionGrid(com.filex.app.data.ToolsLayout.entries.map { it to it.label }, s.toolsLayout, columns = 3) { vm.setToolsLayout(it) }
-                Toggle("Theme button in the side menu", "Switches between light and dark, beside Settings", s.themeButton, vm::setThemeButton)
-                Toggle("Opening animation", "The folder opens and filex appears through it when you start the app", s.openingAnimation, vm::setOpeningAnimation)
-                Toggle("Animations", "Screens slide, folders glide, rows move into place. Off: everything switches instantly.", s.animations, vm::setAnimations)
+    ) { padding -> UnderTray(padding) { rest -> Column(Modifier.padding(rest).fillMaxSize()) {
+        var part by rememberSaveable { mutableStateOf(Part.LOOK) }
+        MorphTabs(Part.entries.map { MorphTab(it, it.icon, it.label) }, part, { part = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp), fill = true)
+        // Every section is one card, the same as on the tool screens. Each tab starts at its top.
+        androidx.compose.runtime.key(part) {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + LocalTrayRoom.current),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+            ) {
+                when (part) { Part.LOOK -> LookPart(s, vm); Part.FILES -> FilesPart(s, vm); Part.SAFETY -> SafetyPart(); Part.ABOUT -> { AboutSettings(); TourSettings() } }
             }
-            com.filex.app.ui.common.FxCard("Browser") {
-                Toggle("Dual pane", "Two folders side by side. Turn off for one full-width pane.", s.dualPane, vm::setDualPane)
-                Toggle("Show hidden files", "Files and folders starting with a dot", s.showHidden, vm::setShowHidden)
-                Toggle(stringResource(R.string.settings_fuzzy), stringResource(R.string.settings_fuzzy_hint), s.fuzzySearch, vm::setFuzzySearch)
-                Toggle("Thumbnails", "Previews for images and videos", s.thumbnails, vm::setThumbnails)
-                Toggle("Confirm before deleting", null, s.confirmDelete, vm::setConfirmDelete)
-                Toggle("Reopen last folders", "Off: filex always starts in internal storage", s.rememberFolders, vm::setRememberFolders)
-            }
-            com.filex.app.ui.common.FxCard("Background picture") { WallpaperSettings(s.wallpaper, s.wallpaperAlpha, vm) }
-            RecycleBinSettings()
-            VaultSettings()
-            TempFilesSettings()
-            BackupSettings()
-            TourSettings()
-            com.filex.app.ui.common.FxCard("Advanced") {
-                Toggle(
-                    "Root access",
-                    "Browse and edit system folders like /\u2060data and /\u2060system (needs Magisk, KernelSU or APatch)",
-                    s.rootEnabled, vm::setRootEnabled,
-                )
-                ShizukuStatus()
-            }
-            AboutSettings()
-            Spacer(Modifier.size(12.dp))
         }
+    } } }
+}
+
+private enum class Part(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    LOOK("Look", Icons.Rounded.Palette), FILES("Files", Icons.Rounded.Folder), SAFETY("Safety", Icons.Rounded.Shield), ABOUT("About", Icons.Rounded.Info)
+}
+
+@Composable
+private fun LookPart(s: com.filex.app.data.Settings, vm: BrowserViewModel) {
+    FxCard("Colors") {
+        ColorChoice(s, vm)
+        FxLabel("Theme")
+        OptionGrid(ThemeMode.entries.map { it to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.themeMode) { vm.setTheme(it) }
+        Toggle("Pure black", "True black backgrounds in dark mode, for AMOLED screens", s.pureBlack, vm::setPureBlack)
+        Toggle("Glass", glassHint(s), s.glass, vm::setGlass)
+    }
+    FxCard("Background picture") { WallpaperSettings(s.wallpaper, s.wallpaperAlpha, vm) }
+    FxCard("Bars") { BarStyles(s, vm) }
+    FxCard("Side menu") {
+        FxLabel("How the tools are arranged")
+        OptionGrid(com.filex.app.data.ToolsLayout.entries.map { it to it.label }, s.toolsLayout, columns = 3) { vm.setToolsLayout(it) }
+        Toggle("Theme button", "Switches between light and dark, beside Settings", s.themeButton, vm::setThemeButton)
+    }
+    FxCard("Motion") {
+        Toggle("Opening animation", "The folder opens and filex appears through it when you start the app", s.openingAnimation, vm::setOpeningAnimation)
+        Toggle("Animations", "Screens slide, folders glide, rows move into place. Off: everything switches instantly.", s.animations, vm::setAnimations)
     }
 }
 
+@Composable
+private fun FilesPart(s: com.filex.app.data.Settings, vm: BrowserViewModel) {
+    FxCard("Browser") {
+        Toggle("Dual pane", "Two folders side by side. Turn off for one full-width pane.", s.dualPane, vm::setDualPane)
+        Toggle("Show hidden files", "Files and folders starting with a dot", s.showHidden, vm::setShowHidden)
+        Toggle(stringResource(R.string.settings_fuzzy), stringResource(R.string.settings_fuzzy_hint), s.fuzzySearch, vm::setFuzzySearch)
+        Toggle("Thumbnails", "Previews for images and videos", s.thumbnails, vm::setThumbnails)
+        Toggle("Reopen last folders", "Off: filex always starts in internal storage", s.rememberFolders, vm::setRememberFolders)
+        Toggle("Confirm before deleting", null, s.confirmDelete, vm::setConfirmDelete)
+    }
+    FxCard("Access to system folders") {
+        Toggle(
+            "Root access",
+            "Browse and edit system folders like /\u2060data and /\u2060system (needs Magisk, KernelSU or APatch)",
+            s.rootEnabled, vm::setRootEnabled,
+        )
+        ShizukuStatus()
+    }
+}
+
+@Composable
+private fun SafetyPart() {
+    RecycleBinSettings()
+    VaultSettings()
+    BackupSettings()
+    TempFilesSettings()
+}
+
+/** What the glass theme does together with the other choices made here. */
+@Composable
+private fun glassHint(s: com.filex.app.data.Settings): String = when {
+    !s.glass -> "See-through cards, bars and windows, over a soft glow or your background picture"
+    s.wallpaper.isNotEmpty() -> "Your background picture shows softly through the cards"
+    s.pureBlack && androidx.compose.material3.MaterialTheme.colorScheme.background == androidx.compose.ui.graphics.Color.Black -> "The page stays true black, and the cards are glass on it"
+    else -> "Over a soft glow in your color. With a background picture, that shows through instead."
+}
 
 @Composable
 private fun Toggle(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) =
@@ -173,11 +215,11 @@ private fun RecycleBinSettings() {
     val bin = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph.recycleBin
     var on by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(bin.enabled == true) }
     var days by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(bin.retentionDays) }
-    com.filex.app.ui.common.FxCard("Recycle bin") {
+    FxCard("Recycle bin") {
         Toggle("Use the recycle bin", "Deleted files can be restored until the bin is emptied", on) { on = it; bin.enabled = it }
         if (on) {
-            com.filex.app.ui.common.FxLabel("Keep deleted files for")
-            com.filex.app.ui.common.OptionGrid(listOf(1 to "1 day", 3 to "3 days", 7 to "7 days", 30 to "30 days"), days) { days = it; bin.retentionDays = it }
+            FxLabel("Keep deleted files for")
+            OptionGrid(listOf(1 to "1 day", 3 to "3 days", 7 to "7 days", 30 to "30 days"), days) { days = it; bin.retentionDays = it }
         }
     }
 }
@@ -196,7 +238,7 @@ private fun VaultSettings() {
     var error by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     var pin by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    com.filex.app.ui.common.FxCard("Vault") {
+    FxCard("Vault") {
         Toggle(
             "Lock vault to this phone",
             "A copied vault folder can't be opened on any other device, even with your PIN. " +
@@ -272,6 +314,15 @@ private fun WallpaperSettings(path: String, alpha: Float, vm: com.filex.app.ui.b
             var v by androidx.compose.runtime.remember(alpha) { androidx.compose.runtime.mutableFloatStateOf(alpha.coerceIn(0.05f, 0.6f)) }
             Text("Visibility ${(v * 100).toInt()}%", style = androidx.compose.material3.MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
             androidx.compose.material3.Slider(v, { v = it }, valueRange = 0.05f..0.6f, onValueChangeFinished = { vm.setWallpaperAlpha(v) })
+            val tone = com.filex.app.ui.common.WallpaperState.soft?.tone
+            val glass = com.filex.app.ui.theme.LocalLook.current.glass
+            val most = androidx.compose.runtime.remember(cs, tone, glass) { cs.pictureStrength(1f, tone, glass) }
+            com.filex.app.ui.theme.Unfold(v > most + 0.005f) {
+                Text(
+                    "With Glass on, this picture shows at ${(most * 100).toInt()}% at most, so text on it stays readable.",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -282,8 +333,8 @@ private fun WallpaperSettings(path: String, alpha: Float, vm: com.filex.app.ui.b
 private fun TourSettings() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var done by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    com.filex.app.ui.common.FxCard(stringResource(R.string.tour_settings_title)) {
-        com.filex.app.ui.common.FxLabel(stringResource(R.string.tour_settings_text))
+    FxCard(stringResource(R.string.tour_settings_title)) {
+        FxLabel(stringResource(R.string.tour_settings_text))
         com.filex.app.ui.common.BalancedGrid {
             com.filex.app.ui.common.GridAction(stringResource(R.string.tour_settings_tips), {
                 com.filex.app.ui.common.Hints.reset(ctx); done = true
@@ -311,7 +362,7 @@ private fun AboutSettings() {
     fun view(url: String) = com.filex.app.util.Intents.start(
         ctx, android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
     )
-    com.filex.app.ui.common.FxCard(stringResource(R.string.about_title)) {
+    FxCard(stringResource(R.string.about_title)) {
         Text("filex ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium)
         val status = when {
             checking -> stringResource(R.string.about_checking)
@@ -358,7 +409,7 @@ private fun AboutSettings() {
             com.filex.app.ui.common.GridAction(stringResource(R.string.about_report), { report = true }, icon = Icons.Rounded.BugReport)
             com.filex.app.ui.common.GridAction(stringResource(R.string.about_source), { view("https://github.com/" + com.filex.app.core.update.Updates.REPO) }, icon = Icons.Rounded.Code)
         }
-        com.filex.app.ui.common.FxLabel(stringResource(R.string.about_license))
+        FxLabel(stringResource(R.string.about_license))
     }
     if (report) ReportProblemDialog { report = false }
 }
@@ -391,8 +442,8 @@ private fun BackupSettings() {
                 .onFailure { e -> failed = true; msg = e.message ?: ctx.getString(R.string.backup_not_a_backup) }
         }
     }
-    com.filex.app.ui.common.FxCard(stringResource(R.string.backup_title)) {
-        com.filex.app.ui.common.FxLabel(stringResource(R.string.backup_text))
+    FxCard(stringResource(R.string.backup_title)) {
+        FxLabel(stringResource(R.string.backup_text))
         com.filex.app.ui.common.BalancedGrid {
             com.filex.app.ui.common.GridAction(stringResource(R.string.backup_save), { save.launch(com.filex.app.data.SettingsBackup.suggestedName()) }, icon = Icons.Rounded.SaveAlt)
             com.filex.app.ui.common.GridAction(stringResource(R.string.backup_restore), {
@@ -441,9 +492,9 @@ private fun TempFilesSettings() {
     val size by androidx.compose.runtime.produceState<Long?>(null, tick) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.filex.app.util.TempFiles.size(ctx) }
     }
-    com.filex.app.ui.common.FxCard("Temporary files") {
+    FxCard("Temporary files") {
         Text(size?.let { com.filex.app.util.Format.size(it) } ?: "Measuring…", style = MaterialTheme.typography.headlineSmall)
-        com.filex.app.ui.common.FxLabel("Copies filex makes to show files from places other apps can't read (Android/data, archives, TeleDrive), converted documents and previews. They are deleted automatically; nothing here is your own data.")
+        FxLabel("Copies filex makes to show files from places other apps can't read (Android/data, archives, TeleDrive), converted documents and previews. They are deleted automatically; nothing here is your own data.")
         com.filex.app.ui.common.GridAction("Clear now", {
             scope.launch {
                 val before = size ?: 0L

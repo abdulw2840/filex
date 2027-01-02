@@ -93,16 +93,16 @@ class PdfPicturesTest {
         Kind("black-white", false, { gray(if (lum(it) > 127) 255 else 0) }) { d ->
             image(d, 1, COSName.DEVICEGRAY, pack(1) { if (lum(it) > 127) 0 else 1 }).apply { setItem(COSName.DECODE, COSArray().apply { add(COSInteger.ONE); add(COSInteger.ZERO) }) }
         },
-        Kind("colour", true, { it }) { d -> image(d, 8, COSName.DEVICERGB, each(Color::red, Color::green, Color::blue)) },
-        Kind("colour-profile", true, { it }) { d -> image(d, 8, profile(d, 3), each(Color::red, Color::green, Color::blue)) },
-        Kind("colour-16bit", true, { it }) { d -> image(d, 16, COSName.DEVICERGB, each(Color::red, { 0x55 }, Color::green, { 0xAA }, Color::blue, { 0x11 })) },
+        Kind("color", true, { it }) { d -> image(d, 8, COSName.DEVICERGB, each(Color::red, Color::green, Color::blue)) },
+        Kind("color-profile", true, { it }) { d -> image(d, 8, profile(d, 3), each(Color::red, Color::green, Color::blue)) },
+        Kind("color-16bit", true, { it }) { d -> image(d, 16, COSName.DEVICERGB, each(Color::red, { 0x55 }, Color::green, { 0xAA }, Color::blue, { 0x11 })) },
         Kind("palette", true, { fewColor(few(it)) }) { d ->
             image(d, 8, COSArray().apply { add(COSName.INDEXED); add(COSName.DEVICERGB); add(COSInteger.get(255)); add(COSString(palette(256, ::fewColor))) }, pack(8, ::few))
         },
         Kind("palette-4bit", false, { leastColor(least(it)) }) { d ->
             image(d, 4, COSArray().apply { add(COSName.INDEXED); add(COSName.DEVICERGB); add(COSInteger.get(15)); add(stream(d, palette(16, ::leastColor))) }, pack(4, ::least))
         },
-        Kind("print-colours", false, null) { d -> image(d, 8, COSName.DEVICECMYK, each({ 255 - Color.red(it) }, { 255 - Color.green(it) }, { 255 - Color.blue(it) }, { 0 })) },
+        Kind("print-colors", false, null) { d -> image(d, 8, COSName.DEVICECMYK, each({ 255 - Color.red(it) }, { 255 - Color.green(it) }, { 255 - Color.blue(it) }, { 0 })) },
     )
 
     private fun pdf(k: Kind): File = File(dir, "${k.name}.pdf").also { f ->

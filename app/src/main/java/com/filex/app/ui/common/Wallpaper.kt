@@ -28,13 +28,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 
-/** The user's background picture (Settings → Browser). Empty path = none: screens look as before. */
+/** The user's background picture (Settings → Look). Empty path = none: screens look as before. */
 object WallpaperState {
     var path by mutableStateOf("")
     var alpha by mutableFloatStateOf(0.35f)
 
     /** The picture softened, and what it's like under text; null while it's being looked at, or without one. */
     var soft by mutableStateOf<SoftPicture?>(null)
+
+    /** There is a path but no picture to be had from it: deleted, or damaged. */
+    var unreadable by mutableStateOf(false)
 
     /** Something is drawn behind the pages: the picture, or the soft colours of the glass theme. */
     val on: Boolean
@@ -69,8 +72,9 @@ internal fun rememberBackdrop(): DrawScope.(Size) -> Unit {
     val glass = LocalLook.current.glass
     val soft = WallpaperState.soft?.takeIf { it.path == p }
     val alpha = pictureStrength()
+    val none = p.isEmpty() || WallpaperState.unreadable
     val painter = when {
-        p.isEmpty() || glass && soft == null -> null
+        none || glass && soft == null -> null
         glass -> remember(soft) { BitmapPainter(soft!!.image, filterQuality = FilterQuality.Medium) }
         else -> rememberWallpaperPainter(p)
     }
@@ -78,7 +82,7 @@ internal fun rememberBackdrop(): DrawScope.(Size) -> Unit {
         drawRect(cs.background, size = area)
         if (painter != null) drawCropped(painter, alpha, area)
         // True black stays true black: the panes alone are the glass there.
-        else if (glass && p.isEmpty() && cs.background != Color.Black) {
+        else if (glass && none && cs.background != Color.Black) {
             // As strong as it can be with small text still easy to read right on it.
             val dark = cs.background.luminance() < 0.5f
             val far = maxOf(area.width, area.height * 0.62f)

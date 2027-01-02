@@ -146,12 +146,12 @@ fun WatermarkPanel(ws: PdfWorkspace, onPickImage: () -> Unit) {
             FilledTonalButton(onClick = onPickImage) { Text(if (image == null) "Choose" else "Change") }
         } else {
             FilledField(text, { text = it }, singleLine = true, label = { Text("Watermark text") }, modifier = Modifier.fillMaxWidth())
-            com.filex.app.ui.common.ColorButton("Text colour", color.toArgb(), Modifier.fillMaxWidth()) { color = Color(it) }
+            com.filex.app.ui.common.ColorButton("Text color", color.toArgb(), Modifier.fillMaxWidth()) { color = Color(it) }
         }
         Text("Quick positions", style = MaterialTheme.typography.labelMedium)
         com.filex.app.ui.common.BalancedGrid {
             com.filex.app.ui.common.GridAction("Diagonal", { nx = 0.5f; ny = 0.5f; rotation = -45f; tiled = false })
-            com.filex.app.ui.common.GridAction("Centre", { nx = 0.5f; ny = 0.5f; rotation = 0f; tiled = false })
+            com.filex.app.ui.common.GridAction("Center", { nx = 0.5f; ny = 0.5f; rotation = 0f; tiled = false })
             com.filex.app.ui.common.GridAction("Header", { nx = 0.5f; ny = 0.08f; rotation = 0f; tiled = false })
             com.filex.app.ui.common.GridAction("Footer", { nx = 0.5f; ny = 0.92f; rotation = 0f; tiled = false })
         }

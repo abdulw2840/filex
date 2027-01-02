@@ -44,7 +44,7 @@ import com.filex.app.ui.common.TaskSheet
 import com.filex.app.ui.common.canBlur
 import com.filex.app.ui.common.joinedShape
 
-/** Settings → Appearance: how the bars at the top and the bottom look, each picked from a sheet with small pictures, and what the dock holds. */
+/** Settings → Look: how the bars at the top and the bottom look, each picked from a sheet with small pictures, and what the dock holds. */
 @Composable
 internal fun BarStyles(s: Settings, vm: BrowserViewModel) {
     var open by rememberSaveable { mutableIntStateOf(0) }

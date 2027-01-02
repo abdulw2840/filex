@@ -276,10 +276,10 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
             val current = palettes.firstOrNull { it.fg.toArgb() == style.fg && it.bg.toArgb() == style.bg && style.eye == null }
             com.filex.app.ui.common.MorphTabs(
                 listOf(
-                    com.filex.app.ui.common.MorphTab(Part.CONTENT, Icons.Rounded.EditNote, "Content", type.label),
-                    com.filex.app.ui.common.MorphTab(Part.COLOURS, Icons.Rounded.Palette, "Colours", current?.name ?: "Custom"),
-                    com.filex.app.ui.common.MorphTab(Part.SHAPE, Icons.Rounded.Interests, "Shape", style.module.label),
-                    com.filex.app.ui.common.MorphTab(Part.SAVE, Icons.Rounded.Save, "Save", "$sizePx px"),
+                    com.filex.app.ui.common.MorphTab(Part.CONTENT, Icons.Rounded.EditNote, "Content", type.label, "Content"),
+                    com.filex.app.ui.common.MorphTab(Part.COLOURS, Icons.Rounded.Palette, "Colors", current?.name ?: "Custom", "Colors"),
+                    com.filex.app.ui.common.MorphTab(Part.SHAPE, Icons.Rounded.Interests, "Shape", style.module.label, "Shape"),
+                    com.filex.app.ui.common.MorphTab(Part.SAVE, Icons.Rounded.Save, "Save", "$sizePx px", "Save"),
                 ),
                 part, { part = it }, fill = true,
             )
@@ -288,7 +288,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                 com.filex.app.ui.common.ActionTiles(QrType.entries.map { t -> com.filex.app.ui.common.TileOption(t, t.icon(), t.label) }, type, columns = 3) { type = it }
                 ContentForm(type, f) { f = it }
             }
-            if (part == Part.COLOURS) Card("Colours") {
+            if (part == Part.COLOURS) Card("Colors") {
                 // Ready-made pairs as two even rows; the one in use is outlined and named below.
                 com.filex.app.ui.common.BalancedGrid(columns = (palettes.size + 1) / 2) {
                     palettes.forEach { p ->
@@ -303,7 +303,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                         }
                     }
                 }
-                Text(current?.name ?: "Custom colours", Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelLarge,
+                Text(current?.name ?: "Custom colors", Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 // Three buttons (2 + 1 wide), each showing its colour; tap → colour picker.
                 com.filex.app.ui.common.BalancedGrid {
@@ -330,7 +330,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Image, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(10.dp))
-                    Text(logo?.name ?: "No centre logo", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    Text(logo?.name ?: "No center logo", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     if (logo != null) TextButton(onClick = { logo = null }) { Text("Remove") }
                     FilledTonalButton(onClick = { picker = Picker.LOGO }) { Text(if (logo == null) "Add" else "Change") }
                 }
@@ -345,7 +345,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                     Text(StorageRoots.shown(outDir), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                     FilledTonalButton(onClick = { picker = Picker.FOLDER }) { Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Browse") }
                 }
-                Text("SVG leaves out the centre logo and draws Liquid and Leaf shapes as dots and rounded corners. Use PNG for the exact look.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("SVG leaves out the center logo and draws Liquid and Leaf shapes as dots and rounded corners. Use PNG for the exact look.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(24.dp))
         }

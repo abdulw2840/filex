@@ -103,7 +103,7 @@ fun ToolPanel(ws: PdfWorkspace, onPickMore: () -> Unit) {
         PdfTool.PDF_TO_TEXT -> SimplePanel(ws, "Extracts the text layer. Scanned PDFs (photos of pages) have no text to extract.") { o, _, _ ->
             PdfJob.ToText(req(ws), o, ws.password.ifEmpty { null })
         }
-        PdfTool.EXTRACT_IMAGES -> SimplePanel(ws, "Saves every picture inside the PDF into a new folder, once each. Photos come out exactly as stored; see-through pictures and those in printing colours as PNG.") { _, dir, base ->
+        PdfTool.EXTRACT_IMAGES -> SimplePanel(ws, "Saves every picture inside the PDF into a new folder, once each. Photos come out exactly as stored; see-through pictures and those in printing colors as PNG.") { _, dir, base ->
             PdfJob.ExtractImages(req(ws), dir, base, ws.password.ifEmpty { null })
         }
         PdfTool.PAGES_PER_SHEET -> PagesPerSheetPanel(ws)

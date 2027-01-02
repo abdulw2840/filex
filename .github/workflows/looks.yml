@@ -53,6 +53,8 @@ jobs:
           - { name: black-glass-fog, looks: "black-glass-fog", pages: all }
           - { name: glass, looks: "dark-glass,light-glass,black-glass", pages: main }
           - { name: pictures, looks: "light-glass-fog,dark-glass-sun,black-fog", pages: main }
+          - { name: hard, looks: "light-glass-night-strong,dark-glass-paper-strong,black-glass-sun-strong", pages: main }
+          - { name: floating, looks: "dark-floating,light-glass-sun-floating-names,black-glass-floating", pages: main }
           - { name: big-text, looks: "dark-glass", pages: main, font: "1.3" }
     steps:
       - uses: actions/checkout@v4

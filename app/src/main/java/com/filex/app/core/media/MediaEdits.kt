@@ -48,7 +48,7 @@ enum class VideoFilter(val label: String) {
 
 /** Where a watermark goes. */
 enum class Corner(val label: String, val x: Float, val y: Float) {
-    BOTTOM_RIGHT("Bottom right", 1f, -1f), BOTTOM_LEFT("Bottom left", -1f, -1f), TOP_RIGHT("Top right", 1f, 1f), TOP_LEFT("Top left", -1f, 1f), CENTER("Centre", 0f, 0f),
+    BOTTOM_RIGHT("Bottom right", 1f, -1f), BOTTOM_LEFT("Bottom left", -1f, -1f), TOP_RIGHT("Top right", 1f, 1f), TOP_LEFT("Top left", -1f, 1f), CENTER("Center", 0f, 0f),
 }
 
 /** Picture edits, sound edits and the helpers behind the media tools' newer actions. */

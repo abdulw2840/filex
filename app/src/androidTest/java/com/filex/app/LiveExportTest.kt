@@ -251,9 +251,9 @@ class LiveExportTest {
         val out = save(LiveDoc(pages), mapOf(0 to f), "cover-out", log = log)
         assertEquals(emptyList<String>(), log.warnings)
         val r = pages.indices.map { render(out, it, 620) }
-        assertTrue("colour left on the cover: ${Samples.color(r[0])}", Samples.color(r[0]) <= 4)
-        assertTrue("colour left on the photo: ${Samples.color(r[2])}", Samples.color(r[2]) <= 4)
-        assertTrue("the other page keeps its colours", Samples.color(r[1]) > 150)
+        assertTrue("color left on the cover: ${Samples.color(r[0])}", Samples.color(r[0]) <= 4)
+        assertTrue("color left on the photo: ${Samples.color(r[2])}", Samples.color(r[2]) <= 4)
+        assertTrue("the other page keeps its colors", Samples.color(r[1]) > 150)
         assertTrue("half of them at half strength: ${Samples.color(r[3])}", Samples.color(r[3]) in 60..Samples.color(r[1]) - 40)
         assertTrue("without a photo the paper isn't touched", unlike(r[1], r[4]) < 0.002f)
         // Nothing went white: the field, the bar at the top, the writing.
@@ -266,7 +266,7 @@ class LiveExportTest {
             assertEquals("no photo on the cover", emptyList<PdfBox>(), s.renderer.photos(pages[0].from))
             assertEquals(1, s.renderer.photos(pages[2].from)!!.size)
         }
-        assertTrue("colour left on the screen: ${Samples.color(seen[0])}", Samples.color(seen[0]) <= 4)
+        assertTrue("color left on the screen: ${Samples.color(seen[0])}", Samples.color(seen[0]) <= 4)
         val off = seen.mapIndexed { i, b -> keepBoth(b, r[i], "bw-${i + 1}"); unlike(b, r[i], near = 1) }
         assertTrue("the saved pages look different from the screen: $off", off.all { it < 0.02f })
     }
@@ -327,18 +327,18 @@ class LiveExportTest {
 
     /** Black and white for the whole PDF: no colour is left, and it's still a PDF with text, not a stack of pictures. */
     @Test fun blackAndWhiteKeepsTheText() {
-        val f = File(dir, "colours.pdf")
+        val f = File(dir, "colors.pdf")
         PDDocument().use { d -> Samples.cover(d); Samples.cover(d); d.save(f) }
         Samples.addHighlight(f)
         val doc = LiveDoc(listOf(page(0, 0, 0, null, text("Mine", 0.5f, 0.9f, color = 0xFFD32F2F.toInt())), page(0, 1, 90)))
-        val plain = save(doc, mapOf(0 to f), "colour"); val gray = save(doc, mapOf(0 to f), "no-colour", LiveOutput(gray = true)); val both = save(doc, mapOf(0 to f), "no-colour-small", LiveOutput(gray = true, shrink = CompressPreset.SMALL, flatten = true))
+        val plain = save(doc, mapOf(0 to f), "color"); val gray = save(doc, mapOf(0 to f), "no-color", LiveOutput(gray = true)); val both = save(doc, mapOf(0 to f), "no-color-small", LiveOutput(gray = true, shrink = CompressPreset.SMALL, flatten = true))
         // Android's own renderer leaves highlights out; in black and white they're part of the page.
         val whole = com.filex.app.core.pdf.PdfShow.copy(plain)!!
         for (i in 0..1) {
             val was = render(whole, i, 500); val now = render(gray, i, 500)
             keepBoth(was, now, "grey-${i + 1}")
             assertTrue(Samples.color(was) > 150)
-            assertTrue("colour left on page ${i + 1}: ${Samples.color(now)}", Samples.color(now) <= 4)
+            assertTrue("color left on page ${i + 1}: ${Samples.color(now)}", Samples.color(now) <= 4)
             assertTrue("as pictures: ${Samples.color(render(both, i, 500))}", Samples.color(render(both, i, 500)) <= 12)
             // The same picture without its colours, not a white page.
             assertTrue("page ${i + 1} looks different: ${unlike(was, now)}", unlike(was, now) < 0.02f)

@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import com.filex.app.ui.common.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -143,10 +141,9 @@ fun TasksSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(tasks.sortedWith(compareByDescending<TaskState> { it.isActive }.thenByDescending { it.id }), key = { it.id }) { t ->
-                Card(
-                    onClick = { if (t.isActive) onOpen(t.id) },
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                com.filex.app.ui.common.Surface(
+                    onClick = { if (t.isActive) onOpen(t.id) }, enabled = t.isActive, shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("${t.kind.verb} ${t.title}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

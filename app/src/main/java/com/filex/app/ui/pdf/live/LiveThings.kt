@@ -65,7 +65,7 @@ internal fun nameOf(m: LiveMark) = when (m) {
 @Composable
 internal fun ThingPanel(s: LiveSession, m: LiveMark, side: Boolean) {
     var tab by remember(m.id) { mutableIntStateOf(0) }
-    val tabs = when (m) { is LiveText -> listOf("Style", "Colour", "More"); is LivePicture -> listOf("Look", "Enhance", "More"); else -> listOf("Style", "More") }
+    val tabs = when (m) { is LiveText -> listOf("Style", "Color", "More"); is LivePicture -> listOf("Look", "Enhance", "More"); else -> listOf("Style", "More") }
     Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
         PanelHead(nameOf(m), onDelete = { s.removeMark(m.id) }, onDone = { s.finishTyping(); s.settle(); s.selected = null }) { Segments(tabs.mapIndexed { i, t -> Part(i, t) }, tab) { tab = it } }
         // As high as this thing needs, not the one before it.

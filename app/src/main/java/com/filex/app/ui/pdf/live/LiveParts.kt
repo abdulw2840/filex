@@ -160,14 +160,14 @@ internal fun Dots(colors: List<Int>, value: Int, onPick: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
         for (c in colors) {
             val on = c == value
-            Box(Modifier.weight(1f).height(48.dp).clip(CircleShape).selectable(on, role = Role.RadioButton) { onPick(c) }.semantics { contentDescription = "Colour ${name(c)}" }, contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f).height(48.dp).clip(CircleShape).selectable(on, role = Role.RadioButton) { onPick(c) }.semantics { contentDescription = "Color ${name(c)}" }, contentAlignment = Alignment.Center) {
                 Box(Modifier.size(if (on) 34.dp else 28.dp).clip(CircleShape).background(Color(c)).border(if (on) 3.dp else 1.dp, if (on) cs.primary else cs.outlineVariant, CircleShape))
             }
         }
         // A colour from the wheel is shown in its middle.
         Box(
             Modifier.weight(1f).height(48.dp).clip(CircleShape).selectable(other, role = Role.RadioButton) { wheel = true }
-                .semantics { contentDescription = "Another colour" + if (other) ", ${name(value)}" else "" }, contentAlignment = Alignment.Center,
+                .semantics { contentDescription = "Another color" + if (other) ", ${name(value)}" else "" }, contentAlignment = Alignment.Center,
         ) {
             Box(
                 Modifier.size(if (other) 34.dp else 28.dp).clip(CircleShape).background(Brush.sweepGradient(listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red)))

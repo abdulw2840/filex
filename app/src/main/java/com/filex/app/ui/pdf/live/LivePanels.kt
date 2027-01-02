@@ -477,4 +477,4 @@ private fun Line(label: String, text: String, side: Int, onText: (String) -> Uni
     }
 }
 
-internal val sides = listOf(Part(0, "Left", Icons.AutoMirrored.Rounded.FormatAlignLeft), Part(1, "Centre", Icons.Rounded.FormatAlignCenter), Part(2, "Right", Icons.AutoMirrored.Rounded.FormatAlignRight))
+internal val sides = listOf(Part(0, "Left", Icons.AutoMirrored.Rounded.FormatAlignLeft), Part(1, "Center", Icons.Rounded.FormatAlignCenter), Part(2, "Right", Icons.AutoMirrored.Rounded.FormatAlignRight))

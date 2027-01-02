@@ -77,7 +77,7 @@ fun ColorPickerDialog(initial: Int, showAlpha: Boolean = false, presets: List<In
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Colour") },
+        title = { Text("Color") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (presets.isNotEmpty()) {
