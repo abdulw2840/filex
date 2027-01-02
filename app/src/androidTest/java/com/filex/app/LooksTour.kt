@@ -20,7 +20,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
@@ -86,7 +85,8 @@ class LooksTour {
         ui { rule.activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
         settle(150)
         val b = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
-        val small = Bitmap.createScaledBitmap(b.copy(Bitmap.Config.ARGB_8888, false), 720, b.height * 720 / b.width, true)
+        val wide = if (b.width > b.height) 1280 else 720
+        val small = Bitmap.createScaledBitmap(b.copy(Bitmap.Config.ARGB_8888, false), wide, b.height * wide / b.width, true)
         val dir = File(Samples.shots, look).apply { mkdirs() }
         File(dir, "%02d-%s.jpg".format(++number, name)).outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 90, it) }
     }
@@ -108,7 +108,10 @@ class LooksTour {
     private fun back() { shell("input keyevent 4"); settle(700) }
     private fun shell(c: String) { InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(c).use { fd -> android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes() } }
     private fun open(s: Screen, ms: Long = 1400) { ui { vm.openScreen(s) }; settle(ms) }
-    private fun swipeUp() { shell("input swipe 540 1700 540 700 250"); settle(900) }
+    private fun swipeUp() {
+        val d = rule.activity.resources.displayMetrics
+        shell("input swipe ${d.widthPixels / 2} ${d.heightPixels * 7 / 10} ${d.widthPixels / 2} ${d.heightPixels * 3 / 10} 250"); settle(900)
+    }
 
     private fun tap(label: String, ms: Long = 900) {
         // A tab says its name and how many there are.
@@ -125,7 +128,8 @@ class LooksTour {
     }
     private fun says(n: androidx.compose.ui.semantics.SemanticsNode, label: String): Boolean =
         n.config.getOrElse(SemanticsProperties.Text) { emptyList() }.any { it.text == label } || n.children.any { says(it, label) }
-    private fun find(label: String) { runCatching { rule.onAllNodes(hasText(label)).onFirst().performScrollTo() }; settle(400) }
+    /** Long lists only know what's on the screen. */
+    private fun reach(label: String) { for (i in 1..6) { if (there(label)) return; swipeUp() } }
     private fun there(label: String) = rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
 
     private fun go(pane: Int, f: File) { ui { vm.setActive(pane); vm.panes[pane].navigate(f.path) }; settle(900) }
@@ -173,7 +177,7 @@ class LooksTour {
         page("selected") { pick("IMG_0001.jpg", "IMG_0002.jpg"); shot("selected"); tap("More"); shot("selected-more"); back() }
         page("rename") { pick("notes.txt"); tap("Rename"); shot("rename"); back(); back() }
         page("compress") { pick("IMG_0001.jpg", "notes.txt"); tap("Compress"); shot("compress"); back() }
-        page("dock-edit") { open(Screen.Settings); find("Quick actions dock"); tap("Quick actions dock", 1400); shot("dock-edit"); back() }
+        page("dock-edit") { open(Screen.Settings); tap("Quick actions dock", 1400); shot("dock-edit"); back() }
         page("menu-more") { tap("More"); shot("menu-more"); back() }
         if (all) {
             page("search") { tap("Filter"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("img"); settle(900); shot("search"); back(); back() }
@@ -183,6 +187,19 @@ class LooksTour {
             page("tools") { pick("notes.txt"); tap("More tools"); shot("tools"); back() }
             page("dock-names") { runBlocking { graph.settings.setDockNames(true) }; pick("Camera", "backup.zip"); shot("dock-names"); runBlocking { graph.settings.setDockNames(false) } }
             page("dock-dual") { runBlocking { graph.settings.setDualPane(true) }; settle(700); pick("IMG_0001.jpg"); shot("dock-dual"); runBlocking { graph.settings.setDualPane(false) } }
+            page("bars-all") {
+                for (t in com.filex.app.data.TrayStyle.entries) {
+                    runBlocking { graph.settings.setTrayStyle(t) }; settle(500); shot("bar-${t.name.lowercase()}")
+                    pick("Camera", "backup.zip"); shot("bar-${t.name.lowercase()}-picked"); ui { vm.activePane.clearSelection() }; settle(500)
+                }
+                runBlocking { graph.settings.setTrayStyle(com.filex.app.data.TrayStyle.PILL) }
+            }
+            page("menu-layouts") {
+                for (t in listOf(com.filex.app.data.ToolsLayout.BOARD, com.filex.app.data.ToolsLayout.GROUPS)) {
+                    runBlocking { graph.settings.setToolsLayout(t) }; settle(400); tap("Menu"); swipeUp(); shot("menu-${t.name.lowercase()}"); back()
+                }
+                runBlocking { graph.settings.setToolsLayout(com.filex.app.data.ToolsLayout.TILES) }
+            }
             page("sort") { tap("More"); tap("Sort…"); shot("sort"); back() }
             page("new") { tap("New folder or file"); shot("new"); back() }
             page("copied") { pick("notes.txt"); ui { vm.clipSelection(false) }; settle(); shot("copied"); ui { vm.clearClip() }; settle(300) }
@@ -198,7 +215,7 @@ class LooksTour {
         }
         if (all) page("bars") {
             open(Screen.Settings)
-            find("Top bar"); tap("Top bar"); shot("bars-top"); back(); tap("Button bar"); shot("bars-bottom"); back()
+            tap("Top bar"); shot("bars-top"); back(); tap("Button bar"); shot("bars-bottom"); back()
         }
         page("downloader") {
             downloads(); open(Screen.Downloader(), 3500); shot("downloader")
@@ -229,7 +246,7 @@ class LooksTour {
         page("markdown") { open(Screen.Markdown(File(home, "README.md").path)); shot("markdown") }
         page("recorder") { open(Screen.Recorder); shot("recorder") }
         page("bin") { open(Screen.RecycleBin); shot("bin"); tap("old 1.txt"); shot("bin-picked") }
-        page("pdf-tool") { open(Screen.PdfTools(listOf(File(home, "Annual report 2026.pdf").path), home.path)); find("Watermark"); tap("Watermark", 1800); shot("pdf-tool") }
+        page("pdf-tool") { open(Screen.PdfTools(listOf(File(home, "Annual report 2026.pdf").path), home.path)); reach("Watermark"); tap("Watermark", 1800); shot("pdf-tool") }
         page("net") { open(Screen.Net()); shot("net"); tap("Share"); shot("net-share"); tap("Servers"); tap("Add a server"); shot("net-add"); back() }
         page("wifi-dns") { open(Screen.WifiDns); shot("wifi-dns") }
         page("localsend") { open(Screen.LocalSend(listOf(File(home, "notes.txt").path)), 2000); shot("localsend"); tap("Settings"); shot("localsend-settings"); tap("Receive"); shot("localsend-receive") }

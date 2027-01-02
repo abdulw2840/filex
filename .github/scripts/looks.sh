@@ -6,6 +6,7 @@ mkdir -p out
 adb shell settings put global disable_window_blurs 0
 adb shell wm disable-blur 0 || true
 if [ -n "${FONT:-}" ]; then adb shell settings put system font_scale "$FONT"; fi
+if [ -n "${SIZE:-}" ]; then adb shell wm size "$SIZE"; adb shell wm density "$DENSITY"; fi
 # A tidy status bar: always the same clock, no notifications.
 adb shell settings put global sysui_demo_allowed 1
 bash .github/scripts/emulator-setup.sh

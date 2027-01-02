@@ -130,6 +130,7 @@ fun BrowserDrawer(
     toolsLayout: com.filex.app.data.ToolsLayout = com.filex.app.data.ToolsLayout.TILES,
     onToolsLayout: (com.filex.app.data.ToolsLayout) -> Unit = {},
     onRemoveFolder: (String) -> Unit = {},
+    drawer: androidx.compose.material3.DrawerState,
 ) {
     var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
     // "/" is the system partition on system-as-root devices: give it the same usage bar as the volumes.
@@ -148,6 +149,8 @@ fun BrowserDrawer(
     // The sheet stays composed while closed: only look at what changes (ROOT/SHIZUKU, running tools) while it's on screen.
     var drawerVisible by remember { mutableStateOf(false) }
     ModalDrawerSheet(
+        // Back closes it, instead of going up a folder behind it.
+        drawerState = drawer,
         modifier = Modifier.widthIn(max = 320.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)).wallpaper(),
         drawerContainerColor = com.filex.app.ui.common.wallpaperContainer(MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
