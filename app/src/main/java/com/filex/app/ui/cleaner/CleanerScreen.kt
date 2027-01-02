@@ -937,7 +937,7 @@ private fun AnalyzerOverview(
                 }
             }
         }
-        if (a == null) return@LazyColumn
+        if (a == null) return@PageList
         // Selected type → its biggest files; otherwise the biggest files overall.
         val files = selected?.let { k -> a.largestByKind[k].orEmpty() + if (k == com.filex.app.core.fs.FileKind.TEXT) a.largestByKind[com.filex.app.core.fs.FileKind.CODE].orEmpty() else emptyList() }
             ?.sortedByDescending { it.second } ?: a.largest

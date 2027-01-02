@@ -3,6 +3,9 @@ package com.filex.app.ui.common
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -68,14 +71,17 @@ fun AlertDialog(
     text = text?.let { { OwnWindow { CompositionLocalProvider(LocalFieldColor provides MaterialTheme.colorScheme.surfaceContainerHighest, content = it) } } }, containerColor = windowColor(LocalSolid.current.surfaceContainerHigh), properties = properties,
 )
 
+/** [behindBar]: what scrolls in it runs on behind the navigation bar, and leaves room for that at its own end. */
 @Composable
 fun ModalBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     sheetState: SheetState = rememberModalBottomSheetState(),
+    behindBar: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) = PlainModalBottomSheet(
     onDismissRequest = onDismissRequest, modifier = modifier, sheetState = sheetState,
+    contentWindowInsets = { BottomSheetDefaults.modalWindowInsets.let { if (behindBar) it.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) else it } },
     containerColor = windowColor(LocalSolid.current.surfaceContainerLow), contentColor = MaterialTheme.colorScheme.onSurface,
 ) { BlurBehindWindow(); OwnWindow { content() } }
 

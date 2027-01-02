@@ -52,11 +52,11 @@ fun Modifier.fadesAtEnds(state: ScrollableState, reach: Dp = 28.dp): Modifier =
 
 /**
  * What has been scrolled up fades out under the title or the tabs, instead of being cut off by a line nobody sees. Goes before
- * the scrolling itself. Over a plain page it's the page's color laid over the edge, which costs nothing.
+ * the scrolling itself. Over a plain page it's the page's [color] laid over the edge, which costs nothing.
  */
 @Composable
-fun Modifier.softTop(state: ScrollableState): Modifier {
-    val page = if (WallpaperState.on) null else MaterialTheme.colorScheme.background
+fun Modifier.softTop(state: ScrollableState, color: Color = MaterialTheme.colorScheme.background): Modifier {
+    val page = if (WallpaperState.on) null else color
     val much by animateFloatAsState(if (state.canScrollBackward) 1f else 0f, motionFastEffects(), label = "top")
     if (page != null) return drawWithContent {
         drawContent()

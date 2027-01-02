@@ -1,10 +1,14 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.foundation.layout.widthIn
+import com.filex.app.ui.common.softTop
 import com.filex.app.ui.common.wallpaper
 import android.os.StatFs
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -166,8 +170,11 @@ fun BrowserDrawer(
     ModalDrawerSheet(
         modifier = Modifier.widthIn(max = 320.dp).graphicsLayer { translationX = -pull.value * 28.dp.toPx() }.clip(androidx.compose.foundation.shape.RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)).wallpaper(),
         drawerContainerColor = com.filex.app.ui.common.wallpaperContainer(MaterialTheme.colorScheme.surfaceContainerLow),
+        // It scrolls on behind the navigation bar.
+        windowInsets = androidx.compose.material3.DrawerDefaults.windowInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Start),
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+        val scroll = rememberScrollState()
+        Column(Modifier.softTop(scroll, MaterialTheme.colorScheme.surfaceContainerLow).verticalScroll(scroll).padding(horizontal = 12.dp)) {
             // The buttons stand on the line of the last letters beside them: ROOT, or "filex" when there's nothing below it.
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, bottom = 10.dp)) {
                 Column(
@@ -299,7 +306,7 @@ fun BrowserDrawer(
                 ToolGroups(groups)
             } else ToolBoard(groups.flatMap { it.tools }, toolsLayout, roots, drawerVisible, arranging, onToolsLayout)
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.navigationBarsPadding().height(16.dp))
         }
     }
 
