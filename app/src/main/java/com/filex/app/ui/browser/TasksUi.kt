@@ -130,10 +130,10 @@ fun TasksSheet(
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Tasks", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            TextButton(onClick = onClearFinished) { Text("Clear finished") }
+            if (tasks.any { !it.isActive }) TextButton(onClick = onClearFinished) { Text("Clear finished") }
         }
         if (tasks.isEmpty()) {
-            Text("No tasks", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Nothing is being copied, moved or packed right now.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         LazyColumn(
             Modifier.fillMaxWidth().weight(1f, fill = false),

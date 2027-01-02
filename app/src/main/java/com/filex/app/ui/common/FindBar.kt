@@ -1,6 +1,5 @@
 package com.filex.app.ui.common
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +26,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -88,7 +86,7 @@ private fun Piece(label: String, shape: Shape, enabled: Boolean, icon: ImageVect
     val cs = MaterialTheme.colorScheme
     val ink = (if (icon == null) cs.primary else cs.onSurface).let { if (enabled) it else cs.onSurface.copy(alpha = 0.38f) }
     Box(
-        Modifier.fillMaxHeight().widthIn(min = 48.dp).clip(shape).background(cs.surfaceContainerHigh).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        Modifier.fillMaxHeight().widthIn(min = 48.dp).pane(shape, cs.surfaceContainerHigh).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .then(if (icon != null) Modifier.semantics { contentDescription = label } else Modifier.padding(horizontal = 14.dp)),
         contentAlignment = Alignment.Center,
     ) { if (icon != null) Icon(icon, null, tint = ink) else Text(label, color = ink, style = MaterialTheme.typography.labelLarge, maxLines = 1) }

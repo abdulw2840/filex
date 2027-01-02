@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filex.app.core.apps.Trackers
 import com.filex.app.ui.common.OptionGrid
+import com.filex.app.ui.common.pane
 import com.filex.app.ui.common.sheetSides
 import com.filex.app.ui.theme.Unfold
 import com.filex.app.ui.theme.motionSpatial
@@ -201,7 +202,7 @@ private fun TrackerCard(
     // The switch is for the safe parts; a tracker made only of risky ones is switched as a whole.
     val main = safe.ifEmpty { risky }.map { it.cls }
     val turn by animateFloatAsState(if (open) 180f else 0f, motionSpatial(), label = "turn")
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainerHigh)) {
+    Column(Modifier.fillMaxWidth().pane(RoundedCornerShape(20.dp), cs.surfaceContainerHigh)) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)

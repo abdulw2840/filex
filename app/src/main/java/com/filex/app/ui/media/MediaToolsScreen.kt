@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.animation.animateContentSize
+import com.filex.app.ui.common.pane
 import kotlinx.coroutines.sync.withLock
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
@@ -284,7 +285,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                 items(files, key = { it }) { p ->
                     Box {
                         AsyncImage(model = File(p), contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest))
+                            modifier = Modifier.size(72.dp).pane(RoundedCornerShape(14.dp), MaterialTheme.colorScheme.surfaceContainerHighest))
                         Icon(Icons.Rounded.Cancel, "Remove", tint = MaterialTheme.colorScheme.onSurface,
                             // The whole top-right corner (48 dp) is tappable, not just the small icon.
                             modifier = Modifier.align(Alignment.TopEnd).size(48.dp).clickableNoRipple { files = files - p }.padding(12.dp)
@@ -570,7 +571,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
             val f = file
             if (f == null) Text("Pick a video to work on", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(96.dp, 72.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(96.dp, 72.dp).pane(RoundedCornerShape(14.dp), MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
                     thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } ?: Icon(Icons.Rounded.Movie, null)
                 }
                 Spacer(Modifier.width(12.dp))
@@ -1125,17 +1126,19 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
 private fun ColumnScope.EmptyHero(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, points: List<Pair<androidx.compose.ui.graphics.vector.ImageVector, String>>, button: String, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val angle = com.filex.app.ui.theme.endless(0f, 360f, 24_000)
+    // Smaller on a low screen, so the button is in sight without scrolling.
+    val art = if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 640) 92.dp else 148.dp
     Column(
         Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 16.dp + com.filex.app.ui.common.LocalTrayRoom.current),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         Spacer(Modifier.weight(1f, fill = false).height(8.dp))
-        Box(Modifier.size(148.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(art), contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = angle.value }.clip(androidx.compose.material3.MaterialShapes.Cookie9Sided.toShape()).background(cs.primaryContainer))
-            Icon(icon, null, Modifier.size(56.dp), tint = cs.onPrimaryContainer)
+            Icon(icon, null, Modifier.size(art * 0.38f), tint = cs.onPrimaryContainer)
         }
-        Spacer(Modifier.height(20.dp))
-        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        Spacer(Modifier.height(if (art < 100.dp) 12.dp else 20.dp))
+        Text(title, textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.headlineSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
         Spacer(Modifier.height(16.dp))
         Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {

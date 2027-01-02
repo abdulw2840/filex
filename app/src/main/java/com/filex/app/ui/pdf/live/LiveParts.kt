@@ -34,7 +34,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.filex.app.core.pdf.Tone
 import com.filex.app.ui.common.ColorPickerDialog
+import com.filex.app.ui.common.pane
 import com.filex.app.ui.theme.motionFastEffects
 import com.filex.app.ui.theme.motionFastSpatial
 
@@ -99,7 +99,7 @@ internal fun <T> Segments(parts: List<Part<T>>, value: T, modifier: Modifier = M
     val place by animateFloatAsState(at.coerceAtLeast(0).toFloat(), motionFastSpatial(), label = "place")
     val seen by animateFloatAsState(if (at < 0) 0f else 1f, motionFastEffects(), label = "seen")
     Row(
-        modifier.fillMaxWidth().height(48.dp).clip(CircleShape).background(cs.surfaceContainerLowest).drawBehind {
+        modifier.fillMaxWidth().height(48.dp).pane(CircleShape, cs.surfaceContainerLowest).drawBehind {
             val pad = 4.dp.toPx()
             val w = (size.width - 2 * pad) / parts.size
             val h = size.height - 2 * pad
@@ -118,10 +118,9 @@ internal fun <T> Segments(parts: List<Part<T>>, value: T, modifier: Modifier = M
 
 /** Something that's on or off. */
 @Composable
-internal fun Toggle(label: String, on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onChange: (Boolean) -> Unit) = FilterChip(
-    on, { onChange(!on) }, { Text(label, maxLines = 1) }, modifier, enabled, shape = CircleShape,
-    leadingIcon = if (on) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
-)
+internal fun Toggle(label: String, on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onChange: (Boolean) -> Unit) = com.filex.app.ui.common.FxChip(
+    label, on, modifier, leading = if (on) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null, enabled = enabled,
+) { onChange(!on) }
 
 /** A slider in one line: what it's for, and how far it is. Its whole move is one step to undo. */
 @Composable
@@ -194,7 +193,7 @@ internal fun Looks(chosen: Tone?, off: Set<Tone>, onPick: (Tone?) -> Unit, previ
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Box(
-                    Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape(16.dp)).background(if (on) cs.secondaryContainer else cs.surfaceContainerHighest)
+                    Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape(16.dp)).background(if (on) cs.primaryContainer else cs.surfaceContainerHighest)
                         .then(if (on) Modifier.border(2.5.dp, cs.primary, RoundedCornerShape(16.dp)) else Modifier),
                 ) { preview(look, Modifier.fillMaxSize().padding(8.dp)) }
                 OneLine(look?.label ?: "Original", if (on) cs.primary else cs.onSurface, size = 12.sp, strong = on)

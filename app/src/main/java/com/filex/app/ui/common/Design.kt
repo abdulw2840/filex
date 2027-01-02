@@ -10,7 +10,6 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -101,12 +100,11 @@ fun FxSwitchRow(title: String, hint: String?, checked: Boolean, enabled: Boolean
 @Composable
 fun IconOption(selected: Boolean, icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (selected) cs.secondaryContainer else cs.surfaceContainerHigh, com.filex.app.ui.theme.motionFastEffects(), label = "bg")
-    val fg by animateColorAsState(if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant, com.filex.app.ui.theme.motionFastEffects(), label = "fg")
+    val bg by animateColorAsState(if (selected) cs.primaryContainer else fieldColor(), com.filex.app.ui.theme.motionFastEffects(), label = "bg")
+    val fg by animateColorAsState(if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant, com.filex.app.ui.theme.motionFastEffects(), label = "fg")
     val corner by animateDpAsState(if (selected) 14.dp else 24.dp, com.filex.app.ui.theme.motionFastSpatial(), label = "corner")
     Surface(
-        onClick = onClick, shape = RoundedCornerShape(corner), color = bg, contentColor = fg,
-        border = if (selected) null else BorderStroke(1.dp, cs.outlineVariant), modifier = modifier.heightIn(min = 48.dp),
+        onClick = onClick, shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)), color = bg, contentColor = fg, modifier = modifier.heightIn(min = 48.dp),
     ) {
         // As high as with its name, so with large letters it isn't lower than the picked one next to it.
         val line = with(LocalDensity.current) { MaterialTheme.typography.labelLarge.lineHeight.let { if (it.isSp) it.toDp() else 20.dp } }

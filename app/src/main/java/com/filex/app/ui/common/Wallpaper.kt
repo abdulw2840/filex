@@ -1,6 +1,7 @@
 package com.filex.app.ui.common
 
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -65,7 +66,7 @@ fun softWallpaperContainer(): Color = if (LocalLook.current.glass) Color.Transpa
 @Composable
 internal fun pictureStrength(): Float {
     val cs = MaterialTheme.colorScheme
-    val tone = WallpaperState.soft?.tone; val wish = WallpaperState.alpha; val glass = LocalLook.current.glass
+    val tone = WallpaperState.soft?.tone(cs.background.luminance() < 0.5f); val wish = WallpaperState.alpha; val glass = LocalLook.current.glass
     return remember(cs, tone, wish, glass) { cs.pictureStrength(wish, tone, glass) }
 }
 
@@ -88,7 +89,7 @@ internal fun rememberBackdrop(): DrawScope.(Size) -> Unit {
     }
     return { area ->
         drawRect(cs.background, size = area)
-        if (painter != null) drawCropped(painter, alpha, area)
+        if (painter != null) drawCropped(painter, alpha, area, if (glass && cs.background.luminance() >= 0.5f) soft?.lift else null)
         // True black stays true black: the panes alone are the glass there.
         else if (glass && none && cs.background != Color.Black) {
             // As strong as it can be with small text still easy to read right on it.
@@ -116,14 +117,14 @@ fun rememberWallpaperPainter(path: String): androidx.compose.ui.graphics.painter
 }
 
 /** Center-crops [painter] to fill the whole area, like ContentScale.Crop. */
-fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCropped(painter: androidx.compose.ui.graphics.painter.Painter, alpha: Float, area: Size = size) {
+fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCropped(painter: androidx.compose.ui.graphics.painter.Painter, alpha: Float, area: Size = size, filter: ColorFilter? = null) {
     val s = painter.intrinsicSize
     if (s == androidx.compose.ui.geometry.Size.Unspecified || s.width <= 0f || s.height <= 0f) return
     val scale = maxOf(area.width / s.width, area.height / s.height)
     val w = s.width * scale; val h = s.height * scale
     clipRect(0f, 0f, area.width, area.height) {
         translate((area.width - w) / 2f, (area.height - h) / 2f) {
-            with(painter) { draw(androidx.compose.ui.geometry.Size(w, h), alpha = alpha) }
+            with(painter) { draw(androidx.compose.ui.geometry.Size(w, h), alpha = alpha, colorFilter = filter) }
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.filex.app.ui.permission
 
 import androidx.compose.animation.togetherWith
+import com.filex.app.ui.common.pane
 import kotlinx.coroutines.launch
 import android.Manifest
 import android.content.Context
@@ -276,7 +277,7 @@ private fun Choice(options: List<Triple<Boolean, String, String>>, value: Boolea
         options.forEach { (v, title, sub) ->
             val on = v == value
             Surface(
-                shape = RoundedCornerShape(20.dp), color = if (on) cs.secondaryContainer else cs.surfaceContainerLow, onClick = { onPick(v) },
+                shape = RoundedCornerShape(20.dp), color = if (on) cs.primaryContainer else cs.surfaceContainerLow, onClick = { onPick(v) },
                 modifier = Modifier.weight(1f).fillMaxHeight().border(2.dp, if (on) cs.primary else cs.surfaceContainerLow, RoundedCornerShape(20.dp)),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -285,7 +286,7 @@ private fun Choice(options: List<Triple<Boolean, String, String>>, value: Boolea
                         Spacer(Modifier.width(8.dp))
                         Text(title, style = MaterialTheme.typography.titleSmall)
                     }
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    Text(sub, style = MaterialTheme.typography.bodySmall, color = if (on) cs.onPrimaryContainer else cs.onSurfaceVariant)
                 }
             }
         }
@@ -493,7 +494,7 @@ private fun Orbit(p: FeaturePage, size: androidx.compose.ui.unit.Dp) {
                     val a = Math.toRadians((angle.value + i * 360f / p.orbit.size).toDouble())
                     translationX = (kotlin.math.cos(a) * radius).toFloat()
                     translationY = (kotlin.math.sin(a) * radius).toFloat()
-                }.size(40.dp * k).clip(RoundedCornerShape(14.dp * k)).background(cs.surfaceContainerHighest),
+                }.size(40.dp * k).pane(RoundedCornerShape(14.dp * k), cs.surfaceContainerHighest),
                 contentAlignment = Alignment.Center,
             ) { Icon(ic, null, Modifier.size(20.dp * k), tint = p.tone.strong(cs)) }
         }
@@ -602,7 +603,7 @@ private fun AccessCard(active: Boolean, onChange: (root: Boolean, privileged: Bo
 @Composable
 private fun AccessRow(icon: ImageVector, title: String, status: String, ok: Boolean, action: @Composable () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainerHighest).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().pane(RoundedCornerShape(18.dp), cs.surfaceContainerHighest).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(if (ok) cs.primary else cs.secondaryContainer), contentAlignment = Alignment.Center) {
             Icon(if (ok) Icons.Rounded.Check else icon, null, tint = if (ok) cs.onPrimary else cs.onSecondaryContainer)
         }

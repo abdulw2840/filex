@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -268,7 +267,10 @@ fun PdfToolsScreen(
                     if (group == null) item(span = { GridItemSpan(2) }) {
                         Text(cat, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
                     }
-                    items(tools) { t -> ToolCard(t) { open(t) } }
+                    tools.forEachIndexed { i, t ->
+                        val alone = i == tools.lastIndex && tools.size % 2 == 1
+                        item(span = { GridItemSpan(if (alone) 2 else 1) }) { ToolCard(t, alone) { open(t) } }
+                    }
                 }
             }
         } else {
@@ -354,14 +356,14 @@ private fun LiveCard(onClick: () -> Unit) {
 }
 
 @Composable
-private fun ToolCard(t: PdfTool, onClick: () -> Unit) {
+private fun ToolCard(t: PdfTool, wide: Boolean, onClick: () -> Unit) {
     val tone = when (t.category) {
         "Edit" -> com.filex.app.ui.common.TileTone.PRIMARY
         "Optimize" -> com.filex.app.ui.common.TileTone.TERTIARY
         "Secure" -> com.filex.app.ui.common.TileTone.SECONDARY
         else -> com.filex.app.ui.common.TileTone.NEUTRAL
     }
-    com.filex.app.ui.common.ToolTile(t.title, t.subtitle, t.icon(), tone, onClick = onClick)
+    com.filex.app.ui.common.ToolTile(t.title, t.subtitle, t.icon(), tone, wide = wide, onClick = onClick)
 }
 
 @Composable

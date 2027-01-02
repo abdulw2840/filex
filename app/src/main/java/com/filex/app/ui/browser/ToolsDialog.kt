@@ -23,7 +23,6 @@ import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.ListAlt
 import androidx.compose.material.icons.rounded.SwapHoriz
 import com.filex.app.ui.common.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.FilledField

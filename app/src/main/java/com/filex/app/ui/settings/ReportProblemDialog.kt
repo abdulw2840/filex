@@ -3,7 +3,6 @@ package com.filex.app.ui.settings
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -45,6 +43,7 @@ import com.filex.app.R
 import com.filex.app.core.update.Updates
 import com.filex.app.ui.common.BalancedGrid
 import com.filex.app.ui.common.GridAction
+import com.filex.app.ui.common.pane
 import com.filex.app.util.CrashLog
 import com.filex.app.util.Intents
 import kotlinx.coroutines.Dispatchers
@@ -102,7 +101,7 @@ fun ReportProblemDialog(onDismiss: () -> Unit) {
                 Text(
                     r?.text()?.trimEnd() ?: stringResource(R.string.report_building),
                     fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHighest)
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).pane(RoundedCornerShape(16.dp), cs.surfaceContainerHighest)
                         .verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp),
                 )
                 if (r != null && r.crash == null) Text(stringResource(R.string.report_no_crash), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)

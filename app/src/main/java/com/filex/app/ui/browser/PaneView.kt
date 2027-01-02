@@ -196,6 +196,8 @@ private fun FileList(
     val matcher = remember(state.filter, state.fuzzy) {
         state.filter.trim().takeIf { it.isNotEmpty() }?.let { com.filex.app.core.search.NameMatcher.compile(it, state.fuzzy) }
     }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+    val time = timeFits(maxWidth, dual)
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 4.dp + com.filex.app.ui.common.LocalTrayRoom.current)) {
         if (parent != null) {
             item(key = "..") { UpRow(dual) { controller.up() } }  // stays put in selection mode (no list jump)
@@ -227,9 +229,11 @@ private fun FileList(
                 highlighted = item.path == state.highlight,
                 location = if (state.deep) (PathUtils.parent(item.path) ?: "").removePrefix(state.path).trimStart('/').ifEmpty { "this folder" } else null,
                 matched = matcher?.let { m -> remember(item.name, m) { m.positions(item.name) } },
+                time = time,
             )
             }
         }
+    }
     }
 }
 

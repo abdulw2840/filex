@@ -12,7 +12,6 @@ import com.filex.app.ui.common.AlertDialog
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,7 +92,7 @@ fun RecentGallery(category: String, onOpen: (List<String>, Int) -> Unit, onLocat
             val isVideo = kind(p, isDir) == FileKind.VIDEO
                         var menu by remember { mutableStateOf(false) }
             Box(
-                Modifier.aspectRatio(1f).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                Modifier.aspectRatio(1f).pane(RoundedCornerShape(18.dp), MaterialTheme.colorScheme.surfaceContainerHighest)
                     .combinedClickable(onClick = { if (isDir) onShowFolder(p) else onOpen(list, i) }, onLongClick = { menu = true }),
                 contentAlignment = Alignment.Center,
             ) {

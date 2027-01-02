@@ -449,7 +449,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
                 title = {
                     if (selecting) Text("${selected.size} selected")
                     else Column {
-                        Text("Vault", fontWeight = FontWeight.SemiBold)
+                        Text("Vault")
                         Text(
                             if (vault.missingCount > 0) "${vault.missingCount} listed file${if (vault.missingCount == 1) "" else "s"} can't be found in the vault folder"
                             else "Encrypted with AES-256",
@@ -823,12 +823,12 @@ private fun SecurityChoiceDialog(default: Boolean, onPick: (Boolean) -> Unit) {
                     Triple(true, "Hardened", "Also locked to this phone's security chip. Copied vault files are useless on any other device."),
                 ).forEach { (v, title, sub) ->
                     val on = hardened == v
-                    Surface(shape = RoundedCornerShape(18.dp), color = if (on) cs.secondaryContainer else cs.surfaceContainerHighest, onClick = { hardened = v }) {
+                    Surface(shape = RoundedCornerShape(18.dp), color = if (on) cs.primaryContainer else cs.surfaceContainerHighest, onClick = { hardened = v }) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(on, { hardened = v })
                             Column(Modifier.weight(1f)) {
                                 Text(title, style = MaterialTheme.typography.titleSmall)
-                                Text(sub, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                Text(sub, style = MaterialTheme.typography.bodySmall, color = if (on) cs.onPrimaryContainer else cs.onSurfaceVariant)
                             }
                         }
                     }

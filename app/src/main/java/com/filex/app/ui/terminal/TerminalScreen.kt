@@ -124,12 +124,11 @@ fun TerminalScreen(page: com.filex.app.ui.Screen.Terminal, onClose: () -> Unit) 
                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         terms.sessions.forEach { t ->
                             val finished = t.exit.value != null
-                            InputChip(
-                                selected = t == current,
+                            com.filex.app.ui.common.FxChip(
+                                t.title.value.take(22) + if (finished) " (done)" else "", t == current,
                                 onClick = { current = t },
-                                label = { Text(t.title.value.take(22) + if (finished) " (done)" else "", maxLines = 1) },
-                                leadingIcon = { Icon(if (t.root) Icons.Rounded.AdminPanelSettings else Icons.Rounded.Terminal, null, Modifier.size(16.dp)) },
-                                trailingIcon = {
+                                leading = { Icon(if (t.root) Icons.Rounded.AdminPanelSettings else Icons.Rounded.Terminal, null, Modifier.size(16.dp)) },
+                                trailing = {
                                     Box(
                                         Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable {
                                             if (t.exit.value == null) confirmClose = t else closeTab(t)

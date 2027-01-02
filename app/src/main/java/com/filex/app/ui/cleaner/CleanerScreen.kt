@@ -649,6 +649,34 @@ private fun CleanUpList(
     }
 }
 
+/** How the cylinder and the names beside it share the card. [arrow]: each name has an arrow. [stacked]: the size stands under the name. */
+private class Fit(
+    val cylinder: androidx.compose.ui.unit.Dp, val pad: androidx.compose.ui.unit.Dp, val gap: androidx.compose.ui.unit.Dp, val slide: androidx.compose.ui.unit.Dp,
+    val arrow: Boolean = true, val stacked: Boolean = false,
+)
+
+private val FITS = listOf(
+    Fit(112.dp, 8.dp, 22.dp, 14.dp), Fit(92.dp, 6.dp, 14.dp, 10.dp), Fit(84.dp, 6.dp, 8.dp, 8.dp, arrow = false), Fit(84.dp, 6.dp, 8.dp, 8.dp, arrow = false, stacked = true),
+)
+
+/** The roomiest [Fit] for a card [width] wide in which no word is broken in two. */
+@Composable
+private fun fitOf(width: androidx.compose.ui.unit.Dp, names: List<String>, sizes: List<String>): Fit {
+    val measure = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val name = MaterialTheme.typography.labelLarge; val size = MaterialTheme.typography.labelMedium
+    return remember(width, names, sizes, density) {
+        fun widest(all: List<String>, style: androidx.compose.ui.text.TextStyle) = with(density) { all.maxOf { measure.measure(it, style, maxLines = 1).size.width }.toDp() }
+        val word = widest(names.flatMap { it.split(' ') }, name)
+        val number = widest(sizes, size) + 4.dp
+        FITS.firstOrNull { f ->
+            // Beside the name: the row's own edges, its dot, the arrow.
+            val room = width - f.cylinder - f.pad * 2 - f.gap - 34.dp - (if (f.arrow) 18.dp else 0.dp)
+            room >= if (f.stacked) word else word + number
+        } ?: FITS.last()
+    }
+}
+
 private val KIND_LABELS = linkedMapOf(
     com.filex.app.core.fs.FileKind.IMAGE to "Photos",
     com.filex.app.core.fs.FileKind.VIDEO to "Videos",
@@ -731,7 +759,6 @@ private fun AnalyzerOverview(
                     val density = androidx.compose.ui.platform.LocalDensity.current
                     val minSeg = with(density) { 5.dp.toPx() }
                     val gapPx = with(density) { 7.dp.toPx() }
-                    val slidePx = with(density) { 14.dp.toPx() }
                     // (top, bottom) of each layer at rest, inside a cylinder of height [h] and width [w].
                     fun layers(h: Float, w: Float): List<Pair<Float, Float>> {
                         val eh = w * 0.3f
@@ -762,7 +789,11 @@ private fun AnalyzerOverview(
                     var boxPos by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
                     var cylRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
                     val rowDots = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Offset>() }
-                    val cylW = 112.dp; val cylPad = 8.dp; val cylRight = 22.dp
+                    val legend = stack.reversed() + Slice(null, "Free", ui.free, com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHighest)
+                    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val fit = fitOf(maxWidth, legend.map { it.label }, legend.map { Format.size(it.bytes) })
+                    val cylW = fit.cylinder; val cylPad = fit.pad; val cylRight = fit.gap
+                    val slidePx = with(density) { fit.slide.toPx() }
                     Box(
                         Modifier.fillMaxWidth().padding(top = 14.dp)
                             .onGloballyPositioned { boxPos = it.positionInRoot() }
@@ -856,12 +887,12 @@ private fun AnalyzerOverview(
                         }
                         // Legend, top to bottom in the same order as the cylinder. Tapping a row only selects it.
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            (stack.reversed() + Slice(null, "Free", ui.free, com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHighest)).forEach { sl ->
+                            legend.forEach { sl ->
                                 val on = sl.label == (pointed ?: picked)
                                 val inCylinder = sl.label != "Free"
                                 Row(
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                        .background(if (on) cs.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                                        .background(if (on) cs.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
                                         .clickable(enabled = inCylinder) {
                                             if (on) { picked = null; selected = null } else { picked = sl.label; selected = sl.kind }
                                         }
@@ -874,14 +905,21 @@ private fun AnalyzerOverview(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     // Two lines rather than "Other & app…": every label is read in full.
-                                    Text(sl.label, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(Format.size(sl.bytes), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, maxLines = 1, softWrap = false)
-                                    if (sl.kind != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(sl.label, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        if (fit.stacked) Text(Format.size(sl.bytes), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, maxLines = 1)
+                                    }
+                                    if (!fit.stacked) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(Format.size(sl.bytes), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, maxLines = 1, softWrap = false)
+                                    }
+                                    if (!fit.arrow) Unit
+                                    else if (sl.kind != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
                                     else Spacer(Modifier.width(18.dp))
                                 }
                             }
                         }
+                    }
                     }
                     }
                     ui.error?.takeIf { !ui.scanning }?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = cs.error, modifier = Modifier.padding(top = 8.dp)) }

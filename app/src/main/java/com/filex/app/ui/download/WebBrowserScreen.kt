@@ -1,5 +1,6 @@
 package com.filex.app.ui.download
 
+import com.filex.app.ui.common.pane
 import com.filex.app.ui.common.showSaved
 import androidx.compose.ui.focus.onFocusChanged
 import android.annotation.SuppressLint
@@ -626,7 +627,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                     Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         // Compact pill: a BasicTextField so the text is never clipped by the field's minimum height.
                         Row(
-                            Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHigh).padding(start = 14.dp),
+                            Modifier.weight(1f).height(44.dp).pane(RoundedCornerShape(22.dp), cs.surfaceContainerHigh).padding(start = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(if (address.startsWith("https://")) Icons.Rounded.Lock else Icons.Rounded.Search, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)

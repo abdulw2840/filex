@@ -59,6 +59,27 @@ internal fun ColorScheme.glass(dark: Boolean): ColorScheme {
     )
 }
 
+/**
+ * What lies on a pane. In the dark a second layer lightens once more, so nothing changes there. A light pane is white already,
+ * and white on white can't be seen: there, fields and tiles are a breath of ink instead, and tinted glass is stronger.
+ */
+internal fun ColorScheme.onPane(dark: Boolean): ColorScheme {
+    if (dark) return this
+    val ink = lerp(onSurface, primary, 0.45f)
+    fun Color.stronger() = copy(alpha = maxOf(alpha, 0.92f))
+    return copy(
+        surfaceContainerLow = ink.copy(alpha = 0.045f), surfaceContainer = ink.copy(alpha = 0.06f), surfaceContainerHigh = ink.copy(alpha = 0.08f),
+        surfaceContainerHighest = ink.copy(alpha = 0.115f), surfaceVariant = ink.copy(alpha = 0.115f),
+        primaryContainer = primaryContainer.stronger(), secondaryContainer = secondaryContainer.stronger(),
+        tertiaryContainer = tertiaryContainer.stronger(), errorContainer = errorContainer.stronger(),
+    )
+}
+
+/** The colors of a page and those of what lies on a pane there ([onPane]); only given where the two differ. */
+internal class Layers(val page: ColorScheme, val pane: ColorScheme)
+
+internal val LocalLayers = staticCompositionLocalOf<Layers?> { null }
+
 /** [glass] as solid colours: what each pane looks like on [ground], the page on the whole. So a window has the colour of the cards. */
 internal fun ColorScheme.solidOn(ground: Color): ColorScheme = copy(
     surfaceContainerLowest = surfaceContainerLowest.compositeOver(ground), surfaceContainerLow = surfaceContainerLow.compositeOver(ground),
@@ -69,7 +90,16 @@ internal fun ColorScheme.solidOn(ground: Color): ColorScheme = copy(
 )
 
 /** What a picture is like under text: its brightest and its darkest part (single sparks don't count), and its colour on the whole. */
-data class PictureTone(val bright: Color, val dark: Color, val average: Color)
+data class PictureTone(val bright: Color, val dark: Color, val average: Color) {
+    /** How much brighter a dark picture is shown on a light page: so much that its brightest part is nearly white there. */
+    val lift: Float get() = (0.92f / maxOf(bright.red, bright.green, bright.blue, 0.01f)).coerceIn(1f, 2.6f)
+
+    fun lifted(): PictureTone {
+        val by = lift
+        fun more(c: Color) = Color((c.red * by).coerceAtMost(1f), (c.green * by).coerceAtMost(1f), (c.blue * by).coerceAtMost(1f))
+        return PictureTone(more(bright), more(dark), more(average))
+    }
+}
 
 /** How well one of the two can be read on the other: from 1, not at all, to 21. */
 internal fun contrast(a: Color, b: Color): Float {
@@ -84,11 +114,14 @@ internal fun contrast(a: Color, b: Color): Float {
 internal fun ColorScheme.pictureStrength(wish: Float, tone: PictureTone?, glass: Boolean): Float {
     if (tone == null || !glass) return wish
     val panes = listOf(surfaceContainerLow, surfaceContainerHigh, surfaceContainerHighest)
+    val light = background.luminance() >= 0.5f
+    // Ink on a light card darkens it once more. In the dark that's a matter of the picture's very brightest spots only.
+    val tile = if (light) onPane(dark = false).surfaceContainerHighest else Color.Transparent
     var a = wish
     while (a > FAINTEST) {
         val fits = listOf(tone.bright, tone.dark).all { part ->
             val page = part.copy(alpha = a).compositeOver(background)
-            (panes.map { it.compositeOver(page) } + page).all {
+            (!light || page.luminance() >= LIGHT) && (panes.map { it.compositeOver(page) } + page + tile.compositeOver(surfaceContainerLow.compositeOver(page))).all {
                 contrast(onSurface, it) >= READABLE && contrast(onSurfaceVariant, it) >= READABLE && contrast(primary, it) >= STRONG
             }
         }
@@ -102,6 +135,9 @@ internal fun ColorScheme.pictureStrength(wish: Float, tone: PictureTone?, glass:
 internal const val READABLE = 4.5f
 internal const val STRONG = 3f
 private const val FAINTEST = 0.08f
+
+/** A light page never gets darker than this: a dark picture would only turn it grey. */
+internal const val LIGHT = 0.52f
 
 /** The page's colour on the whole: the theme's own, with as much of the picture as shows. */
 internal fun ColorScheme.ground(tone: PictureTone?, strength: Float): Color = if (tone == null) background else tone.average.copy(alpha = strength).compositeOver(background)

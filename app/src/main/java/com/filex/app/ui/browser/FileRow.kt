@@ -69,6 +69,8 @@ fun FileRow(
     location: String? = null,
     /** Letters of the name that matched the search, highlighted. */
     matched: IntArray? = null,
+    /** The date with the time of day: [timeFits]. */
+    time: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
     // Three soft pulses, then it settles back.
@@ -120,14 +122,14 @@ fun FileRow(
                 color = if (item.isHidden) cs.onSurfaceVariant else cs.onSurface,
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                val meta = if (compact) MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp) else MaterialTheme.typography.labelSmall
-                val date = androidx.compose.runtime.remember(item.lastModified) { Format.date(item.lastModified) }
+                val meta = smallPrint(compact)
+                val date = androidx.compose.runtime.remember(item.lastModified, time) { if (time) Format.date(item.lastModified) else Format.day(item.lastModified) }
                 // A saved server in the list: its address instead of a date.
                 val address = if (com.filex.app.core.fs.RemotePaths.isServerRoot(item.path))
                     com.filex.app.core.fs.RemotePaths.split(item.path)?.first?.let { com.filex.app.core.fs.RemotePaths.urls[it] } else null
                 if (address != null) Text(address, style = meta, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
                 else if (location != null) Text(location, style = meta, color = cs.primary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
-                // The date gives way (ellipsis) in narrow panes / big fonts; the size on the right always stays whole.
+                // The date gives way with very big fonts; the size on the right always stays whole.
                 else Text(date, style = meta, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp))
                 val right = when {
                     item.isDirectory && item.childCount >= 0 -> if (item.childCount == 1) "1 item" else "${item.childCount} items"
@@ -137,6 +139,25 @@ fun FileRow(
                 Text(right, style = meta, color = cs.onSurfaceVariant, maxLines = 1)
             }
         }
+    }
+}
+
+@Composable
+private fun smallPrint(compact: Boolean) =
+    if (compact) MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp) else MaterialTheme.typography.labelSmall
+
+/** Whether date, time and the longest size there is fit next to each other in rows [width] wide. The same for a whole list, so its rows stay alike. */
+@Composable
+internal fun timeFits(width: Dp, compact: Boolean): Boolean {
+    val measure = androidx.compose.ui.text.rememberTextMeasurer()
+    val style = smallPrint(compact)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    return androidx.compose.runtime.remember(width, style, density) {
+        fun wide(text: String) = measure.measure(text, style, maxLines = 1).size.width
+        // 2028-10-28, 22:58. Beside the text: the icon, the space next to it, the row's own edges, and the gap between the two.
+        val date = Format.date(java.util.GregorianCalendar(2028, 9, 28, 22, 58).timeInMillis)
+        val rest = with(density) { (if (compact) 34.dp + 8.dp + 12.dp else 42.dp + 12.dp + 28.dp).toPx() + 8.dp.toPx() }
+        wide(date) + wide("1000.88 MB") + rest <= with(density) { width.toPx() }
     }
 }
 

@@ -21,11 +21,13 @@ object Format {
     }
 
     private val dateFmt = ThreadLocal.withInitial { SimpleDateFormat("yy-MM-dd h:mm a", Locale.getDefault()) }
+    private val dayFmt = ThreadLocal.withInitial { SimpleDateFormat("yy-MM-dd", Locale.getDefault()) }
     private val fullFmt = ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd h:mm:ss a", Locale.getDefault()) }
 
     /** "1 item", "3 items". */
     fun count(n: Int, one: String): String = if (n == 1) "1 $one" else "$n ${one}s"
 
     fun date(ms: Long): String = if (ms <= 0) "" else dateFmt.get()!!.format(Date(ms))
+    fun day(ms: Long): String = if (ms <= 0) "" else dayFmt.get()!!.format(Date(ms))
     fun fullDate(ms: Long): String = if (ms <= 0) "—" else fullFmt.get()!!.format(Date(ms))
 }

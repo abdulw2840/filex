@@ -69,7 +69,6 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -155,7 +154,7 @@ fun QrScanner(title: String, hint: String, onClose: () -> Unit, accept: (String)
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-                title = { Text(title, fontWeight = FontWeight.SemiBold) },
+                title = { Text(title) },
                 actions = {
                     if (allowed && hasTorch) IconButton(onClick = { torch = !torch; runCatching { controller.enableTorch(torch) } }) {
                         Icon(if (torch) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff, if (torch) "Turn the light off" else "Turn the light on")

@@ -129,7 +129,7 @@ fun NetScreen(page: com.filex.app.ui.Screen.Net, onClose: () -> Unit, onOpenServ
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-                title = { Text("FTP & SFTP", fontWeight = FontWeight.SemiBold) },
+                title = { Text("FTP & SFTP") },
                 actions = {
                     if (tab == 0 && servers.isNotEmpty()) IconButton(onClick = { editing = Edit(null, null, scan = true) }) { Icon(Icons.Rounded.QrCodeScanner, "Add a server from its QR code") }
                 },
@@ -480,7 +480,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-                title = { Text(if (initial == null) "Add server" else "Edit server", fontWeight = FontWeight.SemiBold) },
+                title = { Text(if (initial == null) "Add server" else "Edit server") },
             )
         },
         bottomBar = {
@@ -592,8 +592,8 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text("SSH key", style = MaterialTheme.typography.bodyLarge)
-                            Text(shownKey ?: "None (OpenSSH or PEM: RSA, ECDSA, Ed25519)", style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                            Text(shownKey ?: "None chosen. RSA, ECDSA and Ed25519 keys work.", style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant, maxLines = if (shownKey == null) 3 else 1, overflow = TextOverflow.MiddleEllipsis)
                         }
                         if (shownKey != null) TextButton(onClick = { dropKey = true; keyBytes = null; keyName = null; keyError = null; test = null }) { Text("Remove") }
                         FilledTonalButton(onClick = { picking = true }) { Text(if (shownKey == null) "Choose" else "Change") }
@@ -878,7 +878,7 @@ private fun ShareCode(state: com.filex.app.core.net.share.Share.State, config: S
         (runCatching { android.provider.Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull()?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL ?: "Phone").trim().take(30)
     }
     if (ways.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ways.forEach { w -> FilterChip(w == way, { picked = w }, label = { Text(w.first.name + if (state.addresses.size > 1) " · ${w.second}" else "") }) }
+        ways.forEach { w -> com.filex.app.ui.common.FxChip(w.first.name + if (state.addresses.size > 1) " · ${w.second}" else "", w == way) { picked = w } }
     }
     val link = ServerUrl(
         way.first, way.second, way.third, if (withLogin) config.user else "", if (withLogin) config.password else "", "",

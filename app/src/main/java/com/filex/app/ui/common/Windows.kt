@@ -12,6 +12,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -31,7 +32,8 @@ fun windowColor(solid: Color): Color {
     if (!LocalLook.current.glass) return solid
     val context = LocalContext.current
     val blurs = remember(context) { canBlur && context.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true }
-    return solid.copy(alpha = if (blurs) 0.76f else 0.97f)
+    // Android also darkens the page behind a window. A light one lets less of that through, or it would look dirty.
+    return solid.copy(alpha = if (!blurs) 0.97f else if (solid.luminance() < 0.5f) 0.76f else 0.90f)
 }
 
 /** Inside a dialog or a sheet: has Android blur what's behind that window. Does nothing without the glass theme. */
@@ -63,7 +65,7 @@ fun AlertDialog(
 ) = PlainAlertDialog(
     onDismissRequest = onDismissRequest, confirmButton = { BlurBehindWindow(); confirmButton() }, modifier = modifier, dismissButton = dismissButton,
     icon = icon, title = title,
-    text = text?.let { { CompositionLocalProvider(LocalFieldColor provides MaterialTheme.colorScheme.surfaceContainerHighest) { OwnWindow(it) } } }, containerColor = windowColor(LocalSolid.current.surfaceContainerHigh), properties = properties,
+    text = text?.let { { OwnWindow { CompositionLocalProvider(LocalFieldColor provides MaterialTheme.colorScheme.surfaceContainerHighest, content = it) } } }, containerColor = windowColor(LocalSolid.current.surfaceContainerHigh), properties = properties,
 )
 
 @Composable
@@ -79,7 +81,7 @@ fun ModalBottomSheet(
 
 /** A window of its own knows nothing of the page behind it: glass in it has nothing to blur. And it's a pane itself, so what's in it needs no edges. */
 @Composable
-internal fun OwnWindow(content: @Composable () -> Unit) = CompositionLocalProvider(LocalBehind provides remember { Behind() }, LocalInPane provides true, content = content)
+internal fun OwnWindow(content: @Composable () -> Unit) = CompositionLocalProvider(LocalBehind provides remember { Behind() }) { OnPane(inPane = true, content) }
 
 /** A menu is small and lies right on a list, so it stays solid. */
 @Composable

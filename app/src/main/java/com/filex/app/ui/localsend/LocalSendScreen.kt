@@ -1,5 +1,6 @@
 package com.filex.app.ui.localsend
 
+import com.filex.app.ui.common.pane
 import com.filex.app.ui.common.scrolls
 import com.filex.app.ui.common.Surface
 import androidx.compose.foundation.layout.Box
@@ -157,7 +158,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                 navigationIcon = { IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = {
                     Column {
-                        Text("LocalSend", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text("LocalSend", maxLines = 1)
                         Text(
                             "$ip:${com.filex.app.core.localsend.LocalSend.PORT} · " + if (running) "receiving" else "offline",
                             style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -294,9 +295,9 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                                 Text(Format.count(files.size, "item"), style = MaterialTheme.typography.bodyMedium)
                                 androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     items(files, key = { it }) { p ->
-                                        InputChip(selected = false, onClick = { files = files - p },
-                                            label = { Text(File(p).name, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.widthIn(max = 140.dp)) },
-                                            trailingIcon = { Icon(Icons.Rounded.Close, "Remove", Modifier.size(16.dp)) })
+                                        com.filex.app.ui.common.FxChip(
+                                            File(p).name, modifier = Modifier.widthIn(max = 190.dp), trailing = { Icon(Icons.Rounded.Close, "Remove", Modifier.size(16.dp)) },
+                                        ) { files = files - p }
                                     }
                                 }
                             }
@@ -562,7 +563,7 @@ private fun ReceivedRow(h: com.filex.app.core.localsend.HistoryItem, onOpen: () 
         ),
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(52.dp).pane(RoundedCornerShape(14.dp), cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
                 if (exists && (kind == com.filex.app.core.fs.FileKind.IMAGE || kind == com.filex.app.core.fs.FileKind.VIDEO))
                     coil3.compose.AsyncImage(File(h.path!!), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                 else Icon(Icons.Rounded.Description, null, tint = cs.onSurfaceVariant)

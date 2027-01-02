@@ -3,6 +3,8 @@ package com.filex.app.ui.common
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import coil3.request.ImageRequest
@@ -16,7 +18,14 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /** The background picture [path] as it's seen through frosted glass, and what it's like under text. */
-class SoftPicture(val path: String, val image: ImageBitmap, val tone: PictureTone)
+class SoftPicture(val path: String, val image: ImageBitmap, private val tone: PictureTone) {
+    private val lifted = tone.lifted()
+
+    /** For a light page a dark picture is shown brighter, or it would only make the page grey. */
+    val lift: ColorFilter? = tone.lift.takeIf { it > 1.01f }?.let { by -> ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(by, by, by, 1f) }) }
+
+    fun tone(dark: Boolean) = if (dark) tone else lifted
+}
 
 /**
  * Small and blurred once, then drawn big: that looks the same as blurring the page every time it's drawn, costs nothing

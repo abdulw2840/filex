@@ -84,13 +84,13 @@ private fun <T> StyleSheet(
     Column(Modifier.weight(1f, fill = false).clip(RoundedCornerShape(20.dp)).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         styles.forEachIndexed { i, t ->
             val on = t == value
-            Surface(shape = joinedShape(i == 0, i == styles.lastIndex), color = if (on) cs.secondaryContainer else cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+            Surface(shape = joinedShape(i == 0, i == styles.lastIndex), color = if (on) cs.primaryContainer else cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.selectable(on, role = Role.RadioButton) { onPick(t) }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Picture { picture(t, it) }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(name(t), style = MaterialTheme.typography.titleSmall)
-                        Text(hint(t), style = MaterialTheme.typography.bodySmall, color = if (on) cs.onSecondaryContainer else cs.onSurfaceVariant)
+                        Text(hint(t), style = MaterialTheme.typography.bodySmall, color = if (on) cs.onPrimaryContainer else cs.onSurfaceVariant)
                     }
                     Spacer(Modifier.width(10.dp))
                     if (on) Icon(Icons.Rounded.CheckCircle, null, Modifier.size(22.dp), tint = cs.primary) else Spacer(Modifier.size(22.dp))

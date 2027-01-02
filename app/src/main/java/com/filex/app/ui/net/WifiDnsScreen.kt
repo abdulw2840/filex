@@ -116,10 +116,10 @@ fun WifiDnsScreen(onClose: () -> Unit) {
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
             )
         },
-    ) { pad ->
+    ) { pad -> com.filex.app.ui.common.UnderTray(pad) { rest ->
         LazyColumn(
-            Modifier.padding(pad).fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.padding(rest).fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp + com.filex.app.ui.common.LocalTrayRoom.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // ------------------------------------------------------------ Private DNS
@@ -221,7 +221,7 @@ fun WifiDnsScreen(onClose: () -> Unit) {
             // Two saved configs can share name and password: the position keeps keys unique.
             itemsIndexed(networks.orEmpty(), key = { i, _ -> "wifi:$i" }) { _, w -> WifiRow(w, onQr = { qrFor = w }) }
         }
-    }
+    } }
 
     qrFor?.let { w ->
         // Drawn off the main thread: rendering a 640 px QR code can stall the dialog's first frame.

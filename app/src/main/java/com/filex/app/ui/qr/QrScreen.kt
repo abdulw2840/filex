@@ -1,5 +1,7 @@
 package com.filex.app.ui.qr
 
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import com.filex.app.ui.common.showSaved
 import com.filex.app.ui.common.wallpaper
 import android.graphics.Bitmap
@@ -51,7 +53,6 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -251,9 +252,10 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                 },
             )
         },
-    ) { padding ->
+    ) { padding -> com.filex.app.ui.common.UnderTray(padding) { rest ->
         Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.padding(rest).consumeWindowInsets(rest).imePadding().fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + com.filex.app.ui.common.LocalTrayRoom.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -343,7 +345,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
             }
             Spacer(Modifier.height(24.dp))
         }
-    }
+    } }
 
     when (picker) {
         Picker.LOGO -> FilePickerDialog(fs, outDir, setOf("png", "jpg", "jpeg", "webp"), false, "Choose logo", onDismiss = { picker = null }, memoryKey = "qr.logo") {

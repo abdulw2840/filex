@@ -173,7 +173,7 @@ private val AppFilter.short: String
 
 /**
  * App manager: an overview card (app count, storage split, root / Shizuku status) that scrolls away,
- * a filter bar that stays pinned, rich app rows, a details sheet with labelled actions, and a
+ * the categories above the list, rich app rows, a details sheet with labelled actions, and a
  * floating toolbar while apps are selected.
  */
 @Composable
@@ -199,8 +199,6 @@ fun AppManagerScreen(onClose: () -> Unit) {
     val selecting = ui.selection.isNotEmpty()
     val cs = MaterialTheme.colorScheme
     val pageColor = com.filex.app.ui.common.wallpaperContainer(cs.surface)
-    // Over a picture or soft colours the page has no colour of its own, and the apps would show through the pinned filters.
-    val pinned = if (com.filex.app.ui.common.WallpaperState.on) com.filex.app.ui.theme.LocalSolid.current.surfaceContainerLow.copy(alpha = 0.95f) else pageColor
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     val locate = com.filex.app.ui.common.LocalLocate.current
@@ -240,8 +238,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                 },
                 title = {
                     AnimatedContent(selecting, transitionSpec = { fadeIn(fades) togetherWith fadeOut(fades) using SizeTransform(clip = false) { _, _ -> sizes } }, label = "title") { sel ->
-                        if (sel) Text("${ui.selection.size} selected", fontWeight = FontWeight.SemiBold)
-                        else Text("Apps", fontWeight = FontWeight.SemiBold)
+                        Text(if (sel) "${ui.selection.size} selected" else "Apps")
                     }
                 },
                 actions = {
@@ -257,11 +254,12 @@ fun AppManagerScreen(onClose: () -> Unit) {
             )
         },
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
+        com.filex.app.ui.common.UnderTray(padding) { rest -> Box(Modifier.padding(rest).fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 AnimatedVisibility(searching || ui.query.isNotEmpty(), enter = fadeIn(motionEffects()) + expandVertically(motionSpatial()), exit = fadeOut(motionFastEffects()) + shrinkVertically(motionSpatial())) {
                     SearchField(ui.query, vm::setQuery) { vm.setQuery(""); searching = false }
                 }
+                FilterBar(ui.filter, ui.counts, ui.trackersScanned, vm::setFilter, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp))
                 if (busy) com.filex.app.ui.common.BusyIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
                 com.filex.app.ui.common.FxPullToRefresh(
                     isRefreshing = ui.loading && ui.apps.isNotEmpty(), onRefresh = vm::reload,
@@ -269,19 +267,12 @@ fun AppManagerScreen(onClose: () -> Unit) {
                 ) {
                     LazyColumn(
                         Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = if (selecting) 112.dp else 24.dp),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = (if (selecting) 112.dp else 24.dp) + com.filex.app.ui.common.LocalTrayRoom.current),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         // Overview: only on the plain list, so searching and selecting get straight to the apps.
                         if (ui.query.isEmpty() && !selecting) item(key = "overview", contentType = "overview") {
                             Overview(ui, access, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 10.dp))
-                        }
-                        // Stays pinned at the top while the apps scroll under it.
-                        stickyHeader(key = "filters", contentType = "filters") {
-                            FilterBar(
-                                ui.filter, ui.counts, ui.trackersScanned, vm::setFilter,
-                                Modifier.fillMaxWidth().background(pinned, RoundedCornerShape(22.dp)).padding(horizontal = 4.dp, vertical = 6.dp),
-                            )
                         }
                         if (ui.filter == AppFilter.TRACKERS) item(key = "trackers", contentType = "trackers") {
                             TrackersHeader(ui, busy, onBlock = vm::blockTrackersEverywhere, onRestore = vm::restoreAllTrackers)
@@ -323,7 +314,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                 )
             }
         }
-    }
+    } }
 
     details?.let { pkg ->
         val app = vm.find(pkg)
@@ -595,7 +586,7 @@ private fun EmptyState(ui: AppListUi) {
             LoadingIndicator()
             Text(if (ui.filter == AppFilter.TRACKERS) "Looking for trackers…" else "Loading apps…", color = cs.onSurfaceVariant)
         } else {
-            Box(Modifier.size(72.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(72.dp).pane(RoundedCornerShape(24.dp), cs.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                 Icon(if (ui.query.isNotEmpty()) Icons.Rounded.SearchOff else ui.filter.icon, null, Modifier.size(32.dp), tint = cs.onSurfaceVariant)
             }
             Text(
@@ -775,7 +766,7 @@ private fun AppDetailsSheet(
         ) {
             // Who it is.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(72.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(72.dp).pane(RoundedCornerShape(24.dp), cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
                     AppIcon(app.pkg, 56)
                 }
                 Spacer(Modifier.width(16.dp))
@@ -873,7 +864,7 @@ private fun AppDetailsSheet(
 @Composable
 private fun Fact(label: String, value: String) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainerHigh).padding(horizontal = 14.dp, vertical = 10.dp)) {
+    Column(Modifier.pane(RoundedCornerShape(18.dp), cs.surfaceContainerHigh).padding(horizontal = 14.dp, vertical = 10.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }

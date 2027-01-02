@@ -3,6 +3,7 @@ package com.filex.app.ui.viewer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import com.filex.app.ui.common.FxChip
 import com.filex.app.ui.common.scrolls
 import com.filex.app.ui.common.wallpaper
 import android.content.ComponentName
@@ -52,8 +53,6 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import com.filex.app.ui.common.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import com.filex.app.ui.common.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
@@ -345,30 +344,21 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
             ) {
                 IconButton(onClick = { c.seekTo((c.currentPosition - 10_000).coerceAtLeast(0)) }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds") }
                 Box {
-                    AssistChip(
-                        onClick = { speedMenu = true },
-                        label = { Text(speedLabel(c.playbackParameters.speed)) },
-                        leadingIcon = { Icon(Icons.Rounded.Speed, null, Modifier.size(AssistChipDefaults.IconSize)) },
-                    )
+                    FxChip(speedLabel(c.playbackParameters.speed), leading = { Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp)) }) { speedMenu = true }
                     DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
                         listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { s ->
                             DropdownMenuItem(text = { Text(speedLabel(s)) }, onClick = { speedMenu = false; c.setPlaybackSpeed(s) })
                         }
                     }
                 }
-                AssistChip(
-                    onClick = { showSleep = true },
-                    label = {
-                        Text(
-                            when {
-                                stopAfterTrack -> "End of track"
-                                sleepAt != null -> time(((sleepAt ?: 0L) - System.currentTimeMillis()).coerceAtLeast(0) + position * 0)
-                                else -> "Sleep"
-                            }
-                        )
+                FxChip(
+                    when {
+                        stopAfterTrack -> "End of track"
+                        sleepAt != null -> time(((sleepAt ?: 0L) - System.currentTimeMillis()).coerceAtLeast(0) + position * 0)
+                        else -> "Sleep"
                     },
-                    leadingIcon = { Icon(Icons.Rounded.Bedtime, null, Modifier.size(AssistChipDefaults.IconSize)) },
-                )
+                    leading = { Icon(Icons.Rounded.Bedtime, null, Modifier.size(18.dp)) },
+                ) { showSleep = true }
                 IconButton(onClick = { c.seekTo(c.currentPosition + 10_000) }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds") }
             }
         }

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.draw.clip
@@ -103,8 +104,9 @@ fun FxField(
 /** What a text field is filled with in a window that has the usual color itself: a step further. */
 internal val LocalFieldColor = compositionLocalOf<Color?> { null }
 
+/** A step further than what it lies on: text fields and everything else that's picked or pressed there. */
 @Composable
-private fun fieldColor(): Color = LocalFieldColor.current ?: MaterialTheme.colorScheme.surfaceContainerHigh
+internal fun fieldColor(): Color = LocalFieldColor.current ?: MaterialTheme.colorScheme.surfaceContainerHigh
 
 @Composable
 private fun fieldColors(container: Color) = TextFieldDefaults.colors(
@@ -145,12 +147,31 @@ fun FilledField(
     textStyle = textStyle,
 )
 
+/** A small button for one of several: filled, without an outline. The chosen one takes color and rounds off. */
+@Composable
+fun FxChip(
+    label: String, selected: Boolean = false, modifier: Modifier = Modifier, leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true, onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val corner by animateDpAsState(if (selected) 18.dp else 12.dp, motionFastSpatial(), label = "corner")
+    FilterChip(
+        selected, onClick, label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, modifier = modifier, enabled = enabled, leadingIcon = leading, trailingIcon = trailing,
+        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)), border = null,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = fieldColor(), labelColor = cs.onSurface, iconColor = cs.onSurfaceVariant, selectedContainerColor = cs.primaryContainer,
+            selectedLabelColor = cs.onPrimaryContainer, selectedLeadingIconColor = cs.onPrimaryContainer, selectedTrailingIconColor = cs.onPrimaryContainer,
+            disabledContainerColor = fieldColor(), disabledSelectedContainerColor = fieldColor(),
+        ),
+    )
+}
+
 /** One choice out of a few, as chips in a row that scrolls sideways when they don't fit. */
 @Composable
 fun <T> ChipRow(options: List<Pair<T, String>>, value: T, onPick: (T) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { (v, label) ->
-            FilterChip(v == value, { onPick(v) }, label = { Text(label, maxLines = 1) }, shape = RoundedCornerShape(if (v == value) 18.dp else 12.dp))
+            FxChip(label, v == value) { onPick(v) }
         }
     }
 }
@@ -162,7 +183,7 @@ fun <T> JoinedChoice(options: List<Pair<T, String>>, value: T, modifier: Modifie
     Row(modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         options.forEachIndexed { i, (v, label) ->
             val on = v == value
-            val bg by animateColorAsState(if (on) cs.primaryContainer else cs.surfaceContainerHigh, motionFastEffects(), label = "bg")
+            val bg by animateColorAsState(if (on) cs.primaryContainer else fieldColor(), motionFastEffects(), label = "bg")
             val ink by animateColorAsState(if (on) cs.onPrimaryContainer else cs.onSurfaceVariant, motionFastEffects(), label = "ink")
             val start by animateDpAsState(if (on || i == 0) 22.dp else 8.dp, motionFastSpatial(), label = "start")
             val end by animateDpAsState(if (on || i == options.lastIndex) 22.dp else 8.dp, motionFastSpatial(), label = "end")
@@ -180,7 +201,7 @@ fun <T> JoinedChoice(options: List<Pair<T, String>>, value: T, modifier: Modifie
 @Composable
 fun FolderRow(path: String, onPick: () -> Unit, modifier: Modifier = Modifier, title: String = "Save to", shape: Shape = RoundedCornerShape(18.dp)) {
     val cs = MaterialTheme.colorScheme
-    Surface(onClick = onPick, shape = shape, color = LocalFieldColor.current ?: cs.surfaceContainerHigh, modifier = modifier.fillMaxWidth()) {
+    Surface(onClick = onPick, shape = shape, color = fieldColor(), modifier = modifier.fillMaxWidth()) {
         Row(Modifier.heightIn(min = 60.dp).padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Folder, null, Modifier.size(22.dp), tint = cs.onSurfaceVariant)
             Spacer(Modifier.width(16.dp))
@@ -210,7 +231,7 @@ fun JoinedRow(
     onClick: () -> Unit, content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    Surface(shape = joinedShape(first, last), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = joinedShape(first, last), color = fieldColor(), modifier = Modifier.fillMaxWidth()) {
         Column {
             Row(
                 Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 60.dp).padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),

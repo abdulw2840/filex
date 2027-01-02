@@ -9,7 +9,6 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -74,8 +73,8 @@ fun BalancedGrid(modifier: Modifier = Modifier, columns: Int = 2, gap: Dp = 8.dp
 }
 
 /**
- * One choice of a group. Selected: filled tonal colour, a tick, and squarer corners (Material 3
- * Expressive shape change); otherwise a quiet outlined pill. Text is centred.
+ * One choice of a group. Selected: the main color, a tick, and squarer corners (Material 3
+ * Expressive shape change); otherwise a quiet filled pill. Text is centred.
  */
 @Composable
 fun OptionButton(
@@ -83,13 +82,11 @@ fun OptionButton(
     icon: ImageVector? = null, hint: String? = null, showCheck: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (selected) cs.secondaryContainer else cs.surfaceContainerHigh, com.filex.app.ui.theme.motionFastEffects(), label = "bg")
-    val fg by animateColorAsState(if (selected) cs.onSecondaryContainer else cs.onSurface, com.filex.app.ui.theme.motionFastEffects(), label = "fg")
+    val bg by animateColorAsState(if (selected) cs.primaryContainer else fieldColor(), com.filex.app.ui.theme.motionFastEffects(), label = "bg")
+    val fg by animateColorAsState(if (selected) cs.onPrimaryContainer else cs.onSurface, com.filex.app.ui.theme.motionFastEffects(), label = "fg")
     val corner by animateDpAsState(if (selected) 14.dp else 24.dp, com.filex.app.ui.theme.motionFastSpatial(), label = "corner")
     Surface(
-        onClick = onClick, shape = RoundedCornerShape(corner), color = bg, contentColor = fg,
-        border = if (selected) null else BorderStroke(1.dp, cs.outlineVariant),
-        modifier = modifier.heightIn(min = 48.dp),
+        onClick = onClick, shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)), color = bg, contentColor = fg, modifier = modifier.heightIn(min = 48.dp),
     ) {
         Row(
             Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
@@ -104,7 +101,7 @@ fun OptionButton(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (hint != null) Text(hint, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, maxLines = 2,
-                    color = if (selected) cs.onSecondaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant)
+                    color = if (selected) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant)
             }
         }
     }
@@ -145,7 +142,7 @@ fun <T> PositionPicker(spots: Map<Pair<Int, Int>, T>, value: T, label: (T) -> St
     val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.size(132.dp, 168.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainerHighest)
+            Modifier.size(132.dp, 168.dp).pane(RoundedCornerShape(12.dp), cs.surfaceContainerHighest)
                 .border(1.dp, cs.outlineVariant, RoundedCornerShape(12.dp)).padding(10.dp),
         ) {
             Column(Modifier.matchParentSizeCompat(), verticalArrangement = Arrangement.SpaceBetween) {

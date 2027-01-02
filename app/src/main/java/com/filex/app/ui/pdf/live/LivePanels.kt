@@ -46,7 +46,6 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.FilledField
@@ -90,6 +89,7 @@ import com.filex.app.core.pdf.PdfTools
 import com.filex.app.core.pdf.ShapeKind
 import com.filex.app.core.pdf.Tone
 import com.filex.app.core.pdf.WatermarkSpec
+import com.filex.app.ui.common.pane
 import com.filex.app.ui.theme.LocalMotion
 import com.filex.app.ui.theme.motionSpatial
 import kotlin.math.roundToInt
@@ -300,11 +300,9 @@ private fun HidePanel(s: LiveSession, head: Head, body: Body) {
             if (s.doc.words.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 s.doc.words.forEach { w ->
                     val n = s.count(w)
-                    InputChip(
-                        selected = false, onClick = { s.edit { d -> d.copy(words = d.words - w) } },
-                        label = { Text(if (n == null) w else if (n == 0) "$w · not found" else "$w · $n") },
-                        trailingIcon = { Icon(Icons.Rounded.Close, "Don't black out $w", Modifier.size(18.dp)) },
-                    )
+                    com.filex.app.ui.common.FxChip(
+                        if (n == null) w else if (n == 0) "$w · not found" else "$w · $n", trailing = { Icon(Icons.Rounded.Close, "Don't black out $w", Modifier.size(18.dp)) },
+                    ) { s.edit { d -> d.copy(words = d.words - w) } }
                 }
             }
             s.searching?.let { Row(verticalAlignment = Alignment.CenterVertically) { LoadingIndicator(Modifier.size(24.dp)); Spacer(Modifier.width(8.dp)); Text(it, style = MaterialTheme.typography.bodySmall) } }
@@ -425,7 +423,7 @@ private fun NumberPlace(s: LiveSession, n: LiveNumbers) {
 @Composable
 private fun Spots(number: String, value: Anchor?, onPick: (Anchor) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerLowest).padding(3.dp).selectableGroup()) {
+    Column(Modifier.fillMaxWidth().pane(RoundedCornerShape(16.dp), cs.surfaceContainerLowest).padding(3.dp).selectableGroup()) {
         for (row in listOf(listOf(Anchor.TOP_LEFT, Anchor.TOP_CENTER, Anchor.TOP_RIGHT), listOf(Anchor.BOTTOM_LEFT, Anchor.BOTTOM_CENTER, Anchor.BOTTOM_RIGHT))) Row {
             for (a in row) {
                 val on = a == value

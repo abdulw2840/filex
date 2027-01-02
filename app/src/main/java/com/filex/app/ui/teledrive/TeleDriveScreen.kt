@@ -103,7 +103,7 @@ fun TeleDriveScreen(
             },
         ) { pad ->
             BackHandler(onBack = onClose)
-            Box(Modifier.padding(pad).fillMaxSize()) { SetupFlow(auth) }
+            com.filex.app.ui.common.UnderTray(pad) { rest -> Box(Modifier.padding(rest).fillMaxSize()) { SetupFlow(auth) } }
         }
     } else {
         DriveBrowser(request, ready, onClose, onOpenLocal, onShowLocal)
@@ -129,7 +129,7 @@ private fun SetupFlow(auth: DriveAuth) {
         }
     }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp).imePadding(),
+        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp).padding(bottom = com.filex.app.ui.common.LocalTrayRoom.current),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -794,7 +794,7 @@ private fun StorageDialog(current: DriveChat?, onDismiss: () -> Unit, onPick: (D
                 itemsIndexed(list, key = { _, c -> c.id }) { i, c ->
                     val on = current?.id == c.id
                     Surface(
-                        onClick = { onPick(c) }, shape = joinedShape(i == 0, i == list.lastIndex), color = if (on) cs.secondaryContainer else cs.surfaceContainerHigh,
+                        onClick = { onPick(c) }, shape = joinedShape(i == 0, i == list.lastIndex), color = if (on) cs.primaryContainer else cs.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {

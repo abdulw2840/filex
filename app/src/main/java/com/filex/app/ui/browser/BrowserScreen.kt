@@ -672,14 +672,19 @@ private fun MainTopBar(
                         Format.count(state.folderCount, "folder").takeIf { state.folderCount > 0 }, Format.count(state.fileCount, "file").takeIf { state.fileCount > 0 },
                     ).joinToString(", ").ifEmpty { "Empty" }
                 }
-                // Three lines don't fit a floating bar, nor any bar with large fonts: what's free stands behind the counts there,
-                // as far as there's room (the side menu shows it too).
+                // Three lines don't fit a floating bar, nor any bar with large fonts: what's free stands behind the counts there
+                // if there's room for it (the side menu shows it too).
                 val two = com.filex.app.ui.theme.LocalLook.current.top == com.filex.app.data.TopStyle.FLOATING || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
                 val free = if (state.total > 0) "${Format.size(state.free)} free" else null
-                @Composable fun line(text: String) = Text(
-                    text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                @Composable fun line(vararg texts: String) = com.filex.app.ui.common.FitText(
+                    texts.toList(), MaterialTheme.typography.labelSmall, MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (two) listOfNotNull(counts, free).joinToString(" · ").takeIf { it.isNotEmpty() }?.let { line(it) }
+                val all = state.folderCount + state.fileCount
+                if (two) when {
+                    counts == null -> free?.let { line(it) }
+                    state.loading || all == 0 -> line(listOfNotNull(counts, free).joinToString(" · "), counts)
+                    else -> line(listOfNotNull(counts, free).joinToString(" · "), counts, Format.count(all, "item"))
+                }
                 else {
                     counts?.let { line(it) }
                     free?.let { line("$it of ${Format.size(state.total)}") }

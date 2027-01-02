@@ -38,6 +38,7 @@ import com.filex.app.ui.common.OptionGrid
 import com.filex.app.ui.common.SheetActions
 import com.filex.app.ui.common.TaskSheet
 import com.filex.app.ui.common.joinedShape
+import com.filex.app.ui.common.pane
 import com.filex.app.ui.theme.motionFastEffects
 import com.filex.app.ui.theme.motionFastSpatial
 import com.filex.app.util.Format
@@ -175,7 +176,7 @@ private fun ModeBar(mode: RenameMode, onPick: (RenameMode) -> Unit) {
 private fun PreviewRow(p: RenamePreview, first: Boolean, last: Boolean) {
     val cs = MaterialTheme.colorScheme
     val old = java.io.File(p.from).name
-    Column(Modifier.fillMaxWidth().background(cs.surfaceContainerHigh, joinedShape(first, last)).padding(horizontal = 16.dp, vertical = 10.dp)) {
+    Column(Modifier.fillMaxWidth().pane(joinedShape(first, last), cs.surfaceContainerHigh).padding(horizontal = 16.dp, vertical = 10.dp)) {
         if (!p.changed && p.error == null) Text(old, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         else {
             Text(
@@ -202,7 +203,7 @@ private fun AdvancedFields(ruleState: MutableState<RenameRule>, changeExtState: 
     FxField(rule.template, "Name template", { rule = rule.copy(template = it) }, placeholder = "{P}{S}", hint = "Tap a piece to add it")
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf("{P}" to "name", "{S}" to ".ext", "{T}" to "date", "{1}" to "1, 2, 3", "{z1}" to "01, 02", "{AN}" to "app name", "{AP}" to "package", "{AV}" to "version", "{AC}" to "build").forEach { (t, hint) ->
-            AssistChip(onClick = { rule = rule.copy(template = rule.template + t) }, label = { Text("$t  $hint", maxLines = 1) })
+            FxChip("$t  $hint") { rule = rule.copy(template = rule.template + t) }
         }
     }
     if (rule.template.contains("{T}")) FxField(

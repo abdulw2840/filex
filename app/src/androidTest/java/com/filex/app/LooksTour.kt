@@ -81,8 +81,16 @@ class LooksTour {
     private var look = ""
     private var number = 0
     private fun shot(name: String) {
-        // Pages with secrets ask Android not to be photographed.
-        ui { rule.activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        // Pages and windows with secrets ask Android not to be photographed.
+        ui {
+            rule.activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            for (v in android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                val p = v.layoutParams as? WindowManager.LayoutParams ?: continue
+                if (p.flags and WindowManager.LayoutParams.FLAG_SECURE == 0) continue
+                p.flags = p.flags and WindowManager.LayoutParams.FLAG_SECURE.inv()
+                runCatching { rule.activity.windowManager.updateViewLayout(v, p) }
+            }
+        }
         settle(150)
         val b = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
         val wide = if (b.width > b.height) 1280 else 720
@@ -214,7 +222,7 @@ class LooksTour {
             }
         }
         if (all) page("bars") {
-            open(Screen.Settings)
+            open(Screen.Settings); tap("Look"); reach("Top bar")
             tap("Top bar"); shot("bars-top"); back(); tap("Button bar"); shot("bars-bottom"); back()
         }
         page("downloader") {
@@ -223,7 +231,8 @@ class LooksTour {
         }
         server.pause()
         page("cleaner") { open(Screen.Cleaner, 4500); shot("cleaner"); if (all) { swipeUp(); shot("cleaner-2") }; tap("Clean up"); shot("cleaner-clean") }
-        page("teledrive") { open(Screen.TeleDrive(DriveRequest.Browse), 1800); shot("teledrive") }
+        // Opening it looks for an account: the pretended one is put back after that.
+        page("teledrive") { open(Screen.TeleDrive(DriveRequest.Browse), 1200); drive(true); settle(1500); shot("teledrive") }
         page("vault") { graph.vault.unlock("123456"); open(Screen.Vault(), 2500); shot("vault") }
         page("qr") {
             open(Screen.Qr()); shot("qr")
@@ -234,13 +243,22 @@ class LooksTour {
         page("apps") { open(Screen.AppManager, 6000); shot("apps"); if (all) { tap("filex", 2500); shot("apps-one") } }
         page("music") { open(Screen.Music(listOf(File(home, "Slow morning.wav").path), 0), 2500); shot("music") }
         if (!all) return
-        page("drive-sign-in") { drive(false); open(Screen.TeleDrive(DriveRequest.Browse)); shot("drive-sign-in"); drive(true) }
+        page("drive-sign-in") { drive(false); open(Screen.TeleDrive(DriveRequest.Browse)); shot("drive-sign-in"); swipeUp(); shot("drive-sign-in-2"); drive(true) }
         page("vault-pin") { graph.vault.lock(); open(Screen.Vault()); shot("vault-pin") }
-        page("pdf") { open(Screen.Pdf(File(home, "Annual report 2026.pdf").path, home.path), 2500); shot("pdf") }
-        page("pdf-live") { open(Screen.PdfLive(listOf(File(home, "Annual report 2026.pdf").path), home.path), 5000); shot("pdf-live") }
+        page("pdf") {
+            open(Screen.Pdf(File(home, "Annual report 2026.pdf").path, home.path), 2500); shot("pdf")
+            tap("Find in document"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("report"); settle(1500); shot("pdf-find")
+        }
+        page("pdf-live") {
+            open(Screen.PdfLive(listOf(File(home, "Annual report 2026.pdf").path), home.path), 5000); shot("pdf-live")
+            for (tool in listOf("Text", "Draw", "More")) runCatching { tap(tool, 1500); shot("pdf-live-${tool.lowercase()}"); back() }
+        }
         page("pdf-live-start") { open(Screen.PdfLive(emptyList(), home.path)); shot("pdf-live-start") }
         page("media-tool") { open(Screen.MediaTools(listOf(File(home, "IMG_0001.jpg").path)), 2000); shot("media-tool") }
-        page("editor") { open(Screen.Editor(File(home, "main.kt").path, home.path), 2500); shot("editor") }
+        page("editor") {
+            open(Screen.Editor(File(home, "main.kt").path, home.path), 2500); shot("editor")
+            tap("Find"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("day"); settle(900); shot("editor-find")
+        }
         page("image") { open(Screen.Images(listOf(File(home, "IMG_0001.jpg").path, File(home, "IMG_0002.jpg").path), 0), 1800); shot("image") }
         page("table") { open(Screen.Table(File(home, "prices.csv").path)); shot("table") }
         page("markdown") { open(Screen.Markdown(File(home, "README.md").path)); shot("markdown") }

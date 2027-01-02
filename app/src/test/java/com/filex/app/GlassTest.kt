@@ -3,11 +3,13 @@ package com.filex.app
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import com.filex.app.ui.common.blur
 import com.filex.app.ui.common.toneOf
 import com.filex.app.ui.common.vivid
 import com.filex.app.ui.theme.ACCENTS
 import com.filex.app.ui.theme.Dark
+import com.filex.app.ui.theme.LIGHT
 import com.filex.app.ui.theme.Light
 import com.filex.app.ui.theme.PictureTone
 import com.filex.app.ui.theme.READABLE
@@ -17,6 +19,7 @@ import com.filex.app.ui.theme.accentColor
 import com.filex.app.ui.theme.contrast
 import com.filex.app.ui.theme.glass
 import com.filex.app.ui.theme.ground
+import com.filex.app.ui.theme.onPane
 import com.filex.app.ui.theme.pictureStrength
 import com.filex.app.ui.theme.pureBlack
 import com.filex.app.ui.theme.solidOn
@@ -71,6 +74,42 @@ class GlassTest {
             assertReads("$what, small print", cs.onSurfaceVariant, on, READABLE)
             assertReads("$what, headings", cs.primary, on, STRONG)
         }
+    }
+
+    @Test fun what_lies_on_a_card_can_be_read_and_seen() {
+        for (t in themes) for ((name, tone) in pictures) for (wish in listOf(0.1f, 0.35f, 1f)) {
+            val cs = t.scheme.glass(t.dark); val inner = cs.onPane(t.dark); val what = "${t.name}, $name at $wish"
+            val a = cs.pictureStrength(wish, tone, glass = true)
+            val pages = if (tone == null) listOf(cs.background) else listOf(tone.bright, tone.dark, tone.average).map { it.copy(alpha = a).compositeOver(cs.background) }
+            for (page in pages) {
+                val card = cs.surfaceContainerLow.compositeOver(page)
+                for (c in listOf(inner.surfaceContainerHigh, inner.surfaceContainerHighest)) {
+                    val tile = c.compositeOver(card)
+                    // In the dark the worst case is a tile on a card on the brightest spot of a picture.
+                    assertReads("$what, names on a tile", cs.onSurface, tile, if (t.dark) STRONG else READABLE)
+                    assertReads("$what, small print on a tile", cs.onSurfaceVariant, tile, if (t.dark) STRONG else READABLE)
+                    assertTrue("$what: a tile looks like its card, ${contrast(tile, card)}", contrast(tile, card) >= 1.07f)
+                }
+                assertReads("$what, the chosen one", cs.onPrimaryContainer, inner.primaryContainer.compositeOver(card), READABLE)
+                assertReads("$what, a button", cs.onSecondaryContainer, inner.secondaryContainer.compositeOver(card), READABLE)
+            }
+        }
+    }
+
+    @Test fun a_light_page_stays_light() {
+        for (t in themes.filter { !it.dark }) for ((name, tone) in pictures) {
+            val cs = t.scheme.glass(false); val shown = tone?.lifted() ?: continue
+            val a = cs.pictureStrength(1f, shown, glass = true)
+            val darkest = shown.dark.copy(alpha = a).compositeOver(cs.background)
+            assertTrue("${t.name}, $name: ${darkest.luminance()} at $a", darkest.luminance() >= LIGHT - 0.01f)
+        }
+    }
+
+    @Test fun a_dark_picture_is_brought_out_on_a_light_page() {
+        val night = pictures["night"]!!
+        assertTrue(night.lift > 2f)
+        assertTrue(night.lifted().bright.luminance() > night.bright.luminance() * 2)
+        assertEquals(1f, pictures["paper"]!!.lift, 0f)
     }
 
     @Test fun text_is_readable_on_tinted_glass() = each { what, cs, pages ->

@@ -39,7 +39,6 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TextFields
 import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
@@ -385,11 +384,9 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
                 Text("Theme", style = MaterialTheme.typography.labelLarge)
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ReaderTheme.entries.forEach { t ->
-                        FilterChip(
-                            selected = theme == t,
-                            onClick = { theme = t; prefs.edit().putString("theme", t.name).apply() },
-                            label = { Text(t.label) },
-                            leadingIcon = { Box(Modifier.size(14.dp).clip(RoundedCornerShape(7.dp)).background(Color(t.bg)).background(Color(t.fg).copy(alpha = 0.15f)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(7.dp))) },
+                        com.filex.app.ui.common.FxChip(
+                            t.label, theme == t, onClick = { theme = t; prefs.edit().putString("theme", t.name).apply() },
+                            leading = { Box(Modifier.size(14.dp).clip(RoundedCornerShape(7.dp)).background(Color(t.bg)).background(Color(t.fg).copy(alpha = 0.15f)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(7.dp))) },
                         )
                     }
                 }

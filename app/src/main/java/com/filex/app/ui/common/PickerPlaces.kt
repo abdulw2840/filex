@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,7 +32,7 @@ internal fun PickerPlaces(path: String, top: Boolean, onUp: () -> Unit, onGo: (S
     BackHandler(enabled = !atTop, onBack = onUp)
     if (roots.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(roots, key = { it.path }) { r ->
-            FilterChip(PathUtils.isSameOrInside(path, r.path), { onGo(r.path) }, label = { Text(r.label, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            FxChip(r.label, PathUtils.isSameOrInside(path, r.path)) { onGo(r.path) }
         }
     }
 }

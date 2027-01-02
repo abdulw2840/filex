@@ -153,10 +153,10 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
                 },
             )
         },
-    ) { pad ->
+    ) { pad -> com.filex.app.ui.common.UnderTray(pad) { rest ->
         // One scrolling page: the recorder card scrolls away and the recordings get the whole screen
         // (they used to scroll inside the small space left under the card).
-        LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.padding(rest).fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + com.filex.app.ui.common.LocalTrayRoom.current)) {
             // ---------------------------------------------------------------- recorder card
             item(key = "recorder") {
             Surface(
@@ -263,7 +263,7 @@ fun RecorderScreen(onClose: () -> Unit, onPlay: (List<String>, Int) -> Unit, onL
                 }
             }
         }
-    }
+    } }
 
     renaming?.let { f ->
         NameDialog("Rename", f.nameWithoutExtension, "Rename", { renaming = null }) { name ->

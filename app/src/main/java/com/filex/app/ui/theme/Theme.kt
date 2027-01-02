@@ -91,12 +91,13 @@ fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = n
         WallpaperState.soft = if (path.isEmpty()) null else softPicture(ctx.applicationContext, path)
         WallpaperState.unreadable = path.isNotEmpty() && WallpaperState.soft == null
     }
-    val tone = WallpaperState.soft?.takeIf { it.path == path }?.tone
+    val tone = WallpaperState.soft?.takeIf { it.path == path }?.tone(dark)
     val scheme = androidx.compose.runtime.remember(plain, look.glass, dark) { if (look.glass) plain.glass(dark) else plain }
     val wish = if (look.glass && tone != null) WallpaperState.alpha else 0f
     val solid = androidx.compose.runtime.remember(scheme, tone, wish) {
         if (look.glass) scheme.solidOn(scheme.ground(tone, scheme.pictureStrength(wish, tone, glass = true))) else plain
     }
+    val layers = androidx.compose.runtime.remember(scheme, look.glass, dark) { if (look.glass && !dark) Layers(scheme, scheme.onPane(dark)) else null }
     MaterialExpressiveTheme(
         colorScheme = scheme,
         motionScheme = MotionScheme.expressive(),
@@ -104,7 +105,7 @@ fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = n
     ) {
         // Screens drawn without a Surface (players, viewers) still get readable text in dark mode.
         androidx.compose.runtime.CompositionLocalProvider(
-            androidx.compose.material3.LocalContentColor provides scheme.onSurface, LocalLook provides look, LocalSolid provides solid,
+            androidx.compose.material3.LocalContentColor provides scheme.onSurface, LocalLook provides look, LocalSolid provides solid, LocalLayers provides layers,
             content = content,
         )
     }

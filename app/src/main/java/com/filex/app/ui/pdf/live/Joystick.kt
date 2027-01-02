@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.filex.app.ui.common.pane
 import com.filex.app.ui.theme.motionFastSpatial
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -65,7 +66,7 @@ internal fun Joystick(label: String, modifier: Modifier = Modifier, onMove: (Flo
     fun once(x: Float, y: Float): Boolean { move(x, y); end(); return true }
 
     Box(
-        modifier.size(132.dp).clip(CircleShape).background(cs.surfaceContainerHighest)
+        modifier.size(132.dp).pane(CircleShape, cs.surfaceContainerHighest)
             .semantics {
                 contentDescription = label
                 customActions = listOf(
