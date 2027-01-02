@@ -1,0 +1,374 @@
+package com.filex.app
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.os.Environment
+import android.view.WindowManager
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.filex.app.core.teledrive.DriveAuth
+import com.filex.app.core.teledrive.DriveChat
+import com.filex.app.core.teledrive.DriveFile
+import com.filex.app.core.teledrive.DriveIndex
+import com.filex.app.data.ThemeMode
+import com.filex.app.ui.Screen
+import com.filex.app.ui.browser.BrowserViewModel
+import com.filex.app.ui.teledrive.DriveRequest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+import java.io.File
+import java.io.RandomAccessFile
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import kotlin.concurrent.thread
+
+/**
+ * Pictures of every page, in the looks people can choose: for looking at, nothing is checked here. Only when it's asked for:
+ * `-e looks dark,black-glass-fog`, and `-e pages main` for the few pages that say the most.
+ */
+@RunWith(AndroidJUnit4::class)
+class LooksTour {
+    private val args = InstrumentationRegistry.getArguments()
+    private val ctx = Samples.ctx
+    private val graph get() = (ctx.applicationContext as FilexApp).graph
+    private val sd = Environment.getExternalStorageDirectory()
+    private val home = File(sd, "Download/Holiday")
+    private val deep = File(sd, "Android/media/com.example.chat/Chat/Media/Chat Images")
+
+    @get:Rule(order = 0) val seen = object : ExternalResource() {
+        override fun before() {
+            assumeTrue("only when asked for", args.getString("looks") != null)
+            ctx.getSharedPreferences("onboarding", 0).edit().putBoolean("done", true).putBoolean("setupDoneShown", true).commit()
+            ctx.getSharedPreferences("filex_motion", 0).edit().putBoolean("opening", false).commit()
+            ctx.getSharedPreferences("updates", 0).edit().putBoolean("auto", false).putBoolean("asked", true).commit()
+            graph.recycleBin.enabled = true
+            files()
+        }
+    }
+    @get:Rule(order = 1) val rule = createAndroidComposeRule<MainActivity>()
+
+    private val vm get() = ViewModelProvider(rule.activity)[BrowserViewModel::class.java]
+    private val server = SlowServer()
+
+    private fun settle(ms: Long = 900) { for (i in 0 until ms / 50) { Thread.sleep(50); rule.mainClock.advanceTimeBy(50) } }
+    private fun ui(what: () -> Unit) = rule.runOnUiThread(what)
+
+    private var look = ""
+    private var number = 0
+    private fun shot(name: String) {
+        // Pages with secrets ask Android not to be photographed.
+        ui { rule.activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        settle(150)
+        val b = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+        val small = Bitmap.createScaledBitmap(b.copy(Bitmap.Config.ARGB_8888, false), 720, b.height * 720 / b.width, true)
+        val dir = File(Samples.shots, look).apply { mkdirs() }
+        File(dir, "%02d-%s.jpg".format(++number, name)).outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+    }
+
+    /** One page that can't be shown doesn't keep the others from being shown. */
+    private fun page(name: String, body: () -> Unit) {
+        try { body() } catch (e: Throwable) { android.util.Log.w("LooksTour", "$look: $name", e); runCatching { shot("$name-stuck") } }
+        home()
+    }
+
+    /** Back to the files, whatever was open. */
+    private fun home() {
+        runCatching {
+            ui { vm.activePane.clearSelection(); while (vm.stack.isNotEmpty()) vm.stack.back() }
+            settle(500)
+        }
+    }
+
+    private fun back() { shell("input keyevent 4"); settle(700) }
+    private fun shell(c: String) { InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(c).use { fd -> android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes() } }
+    private fun open(s: Screen, ms: Long = 1400) { ui { vm.openScreen(s) }; settle(ms) }
+    private fun swipeUp() { shell("input swipe 540 1700 540 700 250"); settle(900) }
+
+    private fun tap(label: String, ms: Long = 900) {
+        val m = (hasContentDescription(label) or hasText(label)) and hasClickAction()
+        val all = rule.onAllNodes(m).fetchSemanticsNodes()
+        if (all.isEmpty()) {
+            val inside = rule.onAllNodes(hasClickAction() and SemanticsMatcher("has $label in it") { n -> says(n, label) })
+            inside.onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        } else {
+            rule.onAllNodes(m).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        }
+        settle(ms)
+    }
+    private fun says(n: androidx.compose.ui.semantics.SemanticsNode, label: String): Boolean =
+        n.config.getOrElse(SemanticsProperties.Text) { emptyList() }.any { it.text == label } || n.children.any { says(it, label) }
+    private fun there(label: String) = rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+
+    private fun go(pane: Int, f: File) { ui { vm.setActive(pane); vm.panes[pane].navigate(f.path) }; settle(900) }
+    private fun pick(vararg names: String) {
+        ui { val p = vm.activePane; p.clearSelection(); p.state.value.items.filter { it.name in names }.forEach { p.toggleSelect(it) } }
+        settle(900)
+    }
+
+    @Test fun tour() {
+        rule.mainClock.autoAdvance = false
+        server.start()
+        settle(2000)
+        vaultAndDrive()
+        val all = args.getString("pages") != "main"
+        for (l in args.getString("looks")!!.split(',')) {
+            look = l; number = 0
+            dress(l)
+            pages(all)
+        }
+    }
+
+    private fun dress(l: String) {
+        val p = l.split('-')
+        runBlocking {
+            graph.settings.setTheme(if ("light" in p) ThemeMode.LIGHT else ThemeMode.DARK)
+            graph.settings.setPureBlack("black" in p)
+            graph.settings.setGlass("glass" in p)
+            val picture = listOf("fog", "sun", "night", "paper").firstOrNull { it in p }
+            graph.settings.setWallpaper(picture?.let { File(ctx.filesDir, "tour-$it.jpg").apply { if (!isFile) backdrop(it, this) }.path } ?: "")
+            graph.settings.setWallpaperAlpha(if ("strong" in p) 0.6f else 0.35f)
+            graph.settings.setFuzzySearch(true)
+            graph.settings.setDualPane(true)
+        }
+        settle(1500)
+    }
+
+    private fun pages(all: Boolean) {
+        go(1, deep); go(0, home)
+        page("files-dual") { shot("files-dual") }
+        page("menu-side") { tap("Menu"); shot("menu-side"); if (all) { swipeUp(); shot("menu-side-2") }; back() }
+        runBlocking { graph.settings.setDualPane(false) }; settle(700)
+        page("files") { shot("files") }
+        page("selected") { pick("IMG_0001.jpg", "IMG_0002.jpg"); shot("selected"); tap("More"); shot("selected-more"); back() }
+        page("rename") { pick("notes.txt"); tap("Rename"); shot("rename"); back(); back() }
+        page("compress") { pick("IMG_0001.jpg", "notes.txt"); tap("More"); tap("Compress"); shot("compress"); back() }
+        page("menu-more") { tap("More"); shot("menu-more"); back() }
+        if (all) {
+            page("search") { tap("Filter"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("img"); settle(900); shot("search"); back(); back() }
+            page("batch") { pick("IMG_0001.jpg", "IMG_0002.jpg", "IMG_0003.jpg"); tap("Batch rename"); shot("batch"); back() }
+            page("delete") { pick("notes.txt"); tap("Delete"); shot("delete"); back() }
+            page("properties") { pick("Annual report 2026.pdf"); tap("More"); tap("Properties"); shot("properties"); back() }
+            page("tools") { pick("notes.txt"); tap("More"); tap("More tools"); shot("tools"); back() }
+            page("sort") { tap("More"); tap("Sort…"); shot("sort"); back() }
+            page("new") { tap("New folder or file"); shot("new"); back() }
+            page("copied") { pick("notes.txt"); ui { vm.clipSelection(false) }; settle(); shot("copied"); ui { vm.clearClip() }; settle(300) }
+            page("empty") { go(0, File(home, "Empty")); shot("empty"); go(0, home) }
+            page("servers") { ui { vm.openServers() }; settle(); shot("servers"); go(0, home) }
+        }
+        page("settings") {
+            open(Screen.Settings); shot("settings")
+            if (all) for (i in 2..6) { swipeUp(); shot("settings-$i") }
+        }
+        if (all) page("bars") {
+            open(Screen.Settings)
+            runCatching { rule.onAllNodes(hasText("Top bar")).onFirst().performScrollTo() }; settle(400)
+            tap("Top bar"); shot("bars-top"); back(); tap("Button bar"); shot("bars-bottom"); back()
+        }
+        page("downloader") {
+            downloads(); open(Screen.Downloader(), 3500); shot("downloader")
+            if (all) { swipeUp(); shot("downloader-2"); tap("New download"); shot("downloader-add"); back() }
+        }
+        server.pause()
+        page("cleaner") { open(Screen.Cleaner, 4500); shot("cleaner"); if (all) { swipeUp(); shot("cleaner-2") }; tap("Clean up"); shot("cleaner-clean") }
+        page("teledrive") { open(Screen.TeleDrive(DriveRequest.Browse), 1800); shot("teledrive") }
+        page("vault") { graph.vault.unlock("123456"); open(Screen.Vault(), 2500); shot("vault") }
+        page("qr") {
+            open(Screen.Qr()); shot("qr")
+            if (all) { tap("Colours"); shot("qr-colours"); tap("Shape"); shot("qr-shape"); tap("Save"); shot("qr-save") }
+        }
+        page("pdf-tools") { open(Screen.PdfTools(emptyList(), home.path)); shot("pdf-tools"); if (all) { swipeUp(); shot("pdf-tools-2") } }
+        page("media-tools") { open(Screen.MediaTools()); shot("media-tools"); if (all) { swipeUp(); shot("media-tools-2") } }
+        page("apps") { open(Screen.AppManager, 6000); shot("apps"); if (all) { tap("filex", 2500); shot("apps-one") } }
+        page("music") { open(Screen.Music(listOf(File(home, "Slow morning.wav").path), 0), 2500); shot("music") }
+        if (!all) return
+        page("drive-sign-in") { drive(false); open(Screen.TeleDrive(DriveRequest.Browse)); shot("drive-sign-in"); drive(true) }
+        page("vault-pin") { graph.vault.lock(); open(Screen.Vault()); shot("vault-pin") }
+        page("pdf") { open(Screen.Pdf(File(home, "Annual report 2026.pdf").path, home.path), 2500); shot("pdf") }
+        page("pdf-live") { open(Screen.PdfLive(listOf(File(home, "Annual report 2026.pdf").path), home.path), 5000); shot("pdf-live") }
+        page("pdf-live-start") { open(Screen.PdfLive(emptyList(), home.path)); shot("pdf-live-start") }
+        page("media-tool") { open(Screen.MediaTools(listOf(File(home, "IMG_0001.jpg").path)), 2000); shot("media-tool") }
+        page("editor") { open(Screen.Editor(File(home, "main.kt").path, home.path), 2500); shot("editor") }
+        page("image") { open(Screen.Images(listOf(File(home, "IMG_0001.jpg").path, File(home, "IMG_0002.jpg").path), 0), 1800); shot("image") }
+        page("table") { open(Screen.Table(File(home, "prices.csv").path)); shot("table") }
+        page("markdown") { open(Screen.Markdown(File(home, "README.md").path)); shot("markdown") }
+        page("recorder") { open(Screen.Recorder); shot("recorder") }
+        page("bin") { open(Screen.RecycleBin); shot("bin") }
+        page("net") { open(Screen.Net()); shot("net"); tap("Share this phone"); shot("net-share") }
+        page("wifi-dns") { open(Screen.WifiDns); shot("wifi-dns") }
+        page("localsend") { open(Screen.LocalSend(listOf(File(home, "notes.txt").path)), 2000); shot("localsend") }
+        page("terminal") { open(Screen.Terminal(home.path), 2500); shot("terminal") }
+        page("browser") { open(Screen.Browser, 2500); shot("browser") }
+        page("installer") { open(Screen.Installer(File(home, "filex.apk").path), 3500); shot("installer"); ui { vm.stack.back() } }
+        page("tasks") { tap("More"); tap("Tasks"); shot("tasks"); back() }
+    }
+
+    // ------------------------------------------------------------------ something to look at
+
+    private fun files() {
+        home.deleteRecursively(); home.mkdirs(); deep.mkdirs()
+        listOf("Camera", "Documents", "Music and recordings", "Projects", "Empty").forEach { File(home, it).mkdirs() }
+        for (i in 1..4) File(home, "Documents/letter $i.txt").writeText("Dear reader,\n")
+        listOf("sun", "fog", "night", "paper", "sun", "night").forEachIndexed { i, k ->
+            backdrop(k, File(home, "IMG_000${i + 1}.jpg"), 900, 1200, i)
+            if (i < 3) backdrop(k, File(deep, "IMG-2026081$i-WA000$i.jpg"), 600, 800, i)
+        }
+        Samples.report(File(home, "Annual report 2026.pdf"))
+        File(home, "notes.txt").writeText("Pack the charger.\nCall the hotel.\n")
+        File(home, "README.md").writeText("# Holiday plans\n\nThree days in the **mountains**, two at the sea.\n\n- [x] Book the train\n- [ ] Pack\n\n> Bring good shoes.\n\n| Day | Place |\n|---|---|\n| 1 | Lake |\n| 2 | Summit |\n\n```kotlin\nval days = 5\n```\n")
+        File(home, "prices.csv").writeText("Item,Count,Price\n" + (1..30).joinToString("\n") { "Ticket $it,${it % 4 + 1},${it * 3}.50" })
+        File(home, "main.kt").writeText("package holiday\n\n/** How long it takes. */\nfun main() {\n    val days = 5\n    repeat(days) { day ->\n        println(\"Day \${day + 1}: walk\")\n    }\n}\n")
+        File(ctx.packageCodePath).copyTo(File(home, "filex.apk"), true)
+        java.util.zip.ZipOutputStream(File(home, "backup.zip").outputStream()).use { z -> for (i in 1..3) { z.putNextEntry(java.util.zip.ZipEntry("photo $i.txt")); z.write(ByteArray(4000)); z.closeEntry() } }
+        song(File(home, "Slow morning.wav"))
+        for (i in 1..3) { val f = File(sd, "Download/old $i.txt").apply { writeText("x".repeat(4000 * i)) }; runCatching { graph.recycleBin.moveOne(f.path) } }
+    }
+
+    private fun song(f: File, seconds: Int = 30) = RandomAccessFile(f, "rw").use { r ->
+        val rate = 22050; val n = rate * seconds
+        val b = java.nio.ByteBuffer.allocate(44 + n * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        b.put("RIFF".toByteArray()).putInt(36 + n * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
+        b.put("data".toByteArray()).putInt(n * 2)
+        for (i in 0 until n) b.putShort((Math.sin(i * 0.06) * 3000).toInt().toShort())
+        r.write(b.array())
+    }
+
+    /** Pictures as people put them behind their files: bright above and dark below, warm, dark, nearly white. */
+    private fun backdrop(kind: String, f: File, w: Int = 1080, h: Int = 2400, seed: Int = 0) {
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+        fun fill(vararg colors: Int) { c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(), colors, null, Shader.TileMode.CLAMP) }) }
+        val r = java.util.Random(seed + 7L)
+        fun trees(top: Float, size: Float, color: Int) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+            var x = -size
+            while (x < w + size) {
+                val t = h * top + r.nextFloat() * size * 0.8f; val s = size * (0.7f + r.nextFloat() * 0.6f)
+                c.drawPath(Path().apply { moveTo(x, t); lineTo(x - s * 0.28f, t + s); lineTo(x + s * 0.28f, t + s); close() }, p)
+                x += size * 0.24f
+            }
+            c.drawRect(0f, h * top + size, w.toFloat(), h.toFloat(), p)
+        }
+        when (kind) {
+            "fog" -> {
+                fill(Color.rgb(222, 227, 230), Color.rgb(196, 205, 208), Color.rgb(140, 152, 152))
+                trees(0.38f, w * 0.34f, Color.rgb(168, 178, 178)); trees(0.52f, w * 0.42f, Color.rgb(112, 126, 124)); trees(0.68f, w * 0.52f, Color.rgb(48, 60, 57))
+            }
+            "sun" -> {
+                fill(Color.rgb(255, 196, 120), Color.rgb(255, 122, 89), Color.rgb(126, 54, 120))
+                c.drawCircle(w * 0.7f, h * 0.3f, w * 0.5f, Paint().apply { shader = RadialGradient(w * 0.7f, h * 0.3f, w * 0.5f, intArrayOf(Color.WHITE, Color.argb(160, 255, 236, 170), Color.TRANSPARENT), floatArrayOf(0f, 0.3f, 1f), Shader.TileMode.CLAMP) })
+                trees(0.72f, w * 0.4f, Color.rgb(60, 26, 64))
+            }
+            "night" -> {
+                fill(Color.rgb(6, 10, 26), Color.rgb(16, 26, 58), Color.rgb(34, 44, 84))
+                repeat(160) { c.drawCircle(r.nextFloat() * w, r.nextFloat() * h * 0.7f, 1f + r.nextFloat() * 3f, Paint().apply { color = Color.argb(200, 255, 255, 255) }) }
+                trees(0.74f, w * 0.44f, Color.rgb(4, 6, 14))
+            }
+            else -> {
+                fill(Color.rgb(252, 251, 248), Color.rgb(240, 238, 232))
+                repeat(14) { i -> c.drawLine(0f, h * i / 14f, w.toFloat(), h * (i + r.nextFloat()) / 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(214, 210, 200); strokeWidth = 6f }) }
+            }
+        }
+        f.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+    }
+
+    private fun vaultAndDrive() {
+        runCatching {
+            if (!graph.vault.exists()) graph.vault.create("123456") else graph.vault.unlock("123456")
+            graph.vault.recoveryOffered = true
+            listOf("IMG_0001.jpg", "IMG_0002.jpg", "notes.txt", "Annual report 2026.pdf").forEach { n ->
+                graph.vault.add(File(ctx.cacheDir, n).also { File(home, n).copyTo(it, true) }) {}
+            }
+        }
+        drive(true)
+    }
+
+    /** TeleDrive as it looks to someone who's signed in, without an account. */
+    private fun drive(signedIn: Boolean) = runCatching {
+        val d = graph.teleDrive
+        fun set(name: String, v: Any?) {
+            @Suppress("UNCHECKED_CAST")
+            (d.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(d) as MutableStateFlow<Any?>).value = v
+        }
+        set("_auth", if (signedIn) DriveAuth.Ready("Jane Example", "jane", false) else DriveAuth.NeedsKeys)
+        set("_chat", if (signedIn) DriveChat(1, "Saved Messages", true) else null)
+        fun f(id: Long, name: String, folder: String, size: Long, mime: String) = id to DriveFile(id, id.toInt(), name, folder, size, 1_790_000_000L - id * 90_000, mime, null, name)
+        set("_index", if (signedIn) DriveIndex(mapOf(
+            f(1, "Family video.mp4", "/", 734_003_200, "video/mp4"), f(2, "Tax papers 2026.pdf", "/", 2_411_724, "application/pdf"),
+            f(3, "Backup of the laptop.zip", "/", 1_610_612_736, "application/zip"), f(4, "Mountains.jpg", "/Photos", 4_194_304, "image/jpeg"),
+            f(5, "Song.mp3", "/Music", 8_388_608, "audio/mpeg"), f(6, "Notes.txt", "/", 2_048, "text/plain"),
+        ), local = setOf("/Photos", "/Music", "/Work")) else null)
+    }
+
+    private fun downloads() {
+        val d = graph.downloads; val dir = File(sd, "Download").path; val at = "http://127.0.0.1:${server.port}"
+        server.go()
+        runBlocking {
+            if (d.items.value.isEmpty()) {
+                for (n in listOf("Trail map.pdf", "Songs for the road.zip")) d.add("$at/small/$n", n, dir, 4, d.probe("$at/small/x"))
+                d.add("$at/missing/x", "Old guide.epub", dir, 4, null)
+                settle(2500)
+                val paused = d.add("$at/big/c", "Podcast, all episodes.zip", dir, 4, d.probe("$at/big/c"))
+                settle(1500); d.pause(paused)
+                for (n in listOf("Mountain film 1080p.mp4", "Linux image.iso")) d.add("$at/big/$n", n, dir, 6, d.probe("$at/big/x"))
+            }
+        }
+        settle(1500)
+    }
+
+    /** A web server on the phone itself: the first part of a big file comes quickly, the rest slowly. */
+    private class SlowServer : Thread("slow-server") {
+        private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        val port get() = socket.localPort
+        @Volatile private var still = false
+        fun pause() { still = true }
+        fun go() { still = false }
+        init { isDaemon = true }
+        override fun run() { while (!socket.isClosed) { val s = runCatching { socket.accept() }.getOrNull() ?: return; thread(isDaemon = true) { runCatching { s.use(::serve) } } } }
+        private fun serve(s: Socket) {
+            val r = s.getInputStream().bufferedReader()
+            val first = r.readLine() ?: return
+            val size = if ("/big/" in first) 180L * 1024 * 1024 else 2_500_000L
+            var from = 0L; var to = size - 1; var part = false
+            while (true) {
+                val l = r.readLine() ?: break
+                if (l.isEmpty()) break
+                if (l.startsWith("Range:", true)) { part = true; val (a, b) = l.substringAfter("bytes=").trim().split('-'); from = a.toLong(); if (b.isNotEmpty()) to = minOf(b.toLong(), to) }
+            }
+            val out = s.getOutputStream()
+            if ("/missing/" in first) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); return }
+            val range = if (part) "Content-Range: bytes $from-$to/$size\r\n" else ""
+            out.write(("HTTP/1.1 ${if (part) "206 Partial Content" else "200 OK"}\r\nContent-Type: application/octet-stream\r\nContent-Length: ${to - from + 1}\r\nAccept-Ranges: bytes\r\n${range}ETag: \"tour\"\r\nConnection: close\r\n\r\n").toByteArray())
+            val block = ByteArray(16 * 1024); var left = to - from + 1; val slowFrom = left * (35 + from % 40) / 100
+            while (left > 0) {
+                val n = minOf(left, block.size.toLong()).toInt()
+                out.write(block, 0, n); left -= n
+                if (size > 10_000_000 && left < slowFrom) { sleep(50); while (still) sleep(200) }
+            }
+        }
+    }
+}
