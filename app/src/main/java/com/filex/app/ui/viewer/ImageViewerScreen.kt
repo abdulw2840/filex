@@ -1,5 +1,6 @@
 package com.filex.app.ui.viewer
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -35,9 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.util.Intents
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
@@ -72,7 +75,8 @@ fun ImageViewerScreen(paths: List<String>, startIndex: Int, onClose: () -> Unit)
             val current = paths.getOrNull(pager.currentPage) ?: ""
             Row(
                 // Clear of the status bar, display cutout and side navigation bar (landscape).
-                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+                Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.7f), Color.Black.copy(alpha = 0.45f), Color.Transparent)))
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(bottom = 28.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
