@@ -368,7 +368,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
         is Confirm.Freeze -> AlertDialog(
             onDismissRequest = { confirm = null },
             icon = { Icon(if (c.hide) Icons.Rounded.VisibilityOff else Icons.Rounded.AcUnit, null) },
-            title = { Text("${if (c.hide) "Hide" else "Freeze"} ${names(c.apps)}?", maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
+            title = { Text("${if (c.hide) "Hide" else "Freeze"} ${names(c.apps)}?", maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
                 Text(
                     if (c.hide) "A hidden app can't run, and it disappears from your home screen and from Android's Settings. " +
@@ -396,7 +396,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
         is Confirm.ClearData -> AlertDialog(
             onDismissRequest = { confirm = null },
             icon = { Icon(Icons.Rounded.DeleteSweep, null, tint = cs.error) },
-            title = { Text("Clear data of ${names(c.apps)}?", maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
+            title = { Text("Clear data of ${names(c.apps)}?", maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = { Text("All app data (accounts, settings, databases) is deleted. This can't be undone.") },
             confirmButton = {
                 TextButton(onClick = {
@@ -414,7 +414,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
             AlertDialog(
                 onDismissRequest = { confirm = null },
                 icon = { Icon(Icons.Rounded.Delete, null, tint = cs.error) },
-                title = { Text("Uninstall ${names(c.apps)}?", maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
+                title = { Text("Uninstall ${names(c.apps)}?", maxLines = 2, overflow = TextOverflow.Ellipsis) },
                 text = {
                     Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (c.apps.any { it.system }) Text("System apps are removed for your user only. Restore them any time from \"Hidden\".")
@@ -917,7 +917,7 @@ private fun ActionRow(
                 null -> Text(hint, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             }
         }
-        if (working) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.5.dp)
+        if (working) androidx.compose.material3.LoadingIndicator(Modifier.size(28.dp))
         else Icon(Icons.Rounded.ChevronRight, null, tint = cs.onSurfaceVariant.copy(alpha = 0.5f))
     }
 }

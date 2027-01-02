@@ -168,7 +168,7 @@ private fun Progress(t: TaskState) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val p = t.progress
         if (t.loading && p != null) androidx.compose.material3.LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-        else androidx.compose.material3.LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+        else BusyIndicator(Modifier.fillMaxWidth())
         if (t.loading) androidx.compose.foundation.layout.Row {
             Text(
                 "${Format.size(t.doneBytes)} / ${Format.size(t.totalBytes)}" + if (t.speedText.isEmpty()) "" else " · ${t.speedText}",
