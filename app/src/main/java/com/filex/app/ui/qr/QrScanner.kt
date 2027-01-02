@@ -173,7 +173,8 @@ fun QrScanner(title: String, hint: String, onClose: () -> Unit, accept: (String)
                 CameraFrames(controller, onReady = { hasTorch = it }, onError = { cameraError = it }, onText = ::found)
                 Finder()
                 Surface(
-                    color = if (problem != null) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = com.filex.app.ui.theme.LocalSolid.current.run { if (problem != null) errorContainer else surfaceContainerHigh },
+                    contentColor = MaterialTheme.colorScheme.run { if (problem != null) onErrorContainer else onSurface },
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp).fillMaxWidth(),
                 ) {
