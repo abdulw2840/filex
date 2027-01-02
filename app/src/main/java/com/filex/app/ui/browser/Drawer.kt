@@ -95,6 +95,7 @@ import androidx.compose.ui.unit.dp
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.fs.StorageRoot
 import com.filex.app.util.Format
+import kotlinx.coroutines.launch
 
 @Composable
 fun BrowserDrawer(
@@ -149,10 +150,21 @@ fun BrowserDrawer(
 
     // The sheet stays composed while closed: only look at what changes (ROOT/SHIZUKU, running tools) while it's on screen.
     var drawerVisible by remember { mutableStateOf(false) }
+    // Back closes it, instead of going up a folder behind it; a back swipe pulls it along a little first.
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val pull = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.activity.compose.PredictiveBackHandler(enabled = drawer.targetValue == androidx.compose.material3.DrawerValue.Open) { events ->
+        try {
+            events.collect { pull.snapTo(it.progress) }
+            // Apart from this handler: it's switched off as soon as the menu starts to close, and would stop that halfway.
+            scope.launch { drawer.close(); pull.snapTo(0f) }
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            scope.launch { pull.animateTo(0f) }
+            throw e
+        }
+    }
     ModalDrawerSheet(
-        // Back closes it, instead of going up a folder behind it.
-        drawerState = drawer,
-        modifier = Modifier.widthIn(max = 320.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)).wallpaper(),
+        modifier = Modifier.widthIn(max = 320.dp).graphicsLayer { translationX = -pull.value * 28.dp.toPx() }.clip(androidx.compose.foundation.shape.RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)).wallpaper(),
         drawerContainerColor = com.filex.app.ui.common.wallpaperContainer(MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {

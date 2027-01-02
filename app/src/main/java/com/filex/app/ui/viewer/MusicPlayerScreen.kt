@@ -1,5 +1,8 @@
 package com.filex.app.ui.viewer
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.filex.app.ui.common.scrolls
 import com.filex.app.ui.common.wallpaper
 import android.content.ComponentName
@@ -16,7 +19,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -238,36 +240,35 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
             }
         }
 
-        Column(
-            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            // Decoded off the main thread and scaled to ~1000 px: embedded covers can be 3000 px (36 MB), which
-            // stuttered every song change.
-            val artState = androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, meta.artworkData, meta.artworkUri) {
-                value = meta.artworkData?.let { d ->
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                        runCatching {
-                            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                            BitmapFactory.decodeByteArray(d, 0, d.size, o)
-                            var sample = 1
-                            while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= 1000) sample *= 2
-                            BitmapFactory.decodeByteArray(d, 0, d.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-                        }.getOrNull()
-                    }
+        // Decoded off the main thread and scaled to ~1000 px: embedded covers can be 3000 px (36 MB), which
+        // stuttered every song change.
+        val artState = androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, meta.artworkData, meta.artworkUri) {
+            value = meta.artworkData?.let { d ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    runCatching {
+                        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(d, 0, d.size, o)
+                        var sample = 1
+                        while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= 1000) sample *= 2
+                        BitmapFactory.decodeByteArray(d, 0, d.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                    }.getOrNull()
                 }
             }
-            val art = artState.value
-            Box(
-                Modifier.weight(1f, fill = false).widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1f)
-                    .clip(RoundedCornerShape(32.dp)).background(cs.tertiaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else Icon(Icons.Rounded.MusicNote, null, Modifier.size(120.dp), tint = cs.onTertiaryContainer)
+        }
+        val art = artState.value
+        // As large as there's room for: on a short screen the height decides.
+        val cover: @Composable (Modifier) -> Unit = { m ->
+            androidx.compose.foundation.layout.BoxWithConstraints(m, contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(minOf(maxWidth, maxHeight, 360.dp)).clip(RoundedCornerShape(32.dp)).background(cs.tertiaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Icon(Icons.Rounded.MusicNote, null, Modifier.fillMaxSize(0.34f), tint = cs.onTertiaryContainer)
+                }
             }
-
+        }
+        val controls: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
             Column(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
@@ -369,6 +370,15 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
                     leadingIcon = { Icon(Icons.Rounded.Bedtime, null, Modifier.size(AssistChipDefaults.IconSize)) },
                 )
                 IconButton(onClick = { c.seekTo(c.currentPosition + 10_000) }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds") }
+            }
+        }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 28.dp)) {
+            if (maxWidth > maxHeight) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
+                cover(Modifier.weight(0.8f).fillMaxHeight().padding(vertical = 12.dp))
+                Column(Modifier.weight(1.2f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) { controls() }
+            } else Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
+                cover(Modifier.weight(1f, fill = false).fillMaxWidth())
+                controls()
             }
         }
     }

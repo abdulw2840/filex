@@ -668,7 +668,9 @@ private fun MainTopBar(
                 val counts = when {
                     state.loading -> "Loading…"
                     state.error != null -> null
-                    else -> "${Format.count(state.folderCount, "folder")}, ${Format.count(state.fileCount, "file")}"
+                    else -> listOfNotNull(
+                        Format.count(state.folderCount, "folder").takeIf { state.folderCount > 0 }, Format.count(state.fileCount, "file").takeIf { state.fileCount > 0 },
+                    ).joinToString(", ").ifEmpty { "Empty" }
                 }
                 // Three lines don't fit a floating bar, nor any bar with large fonts: what's free stands behind the counts there,
                 // as far as there's room (the side menu shows it too).
