@@ -99,6 +99,8 @@ data class TaskState(
 interface TaskContext {
     fun setTotals(items: Int, bytes: Long)
     fun progressBytes(n: Long)
+    /** Bytes an earlier try left behind (a resumed download): done, but not counted as speed. Negative = they have to come again. */
+    fun alreadyThere(n: Long) = progressBytes(n)
     /** Marks one item finished. */
     fun step(name: String)
     /** Changes the status line without counting an item. */

@@ -220,6 +220,16 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
     private class Meter(private val ctx: TaskContext) {
         private var last = 0L
         fun to(now: Long) { if (now > last) { ctx.progressBytes(now - last); last = now } }
+        fun startAt(now: Long) { if (now > last) { ctx.alreadyThere(now - last); last = now } }
+    }
+
+    /** Downloads [f], counted on top of [before]. The first report holds what an earlier try left behind. */
+    private suspend fun fetch(f: DriveFile, m: Meter, before: Long = 0): File {
+        var first = true
+        return drive.download(f) { got ->
+            if (first) m.startAt(before + got) else m.to(before + got)
+            first = false
+        }
     }
 
     /**
@@ -258,7 +268,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
                 status(f.name)
                 try {
                     dir.mkdirs()
-                    val cached = drive.download(f) { got -> m.to(before + got) }
+                    val cached = fetch(f, m, before)
                     val target = freeName(dir, f.name)
                     copyAtomically(cached, target)
                     saved += target.path
@@ -289,8 +299,7 @@ class DriveTasks(private val app: Context, private val drive: TeleDrive, private
         return ops.custom(OpKind.DOWNLOAD, f.name, null, origin = "teledrive") {
             setTotals(1, f.size)
             dir.mkdirs()
-            val m = Meter(this)
-            val cached = drive.download(f) { got -> m.to(got) }
+            val cached = fetch(f, Meter(this))
             copyAtomically(cached, out)
             drive.forget(f)
             step(f.name)

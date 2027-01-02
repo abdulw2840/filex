@@ -253,7 +253,7 @@ class Downloads(context: Context, private val ops: OperationManager, private val
         fun snapshot() = synchronized(parts) { parts.map { Segment(it.start, it.end, it.got.get()) } }
         fun progressNow() = synchronized(parts) { parts.sumOf { it.got.get() } }
         var reported = progressNow()
-        task.progressBytes(reported)
+        task.alreadyThere(reported)
         // Keeps Wi-Fi at full speed while the screen is off (the CPU is already kept awake by the task service).
         val wifi = wifiLock()
         try {

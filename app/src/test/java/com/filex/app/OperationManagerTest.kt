@@ -4,6 +4,7 @@ import com.filex.app.core.fs.LocalFileSystem
 import com.filex.app.core.fs.NaturalOrder
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.ops.ConflictChoice
+import com.filex.app.core.ops.OpKind
 import com.filex.app.core.ops.OperationManager
 import com.filex.app.core.ops.TaskState
 import com.filex.app.core.ops.TaskStatus
@@ -11,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -125,6 +127,21 @@ class OperationManagerTest {
         assertEquals("A", File(root, "dst/d/a.txt").readText())
         assertEquals("B", File(root, "dst/d/b.txt").readText())
         assertFalse(File(root, "src/d").exists())
+    }
+
+    @Test fun resumedBytesAreNoSpeed() {
+        val had = 1_000_000_000L
+        var speed = -1L
+        val t = run {
+            ops.custom(OpKind.DOWNLOAD, "big.iso", null) {
+                setTotals(1, had * 2)
+                alreadyThere(had)
+                repeat(15) { delay(100); progressBytes(10_000) }
+                speed = ops.tasks.value.single().speed
+            }
+        }
+        assertEquals(had + 150_000, t.doneBytes)
+        assertTrue("$speed B/s", speed in 1..1_000_000)
     }
 
     @Test fun pathHelpers() {

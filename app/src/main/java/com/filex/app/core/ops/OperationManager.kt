@@ -278,6 +278,11 @@ class OperationManager(
             publish(force = true)
         }
         override fun progressBytes(n: Long) = addBytes(n)
+        @Synchronized
+        override fun alreadyThere(n: Long) {
+            speedBytes += n
+            addBytes(n)
+        }
         override fun step(name: String) = itemDone(name)
         @Synchronized
         override fun status(text: String) {

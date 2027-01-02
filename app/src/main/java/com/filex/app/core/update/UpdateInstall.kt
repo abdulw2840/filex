@@ -106,15 +106,16 @@ object UpdateInstall {
         task.setTotals(1, r.apkSize)
         var shown = 0L
         fun show(total: Long) { task.progressBytes(total - shown); shown = total }
+        fun startAt(total: Long) { task.alreadyThere(total - shown); shown = total }
         if (apk.isFile) {
-            if (whole(apk, r)) { show(apk.length()); return apk }
+            if (whole(apk, r)) { startAt(apk.length()); return apk }
             apk.delete()
         }
         var tries = 0
         while (true) {
             val before = part.length()
             try {
-                fetch(url, part, r.apkSize, ::show)
+                fetch(url, part, r.apkSize, ::startAt, ::show)
                 break
             } catch (e: IOException) {
                 // Cancelling closes the connection, which looks like an error here.
@@ -139,7 +140,7 @@ object UpdateInstall {
     }
 
     /** Goes on where [part] ends; what's there already isn't fetched again. */
-    private suspend fun fetch(url: String, part: File, size: Long, show: (Long) -> Unit) = coroutineScope {
+    private suspend fun fetch(url: String, part: File, size: Long, startAt: (Long) -> Unit, show: (Long) -> Unit) = coroutineScope {
         val conn = URL(url).openConnection() as HttpURLConnection
         // A read that hangs is ended at once when the update is cancelled.
         val guard = launch { try { awaitCancellation() } finally { runCatching { conn.disconnect() } } }
@@ -161,7 +162,7 @@ object UpdateInstall {
                 code >= 500 || code == 429 -> throw IOException("error $code")
                 else -> throw Refused("GitHub answered with error $code")
             }
-            show(have)
+            startAt(have)
             conn.inputStream.use { input ->
                 FileOutputStream(part, goesOn).use { out ->
                     val buf = ByteArray(128 * 1024)
