@@ -190,7 +190,7 @@ private fun docWebView(
 
 /** Top bar shared by the document viewers, with in-page find (works without JavaScript). */
 @Composable
-private fun DocTopBar(path: String, subtitle: String?, onClose: () -> Unit, web: WebView?, extra: @Composable () -> Unit = {}) {
+private fun DocTopBar(path: String, subtitle: String?, onClose: () -> Unit, web: WebView?, title: String = PathUtils.name(path), extra: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     var finding by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -206,7 +206,7 @@ private fun DocTopBar(path: String, subtitle: String?, onClose: () -> Unit, web:
             navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
             title = {
                 Column {
-                    Text(PathUtils.name(path), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                     Text(subtitle ?: com.filex.app.core.fs.StorageRoots.shown(PathUtils.parent(path) ?: ""), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall)
                 }
             },
@@ -299,7 +299,9 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
     Scaffold(
         modifier = Modifier.softWallpaper(), containerColor = com.filex.app.ui.common.softWallpaperContainer(),
         topBar = {
-            DocTopBar(path, book?.let { listOfNotNull(it.title, it.author).joinToString(" · ") }, onClose, web) {
+            // A book has a name of its own, and somebody wrote it.
+            val name = PathUtils.name(path)
+            DocTopBar(path, book?.let { it.author?.ifBlank { null } ?: name }, onClose, web, book?.title?.ifBlank { null } ?: name) {
                 if (book != null) {
                     IconButton(onClick = { showToc = true }) { Icon(Icons.AutoMirrored.Rounded.List, "Contents") }
                     IconButton(onClick = { showLook = true }) { Icon(Icons.Rounded.TextFields, "Text size & theme") }

@@ -435,7 +435,9 @@ private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrSty
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.Button(onClick = { onSave(false) }, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) { ButtonText("Save PNG") }
+            androidx.compose.material3.Button(
+                onClick = { onSave(false) }, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f),
+                colors = com.filex.app.ui.common.heroButtonColors().let { off -> androidx.compose.material3.ButtonDefaults.buttonColors(disabledContainerColor = off.disabledContainerColor, disabledContentColor = off.disabledContentColor) }, contentPadding = PaddingValues(horizontal = 12.dp)) { ButtonText("Save PNG") }
             androidx.compose.material3.Button(onClick = { onSave(true) }, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f), colors = com.filex.app.ui.common.heroButtonColors(), contentPadding = PaddingValues(horizontal = 12.dp)) { ButtonText("SVG") }
             androidx.compose.material3.Button(onClick = onShare, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f), colors = com.filex.app.ui.common.heroButtonColors(), contentPadding = PaddingValues(horizontal = 12.dp)) { ButtonText("Share") }
         }

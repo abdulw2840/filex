@@ -7,6 +7,8 @@ prepare() {
   # Blur behind windows is off on some emulators.
   adb shell settings put global disable_window_blurs 0
   adb shell wm disable-blur 0 || true
+  # No lesson about leaving full screen over the video.
+  adb shell settings put secure immersive_mode_confirmations confirmed
   if [ -n "${FONT:-}" ]; then adb shell settings put system font_scale "$FONT"; fi
   if [ -n "${SIZE:-}" ]; then adb shell wm size "$SIZE"; adb shell wm density "$DENSITY"; fi
   bash .github/scripts/emulator-setup.sh
