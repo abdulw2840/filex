@@ -1,7 +1,6 @@
 package com.filex.app.ui.browser
 
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
@@ -36,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +78,8 @@ import com.filex.app.FilexApp
 import com.filex.app.core.fs.StorageRoot
 import com.filex.app.core.recorder.RecorderService
 import com.filex.app.data.ToolsLayout
+import com.filex.app.ui.common.OptionGrid
+import com.filex.app.ui.theme.Unfold
 import com.filex.app.ui.theme.motionFastEffects
 import com.filex.app.ui.theme.motionFastSpatial
 import com.filex.app.ui.theme.motionSpatial
@@ -132,7 +134,9 @@ private class Geo(val cell: Float, val row: Float, val gap: Float) {
  * arrange: drag moves it, and the handle of the chosen one changes its size. Each layout remembers its own arrangement.
  */
 @Composable
-internal fun ToolBoard(tools: List<Tool>, layout: ToolsLayout, roots: List<StorageRoot>, visible: Boolean) {
+internal fun ToolBoard(
+    tools: List<Tool>, layout: ToolsLayout, roots: List<StorageRoot>, visible: Boolean, arranging: MutableState<Boolean>, onLayout: (ToolsLayout) -> Unit,
+) {
     val live = layout == ToolsLayout.TILES
     val columns = if (live) 3 else 4
     val gap = if (live) 6.dp else 8.dp
@@ -150,7 +154,7 @@ internal fun ToolBoard(tools: List<Tool>, layout: ToolsLayout, roots: List<Stora
     }
     val tilesState = remember(layout) { mutableStateOf(readTiles(prefs.getString(store, "").orEmpty(), default, sizes)) }
     var tiles by tilesState
-    var editing by remember(layout) { mutableStateOf(false) }
+    var editing by arranging
     var chosen by remember(layout) { mutableStateOf<String?>(null) }
     var pressed by remember(layout) { mutableStateOf<String?>(null) }
     var dragged by remember(layout) { mutableStateOf<String?>(null) }
@@ -159,18 +163,15 @@ internal fun ToolBoard(tools: List<Tool>, layout: ToolsLayout, roots: List<Stora
     val byId by rememberUpdatedState(tools.associateBy { it.id })
     val now = toolsNow(roots, visible)
     fun save() = prefs.edit().putString(store, saveTiles(tiles)).apply()
-    fun stop() { editing = false; chosen = null }
-    LaunchedEffect(visible) { if (!visible) stop() }
-    if (editing) BackHandler { stop() }
+    LaunchedEffect(editing) { if (!editing) chosen = null }
+    // A hold starts arranging with the tile already in the air: what goes above the board waits until it's put down,
+    // or the board would slide away under the finger.
+    var panel by remember { mutableStateOf(false) }
+    LaunchedEffect(editing, dragged == null) { if (!editing) panel = false else if (dragged == null) panel = true }
 
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Tools", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = cs.primary)
-        if (editing) {
-            TextButton(onClick = { tiles = default; chosen = null; prefs.edit().remove(store).apply() }) { Text("Reset") }
-            Button(onClick = ::stop) { Text("Done") }
-        } else IconButton(onClick = { editing = true }) { Icon(Icons.Rounded.Edit, "Arrange the tools", Modifier.size(20.dp), tint = cs.onSurfaceVariant) }
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp)) {
+    ToolsHeader(arranging) { tiles = default; chosen = null; prefs.edit().remove(store).apply() }
+    ArrangePanel(panel, layout, "Drag to move. Tap a tile, then pull its handle to resize.", onLayout)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 10.dp)) {
         val density = LocalDensity.current
         val width = maxWidth
         val cell = (width - gap * (columns - 1)) / columns
@@ -320,10 +321,28 @@ internal fun ToolBoard(tools: List<Tool>, layout: ToolsLayout, roots: List<Stora
             }
         }
     }
-    if (editing) Text(
-        "Drag to move. Tap a tile, then pull its handle to resize.",
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
-    )
+}
+
+/** "Tools" with the pencil; while arranging, Reset (if there is something to reset) and Done. */
+@Composable
+internal fun ToolsHeader(arranging: MutableState<Boolean>, onReset: (() -> Unit)?) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Tools", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = cs.primary)
+        if (arranging.value) {
+            if (onReset != null) TextButton(onClick = onReset) { Text("Reset") }
+            Button(onClick = { arranging.value = false }) { Text("Done") }
+        } else IconButton(onClick = { arranging.value = true }) { Icon(Icons.Rounded.Edit, "Arrange the tools", Modifier.size(20.dp), tint = cs.onSurfaceVariant) }
+    }
+}
+
+/** While arranging: the three layouts to choose from (the same choice as in Settings), and how moving works. */
+@Composable
+internal fun ArrangePanel(visible: Boolean, layout: ToolsLayout, hint: String, onLayout: (ToolsLayout) -> Unit) = Unfold(visible) {
+    Column(Modifier.padding(top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OptionGrid(ToolsLayout.entries.map { it to it.label }, layout, columns = 3, onPick = onLayout)
+        Text(hint, Modifier.fillMaxWidth().padding(horizontal = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
 }
 
 /** What the tools are doing, read only while the menu is open. */

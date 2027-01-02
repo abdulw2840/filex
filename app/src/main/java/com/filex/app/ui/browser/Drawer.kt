@@ -124,6 +124,7 @@ fun BrowserDrawer(
     /** Settings → Theme button: light/dark beside Settings. */
     themeButton: Boolean = false,
     toolsLayout: com.filex.app.data.ToolsLayout = com.filex.app.data.ToolsLayout.TILES,
+    onToolsLayout: (com.filex.app.data.ToolsLayout) -> Unit = {},
     onRemoveFolder: (String) -> Unit = {},
 ) {
     var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
@@ -271,8 +272,14 @@ fun BrowserDrawer(
                     Tool("terminal", Icons.Rounded.Terminal, "Terminal", "Terminal", "Command line", onTerminal),
                 )),
             )
-            if (toolsLayout == com.filex.app.data.ToolsLayout.GROUPS) { Section("Tools"); ToolGroups(groups) }
-            else ToolBoard(groups.flatMap { it.tools }, toolsLayout, roots, drawerVisible)
+            val arranging = remember { mutableStateOf(false) }
+            androidx.compose.runtime.LaunchedEffect(drawerVisible) { if (!drawerVisible) arranging.value = false }
+            if (arranging.value) androidx.activity.compose.BackHandler { arranging.value = false }
+            if (toolsLayout == com.filex.app.data.ToolsLayout.GROUPS) {
+                ToolsHeader(arranging, onReset = null)
+                ArrangePanel(arranging.value, toolsLayout, "Hold and drag a tool or a whole group to move it.", onToolsLayout)
+                ToolGroups(groups)
+            } else ToolBoard(groups.flatMap { it.tools }, toolsLayout, roots, drawerVisible, arranging, onToolsLayout)
 
             Spacer(Modifier.height(16.dp))
         }

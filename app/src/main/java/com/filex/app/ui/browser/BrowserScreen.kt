@@ -271,6 +271,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                 onToggleTheme = themeSwitch,
                 themeButton = settings.themeButton,
                 toolsLayout = settings.toolsLayout,
+                onToolsLayout = { vm.setToolsLayout(it) },
                 vaultHidden = remember(drawer.isOpen) { (context.applicationContext as FilexApp).graph.vault.hiddenFromMenu },
                 onRemoveFolder = { vm.toggleBookmark(it) })
         },
