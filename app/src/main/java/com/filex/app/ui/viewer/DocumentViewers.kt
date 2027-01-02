@@ -1,17 +1,12 @@
 package com.filex.app.ui.viewer
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -21,7 +16,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
@@ -39,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,6 +46,7 @@ import com.filex.app.core.text.TextFiles
 import com.filex.app.util.Format
 import com.filex.app.util.Intents
 import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownTypography
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -103,6 +97,15 @@ private fun Status(modifier: Modifier, res: Result<String>?, ok: @Composable (St
     }
 }
 
+/** Headings in the sizes of the rest of the app; the library's own begin at 57 sp. */
+@Composable
+private fun headings() = MaterialTheme.typography.run {
+    markdownTypography(
+        h1 = headlineMedium.copy(fontWeight = FontWeight.Bold), h2 = headlineSmall.copy(fontWeight = FontWeight.Bold), h3 = titleLarge.copy(fontWeight = FontWeight.SemiBold),
+        h4 = titleMedium.copy(fontWeight = FontWeight.Bold), h5 = titleSmall.copy(fontWeight = FontWeight.Bold), h6 = titleSmall,
+    )
+}
+
 /**
  * Markdown rendered natively. The file is split into blocks rendered lazily, so even
  * multi-MB documents open instantly; the source view is a lazy list of lines too.
@@ -128,8 +131,11 @@ fun MarkdownViewerScreen(path: String, onClose: () -> Unit, onEdit: () -> Unit) 
                 val list = chunks
                 if (list == null) Box(m, contentAlignment = Alignment.Center) { LoadingIndicator() }
                 // Selection per block: one SelectionContainer around a LazyColumn loses it as blocks scroll away.
-                else LazyColumn(m.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
-                    items(list.size) { i -> SelectionContainer { Markdown(list[i], modifier = Modifier.fillMaxWidth()) } }
+                else {
+                    val letters = headings()
+                    LazyColumn(m.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+                        items(list.size) { i -> SelectionContainer { Markdown(list[i], typography = letters, modifier = Modifier.fillMaxWidth()) } }
+                    }
                 }
             }
         }

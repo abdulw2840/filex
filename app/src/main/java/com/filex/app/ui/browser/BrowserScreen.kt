@@ -812,7 +812,7 @@ private fun PasteBar(clip: Clip, onCancel: () -> Unit, onPaste: () -> Unit) {
                         Text("Open a folder, then paste", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2)
                     }
                     Spacer(Modifier.width(8.dp))
-                    Button(onClick = onPaste, contentPadding = PaddingValues(horizontal = 18.dp)) { Text("Paste here", maxLines = 1) }
+                    Button(onClick = onPaste, contentPadding = PaddingValues(horizontal = 18.dp)) { com.filex.app.ui.common.ButtonText("Paste here") }
                 }
             }
         }

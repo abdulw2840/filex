@@ -2,6 +2,7 @@ package com.filex.app.ui.viewer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,10 +49,10 @@ fun TableGrid(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val widths = remember(rows, header, columns) {
+    val widths = remember(rows, header, columns, density.fontScale) {
         (0 until columns).map { c ->
             val chars = maxOf(header.getOrNull(c)?.length ?: 0, rows.asSequence().take(300).map { it.getOrNull(c)?.length ?: 0 }.maxOrNull() ?: 0)
-            (chars * 8 + 24).coerceIn(56, 320).dp
+            (chars * 8 * density.fontScale + 24).coerceIn(56f, 320f).dp
         }
     }
     // Filtering runs off the main thread after a short pause in typing; the previous result stays on screen meanwhile.
@@ -66,27 +67,33 @@ fun TableGrid(
     val labelChars = remember(rows) { if (rows.isEmpty()) 1 else maxOf(rowLabel(0).length, rowLabel(rows.lastIndex).length) }
     val numW = with(density) { 12.sp.toDp() } * (labelChars + 2)
     val cs = MaterialTheme.colorScheme
-    Column(modifier) {
+    BoxWithConstraints(modifier) {
+    // Few, narrow columns share the page between them instead of leaving half of it empty; not too far apart, so a row can still be read across.
+    val room = maxWidth - numW - 2.dp
+    val sum = widths.fold(0.dp) { a, b -> a + b }
+    val cols = if (sum > 0.dp && sum < room) (room / sum).coerceAtMost(2.4f).let { f -> widths.map { it * f } } else widths
+    Column(Modifier.fillMaxSize()) {
         if (searching) com.filex.app.ui.common.FindBar(query, onQuery, "Filter rows", onClose)
         Text(
             summary + if (query.isNotBlank()) " · ${if (shown.size == 1) "1 match" else "${shown.size} matches"}" else "",
             style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
         )
-        Row(Modifier.background(cs.secondaryContainer)) {
+        Row(Modifier.fillMaxWidth().background(cs.secondaryContainer)) {
             GridCell("#", numW, bold = true)
-            Row(Modifier.horizontalScroll(h)) { (0 until columns).forEach { c -> GridCell(header.getOrElse(c) { "" }, widths[c], bold = true) } }
+            Row(Modifier.horizontalScroll(h)) { (0 until columns).forEach { c -> GridCell(header.getOrElse(c) { "" }, cols[c], bold = true) } }
         }
         HorizontalDivider()
         LazyColumn(Modifier.fillMaxSize()) {
             itemsIndexed(shown, key = { _, i -> i }) { pos, i ->
                 val r = rows.getOrNull(i) ?: return@itemsIndexed
-                Row(Modifier.background(if (pos % 2 == 1) cs.surfaceContainerLow else androidx.compose.ui.graphics.Color.Transparent)) {
+                Row(Modifier.fillMaxWidth().background(if (pos % 2 == 1) cs.surfaceContainerLow else androidx.compose.ui.graphics.Color.Transparent)) {
                     GridCell(rowLabel(i), numW, dim = true)
-                    Row(Modifier.horizontalScroll(h)) { (0 until columns).forEach { c -> GridCell(r.getOrElse(c) { "" }, widths[c]) } }
+                    Row(Modifier.horizontalScroll(h)) { (0 until columns).forEach { c -> GridCell(r.getOrElse(c) { "" }, cols[c]) } }
                 }
             }
         }
+    }
     }
 }
 

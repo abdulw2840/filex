@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,7 +32,6 @@ import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.CallMerge
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.GridView
@@ -50,7 +47,6 @@ import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.FilterBAndW
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.Image
@@ -59,7 +55,6 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Reorder
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -67,8 +62,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.Tab
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.TextButton
 import com.filex.app.ui.common.TopAppBar
 import com.filex.app.ui.common.FloatingActions
@@ -431,6 +424,6 @@ private class ResultFacts(val files: List<File>, val firstIsDir: Boolean, val fi
 private fun SaveAsDialog(ws: PdfWorkspace, onBrowse: () -> Unit, onDismiss: () -> Unit, onSave: () -> Unit) {
     com.filex.app.ui.common.TaskSheet("Save as", ws.tool.title, onDismiss) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { OutputFields(ws, onBrowse) }
-        com.filex.app.ui.common.SheetActions("Save", ws.nameError() == null, onDismiss, onSave)
+        com.filex.app.ui.common.SheetActions("Save", ws.nameError() == null, onDismiss, onAction = onSave)
     }
 }

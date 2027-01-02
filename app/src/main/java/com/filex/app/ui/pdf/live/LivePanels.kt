@@ -318,7 +318,7 @@ private fun CropPanel(s: LiveSession, stage: LiveStage, head: Head, body: Body) 
     body {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Hint("Drag the edges. What's outside is hidden, not deleted.", Modifier.weight(1f))
-            FilledTonalButton(onClick = { stage.crop = Margins(0f, 0f, 0f, 0f) }, enabled = m.top + m.bottom + m.left + m.right > 0.001f) { Text("Whole page", maxLines = 1) }
+            FilledTonalButton(onClick = { stage.crop = Margins(0f, 0f, 0f, 0f) }, enabled = m.top + m.bottom + m.left + m.right > 0.001f) { com.filex.app.ui.common.ButtonText("Whole page") }
         }
     }
 }
@@ -328,7 +328,7 @@ private fun CropPanel(s: LiveSession, stage: LiveStage, head: Head, body: Body) 
 @Composable
 private fun WatermarkPanel(s: LiveSession, does: LiveActions, head: Head, body: Body) {
     val w = s.doc.watermark
-    if (w == null) { head { FilledTonalButton(onClick = { s.edit { it.copy(watermark = WatermarkSpec()) } }) { Text("Add a watermark", maxLines = 1) } }; return }
+    if (w == null) { head { FilledTonalButton(onClick = { s.edit { it.copy(watermark = WatermarkSpec()) } }) { com.filex.app.ui.common.ButtonText("Add a watermark") } }; return }
     fun set(how: (WatermarkSpec) -> WatermarkSpec) = s.live { d -> d.copy(watermark = d.watermark?.let(how)) }
     fun now(how: (WatermarkSpec) -> WatermarkSpec) { s.edit { d -> d.copy(watermark = d.watermark?.let(how)) } }
     val n = s.doc.pages.size
@@ -346,8 +346,8 @@ private fun WatermarkPanel(s: LiveSession, does: LiveActions, head: Head, body: 
                 }
                 Dots(inks, w.color) { c -> now { it.copy(color = c) } }
             } else Row(Modifier.fillMaxWidth().height(100.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = does.watermarkPicture, modifier = Modifier.weight(1f)) { Text("Another picture", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
-                FilledTonalButton(onClick = { now { it.copy(image = null) } }, modifier = Modifier.weight(1f)) { Text("Text instead", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                FilledTonalButton(onClick = does.watermarkPicture, modifier = Modifier.weight(1f)) { com.filex.app.ui.common.ButtonText("Another picture") }
+                FilledTonalButton(onClick = { now { it.copy(image = null) } }, modifier = Modifier.weight(1f)) { com.filex.app.ui.common.ButtonText("Text instead") }
             }
             1 -> {
                 SlideRow("Visible", percent(w.opacity), w.opacity, 0.05f..1f, s::settle) { v -> set { it.copy(opacity = v) } }
@@ -385,7 +385,7 @@ private fun WatermarkPages(s: LiveSession, w: WatermarkSpec, n: Int) {
 @Composable
 private fun NumbersPanel(s: LiveSession, head: Head, body: Body) {
     val n = s.doc.numbers
-    if (n == null) { head { FilledTonalButton(onClick = { s.edit { it.copy(numbers = LiveNumbers()) } }) { Text("Number the pages", maxLines = 1) } }; return }
+    if (n == null) { head { FilledTonalButton(onClick = { s.edit { it.copy(numbers = LiveNumbers()) } }) { com.filex.app.ui.common.ButtonText("Number the pages") } }; return }
     fun now(how: (LiveNumbers) -> LiveNumbers) { s.edit { d -> d.copy(numbers = d.numbers?.let(how)) } }
     var place by remember { mutableStateOf(true) }
     head { Segments(listOf(Part(true, "Place"), Part(false, "Style")), place) { place = it } }

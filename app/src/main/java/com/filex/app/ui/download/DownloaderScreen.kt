@@ -483,8 +483,8 @@ private fun StoppedCard(d: Download, onRetry: () -> Unit, onNewLink: () -> Unit,
             }
             if (failed) Text(d.error ?: "It failed without saying why", style = MaterialTheme.typography.bodyMedium, color = cs.error, maxLines = 6, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = onRetry, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(18.dp)) { Text(if (failed) "Try again" else "Download again", maxLines = 1) }
-                if (failed) FilledTonalButton(onClick = onNewLink, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(18.dp)) { Text("New link", maxLines = 1) }
+                FilledTonalButton(onClick = onRetry, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(18.dp)) { com.filex.app.ui.common.ButtonText(if (failed) "Try again" else "Download again") }
+                if (failed) FilledTonalButton(onClick = onNewLink, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(18.dp)) { com.filex.app.ui.common.ButtonText("New link") }
             }
         }
     }

@@ -783,21 +783,21 @@ private fun AppDetailsSheet(
             // The everyday actions, big.
             if (installed) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onLaunch, modifier = Modifier.weight(1f).height(52.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Open", maxLines = 1)
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); com.filex.app.ui.common.ButtonText("Open")
                 }
                 FilledTonalButton(onClick = onInfo, modifier = Modifier.weight(1f).height(52.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Icon(Icons.Rounded.Info, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Info", maxLines = 1)
+                    Icon(Icons.Rounded.Info, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); com.filex.app.ui.common.ButtonText("Info")
                 }
                 FilledTonalButton(onClick = onExport, modifier = Modifier.weight(1f).height(52.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                    Icon(Icons.Rounded.Unarchive, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Export", maxLines = 1)
+                    Icon(Icons.Rounded.Unarchive, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); com.filex.app.ui.common.ButtonText("Export")
                 }
             } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onRestore, enabled = root && rows["restore"] != RowState.Working, modifier = Modifier.weight(1f).height(52.dp)) {
                     Icon(if (app.state == AppState.HIDDEN) Icons.Rounded.Visibility else Icons.Rounded.Restore, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp)); Text(if (app.state == AppState.HIDDEN) "Unhide" else "Restore", maxLines = 1)
+                    Spacer(Modifier.width(6.dp)); com.filex.app.ui.common.ButtonText(if (app.state == AppState.HIDDEN) "Unhide" else "Restore")
                 }
                 FilledTonalButton(onClick = onExport, modifier = Modifier.weight(1f).height(52.dp)) {
-                    Icon(Icons.Rounded.Unarchive, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Export APK", maxLines = 1)
+                    Icon(Icons.Rounded.Unarchive, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); com.filex.app.ui.common.ButtonText("Export APK")
                 }
             }
             // Facts as small tiles, two per row.
@@ -959,9 +959,9 @@ private fun TrackersHeader(ui: AppListUi, busy: Boolean, onBlock: (Boolean) -> U
                 }
             }
             if (ui.canBlock) com.filex.app.ui.common.BalancedGrid {
-                Button(onClick = { onBlock(false) }, enabled = ready, modifier = Modifier.heightIn(min = 48.dp)) { Text("Block safe ones", maxLines = 1) }
-                FilledTonalButton(onClick = { askAll = true }, enabled = ready, modifier = Modifier.heightIn(min = 48.dp)) { Text("Block all", maxLines = 1) }
-                TextButton(onClick = onRestore, enabled = !busy) { Text("Unblock everything", maxLines = 1) }
+                Button(onClick = { onBlock(false) }, enabled = ready, modifier = Modifier.heightIn(min = 48.dp)) { com.filex.app.ui.common.ButtonText("Block safe ones") }
+                FilledTonalButton(onClick = { askAll = true }, enabled = ready, modifier = Modifier.heightIn(min = 48.dp)) { com.filex.app.ui.common.ButtonText("Block all") }
+                TextButton(onClick = onRestore, enabled = !busy) { com.filex.app.ui.common.ButtonText("Unblock everything") }
             } else Text(
                 "Blocking needs root (Shizuku started through adb can't change parts of other apps).",
                 style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,

@@ -21,9 +21,6 @@ import androidx.compose.material.icons.rounded.Transform
 import androidx.compose.material.icons.rounded.PhotoSizeSelectLarge
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.animation.animateContentSize
 import com.filex.app.ui.common.pageScroll
 import com.filex.app.ui.common.pane
 import kotlinx.coroutines.sync.withLock
@@ -32,7 +29,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -297,7 +293,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
         Card("What to do") {
             com.filex.app.ui.common.ActionTiles(listOf(
                 com.filex.app.ui.common.TileOption(ImgMode.CONVERT, Icons.Rounded.PhotoSizeSelectLarge, "Resize & convert", "Smaller, or JPG / PNG / WebP; HEIC → JPG"),
-                com.filex.app.ui.common.TileOption(ImgMode.TARGET, Icons.Rounded.Compress, "Fit a size", "Under 500 KB, 1 MB…"),
+                com.filex.app.ui.common.TileOption(ImgMode.TARGET, Icons.Rounded.Compress, "Fit a size", "For upload limits, like 500 KB"),
                 com.filex.app.ui.common.TileOption(ImgMode.CROP, Icons.Rounded.Crop, "Crop & rotate", "Square, turn, mirror"),
                 com.filex.app.ui.common.TileOption(ImgMode.WATERMARK, Icons.Rounded.BrandingWatermark, "Watermark", "Your name on every photo"),
                 com.filex.app.ui.common.TileOption(ImgMode.STITCH, Icons.Rounded.ViewAgenda, "Stitch", "Join into one picture"),

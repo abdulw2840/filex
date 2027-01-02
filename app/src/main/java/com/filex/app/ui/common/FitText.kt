@@ -1,5 +1,7 @@
 package com.filex.app.ui.common
 
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -11,6 +13,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.isSpecified
 
 /** One line that says as much as there's room for: the first of [texts] that fits whole. If none does, the last one is cut. */
 @Composable
@@ -23,6 +26,10 @@ private val SMALLER = listOf(1f, 0.92f, 0.85f, 0.78f)
 @Composable
 fun WholeText(text: String, style: TextStyle, modifier: Modifier = Modifier, color: Color = Color.Unspecified) =
     FirstThatFits(text, SMALLER.map { text to style.copy(fontSize = style.fontSize * it) }, color, modifier)
+
+/** [WholeText] on a button, in the button's own letters. */
+@Composable
+fun ButtonText(text: String) = WholeText(text, LocalTextStyle.current.let { if (it.fontSize.isSpecified) it else MaterialTheme.typography.labelLarge })
 
 @Composable
 private fun FirstThatFits(said: String, choices: List<Pair<String, TextStyle>>, color: Color, modifier: Modifier) = Layout(

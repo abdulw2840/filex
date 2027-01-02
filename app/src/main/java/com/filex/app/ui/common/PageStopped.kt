@@ -76,7 +76,7 @@ private fun Notice(title: String, body: String, button: String, onClick: () -> U
         Button(onClick = onClick) {
             Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(button, maxLines = 1)
+            ButtonText(button)
         }
     }
 }

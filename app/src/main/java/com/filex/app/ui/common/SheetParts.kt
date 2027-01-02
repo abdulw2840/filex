@@ -109,8 +109,8 @@ fun InfoSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit
 @Composable
 fun SheetActions(action: String, enabled: Boolean, onCancel: () -> Unit, cancel: String = "Cancel", onAction: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onCancel, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(cancel, maxLines = 1) }
-        Button(onClick = onAction, enabled = enabled, modifier = Modifier.weight(2f).heightIn(min = 52.dp)) { Text(action, maxLines = 1) }
+        TextButton(onClick = onCancel, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { ButtonText(cancel) }
+        Button(onClick = onAction, enabled = enabled, modifier = Modifier.weight(2f).heightIn(min = 52.dp)) { ButtonText(action) }
     }
 }
 

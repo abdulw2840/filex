@@ -1,9 +1,11 @@
 package com.filex.app.ui.qr
 
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.widthIn
+import com.filex.app.ui.common.ButtonText
 import com.filex.app.ui.common.pageScroll
 import com.filex.app.ui.common.showSaved
 import com.filex.app.ui.common.wallpaper
@@ -96,6 +98,7 @@ import com.filex.app.core.qr.QrStyle
 import com.filex.app.core.qr.QrType
 import com.filex.app.ui.common.FilePickerDialog
 import com.filex.app.ui.common.FolderPickerDialog
+import com.filex.app.util.Format
 import com.filex.app.util.Intents
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import kotlinx.coroutines.Dispatchers
@@ -377,6 +380,19 @@ private fun ReadButton(icon: ImageVector, title: String, hint: String, modifier:
     }
 }
 
+/** What a phone does when it scans one. */
+private fun QrType.does() = when (this) {
+    QrType.TEXT -> "Shows your text when scanned"
+    QrType.URL -> "Opens a website when scanned"
+    QrType.WIFI -> "Joins your Wi-Fi when scanned"
+    QrType.CONTACT -> "Saves a contact when scanned"
+    QrType.EMAIL -> "Starts an email when scanned"
+    QrType.PHONE -> "Calls a number when scanned"
+    QrType.SMS -> "Starts a message when scanned"
+    QrType.LOCATION -> "Opens a place on the map when scanned"
+    QrType.EVENT -> "Adds an event when scanned"
+}
+
 @Composable
 private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrStyle, type: QrType, problem: String?, most: androidx.compose.ui.unit.Dp?, onSave: (Boolean) -> Unit, onShare: () -> Unit) {
     val cs = MaterialTheme.colorScheme
@@ -390,7 +406,7 @@ private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrSty
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(type.label, style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                Text(if (payload == null) (problem ?: "Fill in the details below") else "Ready · ${payload.length} characters", style = MaterialTheme.typography.labelLarge, color = cs.onPrimaryContainer.copy(alpha = 0.8f))
+                Text(if (payload == null) type.does() else "Ready · ${Format.count(payload.length, "character")}", style = MaterialTheme.typography.labelLarge, color = cs.onPrimaryContainer.copy(alpha = 0.8f))
             }
         }
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -413,15 +429,15 @@ private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrSty
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = errorText, modifier = Modifier.padding(16.dp))
                     else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Rounded.QrCode2, null, Modifier.size(72.dp), tint = hintText)
-                        Text(if (payload == null) (problem ?: "Fill in the fields below") else "Drawing…", color = hintText, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp))
+                        Text(if (payload == null) (problem ?: "Fill in the details below") else "Drawing…", color = hintText, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 12.dp))
                     }
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.Button(onClick = { onSave(false) }, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f)) { Text("Save PNG", maxLines = 1) }
-            androidx.compose.material3.FilledTonalButton(onClick = { onSave(true) }, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f)) { Text("SVG", maxLines = 1) }
-            androidx.compose.material3.FilledTonalButton(onClick = onShare, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f)) { Text("Share", maxLines = 1) }
+            androidx.compose.material3.Button(onClick = { onSave(false) }, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) { ButtonText("Save PNG") }
+            androidx.compose.material3.FilledTonalButton(onClick = { onSave(true) }, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) { ButtonText("SVG") }
+            androidx.compose.material3.FilledTonalButton(onClick = onShare, enabled = payload != null && preview?.isSuccess == true, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) { ButtonText("Share") }
         }
       }
     }
