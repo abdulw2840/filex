@@ -1,20 +1,12 @@
 package com.filex.app.ui.viewer
 
-import androidx.compose.ui.graphics.asImageBitmap
-
 import android.content.pm.ActivityInfo
 import android.net.Uri
-import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.OptIn
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,16 +15,11 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,10 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -58,7 +43,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -81,6 +65,7 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
     var isPlaying by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
     var controls by remember { mutableStateOf(true) }
+    var full by remember { mutableStateOf(false) }
     var playError by remember { mutableStateOf<String?>(null) }
 
     val player = remember {
@@ -139,23 +124,16 @@ fun MediaPlayerScreen(paths: List<String>, startIndex: Int, video: Boolean, onCl
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         this.player = player
-                        setShowNextButton(paths.size > 1)
-                        setShowPreviousButton(paths.size > 1)
-                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> controls = v == View.VISIBLE })
-                        setFullscreenButtonClickListener { full ->
-                            activity?.requestedOrientation =
-                                if (full) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                        }
+                        // Only the picture and its subtitles; what steers it lies over it.
+                        useController = false
                     }
                 },
                 update = { it.keepScreenOn = isPlaying },
             )
-            playError?.let {
-                Text(it, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center).padding(24.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp)).padding(16.dp))
-            }
-            AnimatedVisibility(controls, enter = fadeIn(com.filex.app.ui.theme.motionEffects()), exit = fadeOut(com.filex.app.ui.theme.motionEffects()), modifier = Modifier.align(Alignment.TopCenter)) {
-                TopRow(title, current, onClose, { info = true }, Modifier.background(Color.Black.copy(alpha = 0.45f)).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)))
-            }
+            VideoControls(
+                player, playError, controls, { controls = it }, full,
+                onFull = { full = !full; activity?.requestedOrientation = if (full) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED },
+            ) { TopRow(title, current, onClose, { info = true }, Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(horizontal = 4.dp, vertical = 4.dp)) }
             if (info && current.isNotEmpty()) com.filex.app.ui.common.MediaInfoDialog(current) { info = false }
         }
     }

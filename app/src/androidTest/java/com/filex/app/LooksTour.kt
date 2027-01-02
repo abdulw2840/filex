@@ -305,6 +305,12 @@ class LooksTour {
         }
         page("report") { open(Screen.Settings); tap("About"); tap("Report a problem", 1800); shot("report"); back() }
         page("image") { open(Screen.Images(listOf(File(home, "IMG_0001.jpg").path, File(home, "IMG_0002.jpg").path), 0), 1800); shot("image") }
+        page("video") {
+            val film = File(home, "Documents/By the sea.mp4")
+            if (!film.isFile) runBlocking { com.filex.app.core.media.VideoTools.audioToVideo(ctx, File(home, "Slow morning.wav"), File(home, "IMG_0001.jpg"), film, 30_000) {} }
+            open(Screen.Media(listOf(film.path, film.path), 0, true), 2500); tap("Pause"); shot("video")
+            tap("Playback options"); shot("video-options"); back()
+        }
         page("table") { open(Screen.Table(File(home, "prices.csv").path)); shot("table") }
         page("markdown") { open(Screen.Markdown(File(home, "README.md").path)); shot("markdown") }
         page("recorder") { open(Screen.Recorder); shot("recorder") }
