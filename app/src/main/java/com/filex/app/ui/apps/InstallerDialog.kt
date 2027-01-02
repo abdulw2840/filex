@@ -96,9 +96,10 @@ fun InstallerDialog(path: String, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = com.filex.app.ui.common.windowColor(com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHigh),
             modifier = Modifier.fillMaxWidth(0.9f).widthIn(max = 440.dp),
         ) {
+            com.filex.app.ui.common.BlurBehindWindow()
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 val b = bundle
                 val m = meta

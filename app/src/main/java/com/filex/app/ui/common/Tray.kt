@@ -75,7 +75,7 @@ fun UnderTray(padding: PaddingValues, content: @Composable (PaddingValues) -> Un
     val dir = LocalLayoutDirection.current
     val rest = PaddingValues(start = padding.calculateStartPadding(dir), top = padding.calculateTopPadding(), end = padding.calculateEndPadding(dir))
     val behind = LocalBehind.current
-    val layer = if (LocalLook.current.tray == TrayStyle.GLASS && canBlur) rememberGraphicsLayer() else null
+    val layer = if (canBlur && (LocalLook.current.glass || LocalLook.current.tray == TrayStyle.GLASS)) rememberGraphicsLayer() else null
     DisposableEffect(behind, layer) {
         behind.layer = layer
         onDispose { if (behind.layer === layer) behind.layer = null }
@@ -123,7 +123,7 @@ private fun Pill(items: List<TrayItem>, names: Boolean, style: TrayStyle) {
         }
     }
     // Touches between the buttons must not reach the files behind.
-    if (style == TrayStyle.GLASS) Box(Modifier.fillMaxWidth().glass(shape).pointerInput(Unit) { }) { row() }
+    if (style == TrayStyle.GLASS || LocalLook.current.glass) Box(Modifier.fillMaxWidth().glass(shape).pointerInput(Unit) { }) { row() }
     else Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth()) { row() }
 }
 
@@ -135,8 +135,10 @@ private fun LoneButton(item: TrayItem, names: Boolean, modifier: Modifier) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val corner by animateDpAsState(if (pressed) 12.dp else if (main) 20.dp else 28.dp, motionFastSpatial(), label = "corner")
-    Surface(
-        shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)), color = if (main) cs.primary else cs.surfaceContainerHigh, shadowElevation = 6.dp, modifier = modifier,
+    val shape = RoundedCornerShape(corner.coerceAtLeast(0.dp))
+    if (!main && LocalLook.current.glass) Box(modifier.glass(shape)) { TrayFace(item, names, source, inkOf(item), Modifier.height(56.dp)) }
+    else Surface(
+        shape = shape, color = if (main) cs.primary else cs.surfaceContainerHigh, shadowElevation = 6.dp, modifier = modifier,
     ) { TrayFace(item, names, source, if (main) cs.onPrimary else inkOf(item), Modifier.height(56.dp)) }
 }
 

@@ -403,7 +403,7 @@ private fun LiftedPage(s: LiveSession, stage: LiveStage, held: Lifted) {
 private fun TableButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, danger: Boolean = false, above: Boolean = false, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        onClick, modifier.size(40.dp), shape = CircleShape, color = if (above) cs.surfaceContainerHigh else cs.surface, contentColor = if (danger) cs.error else cs.onSurface,
+        onClick, modifier.size(40.dp), shape = CircleShape, color = if (above) com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHigh else cs.surface, contentColor = if (danger) cs.error else cs.onSurface,
         shadowElevation = if (above) 3.dp else 0.dp,
     ) { Box(contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(20.dp)) } }
 }

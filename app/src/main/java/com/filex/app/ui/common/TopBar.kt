@@ -49,12 +49,15 @@ fun TopAppBar(
     colors: TopAppBarColors = TopAppBarDefaults.topAppBarColors(),
 ) {
     val cs = MaterialTheme.colorScheme
-    val own = colors.containerColor
+    // The page shows through the bar in the glass theme.
+    val clear = LocalLook.current.glass && colors.containerColor == cs.surface
+    val own = if (clear) Color.Transparent else colors.containerColor
+    val flat = if (clear) colors.copy(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent) else colors
     // A floating piece stands out from the page; while files are selected it keeps the colour that says so.
     val fill = if (own == cs.secondaryContainer) own else cs.surfaceContainerHigh
     when (LocalLook.current.top) {
-        TopStyle.FLAT -> FlatTopAppBar(title = title, modifier = modifier, navigationIcon = navigationIcon, actions = actions, colors = colors)
-        TopStyle.CENTERED -> CenterAlignedTopAppBar(title = title, modifier = modifier, navigationIcon = navigationIcon, actions = actions, colors = colors)
+        TopStyle.FLAT -> FlatTopAppBar(title = title, modifier = modifier, navigationIcon = navigationIcon, actions = actions, colors = flat)
+        TopStyle.CENTERED -> CenterAlignedTopAppBar(title = title, modifier = modifier, navigationIcon = navigationIcon, actions = actions, colors = flat)
         TopStyle.FLOATING -> Box(modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets).padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 6.dp)) {
             Piece(fill, RoundedCornerShape(28.dp), Modifier.fillMaxWidth()) {
                 Row(Modifier.heightIn(min = 58.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -94,7 +97,7 @@ fun TopAppBar(
 
 @Composable
 private fun Piece(fill: Color, shape: androidx.compose.ui.graphics.Shape, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
-    Surface(shape = shape, color = fill, modifier = modifier, content = content)
+    Surface(shape = shape, color = fill, border = glassEdge(), modifier = modifier, content = content)
 
 /** The bar's icons: a little closer together than usual, since a floating bar has less room for the title. */
 @Composable

@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
@@ -31,9 +32,11 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.filex.app.ui.theme.LocalSolid
 import kotlin.math.ceil
 
 /** Blurring what's drawn needs Android 12. */
+@get:androidx.annotation.ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)
 val canBlur: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
 /** What the bar that floats over a screen knows about the content behind it. One for each screen. */
@@ -86,8 +89,8 @@ internal fun Modifier.keptFor(behind: Behind, layer: GraphicsLayer): Modifier =
 fun Modifier.glass(shape: Shape): Modifier {
     val cs = MaterialTheme.colorScheme
     val behind = LocalBehind.current
-    val page = cs.background
-    val tint = cs.surfaceContainerHigh
+    val back = rememberBackdrop()
+    val tint = LocalSolid.current.surfaceContainerHigh
     val edge = cs.onSurface.copy(alpha = 0.16f)
     val soft = with(LocalDensity.current) { 20.dp.toPx() }
     val blurred = rememberGraphicsLayer()
@@ -101,8 +104,7 @@ fun Modifier.glass(shape: Shape): Modifier {
             val at = from.localPositionOf(to, Offset.Zero)
             blurred.renderEffect = effect
             blurred.record(IntSize(ceil(size.width).toInt(), ceil(size.height).toInt())) {
-                drawRect(page)
-                translate(-at.x, -at.y) { drawLayer(source) }
+                translate(-at.x, -at.y) { back(Size(from.size.width.toFloat(), from.size.height.toFloat())); drawLayer(source) }
             }
             drawLayer(blurred)
             drawRect(tint.copy(alpha = 0.62f))

@@ -29,7 +29,7 @@ class ShareToTeleDriveActivity : ComponentActivity() {
             val settings by graph.settings.settings.collectAsState(Settings())
             FilexTheme(
                 settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }, settings.pureBlack, settings.accent,
-                com.filex.app.ui.theme.Look(settings.trayStyle, settings.topStyle),
+                com.filex.app.ui.theme.Look(settings.trayStyle, settings.topStyle, settings.glass),
             ) {
                 TeleDriveScreen(request, onClose = { finish() })
             }

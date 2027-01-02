@@ -161,6 +161,10 @@ fun QrScanner(title: String, hint: String, onClose: () -> Unit, accept: (String)
                     }
                     IconButton(onClick = { picking = true }) { Icon(Icons.Rounded.Image, "Scan from a picture") }
                 },
+                // The page is black around the camera, whatever the theme: the bar keeps a colour its icons can be read on.
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                    containerColor = com.filex.app.ui.theme.LocalSolid.current.run { if (com.filex.app.ui.theme.LocalLook.current.glass) surfaceContainerLow else surface },
+                ),
             )
         },
     ) { pad ->

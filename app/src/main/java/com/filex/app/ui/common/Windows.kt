@@ -1,0 +1,87 @@
+package com.filex.app.ui.common
+
+import android.view.View
+import android.view.WindowManager
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import com.filex.app.ui.theme.LocalLook
+import com.filex.app.ui.theme.LocalSolid
+import androidx.compose.material3.AlertDialog as PlainAlertDialog
+import androidx.compose.material3.DropdownMenu as PlainDropdownMenu
+import androidx.compose.material3.ModalBottomSheet as PlainModalBottomSheet
+
+// Windows over a page. They take what Material's own take; in the glass theme they let the page through, blurred.
+
+/** The faint light edge of a pane of glass; null without the glass theme. */
+@Composable
+fun glassEdge(): BorderStroke? = if (LocalLook.current.glass) BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)) else null
+
+/** [solid] for a window: see-through only where Android blurs the page behind it, or text over text couldn't be read. */
+@Composable
+fun windowColor(solid: Color): Color {
+    if (!LocalLook.current.glass) return solid
+    val context = LocalContext.current
+    val blurs = remember(context) { canBlur && context.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true }
+    return solid.copy(alpha = if (blurs) 0.76f else 0.97f)
+}
+
+/** Inside a dialog or a sheet: has Android blur what's behind that window. Does nothing without the glass theme. */
+@Composable
+fun BlurBehindWindow() {
+    if (!LocalLook.current.glass || !canBlur) return
+    val view = LocalView.current
+    val reach = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.roundToPx() }
+    DisposableEffect(view, reach) {
+        val window = generateSequence(view.parent) { (it as? View)?.parent }.firstNotNullOfOrNull { (it as? DialogWindowProvider)?.window }
+        if (window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            window.attributes = window.attributes.apply { blurBehindRadius = reach }
+        }
+        onDispose { }
+    }
+}
+
+@Composable
+fun AlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    properties: DialogProperties = DialogProperties(),
+) = PlainAlertDialog(
+    onDismissRequest = onDismissRequest, confirmButton = { BlurBehindWindow(); confirmButton() }, modifier = modifier, dismissButton = dismissButton,
+    icon = icon, title = title, text = text, containerColor = windowColor(LocalSolid.current.surfaceContainerHigh), properties = properties,
+)
+
+@Composable
+fun ModalBottomSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    sheetState: SheetState = rememberModalBottomSheetState(),
+    content: @Composable ColumnScope.() -> Unit,
+) = PlainModalBottomSheet(
+    onDismissRequest = onDismissRequest, modifier = modifier, sheetState = sheetState,
+    containerColor = windowColor(LocalSolid.current.surfaceContainerLow), contentColor = MaterialTheme.colorScheme.onSurface,
+) { BlurBehindWindow(); content() }
+
+/** A menu is small and lies right on a list, so it stays solid. */
+@Composable
+fun DropdownMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = PlainDropdownMenu(
+    expanded = expanded, onDismissRequest = onDismissRequest, modifier = modifier, containerColor = LocalSolid.current.surfaceContainer, border = glassEdge(), content = content,
+)

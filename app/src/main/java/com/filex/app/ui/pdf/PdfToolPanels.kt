@@ -166,7 +166,7 @@ private fun FileListCard(ws: PdfWorkspace, title: String, images: Boolean, onAdd
                 ReorderableItem {
                     val elevation by animateDpAsState(if (dragging) 8.dp else 0.dp, com.filex.app.ui.theme.motionFastSpatial(), label = "lift")
                     Surface(shape = RoundedCornerShape(14.dp), shadowElevation = elevation,
-                        color = if (dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
+                        color = if (dragging) MaterialTheme.colorScheme.primaryContainer else com.filex.app.ui.theme.LocalSolid.current.surfaceContainer) {
                         Row(Modifier.fillMaxWidth().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.DragIndicator, "Drag to reorder", Modifier.draggableHandle().size(48.dp).padding(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("${i + 1}", Modifier.width(22.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -278,7 +278,7 @@ private fun OrganizePanel(ws: PdfWorkspace) {
                     val elevation by animateDpAsState(if (dragging) 10.dp else 0.dp, com.filex.app.ui.theme.motionFastSpatial(), label = "lift")
                     Surface(
                         shape = RoundedCornerShape(14.dp), shadowElevation = elevation,
-                        color = if (dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                        color = if (dragging) MaterialTheme.colorScheme.primaryContainer else com.filex.app.ui.theme.LocalSolid.current.surfaceContainer,
                         modifier = Modifier.longPressDraggableHandle(onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }),
                     ) {
                         Column(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {

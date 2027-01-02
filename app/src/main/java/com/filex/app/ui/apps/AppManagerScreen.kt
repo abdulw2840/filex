@@ -78,17 +78,17 @@ import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AlertDialog
+import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
+import com.filex.app.ui.common.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.filex.app.ui.common.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -198,6 +198,8 @@ fun AppManagerScreen(onClose: () -> Unit) {
     val selecting = ui.selection.isNotEmpty()
     val cs = MaterialTheme.colorScheme
     val pageColor = com.filex.app.ui.common.wallpaperContainer(cs.surface)
+    // Over a picture or soft colours the page has no colour of its own, and the apps would show through the pinned filters.
+    val pinned = if (com.filex.app.ui.common.WallpaperState.on) com.filex.app.ui.theme.LocalSolid.current.surfaceContainerLow.copy(alpha = 0.95f) else pageColor
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     val locate = com.filex.app.ui.common.LocalLocate.current
@@ -277,7 +279,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                         stickyHeader(key = "filters", contentType = "filters") {
                             FilterBar(
                                 ui.filter, ui.counts, ui.trackersScanned, vm::setFilter,
-                                Modifier.fillMaxWidth().background(pageColor).padding(horizontal = 4.dp, vertical = 6.dp),
+                                Modifier.fillMaxWidth().background(pinned, RoundedCornerShape(22.dp)).padding(horizontal = 4.dp, vertical = 6.dp),
                             )
                         }
                         if (ui.filter == AppFilter.TRACKERS) item(key = "trackers", contentType = "trackers") {
@@ -703,7 +705,7 @@ private fun SelectionToolbar(
 ) {
     val cs = MaterialTheme.colorScheme
     var more by remember { mutableStateOf(false) }
-    Surface(shape = RoundedCornerShape(32.dp), color = cs.surfaceContainerHighest, shadowElevation = 8.dp, tonalElevation = 3.dp) {
+    Surface(shape = RoundedCornerShape(32.dp), color = com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHighest, shadowElevation = 8.dp, tonalElevation = 3.dp) {
         Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             ToolbarAction(Icons.Rounded.Unarchive, "Export") { onExport(apps) }
             ToolbarAction(Icons.Rounded.AcUnit, if (apps.isNotEmpty() && apps.all { it.frozen }) "Unfreeze" else "Freeze") { onFreeze(apps) }
@@ -765,7 +767,7 @@ private fun AppDetailsSheet(
     }
     val needsPriv = "Needs root or Shizuku"
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = cs.surfaceContainerLow) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),

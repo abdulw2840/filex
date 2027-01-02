@@ -1631,6 +1631,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setAnimations(v: Boolean) = saveSetting { it.setAnimations(v) }
     fun setOpeningAnimation(v: Boolean) = saveSetting { it.setOpeningAnimation(v) }
     fun setToolsLayout(v: com.filex.app.data.ToolsLayout) = saveSetting { it.setToolsLayout(v) }
+    fun setGlass(v: Boolean) = saveSetting { it.setGlass(v) }
     fun setTrayStyle(v: com.filex.app.data.TrayStyle) = saveSetting { it.setTrayStyle(v) }
     fun setTopStyle(v: com.filex.app.data.TopStyle) = saveSetting { it.setTopStyle(v) }
     fun setThemeButton(v: Boolean) = saveSetting { it.setThemeButton(v) }

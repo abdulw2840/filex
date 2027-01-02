@@ -48,7 +48,7 @@ import java.util.UUID
 @Composable
 fun WebDocumentViewer(path: String, onClose: () -> Unit) {
     val context = LocalContext.current
-    val cs = MaterialTheme.colorScheme
+    val cs = com.filex.app.ui.theme.LocalSolid.current
     val exit by rememberUpdatedState(onClose)
     val locateFn by rememberUpdatedState(com.filex.app.ui.common.LocalLocate.current)
     val locatable = com.filex.app.ui.common.rememberLocatable(path)

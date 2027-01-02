@@ -223,7 +223,7 @@ class MainActivity : ComponentActivity() {
         Thread { runCatching { com.filex.app.util.Shortcuts.signOldPinned(applicationContext) } }.apply { priority = Thread.MIN_PRIORITY }.start()
         setContent {
             val settings by vm.settings.collectAsState()
-            FilexTheme(settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }, settings.pureBlack, settings.accent, com.filex.app.ui.theme.Look(settings.trayStyle, settings.topStyle)) {
+            FilexTheme(settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }, settings.pureBlack, settings.accent, com.filex.app.ui.theme.Look(settings.trayStyle, settings.topStyle, settings.glass)) {
             val motion = remember { motionPrefs.getBoolean("on", true) }.let { early -> if (vm.settingsLoaded) settings.animations else early }
             androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.theme.LocalMotion provides motion) {
             var revealing by remember { mutableStateOf(opening) }
@@ -302,7 +302,7 @@ class MainActivity : ComponentActivity() {
                     com.filex.app.ui.localsend.LocalSendOffers()
                     val leaving by vm.vaultExternal.collectAsState()
                     leaving?.let { p ->
-                        androidx.compose.material3.AlertDialog(
+                        com.filex.app.ui.common.AlertDialog(
                             onDismissRequest = { vm.answerVaultExternal(false) },
                             title = { androidx.compose.material3.Text("Open outside the vault?") },
                             text = {

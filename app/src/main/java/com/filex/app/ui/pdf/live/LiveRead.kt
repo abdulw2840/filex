@@ -46,7 +46,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.filex.app.ui.common.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -264,7 +264,7 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
             LiveNotices(s, Modifier.align(Alignment.BottomCenter).padding(bottom = if (r.chosen != null) 64.dp else 0.dp).then(if (r.alone) Modifier.navigationBarsPadding() else Modifier))
             // Everything one can do with the selected text, floating over the pages.
             if (r.chosen != null) Surface(
-                shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh, shadowElevation = 6.dp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+                shape = RoundedCornerShape(28.dp), color = com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHigh, shadowElevation = 6.dp, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
             ) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { withText { Intents.copyText(context, "PDF text", it, secret = s.fromVault); r.chosen = null } }) { Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Copy") }
@@ -450,7 +450,7 @@ private fun ContentsSheet(s: LiveSession, onDismiss: () -> Unit) {
     }
     if (adding) {
         var title by remember { mutableStateOf("Page ${s.index + 1}") }
-        androidx.compose.material3.AlertDialog(
+        com.filex.app.ui.common.AlertDialog(
             onDismissRequest = { adding = false }, title = { Text("Bookmark page ${s.index + 1}") },
             text = { OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name") }) },
             confirmButton = {

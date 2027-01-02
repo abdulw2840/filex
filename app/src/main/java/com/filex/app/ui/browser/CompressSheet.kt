@@ -1,6 +1,6 @@
 package com.filex.app.ui.browser
 
-import androidx.compose.material3.DropdownMenu
+import com.filex.app.ui.common.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement

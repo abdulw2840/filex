@@ -99,7 +99,7 @@ private class Inks(val page: Color, val line: Color, val bar: Color, val mark: C
 
 @Composable
 private fun Picture(draw: DrawScope.(Inks) -> Unit) {
-    val cs = MaterialTheme.colorScheme
+    val cs = com.filex.app.ui.theme.LocalSolid.current
     val inks = Inks(cs.surface, cs.onSurface.copy(alpha = 0.14f), cs.surfaceContainerHighest, cs.onSurfaceVariant, cs.primary)
     Canvas(Modifier.size(92.dp, 60.dp).clip(RoundedCornerShape(12.dp))) {
         drawRect(inks.page)

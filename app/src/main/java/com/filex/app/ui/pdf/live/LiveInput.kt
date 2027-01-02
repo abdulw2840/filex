@@ -36,14 +36,14 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.InsertPageBreak
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material3.AlertDialog
+import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.filex.app.ui.common.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -114,7 +114,7 @@ internal fun TypingBar(s: LiveSession, id: Long, low: Boolean, modifier: Modifie
     val free = remember(id) { t.wrap == 0f }
     val fresh = remember(id) { t.text.isEmpty() }
     LaunchedEffect(id) { runCatching { focus.requestFocus() } }
-    Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), shadowElevation = 8.dp) {
+    Surface(modifier, color = com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHigh, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), shadowElevation = 8.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (!low) Dots(listOf(0xFF000000, 0xFF1565C0, 0xFFD32F2F, 0xFF2E7D32, 0xFF6A1B9A, 0xFFFFFFFF).map { it.toInt() }, t.color) { s.textColor = it; s.liveReplace(t.copy(color = it)) }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -156,7 +156,7 @@ internal fun AnswerBar(s: LiveSession, from: PageFrom.Pdf, spot: PdfEdits.Spot, 
             keyboardOptions = KeyboardOptions(imeAction = if (spot.field.multiline) ImeAction.Default else ImeAction.Next), keyboardActions = KeyboardActions(onNext = { go(at + 1) }),
         )
     }
-    Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), shadowElevation = 8.dp) {
+    Surface(modifier, color = com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHigh, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), shadowElevation = 8.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = if (low) 6.dp else 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (spot.field.kind == FieldKind.CHOICE) {
                 Text(spot.field.label, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.titleSmall)

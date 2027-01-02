@@ -55,7 +55,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
-import androidx.compose.material3.AlertDialog
+import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
@@ -76,7 +76,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.DropdownMenu
+import com.filex.app.ui.common.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -478,7 +478,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     // it can never sit on top of the question and spin forever.
     val asking by (context.applicationContext as FilexApp).graph.remotePrompt.current.collectAsState()
     if (asking == null) connecting?.let { name ->
-        androidx.compose.material3.AlertDialog(
+        com.filex.app.ui.common.AlertDialog(
             onDismissRequest = {},
             icon = { Icon(Icons.Rounded.Dns, null) },
             title = { Text("Connecting to $name") },
@@ -876,7 +876,7 @@ private fun JumpToPathDialog(current: String, onDismiss: () -> Unit, onGo: (Stri
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
     val go = { text.text.trim().takeIf { it.isNotEmpty() }?.let(onGo) }
-    androidx.compose.material3.AlertDialog(
+    com.filex.app.ui.common.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Jump to path") },
         text = {

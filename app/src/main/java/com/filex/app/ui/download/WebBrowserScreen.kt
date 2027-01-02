@@ -32,6 +32,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.DropdownMenu
+import com.filex.app.ui.common.ModalBottomSheet
+import com.filex.app.ui.common.AlertDialog
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1098,7 +1101,7 @@ private fun AdBlockDialog(ab: com.filex.app.core.download.AdBlock, host: String?
     var allowHere by remember { mutableStateOf(ab.isAllowedSite(host)) }
     var status by remember { mutableStateOf(listStatus(ab)) }
     var busy by remember { mutableStateOf(false) }
-    androidx.compose.material3.AlertDialog(
+    com.filex.app.ui.common.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Ad blocker") },
         text = {

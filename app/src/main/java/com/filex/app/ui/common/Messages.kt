@@ -16,7 +16,7 @@ fun FxSnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) = Sn
     val cs = MaterialTheme.colorScheme
     Snackbar(
         data, shape = RoundedCornerShape(20.dp),
-        containerColor = cs.surfaceContainerHighest, contentColor = cs.onSurface,
+        containerColor = com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHighest, contentColor = cs.onSurface,
         actionColor = cs.primary, actionContentColor = cs.primary, dismissActionContentColor = cs.onSurfaceVariant,
     )
 }

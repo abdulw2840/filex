@@ -96,7 +96,7 @@ internal fun LiveGrid(s: LiveSession, modifier: Modifier = Modifier, onSavePages
                             Box {
                                 Surface(
                                     onClick = { if (picked.isEmpty()) { s.show(p.id, soft = false); s.see(LiveView.EDIT) } else tick(p.id) },
-                                    shape = RoundedCornerShape(10.dp), color = if (on) cs.primaryContainer else cs.surfaceContainerHigh, shadowElevation = lift,
+                                    shape = RoundedCornerShape(10.dp), color = if (on) cs.primaryContainer else com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHigh, shadowElevation = lift,
                                     modifier = Modifier.fillMaxWidth().aspectRatio(0.76f).then(if (on) Modifier.border(3.dp, cs.primary, RoundedCornerShape(10.dp)) else Modifier)
                                         .semantics { contentDescription = "Page ${i + 1}" + if (on) ", chosen" else "" },
                                 ) { SmallPage(s, p, i, Modifier.fillMaxSize().padding(8.dp)) }

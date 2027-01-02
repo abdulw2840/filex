@@ -48,7 +48,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.InsertPageBreak
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material3.AlertDialog
+import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -331,7 +331,7 @@ internal fun LiveNotices(s: LiveSession, modifier: Modifier) {
         enter = slideInVertically(motionSpatial()) { it } + fadeIn(motionEffects()), exit = slideOutVertically(motionSpatial()) { it } + fadeOut(motionEffects()),
     ) {
         val x = shown ?: return@AnimatedVisibility
-        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.onSurface, shadowElevation = 6.dp) {
+        Surface(shape = RoundedCornerShape(24.dp), color = com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.onSurface, shadowElevation = 6.dp) {
             Row(Modifier.padding(start = 18.dp, end = if (x.action != null) 6.dp else 18.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(x.text, Modifier.weight(1f, fill = false).padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
                 if (x.action != null) TextButton(onClick = { s.notice = null; x.run() }) { Text(x.action, color = MaterialTheme.colorScheme.primary) }
@@ -344,7 +344,7 @@ internal fun LiveNotices(s: LiveSession, modifier: Modifier) {
 private fun Busy(text: String) {
     // Nothing under it can be touched meanwhile.
     Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }, contentAlignment = Alignment.Center) {
-        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp, modifier = Modifier.padding(32.dp)) {
+        Surface(shape = RoundedCornerShape(24.dp), color = com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHigh, shadowElevation = 6.dp, modifier = Modifier.padding(32.dp)) {
             Row(Modifier.padding(horizontal = 22.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 LoadingIndicator(Modifier.size(32.dp)); Spacer(Modifier.width(14.dp)); Text(text, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
             }

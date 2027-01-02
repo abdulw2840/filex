@@ -382,7 +382,7 @@ private fun Viewer(path: String, onClose: () -> Unit, onLive: (page: Int) -> Uni
             }
             // Copy / select page / share, floating over the pages while text is selected.
             if (selection != null) Surface(
-                shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp,
+                shape = RoundedCornerShape(28.dp), color = com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHigh, shadowElevation = 6.dp,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
             ) {
                 Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -541,7 +541,7 @@ internal fun PdfPasswordDialog(name: String, error: String?, checking: Boolean, 
     // What was wrong with the last one says nothing about what's typed now.
     var typed by remember(error, checking) { mutableStateOf(false) }
     val wrong = error.takeIf { !typed }
-    androidx.compose.material3.AlertDialog(
+    com.filex.app.ui.common.AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(androidx.compose.material.icons.Icons.Rounded.Lock, null) },
         title = { Text("Password required") },

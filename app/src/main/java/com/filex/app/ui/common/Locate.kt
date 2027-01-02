@@ -71,7 +71,7 @@ fun MoreMenu(path: String?, items: List<MoreItem>) {
     if (all.isEmpty()) return
     androidx.compose.foundation.layout.Box {
         IconButton(onClick = { open = true }) { Icon(androidx.compose.material.icons.Icons.Rounded.MoreVert, "More") }
-        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+        com.filex.app.ui.common.DropdownMenu(open, { open = false }) {
             all.forEach { m ->
                 androidx.compose.material3.DropdownMenuItem(
                     text = { androidx.compose.material3.Text(m.label) },

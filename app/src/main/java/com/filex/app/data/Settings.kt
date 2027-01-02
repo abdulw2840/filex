@@ -56,6 +56,8 @@ data class Settings(
     /** A light/dark button beside Settings in the side menu. */
     val themeButton: Boolean = false,
     val toolsLayout: ToolsLayout = ToolsLayout.TILES,
+    /** Cards, bars and windows are see-through, over soft colours. */
+    val glass: Boolean = false,
     val trayStyle: TrayStyle = TrayStyle.PILL,
     val topStyle: TopStyle = TopStyle.FLAT,
     val dualPane: Boolean = true,
@@ -100,6 +102,7 @@ class SettingsRepository(private val context: Context) {
         val opening = booleanPreferencesKey("opening_animation")
         val themeButton = booleanPreferencesKey("theme_button")
         val toolsLayout = stringPreferencesKey("tools_layout")
+        val glass = booleanPreferencesKey("glass")
         val trayStyle = stringPreferencesKey("tray_style")
         val topStyle = stringPreferencesKey("top_style")
         val dual = booleanPreferencesKey("dual_pane")
@@ -134,6 +137,7 @@ class SettingsRepository(private val context: Context) {
         openingAnimation = this[K.opening] ?: false,
         themeButton = this[K.themeButton] ?: false,
         toolsLayout = enumOr(this[K.toolsLayout], ToolsLayout.TILES),
+        glass = this[K.glass] ?: false,
         trayStyle = enumOr(this[K.trayStyle], TrayStyle.PILL),
         topStyle = enumOr(this[K.topStyle], TopStyle.FLAT),
         dualPane = this[K.dual] ?: true,
@@ -200,7 +204,7 @@ class SettingsRepository(private val context: Context) {
             "confirm_delete" to 'b', "remember_folders" to 'b', "colors_from_picture" to 'b', "wallpaper_alpha" to 'f',
             "sort_by" to 's', "sort_asc" to 'b', "folders_first" to 'b', "bookmarks" to 'S', "fuzzy_search" to 'b',
             "pure_black" to 'b', "animations" to 'b', "opening_animation" to 'b', "theme_button" to 'b', "tools_layout" to 's', "accent" to 's',
-            "tray_style" to 's', "top_style" to 's',
+            "tray_style" to 's', "top_style" to 's', "glass" to 'b',
         )
     }
 
@@ -217,6 +221,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAnimations(v: Boolean) = context.store.edit { it[K.animations] = v }
     suspend fun setOpeningAnimation(v: Boolean) = context.store.edit { it[K.opening] = v }
     suspend fun setToolsLayout(v: ToolsLayout) = context.store.edit { it[K.toolsLayout] = v.name }
+    suspend fun setGlass(v: Boolean) = context.store.edit { it[K.glass] = v }
     suspend fun setTrayStyle(v: TrayStyle) = context.store.edit { it[K.trayStyle] = v.name }
     suspend fun setTopStyle(v: TopStyle) = context.store.edit { it[K.topStyle] = v.name }
     suspend fun setThemeButton(v: Boolean) = context.store.edit { it[K.themeButton] = v }

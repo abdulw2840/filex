@@ -79,6 +79,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
                 com.filex.app.ui.common.FxLabel("Theme")
                 com.filex.app.ui.common.OptionGrid(ThemeMode.entries.map { it to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.themeMode) { vm.setTheme(it) }
                 Toggle("Pure black", "True black backgrounds in dark mode, for AMOLED screens", s.pureBlack, vm::setPureBlack)
+                Toggle("Glass", "See-through cards, bars and windows over soft colors. What's behind the button bar and windows is blurred if the phone can do that.", s.glass, vm::setGlass)
                 BarStyles(s, vm)
                 com.filex.app.ui.common.FxLabel("Tools in the side menu")
                 com.filex.app.ui.common.OptionGrid(com.filex.app.data.ToolsLayout.entries.map { it to it.label }, s.toolsLayout, columns = 3) { vm.setToolsLayout(it) }
@@ -205,7 +206,7 @@ private fun VaultSettings() {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     }
     ask?.let { on ->
-        androidx.compose.material3.AlertDialog(
+        com.filex.app.ui.common.AlertDialog(
             onDismissRequest = { ask = null },
             icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Lock, null) },
             title = { Text(if (on) "Lock the vault to this phone?" else "Remove the phone lock?") },
@@ -407,7 +408,7 @@ private fun BackupSettings() {
                 java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(f.parse(c.saved)!!)
             }.getOrDefault(c.saved)
         }
-        androidx.compose.material3.AlertDialog(
+        com.filex.app.ui.common.AlertDialog(
             onDismissRequest = { if (!restoring) pending = null },
             icon = { Icon(Icons.Rounded.SettingsBackupRestore, null) },
             title = { Text(androidx.compose.ui.res.pluralStringResource(R.plurals.backup_confirm_title, c.count, c.count)) },
