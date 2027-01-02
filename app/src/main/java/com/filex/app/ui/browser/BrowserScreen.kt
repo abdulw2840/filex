@@ -487,7 +487,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     // ---- Dialogs
     when (val d = dialog) {
         null -> Unit
-        is BrowserDialog.Checksum -> ChecksumDialog(d.item.path) { dialog = null }
+        is BrowserDialog.Checksum -> ChecksumSheet(d.item.path) { dialog = null }
         is BrowserDialog.Tools -> ToolsDialog(d.items, vm) { dialog = null }
         is BrowserDialog.BatchRename -> BatchRenameDialog(d.items.map { it.path }, { dialog = null }) { dialog = null; vm.batchRename(it) }
         BrowserDialog.New -> NewItemDialog({ dialog = null }, onFolder = { vm.createFolder(it); dialog = null }, onFile = { vm.createFile(it); dialog = null })
@@ -507,7 +507,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             onConfirm = { vm.transferTo(d.move, d.dest); dialog = null },
             onClipboard = { vm.clipSelection(d.move); dialog = null },
         )
-        is BrowserDialog.Properties -> PropertiesDialog((context.applicationContext as FilexApp).graph.fs, d.items) { dialog = null }
+        is BrowserDialog.Properties -> PropertiesSheet((context.applicationContext as FilexApp).graph.fs, d.items) { dialog = null }
         is BrowserDialog.Compress -> CompressSheet(d.items, if (dual) vm.otherPane.path.takeUnless { it.contains("!/") } else null, vm.recycleBinEnabled == true, { dialog = null }) { opts ->
             vm.compressWith(d.items.map { it.path }, opts); dialog = null
         }

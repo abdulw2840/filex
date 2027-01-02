@@ -196,7 +196,9 @@ class LooksTour {
                 File(home, "Documents/notes.txt").apply { writeText("Older.\n"); setLastModified(1_780_000_000_000L) }
                 pick("notes.txt"); ui { vm.transferTo(false, File(home, "Documents").path) }; settle(1500); shot("conflict"); tap("Stop")
             }
-            page("properties") { pick("Annual report 2026.pdf"); tap("Properties"); shot("properties"); back() }
+            page("properties") { pick("IMG_0001.jpg"); tap("Properties"); shot("properties"); tap("Change"); shot("permissions"); back(); back() }
+            page("properties-folder") { pick("Documents"); tap("More"); tap("Properties"); shot("properties-folder"); back() }
+            page("checksum") { pick("notes.txt"); tap("More"); tap("Checksum"); shot("checksum"); back() }
             page("tools") { pick("notes.txt"); tap("More tools"); shot("tools"); back() }
             page("dock-names") { runBlocking { graph.settings.setDockNames(true) }; pick("Camera", "backup.zip"); shot("dock-names"); runBlocking { graph.settings.setDockNames(false) } }
             page("dock-dual") { runBlocking { graph.settings.setDualPane(true) }; settle(700); pick("IMG_0001.jpg"); shot("dock-dual"); runBlocking { graph.settings.setDualPane(false) } }

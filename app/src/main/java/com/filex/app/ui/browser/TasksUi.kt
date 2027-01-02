@@ -1,16 +1,15 @@
 package com.filex.app.ui.browser
 
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import com.filex.app.ui.common.BalancedGrid
+import com.filex.app.ui.common.Fact
+import com.filex.app.ui.common.FactPair
 import com.filex.app.ui.common.JoinedRow
 import com.filex.app.ui.common.Surface
-import com.filex.app.ui.common.fieldColor
 import com.filex.app.ui.common.scrolls
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -97,10 +96,10 @@ fun ConflictDialog(
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("in " + com.filex.app.core.fs.StorageRoots.shown(req.targetDir), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Rival("Coming in", req.sourceIsDir, req.sourceSize, req.sourceModified, newer = age > 2000, left = true, Modifier.weight(1f).fillMaxHeight())
-                    Rival("Already there", req.targetIsDir, req.targetSize, req.targetModified, newer = age < -2000, left = false, Modifier.weight(1f).fillMaxHeight())
-                }
+                FactPair(
+                    Fact("Coming in", if (req.sourceIsDir) "Folder" else Format.size(req.sourceSize), Format.date(req.sourceModified).ifEmpty { null }, mark = if (age > 2000) "Newer" else null),
+                    Fact("Already there", if (req.targetIsDir) "Folder" else Format.size(req.targetSize), Format.date(req.targetModified).ifEmpty { null }, mark = if (age < -2000) "Newer" else null),
+                )
                 if (folders) Text("Merging puts both together. Files with the same name are asked about.", style = MaterialTheme.typography.bodySmall)
                 JoinedRow(
                     Icons.Rounded.DoneAll, "Do this for all conflicts",
@@ -118,21 +117,6 @@ fun ConflictDialog(
             }
         },
     )
-}
-
-/** One of the two: how big it is and from when. */
-@Composable
-private fun Rival(label: String, folder: Boolean, size: Long, modified: Long, newer: Boolean, left: Boolean, modifier: Modifier) {
-    val cs = MaterialTheme.colorScheme
-    val l = if (left) 20.dp else 5.dp; val r = if (left) 5.dp else 20.dp
-    Surface(shape = RoundedCornerShape(topStart = l, bottomStart = l, topEnd = r, bottomEnd = r), color = fieldColor(), modifier = modifier) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-            Text(if (folder) "Folder" else Format.size(size), style = MaterialTheme.typography.titleMedium)
-            if (modified > 0) Text(Format.date(modified), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-            if (newer) Text("Newer", style = MaterialTheme.typography.labelLarge, color = cs.primary)
-        }
-    }
 }
 
 @Composable

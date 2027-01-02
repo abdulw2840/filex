@@ -54,7 +54,7 @@ internal fun SelectionSheet(items: List<FileItem>, send: List<SheetAction>, grou
             Modifier.sheetSides().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Head(items)
+            FilesHead(items)
             BalancedGrid(columns = send.size.coerceAtLeast(1)) { send.forEach { a -> Big(a) { onDismiss(); a.run() } } }
             groups.filter { it.actions.isNotEmpty() }.forEach { g ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -69,14 +69,15 @@ internal fun SelectionSheet(items: List<FileItem>, send: List<SheetAction>, grou
     }
 }
 
+/** What's selected: icon, name and [line], which is the size when nothing else is said. */
 @Composable
-private fun Head(items: List<FileItem>) {
+internal fun FilesHead(items: List<FileItem>, line: String? = null) {
     val cs = MaterialTheme.colorScheme
     val one = items.singleOrNull()
     val size = items.filter { !it.isDirectory }.sumOf { it.size.coerceAtLeast(0) }
     val folders = items.count { it.isDirectory }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (one != null && !one.isDirectory) FileIcon(one, 44.dp, true)
+        if (one != null && (!one.isDirectory || com.filex.app.core.fs.RemotePaths.isServerRoot(one.path))) FileIcon(one, 44.dp, true)
         else Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(cs.secondaryContainer), contentAlignment = Alignment.Center) {
             Icon(if (one != null) Icons.Rounded.Folder else Icons.Rounded.Layers, null, tint = cs.onSecondaryContainer)
         }
@@ -88,6 +89,7 @@ private fun Head(items: List<FileItem>) {
             )
             Text(
                 when {
+                    line != null -> line
                     one != null && one.isDirectory -> "Folder"
                     one != null -> Format.size(one.size)
                     else -> listOfNotNull(

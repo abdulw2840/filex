@@ -71,16 +71,20 @@ fun AlertDialog(
     text = text?.let { { OwnWindow { CompositionLocalProvider(LocalFieldColor provides MaterialTheme.colorScheme.surfaceContainerHighest, content = it) } } }, containerColor = windowColor(LocalSolid.current.surfaceContainerHigh), properties = properties,
 )
 
-/** [behindBar]: what scrolls in it runs on behind the navigation bar, and leaves room for that at its own end. */
+/**
+ * [behindBar]: what scrolls in it runs on behind the navigation bar, and leaves room for that at its own end.
+ * [swipes]: off for a window in which a lot can be lost by a swipe that was meant for the list in it.
+ */
 @Composable
 fun ModalBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     sheetState: SheetState = rememberModalBottomSheetState(),
     behindBar: Boolean = false,
+    swipes: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) = PlainModalBottomSheet(
-    onDismissRequest = onDismissRequest, modifier = modifier, sheetState = sheetState,
+    onDismissRequest = onDismissRequest, modifier = modifier, sheetState = sheetState, sheetGesturesEnabled = swipes, dragHandle = if (swipes) ({ BottomSheetDefaults.DragHandle() }) else null,
     contentWindowInsets = { BottomSheetDefaults.modalWindowInsets.let { if (behindBar) it.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) else it } },
     containerColor = windowColor(LocalSolid.current.surfaceContainerLow), contentColor = MaterialTheme.colorScheme.onSurface,
 ) { BlurBehindWindow(); OwnWindow { content() } }

@@ -2,14 +2,13 @@ package com.filex.app.ui.common
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.fs.StorageRoot
@@ -30,7 +29,7 @@ internal fun PickerPlaces(path: String, top: Boolean, onUp: () -> Unit, onGo: (S
     }
     val atTop = top || path == "/" || path == StorageRoots.internal || StorageRoots.driveOf(path)?.first == path
     BackHandler(enabled = !atTop, onBack = onUp)
-    if (roots.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (roots.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         items(roots, key = { it.path }) { r ->
             FxChip(r.label, PathUtils.isSameOrInside(path, r.path)) { onGo(r.path) }
         }

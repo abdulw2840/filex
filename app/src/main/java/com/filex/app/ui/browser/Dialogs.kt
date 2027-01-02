@@ -3,26 +3,15 @@ package com.filex.app.ui.browser
 import androidx.compose.material.icons.rounded.DeleteForever
 import com.filex.app.ui.common.JoinedRow
 import com.filex.app.ui.common.scrolls
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.NoteAdd
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Fingerprint
 import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.FilledField
@@ -31,30 +20,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.filex.app.core.fs.FileItem
-import com.filex.app.core.fs.FileSystem
-import com.filex.app.core.fs.FileTypes
 import com.filex.app.core.fs.PathUtils
-import com.filex.app.core.ops.TreeMeasure
-import com.filex.app.core.ops.TreeStats
 import com.filex.app.util.Format
-import com.filex.app.util.Intents
 
 /** Everything the browser can pop up. One at a time. */
 sealed interface BrowserDialog {
@@ -208,102 +188,6 @@ fun TransferDialog(
     )
 }
 
-@Composable
-fun PropertiesDialog(fs: FileSystem, items: List<FileItem>, onDismiss: () -> Unit) {
-    // A saved server: its address and settings, never a walk through everything stored on it.
-    items.singleOrNull()?.takeIf { com.filex.app.core.fs.RemotePaths.isServerRoot(it.path) }?.let { ServerPropertiesDialog(it, onDismiss); return }
-    val measured = remember(items) { items.filterNot { com.filex.app.core.fs.RemotePaths.isServerRoot(it.path) || com.filex.app.core.fs.RemotePaths.isServerList(it.path) } }
-    var stats by remember(items) { mutableStateOf<TreeStats?>(null) }
-    var done by remember(items) { mutableStateOf(false) }
-    LaunchedEffect(items) {
-        stats = null; done = false
-        TreeMeasure.measure(fs, measured) { stats = it }
-        done = true
-    }
-    val single = items.singleOrNull()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(single?.name ?: "${items.size} items", maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-        text = {
-            SelectionContainer {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (single != null) {
-                        // On a server: the address to use elsewhere (sftp://…), and where it is in filex.
-                        com.filex.app.core.fs.RemotePaths.url(single.path)?.let { Prop("Address", it) } ?: run {
-                            Prop("Location", com.filex.app.core.fs.StorageRoots.shown(PathUtils.parent(single.path) ?: "/"))
-                            Prop("Path", single.path)
-                        }
-                        Prop("Type", if (single.isDirectory) "Folder" else FileTypes.mimeOf(single))
-                        Prop("Modified", Format.fullDate(single.lastModified))
-                        com.filex.app.ui.browser.PermissionsProp(single)
-                    } else {
-                        Prop("Location", com.filex.app.core.fs.StorageRoots.shown(PathUtils.parent(items.firstOrNull()?.path ?: "") ?: "/"))
-                    }
-                    val s = stats
-                    val sizeText = if (s == null) "Calculating…" else
-                        "${Format.size(s.bytes)} (${"%,d".format(s.bytes)} bytes)" + if (!done) " …" else ""
-                    Prop("Size", sizeText)
-                    if (s != null && (single == null || single.isDirectory)) {
-                        Prop("Contains", "${s.files} files, ${(s.folders - items.count { it.isDirectory }).coerceAtLeast(0)} folders")
-                    }
-                    if (s != null && s.unread > 0) Prop("Not counted", if (s.unread == 1) "1 folder that couldn't be read" else "${s.unread} folders that couldn't be read")
-                    // Pictures, videos and music: resolution, camera, duration, location…
-                    if (single != null && !single.isDirectory && !single.path.contains("!/") && !com.filex.app.core.fs.RemotePaths.isInside(single.path)) {
-                        val media by androidx.compose.runtime.produceState<List<com.filex.app.core.media.MediaInfo.Section>>(emptyList(), single.path) {
-                            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                com.filex.app.core.media.MediaInfo.details(single.path).drop(1)
-                            }
-                        }
-                        media.forEach { com.filex.app.ui.common.InfoSection(it) }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
-}
-
-/** A saved server's details (from the list of servers): no connection is made to show them. */
-@Composable
-private fun ServerPropertiesDialog(item: FileItem, onDismiss: () -> Unit) {
-    val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph
-    val id = com.filex.app.core.fs.RemotePaths.split(item.path)?.first
-    val servers by graph.remoteStore.servers.collectAsState()
-    val s = servers.firstOrNull { it.id == id }
-    val connected by androidx.compose.runtime.produceState(false, id) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { id != null && id in graph.remoteFs.connected() }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Dns, null) },
-        title = { Text(s?.title ?: item.name, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-        text = {
-            SelectionContainer {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (s == null) Text("This server isn't saved any more.")
-                    else {
-                        Prop("Address", s.baseUrl())
-                        Prop("Type", s.protocol.label)
-                        Prop("User", if (s.protocol.isFtp && s.anonymous) "anonymous" else s.user.ifEmpty { "-" })
-                        Prop("Start folder", s.startPath.ifBlank { "The server's home folder" })
-                        Prop("Status", if (connected) "Connected" else "Not connected")
-                        s.trusted?.let { Prop(if (s.protocol == com.filex.app.core.net.RemoteProtocol.SFTP) "Host key" else "Certificate", it) }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
-}
-
-@Composable
-private fun Prop(label: String, value: String) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        Text(value, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
 /** Everything the Compress dialog can set. */
 data class CompressOptions(
     val name: String,
@@ -327,23 +211,6 @@ data class CompressOptions(
     /** A folder chosen in the sheet; null = the current pane (or the other pane). */
     val outputDir: String? = null,
 )
-
-@Composable
-private fun Section(t: String) = Text(t, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-
-@Composable
-private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable { onChange(!checked) }.padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        androidx.compose.material3.Switch(checked, onCheckedChange = onChange)
-    }
-}
 
 @Composable
 fun PasswordDialog(archive: String, error: String?, checking: Boolean, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
@@ -370,114 +237,5 @@ fun PasswordDialog(archive: String, error: String?, checking: Boolean, onDismiss
         },
         confirmButton = { TextButton(onClick = { onConfirm(password) }, enabled = password.isNotEmpty() && !checking) { Text("Unlock") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-/** CRC32 / MD5 / SHA-1 / SHA-256 / SHA-512 of a file, with "paste a checksum to verify". */
-@Composable
-fun ChecksumDialog(path: String, onDismiss: () -> Unit) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val file = remember(path) { java.io.File(path) }
-    // Files filex can't read directly (on a server, root-only, inside an archive) are read through the file layer.
-    val layer = remember { (ctx.applicationContext as com.filex.app.FilexApp).graph.fs }
-    var done by remember(path) { mutableStateOf(0L) }
-    var results by remember(path) { mutableStateOf<Map<String, String>?>(null) }
-    var error by remember(path) { mutableStateOf<String?>(null) }
-    // Size read once, off the main thread (was File.length() on every recomposition).
-    val fileSize by androidx.compose.runtime.produceState(0L, path) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { if (!path.contains("!/") && file.canRead()) file.length() else layer.stat(path)?.size ?: 0L }.getOrDefault(0L)
-        }
-    }
-    var compare by remember {
-        // Pre-fill from the clipboard when it holds something that looks like a checksum.
-        val clip = runCatching {
-            (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-                .primaryClip?.getItemAt(0)?.text?.toString()?.trim()
-        }.getOrNull()
-        mutableStateOf(clip?.takeIf { it.length in 8..128 && it.all { c -> c.isLetterOrDigit() } }.orEmpty())
-    }
-    LaunchedEffect(path) {
-        results = null; error = null; done = 0L
-        try {
-            results = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                kotlinx.coroutines.runInterruptible {
-                    // Closing the dialog stops the reading (it used to go on to the end of a big file in the background).
-                    val stop = { Thread.currentThread().isInterrupted }
-                    if (!path.contains("!/") && file.canRead()) com.filex.app.core.util.Checksums.compute(file, { done = it }, stop)
-                    else com.filex.app.core.util.Checksums.compute(layer.openRead(path), { done = it }, stop)
-                }
-            }
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            error = e.message ?: "Couldn't read the file"
-        }
-    }
-    val cs = MaterialTheme.colorScheme
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Fingerprint, null) },
-        title = { Text("Checksum") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${PathUtils.name(path)} · ${Format.size(fileSize)}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                val r = results
-                when {
-                    error != null -> Text(error!!, color = cs.error)
-                    r == null -> {
-                        val p = if (fileSize > 0) (done.toFloat() / fileSize).coerceIn(0f, 1f) else 0f
-                        androidx.compose.material3.LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-                        Text("Reading… ${Format.size(done)}", style = MaterialTheme.typography.labelSmall)
-                    }
-                    else -> {
-                        val matched = com.filex.app.core.util.Checksums.match(r, compare)
-                        FilledField(
-                            compare, { compare = it.trim() }, singleLine = true,
-                            label = { Text("Verify: paste a checksum") },
-                            trailingIcon = if (compare.isNotEmpty()) ({
-                                androidx.compose.material3.IconButton(onClick = { compare = "" }) {
-                                    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Clear")
-                                }
-                            }) else null,
-                            shape = MaterialTheme.shapes.large,
-                            modifier = Modifier.fillMaxWidth(),
-                            supportingText = {
-                                if (compare.isNotBlank()) Text(
-                                    if (matched != null) "Matches $matched. The file is intact." else "Doesn't match. The file differs or is damaged.",
-                                    color = if (matched != null) cs.tertiary else cs.error,
-                                )
-                            },
-                        )
-                        r.forEach { (algo, value) ->
-                            val hit = algo == matched
-                            com.filex.app.ui.common.Surface(
-                                shape = MaterialTheme.shapes.large,
-                                color = if (hit) cs.tertiaryContainer else cs.surfaceContainerHighest,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Row(Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(algo, style = MaterialTheme.typography.labelLarge, color = if (hit) cs.onTertiaryContainer else cs.primary)
-                                            if (hit) androidx.compose.material3.Icon(
-                                                androidx.compose.material.icons.Icons.Rounded.CheckCircle, "Match",
-                                                tint = cs.tertiary, modifier = Modifier.padding(start = 6.dp).size(16.dp),
-                                            )
-                                        }
-                                        SelectionContainer {
-                                            Text(value, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 2.dp))
-                                        }
-                                    }
-                                    androidx.compose.material3.IconButton(onClick = { Intents.copyText(ctx, algo, value); Intents.toast(ctx, "$algo copied") }) {
-                                        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.ContentCopy, "Copy $algo", modifier = Modifier.size(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }

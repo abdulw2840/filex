@@ -1,13 +1,33 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import com.filex.app.core.archive.ArchivePaths
 import com.filex.app.ui.common.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,6 +43,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.filex.app.core.apps.RootShell
 import com.filex.app.core.fs.FileItem
+import com.filex.app.ui.common.Fact
+import com.filex.app.ui.common.FxSwitchRow
+import com.filex.app.ui.common.JoinedRow
+import com.filex.app.ui.common.fieldColor
+import com.filex.app.ui.theme.motionFastEffects
+import com.filex.app.ui.theme.motionFastSpatial
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -118,27 +144,24 @@ object Perms {
     }
 }
 
+/** Who may do what with [item], as a line of its properties; its button opens the window that changes it. */
 @Composable
-fun PermissionsProp(item: FileItem) {
+fun permissionsFact(item: FileItem): Fact {
     var mode by remember(item.path) { mutableStateOf<Int?>(null) }
     var editing by remember(item.path) { mutableStateOf(false) }
     val useRoot = rootSetting()
     val remote = remoteFor(item.path)
-    androidx.compose.runtime.LaunchedEffect(item.path) {
+    LaunchedEffect(item.path) {
         mode = withContext(Dispatchers.IO) { if (remote != null) remote.mode(item.path) else Perms.read(item.path, useRoot) }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Permissions", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Text((mode?.let(Perms::text) ?: if (remote != null) "The server doesn't say" else ((if (item.canRead) "r" else "-") + (if (item.canWrite) "w" else "-"))) + if (item.isSymlink) "  symlink" else "",
-                style = MaterialTheme.typography.bodyMedium, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-            // A link has no permissions of its own: what's shown and changed is the file it points to.
-            if (item.isSymlink) Text("Shows and changes the file this link points to", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (mode != null && !com.filex.app.core.archive.ArchivePaths.isInside(item.path)) TextButton(onClick = { editing = true }) { Text("Change") }
-    }
     if (editing) mode?.let { m -> PermissionsDialog(item, m, { editing = false }) { mode = it; editing = false } }
+    val known = mode
+    return Fact(
+        "Permissions", if (known != null) Perms.text(known) else if (remote != null) "The server doesn't say" else (if (item.canRead) "r" else "-") + (if (item.canWrite) "w" else "-"),
+        // A link has no permissions of its own: what's shown and changed is the file it points to.
+        note = if (item.isSymlink) "Of the file this link points to" else null, mono = known != null || remote == null,
+        end = if (known != null && !ArchivePaths.isInside(item.path)) ({ TextButton(onClick = { editing = true }) { Text("Change") } }) else null,
+    )
 }
 
 /** The servers' file layer for a path on a server (its permissions are read and set there), else null. */
@@ -168,32 +191,34 @@ private fun PermissionsDialog(item: FileItem, start: Int, onDismiss: () -> Unit,
         onDismissRequest = onDismiss,
         title = { Text("Permissions") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("", Modifier.weight(1f))
-                    listOf("Read", "Write", "Run").forEach { Text(it, Modifier.width(56.dp), style = MaterialTheme.typography.labelMedium) }
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(Perms.text(mode), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Spacer(Modifier.weight(1.25f))
+                    listOf("Read", "Write", "Run").forEach {
+                        Text(it, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1)
+                    }
                 }
                 listOf("Owner" to 6, "Group" to 3, "Others" to 0).forEach { (who, shift) ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(who, Modifier.weight(1f))
-                        intArrayOf(4, 2, 1).forEach { bit ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(who, Modifier.weight(1.25f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false)
+                        listOf("read" to 4, "write" to 2, "run" to 1).forEach { (what, bit) ->
                             val mask = bit shl shift
-                            Row(Modifier.width(56.dp)) {
-                                Checkbox(mode and mask != 0, { on -> mode = if (on) mode or mask else mode and mask.inv() })
-                            }
+                            Allow(mode and mask != 0, "$who: $what", Modifier.weight(1f)) { on -> mode = if (on) mode or mask else mode and mask.inv() }
                         }
                     }
                 }
+                Spacer(Modifier.height(4.dp))
                 // setuid / setgid / sticky.
-                listOf("Set user ID" to 0x800, "Set group ID" to 0x400, "Sticky" to 0x200).forEach { (label, mask) ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(mode and mask != 0, { on -> mode = if (on) mode or mask else mode and mask.inv() })
-                        Text(label, style = MaterialTheme.typography.bodyMedium)
-                    }
+                var special by remember { mutableStateOf(start and 0xE00 != 0) }
+                JoinedRow(Icons.Rounded.Tune, "Special", "Set user ID, set group ID, sticky", first = true, last = true, open = special, onClick = { special = !special }) {
+                    listOf(
+                        Triple("Set user ID", "Runs with the rights of its owner", 0x800), Triple("Set group ID", "Runs with the rights of its group", 0x400),
+                        Triple("Sticky", "In a folder: everyone can delete only their own files", 0x200),
+                    ).forEach { (label, hint, mask) -> FxSwitchRow(label, hint, mode and mask != 0) { on -> mode = if (on) mode or mask else mode and mask.inv() } }
                 }
                 if (item.isSymlink) Text("This is a link: the change applies to the file it points to.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(Perms.text(mode), fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
@@ -220,4 +245,17 @@ private fun PermissionsDialog(item: FileItem, start: Int, onDismiss: () -> Unit,
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** One right: a tick and color when it's given. */
+@Composable
+private fun Allow(on: Boolean, label: String, modifier: Modifier, onChange: (Boolean) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (on) cs.primaryContainer else fieldColor(), motionFastEffects(), label = "bg")
+    val corner by animateDpAsState(if (on) 22.dp else 12.dp, motionFastSpatial(), label = "corner")
+    Box(
+        modifier.clip(RoundedCornerShape(corner.coerceAtLeast(0.dp))).background(bg).toggleable(on, role = Role.Checkbox, onValueChange = onChange)
+            .semantics { contentDescription = label }.height(44.dp),
+        contentAlignment = Alignment.Center,
+    ) { if (on) Icon(Icons.Rounded.Check, null, Modifier.size(20.dp), tint = cs.onPrimaryContainer) }
 }
