@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.luminance
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -398,12 +399,16 @@ private fun LiftedPage(s: LiveSession, stage: LiveStage, held: Lifted) {
     }
 }
 
+/** What lies on the table beside the paper: lighter than the table, in both themes. */
+@Composable
+private fun onTable(): Color = MaterialTheme.colorScheme.let { if (it.surface.luminance() < 0.5f) it.secondaryContainer else it.surface }
+
 /** A round button that lies on the table next to the paper: quiet, so the page is what's seen first. [above]: it can be over the paper too. */
 @Composable
 private fun TableButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, danger: Boolean = false, above: Boolean = false, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        onClick, modifier.size(40.dp), shape = CircleShape, color = if (above) com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHigh else cs.surface, contentColor = if (danger) cs.error else cs.onSurface,
+        onClick, modifier.size(40.dp), shape = CircleShape, color = if (above) com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHigh else onTable(), contentColor = if (danger) cs.error else cs.onSurface,
         shadowElevation = if (above) 3.dp else 0.dp,
     ) { Box(contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(20.dp)) } }
 }
@@ -429,7 +434,7 @@ private fun PageButtons(s: LiveSession, stage: LiveStage, page: LivePage) {
             TableButton(Icons.AutoMirrored.Rounded.RotateRight, "Rotate page $at") { s.turnPages(setOf(page.id)) }
             TableButton(Icons.Rounded.AutoFixHigh, "Enhance page $at") { s.start(LiveTool.ENHANCE) }
         }
-        Surface(onClick = { s.see(LiveView.PAGES) }, shape = CircleShape, color = cs.surface, contentColor = cs.onSurface) {
+        Surface(onClick = { s.see(LiveView.PAGES) }, shape = CircleShape, color = onTable(), contentColor = cs.onSurface) {
             Row(Modifier.height(40.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.GridView, "Pages", Modifier.size(18.dp))
                 Text("$at of ${s.doc.pages.size}", style = MaterialTheme.typography.labelLarge, maxLines = 1)

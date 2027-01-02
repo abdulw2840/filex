@@ -112,7 +112,7 @@ fun AlertDialog(
     text: (@Composable () -> Unit)? = null,
     properties: DialogProperties = DialogProperties(),
 ) = PlainAlertDialog(
-    onDismissRequest = onDismissRequest, confirmButton = { BlurBehindWindow(); confirmButton() }, modifier = modifier, dismissButton = dismissButton,
+    onDismissRequest = onDismissRequest, confirmButton = { BlurBehindWindow(); OwnWindow { InDialog(confirmButton) } }, modifier = modifier, dismissButton = dismissButton?.let { { OwnWindow { InDialog(it) } } },
     icon = icon.takeIf { title == null }, title = title?.let { { OwnWindow { InDialog { WindowTitle(icon, it) } } } },
     text = text?.let { { OwnWindow { InDialog(it) } } }, containerColor = dialogColor(), properties = properties,
 )

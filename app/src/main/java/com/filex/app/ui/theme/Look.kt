@@ -45,7 +45,8 @@ internal fun ColorScheme.glass(dark: Boolean): ColorScheme {
             surfaceContainerLowest = pane(0.045f), surfaceContainerLow = pane(0.08f + more), surfaceContainer = pane(0.10f + more),
             surfaceContainerHigh = pane(0.13f + more), surfaceContainerHighest = pane(0.18f + more), surfaceVariant = pane(0.18f + more),
             primaryContainer = tinted(primaryContainer, onPrimaryContainer, 0.62f),
-            secondaryContainer = tinted(lerp(secondaryContainer, secondary, 0.12f), onSecondaryContainer, 0.58f),
+            // Second buttons, chosen files, icon tiles: their own color is darker than most panes, and nothing may be darker than what it lies on.
+            secondaryContainer = lerp(Color.White, primary, 0.4f).copy(alpha = 0.21f), onSecondaryContainer = lerp(onSecondaryContainer, Color.White, 0.5f),
             tertiaryContainer = tinted(tertiaryContainer, onTertiaryContainer, 0.62f), errorContainer = tinted(errorContainer, onErrorContainer, 0.66f),
         )
     }
@@ -60,12 +61,11 @@ internal fun ColorScheme.glass(dark: Boolean): ColorScheme {
 }
 
 /**
- * What lies on a pane. In the dark a second layer lightens once more; only second buttons and small icon tiles need a color that does
- * so too, their own is darker than most panes. A light pane is white already, and white on white can't be seen: there, fields and
- * tiles are a breath of ink instead, and tinted glass is stronger.
+ * What lies on a pane. In the dark a second layer lightens once more, so nothing changes there. A light pane is white already,
+ * and white on white can't be seen: there, fields and tiles are a breath of ink instead, and tinted glass is stronger.
  */
 internal fun ColorScheme.onPane(dark: Boolean): ColorScheme {
-    if (dark) return copy(secondaryContainer = lerp(Color.White, secondary, 0.4f).copy(alpha = 0.21f), onSecondaryContainer = lerp(onSecondaryContainer, Color.White, 0.5f))
+    if (dark) return this
     val ink = lerp(onSurface, primary, 0.45f)
     fun Color.stronger() = copy(alpha = maxOf(alpha, 0.92f))
     return copy(
