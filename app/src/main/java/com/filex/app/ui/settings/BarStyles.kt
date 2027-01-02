@@ -57,7 +57,7 @@ internal fun BarStyles(s: Settings, vm: BrowserViewModel) {
     when (open) {
         1 -> StyleSheet("Top bar", "At the top of every screen", TopStyle.entries, s.topStyle, { it.label }, { it.hint }, { t, ink -> top(t, ink) }, vm::setTopStyle) { open = 0 }
         2 -> StyleSheet(
-            "Button bar", "In the file browser, TeleDrive and the vault", TrayStyle.entries, s.trayStyle, { it.label },
+            "Button bar", "In the file browser, TeleDrive, vault, bin and music player", TrayStyle.entries, s.trayStyle, { it.label },
             { if (it == TrayStyle.GLASS && !canBlur) "Slightly see-through. The blur needs Android 12." else it.hint }, { t, ink -> tray(t, ink) }, vm::setTrayStyle,
         ) { open = 0 }
         3 -> com.filex.app.ui.browser.DockSheet(s, vm) { open = 0 }

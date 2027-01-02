@@ -20,7 +20,7 @@ private val DEFAULT_FOLDERS: Set<String> = android.os.Environment.getExternalSto
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 /** The tools in the side menu: live tiles in three columns, one board of round tiles, or groups that drop down. */
 enum class ToolsLayout(val label: String) { TILES("Live tiles"), BOARD("One board"), GROUPS("Drop-down") }
-/** The buttons at the bottom of the file browser, TeleDrive and the vault. */
+/** The buttons at the bottom of the file browser, TeleDrive, the vault, the bin and the music page. */
 enum class TrayStyle(val label: String, val hint: String) {
     PILL("One pill", "All buttons on one rounded bar"),
     NEW_BUTTON("Pill and New button", "New stands on its own, big and easy to hit"),
