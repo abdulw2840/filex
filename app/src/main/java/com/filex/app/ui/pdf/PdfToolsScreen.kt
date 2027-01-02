@@ -70,7 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Tab
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.filex.app.ui.common.TopAppBar
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -186,7 +186,7 @@ fun PdfToolsScreen(
             TopAppBar(
                 navigationIcon = { IconButton(onClick = ::close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = {
-                    Column {
+                    Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
                         Text(ws?.tool?.title ?: if (homeTab == 1) "Recent" else "PDF tools", maxLines = 1)
                         Text(
                             ws?.tool?.subtitle ?: if (preselected.isNotEmpty()) "${com.filex.app.util.Format.count(preselected.size, "file")} selected" else "Offline, nothing leaves your phone",

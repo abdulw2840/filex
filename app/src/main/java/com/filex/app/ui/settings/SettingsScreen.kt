@@ -32,7 +32,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.filex.app.ui.common.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -79,6 +79,7 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
                 com.filex.app.ui.common.FxLabel("Theme")
                 com.filex.app.ui.common.OptionGrid(ThemeMode.entries.map { it to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.themeMode) { vm.setTheme(it) }
                 Toggle("Pure black", "True black backgrounds in dark mode, for AMOLED screens", s.pureBlack, vm::setPureBlack)
+                BarStyles(s, vm)
                 com.filex.app.ui.common.FxLabel("Tools in the side menu")
                 com.filex.app.ui.common.OptionGrid(com.filex.app.data.ToolsLayout.entries.map { it to it.label }, s.toolsLayout, columns = 3) { vm.setToolsLayout(it) }
                 Toggle("Theme button in the side menu", "Switches between light and dark, beside Settings", s.themeButton, vm::setThemeButton)

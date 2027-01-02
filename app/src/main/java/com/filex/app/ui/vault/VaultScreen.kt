@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.TopAppBar
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -443,7 +444,7 @@ private fun VaultBrowser(page: com.filex.app.ui.Screen.Vault, onClose: () -> Uni
             TopAppBar(
                 title = {
                     if (selecting) Text("${selected.size} selected")
-                    else Column {
+                    else Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
                         Text("Vault", fontWeight = FontWeight.SemiBold)
                         Text(
                             if (vault.missingCount > 0) "${vault.missingCount} listed file${if (vault.missingCount == 1) "" else "s"} can't be found in the vault folder"

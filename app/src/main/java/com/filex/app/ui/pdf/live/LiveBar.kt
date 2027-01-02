@@ -29,7 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.filex.app.ui.common.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -64,8 +64,8 @@ internal fun LiveBar(s: LiveSession, r: LiveReading, onBack: () -> Unit, onSave:
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
         title = {
             val fade = motionFastEffects<Float>()
-            Column {
-                AnimatedContent(title, transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) }, label = "title") { Text(it, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleMedium) }
+            Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
+                AnimatedContent(title, transitionSpec = { fadeIn(fade) togetherWith fadeOut(fade) }, label = "title") { Text(it, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = com.filex.app.ui.common.barTitle()) }
                 Text(under, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },

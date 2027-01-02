@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.TopAppBar
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -113,22 +114,25 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
             )
         },
         bottomBar = {
+            // Two buttons over the list, nothing drawn around them.
+            val floating = ButtonDefaults.elevatedButtonElevation(defaultElevation = 6.dp, pressedElevation = 3.dp)
             Row(
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilledTonalButton(onClick = onBrowser, modifier = Modifier.weight(1f).height(56.dp), shape = RoundedCornerShape(20.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
+                FilledTonalButton(onClick = onBrowser, modifier = Modifier.weight(1f).height(56.dp), shape = RoundedCornerShape(20.dp), contentPadding = PaddingValues(horizontal = 12.dp), elevation = floating) {
                     Icon(Icons.Rounded.Language, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text("Browser", maxLines = 1)
                 }
                 Button(
                     onClick = { adding = clipboardUrl(context) ?: "" }, modifier = Modifier.weight(1.6f).height(56.dp), shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp), elevation = floating,
                 ) { Icon(Icons.Rounded.Add, null, Modifier.size(22.dp)); Spacer(Modifier.width(8.dp)); Text("New download", maxLines = 1) }
             }
         },
     ) { pad ->
         if (items.isEmpty()) { Welcome(Modifier.padding(pad)); return@Scaffold }
-        LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)) {
+        com.filex.app.ui.common.UnderTray(pad) { rest ->
+        LazyColumn(Modifier.padding(rest).fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + com.filex.app.ui.common.LocalTrayRoom.current)) {
             item(key = "now") {
                 if (active.isEmpty()) Rest(done, stopped.size)
                 else Now(
@@ -187,6 +191,7 @@ fun DownloaderScreen(initialUrl: String?, onClose: () -> Unit, onOpen: (String) 
             if (none != null) item(key = "none") {
                 Text(none, Modifier.fillMaxWidth().padding(top = 40.dp), style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
             }
+        }
         }
     }
 

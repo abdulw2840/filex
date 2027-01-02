@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -360,7 +361,7 @@ private fun DriveBrowser(
             } else {
                 TopAppBar(
                     title = {
-                        Column {
+                        Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
                             Text(if (folder == "/") "TeleDrive" else DrivePaths.name(folder), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (folder != "/") chat?.let {
                                 Text(it.title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

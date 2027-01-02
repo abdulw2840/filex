@@ -20,6 +20,23 @@ private val DEFAULT_FOLDERS: Set<String> = android.os.Environment.getExternalSto
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 /** The tools in the side menu: live tiles in three columns, one board of round tiles, or groups that drop down. */
 enum class ToolsLayout(val label: String) { TILES("Live tiles"), BOARD("One board"), GROUPS("Drop-down") }
+/** The buttons at the bottom of the file browser, TeleDrive and the vault. */
+enum class TrayStyle(val label: String, val hint: String) {
+    PILL("One pill", "All buttons on one rounded bar"),
+    NEW_BUTTON("Pill and New button", "New stands on its own, big and easy to hit"),
+    SEPARATE("Separate buttons", "Each button floats alone, files show in between"),
+    SMALL("Small pill", "Only as wide as its buttons, shows the most files"),
+    GLASS("Glass", "See-through, with the files blurred behind it"),
+    FOLDING("Folds while scrolling", "Scroll down and only New stays, scroll up and the rest is back"),
+}
+/** The bar at the top of every screen. */
+enum class TopStyle(val label: String, val hint: String) {
+    FLAT("Flat", "From edge to edge"),
+    FLOATING("Floating", "One rounded bar with room around it"),
+    PIECES("Separate pieces", "Menu, title and buttons each float alone"),
+    CENTERED("Centered", "The title stands in the middle"),
+    BIG("Big title", "A large title below the buttons"),
+}
 enum class SortBy { NAME, SIZE, DATE, TYPE }
 
 data class SortOptions(val by: SortBy = SortBy.NAME, val ascending: Boolean = true, val foldersFirst: Boolean = true)
@@ -39,6 +56,8 @@ data class Settings(
     /** A light/dark button beside Settings in the side menu. */
     val themeButton: Boolean = false,
     val toolsLayout: ToolsLayout = ToolsLayout.TILES,
+    val trayStyle: TrayStyle = TrayStyle.PILL,
+    val topStyle: TopStyle = TopStyle.FLAT,
     val dualPane: Boolean = true,
     val showHidden: Boolean = false,
     val thumbnails: Boolean = true,
@@ -81,6 +100,8 @@ class SettingsRepository(private val context: Context) {
         val opening = booleanPreferencesKey("opening_animation")
         val themeButton = booleanPreferencesKey("theme_button")
         val toolsLayout = stringPreferencesKey("tools_layout")
+        val trayStyle = stringPreferencesKey("tray_style")
+        val topStyle = stringPreferencesKey("top_style")
         val dual = booleanPreferencesKey("dual_pane")
         val hidden = booleanPreferencesKey("show_hidden")
         val thumbs = booleanPreferencesKey("thumbnails")
@@ -113,6 +134,8 @@ class SettingsRepository(private val context: Context) {
         openingAnimation = this[K.opening] ?: false,
         themeButton = this[K.themeButton] ?: false,
         toolsLayout = enumOr(this[K.toolsLayout], ToolsLayout.TILES),
+        trayStyle = enumOr(this[K.trayStyle], TrayStyle.PILL),
+        topStyle = enumOr(this[K.topStyle], TopStyle.FLAT),
         dualPane = this[K.dual] ?: true,
         showHidden = this[K.hidden] ?: false,
         thumbnails = this[K.thumbs] ?: true,
@@ -177,6 +200,7 @@ class SettingsRepository(private val context: Context) {
             "confirm_delete" to 'b', "remember_folders" to 'b', "colors_from_picture" to 'b', "wallpaper_alpha" to 'f',
             "sort_by" to 's', "sort_asc" to 'b', "folders_first" to 'b', "bookmarks" to 'S', "fuzzy_search" to 'b',
             "pure_black" to 'b', "animations" to 'b', "opening_animation" to 'b', "theme_button" to 'b', "tools_layout" to 's', "accent" to 's',
+            "tray_style" to 's', "top_style" to 's',
         )
     }
 
@@ -193,6 +217,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAnimations(v: Boolean) = context.store.edit { it[K.animations] = v }
     suspend fun setOpeningAnimation(v: Boolean) = context.store.edit { it[K.opening] = v }
     suspend fun setToolsLayout(v: ToolsLayout) = context.store.edit { it[K.toolsLayout] = v.name }
+    suspend fun setTrayStyle(v: TrayStyle) = context.store.edit { it[K.trayStyle] = v.name }
+    suspend fun setTopStyle(v: TopStyle) = context.store.edit { it[K.topStyle] = v.name }
     suspend fun setThemeButton(v: Boolean) = context.store.edit { it[K.themeButton] = v }
     suspend fun setDualPane(v: Boolean) = context.store.edit { it[K.dual] = v }
     suspend fun setShowHidden(v: Boolean) = context.store.edit { it[K.hidden] = v }

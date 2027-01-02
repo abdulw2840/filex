@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.TopAppBar
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -149,7 +150,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
             TopAppBar(
                 navigationIcon = { IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = {
-                    Column {
+                    Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
                         Text("LocalSend", fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(
                             "$ip:${com.filex.app.core.localsend.LocalSend.PORT} · " + if (running) "receiving" else "offline",

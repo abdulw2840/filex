@@ -43,7 +43,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.filex.app.ui.common.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -276,10 +276,10 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = ::requestClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = {
-                    Column {
+                    Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
                         Text(
                             (path?.let { PathUtils.name(it) } ?: "Untitled") + if (modified) " •" else "",
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = com.filex.app.ui.common.barTitle(),
                         )
                         path?.let { Text(com.filex.app.core.fs.StorageRoots.shown(PathUtils.parent(it) ?: ""), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall) }
                     }

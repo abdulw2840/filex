@@ -40,7 +40,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.filex.app.ui.common.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -304,8 +304,8 @@ private fun Viewer(path: String, onClose: () -> Unit, onLive: (page: Int) -> Uni
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
                 title = {
-                    Column {
-                        Text(PathUtils.name(path), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleMedium)
+                    Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
+                        Text(PathUtils.name(path), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = com.filex.app.ui.common.barTitle())
                         doc?.takeIf { it.count > 0 }?.let { Text("Page $page of ${it.count}", style = MaterialTheme.typography.labelSmall) }
                     }
                 },

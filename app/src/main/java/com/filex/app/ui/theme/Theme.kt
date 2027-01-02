@@ -52,7 +52,7 @@ private val ExpressiveShapes = Shapes(
 )
 
 @Composable
-fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = null, pureBlack: Boolean = false, accent: String = "", content: @Composable () -> Unit) {
+fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = null, pureBlack: Boolean = false, accent: String = "", look: Look = Look(), content: @Composable () -> Unit) {
     val dark = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
@@ -90,7 +90,7 @@ fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = n
     ) {
         // Screens drawn without a Surface (players, viewers) still get readable text in dark mode.
         androidx.compose.runtime.CompositionLocalProvider(
-            androidx.compose.material3.LocalContentColor provides scheme.onSurface,
+            androidx.compose.material3.LocalContentColor provides scheme.onSurface, LocalLook provides look,
             content = content,
         )
     }

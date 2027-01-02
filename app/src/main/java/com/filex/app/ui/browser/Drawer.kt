@@ -9,6 +9,10 @@ import com.filex.app.ui.common.wallpaper
 import android.os.StatFs
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -148,17 +152,18 @@ fun BrowserDrawer(
         drawerContainerColor = com.filex.app.ui.common.wallpaperContainer(MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // The buttons stand on the same line as the letters of "filex".
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 14.dp, bottom = 8.dp)) {
                 Column(
-                    Modifier.padding(start = 16.dp).weight(1f).onGloballyPositioned { c ->
+                    Modifier.weight(1f).alignBy(androidx.compose.ui.layout.FirstBaseline).onGloballyPositioned { c ->
                         val on = c.positionInWindow().x + c.size.width > 0f
                         if (on != drawerVisible) drawerVisible = on
                     },
                 ) {
                     Text(
-                        "filex", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                        // Padded so the long-press area is at least 48 dp tall.
-                        modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onVault).padding(vertical = 8.dp),
+                        "filex", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, lineHeight = 26.sp,
+                        // No padding, so ROOT stands right below; a finger near the word still counts.
+                        modifier = Modifier.combinedClickable(interactionSource = null, indication = null, onClick = {}, onLongClick = onVault),
                     )
                     // Which helper opens the folders Android hides: ROOT, SHIZUKU, or nothing shown.
                     val graph = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.filex.app.FilexApp).graph
@@ -179,16 +184,13 @@ fun BrowserDrawer(
                     mode?.let { m ->
                         Text(
                             m, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.5.sp, lineHeight = 14.sp,
                         )
                     }
                 }
-                // Plain icons, no boxes around them.
-                val tint = MaterialTheme.colorScheme.onSurfaceVariant
-                IconButton(onClick = onRecycleBin) { Icon(Icons.Rounded.DeleteOutline, "Recycle bin", tint = tint) }
-                if (!vaultHidden) IconButton(onClick = onVault) { Icon(Icons.Rounded.Lock, "Vault", tint = tint) }
-                if (themeButton) ThemeButton(onToggleTheme)
-                IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Settings", tint = tint) }
+                Shortcuts(
+                    Modifier.alignBy { it.measuredHeight }, onRecycleBin, onVault.takeIf { !vaultHidden }, onToggleTheme.takeIf { themeButton }, onSettings,
+                )
             }
             // A newer filex is out: one quiet row until it's installed.
             val update by com.filex.app.core.update.Updates.available.collectAsState()
@@ -297,34 +299,61 @@ fun BrowserDrawer(
     }
 }
 
-/** Light/dark: sun in dark mode, moon in light mode; it spins as it changes. */
+/** Bin, Vault and Settings beside the name: one slim bar of joined buttons. The one that's pressed rounds off and makes room for itself. */
 @Composable
-private fun ThemeButton(onToggle: (androidx.compose.ui.geometry.Offset) -> Unit) {
-    // The real current look (follows "System" too).
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    var center by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    IconButton(
-        onClick = { onToggle(center) },
-        modifier = Modifier.onGloballyPositioned { c ->
-            val p = c.positionInWindow(); center = androidx.compose.ui.geometry.Offset(p.x + c.size.width / 2f, p.y + c.size.height / 2f)
-        },
-    ) {
-        val fade = com.filex.app.ui.theme.motionEffects<Float>(); val grow = com.filex.app.ui.theme.motionSpatial<Float>()
-        androidx.compose.animation.AnimatedContent(
-            targetState = isDark,
-            transitionSpec = {
-                (androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(grow, initialScale = 0.3f))
-                    .togetherWith(androidx.compose.animation.fadeOut(fade) + androidx.compose.animation.scaleOut(grow, targetScale = 0.3f))
+private fun Shortcuts(
+    modifier: Modifier, onBin: () -> Unit, onVault: (() -> Unit)?, onTheme: ((androidx.compose.ui.geometry.Offset) -> Unit)?, onSettings: () -> Unit,
+) = Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    Shortcut("Recycle bin", onBin, first = true) { Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(20.dp)) }
+    if (onVault != null) Shortcut("Vault", onVault) { Icon(Icons.Rounded.Lock, null, Modifier.size(20.dp)) }
+    if (onTheme != null) {
+        // The real current look (follows "System" too). Sun in dark mode, moon in light mode; it spins as it changes.
+        val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+        var center by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+        Shortcut(
+            if (isDark) "Switch to light mode" else "Switch to dark mode", { onTheme(center) },
+            modifier = Modifier.onGloballyPositioned { c ->
+                val p = c.positionInWindow(); center = androidx.compose.ui.geometry.Offset(p.x + c.size.width / 2f, p.y + c.size.height / 2f)
             },
-            label = "themeIcon",
-        ) { dark ->
-            val spin by androidx.compose.animation.core.animateFloatAsState(if (dark) 360f else 0f, grow, label = "spin")
-            Icon(
-                if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, if (dark) "Switch to light mode" else "Switch to dark mode",
-                Modifier.graphicsLayer { rotationZ = spin }, tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        ) {
+            val fade = com.filex.app.ui.theme.motionEffects<Float>(); val grow = com.filex.app.ui.theme.motionSpatial<Float>()
+            androidx.compose.animation.AnimatedContent(
+                targetState = isDark,
+                transitionSpec = {
+                    (androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(grow, initialScale = 0.3f))
+                        .togetherWith(androidx.compose.animation.fadeOut(fade) + androidx.compose.animation.scaleOut(grow, targetScale = 0.3f))
+                },
+                label = "themeIcon",
+            ) { dark ->
+                val spin by androidx.compose.animation.core.animateFloatAsState(if (dark) 360f else 0f, grow, label = "spin")
+                Icon(if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, null, Modifier.size(20.dp).graphicsLayer { rotationZ = spin })
+            }
         }
     }
+    Shortcut("Settings", onSettings, last = true) { Icon(Icons.Rounded.Settings, null, Modifier.size(20.dp)) }
+}
+
+@Composable
+private fun Shortcut(
+    label: String, onClick: () -> Unit, modifier: Modifier = Modifier, first: Boolean = false, last: Boolean = false, icon: @Composable () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val spring = com.filex.app.ui.theme.motionFastSpatial<androidx.compose.ui.unit.Dp>()
+    val inner by androidx.compose.animation.core.animateDpAsState(if (pressed) 17.dp else 6.dp, spring, label = "inner")
+    val wide by androidx.compose.animation.core.animateDpAsState(if (pressed) 50.dp else 46.dp, spring, label = "wide")
+    val start = if (first) 17.dp else inner.coerceAtLeast(0.dp)
+    val end = if (last) 17.dp else inner.coerceAtLeast(0.dp)
+    // 34 dp tall; a finger just above or below it still counts.
+    Box(
+        modifier.size(wide.coerceAtLeast(0.dp), 34.dp)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(topStart = start, bottomStart = start, topEnd = end, bottomEnd = end))
+            .background(cs.secondaryContainer)
+            .clickable(touch, androidx.compose.material3.ripple(), role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides cs.onSecondaryContainer, content = icon) }
 }
 
 /** A server's top folder goes by the server's name, not by the id filex gave it. */

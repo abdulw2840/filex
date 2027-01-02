@@ -322,10 +322,15 @@ private fun PathBar(path: String, isActive: Boolean, onNavigate: (String) -> Uni
     val state = rememberLazyListState()
     LaunchedEffect(path) { state.scrollToItem((list.size - 1).coerceAtLeast(0)) }
     val cs = MaterialTheme.colorScheme
+    // Under a top bar that floats, a strip from edge to edge would spoil it: the path is a pill of its own there.
+    val top = com.filex.app.ui.theme.LocalLook.current.top
+    val floats = top == com.filex.app.data.TopStyle.FLOATING || top == com.filex.app.data.TopStyle.PIECES
     LazyRow(
         state = state,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
-            .background(if (isActive) cs.secondaryContainer else cs.surfaceContainer)
+        modifier = Modifier.fillMaxWidth()
+            .then(if (floats) Modifier.padding(horizontal = 6.dp, vertical = 2.dp).clip(RoundedCornerShape(20.dp)) else Modifier)
+            .heightIn(min = if (floats) 36.dp else 40.dp)
+            .background(if (isActive) cs.secondaryContainer else if (floats) cs.surfaceContainer.copy(alpha = 0f) else cs.surfaceContainer)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.TopAppBar
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,7 +88,7 @@ fun RecycleBinScreen(onClose: () -> Unit, onLocate: (String) -> Unit) {
             TopAppBar(
                 title = {
                     if (selected.isNotEmpty()) Text("${selected.size} selected")
-                    else Column {
+                    else Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
                         Text("Recycle bin")
                         Text(
                             "${list.size} item${if (list.size == 1) "" else "s"} · ${Format.size(list.sumOf { it.size })}" +

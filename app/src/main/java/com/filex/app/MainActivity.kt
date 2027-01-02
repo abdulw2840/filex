@@ -223,7 +223,7 @@ class MainActivity : ComponentActivity() {
         Thread { runCatching { com.filex.app.util.Shortcuts.signOldPinned(applicationContext) } }.apply { priority = Thread.MIN_PRIORITY }.start()
         setContent {
             val settings by vm.settings.collectAsState()
-            FilexTheme(settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }, settings.pureBlack, settings.accent) {
+            FilexTheme(settings.themeMode, settings.dynamicColor, settings.wallpaper.takeIf { settings.colorsFromPicture && it.isNotEmpty() }, settings.pureBlack, settings.accent, com.filex.app.ui.theme.Look(settings.trayStyle, settings.topStyle)) {
             val motion = remember { motionPrefs.getBoolean("on", true) }.let { early -> if (vm.settingsLoaded) settings.animations else early }
             androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.theme.LocalMotion provides motion) {
             var revealing by remember { mutableStateOf(opening) }
@@ -393,6 +393,9 @@ class MainActivity : ComponentActivity() {
                             .then(if (corner > 0.dp) androidx.compose.ui.Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(corner)) else androidx.compose.ui.Modifier)
                             .background(MaterialTheme.colorScheme.background),
                     ) {
+                    // Each page's floating bar goes by what's on that page.
+                    val behind = remember { com.filex.app.ui.common.Behind() }
+                    androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalBehind provides behind) {
                     when (val top = shown.screen) {
                     null, Screen.Files -> BrowserScreen(vm) { push(Screen.Settings) }
                     Screen.Settings -> SettingsScreen(vm, pop)
@@ -454,7 +457,7 @@ class MainActivity : ComponentActivity() {
                     }
                     // Never the page itself: it floats over the page below (see after this block).
                     is Screen.Installer -> Unit
-                    } }
+                    } } }
                     }
                     // Installer is a compact dialog floating over whatever page is open.
                     (stack.lastOrNull() as? Screen.Installer)?.let { inst -> key(inst) { InstallerDialog(inst.path, pop) } }

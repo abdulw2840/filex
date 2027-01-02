@@ -89,7 +89,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.filex.app.ui.common.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -409,6 +409,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
                     } else {
                         MainBottomBar(
                             dual = dual,
+                            place = activeIndex to active.path,
                             onUp = { vm.activePane.up() },
                             onHome = { vm.navigateActive(StorageRoots.internal) },
                             // In the list of servers, "New" adds a server.
@@ -424,36 +425,13 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
             com.filex.app.ui.common.UnderTray(padding) { rest ->
             Column(Modifier.padding(rest).consumeWindowInsets(rest).imePadding().fillMaxSize()) {
                 if (searching) {
-                    OutlinedTextField(
-                        value = active.filter,
-                        onValueChange = { vm.activePane.setFilter(it) },
-                        placeholder = { Text(if (active.deep) "Search here and in subfolders" else "Filter this folder", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        // A subfolder search still running shows here, where the eyes are.
-                        leadingIcon = {
-                            if (active.deep && active.deepRunning) com.filex.app.ui.common.BusyIndicator(Modifier.size(24.dp))
-                            else Icon(Icons.Rounded.Search, null)
-                        },
-                        // The count sits in the field, so both chips below fit on one line.
-                        suffix = if (active.filter.isNotBlank()) ({
-                            Text(
-                                "${active.items.size}${if (active.items.size >= 5000) "+" else ""} found",
-                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                            )
-                        }) else null,
-                        trailingIcon = if (active.filter.isNotEmpty()) ({
-                            IconButton(onClick = { vm.activePane.setFilter("") }) { Icon(Icons.Rounded.Close, "Clear") }
-                        }) else null,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                        shape = MaterialTheme.shapes.extraLarge,
+                    SearchBar(
+                        active.filter, { vm.activePane.setFilter(it) },
+                        found = if (active.filter.isBlank()) null else "${active.items.size}${if (active.items.size >= 5000) "+" else ""} found",
+                        running = active.deep && active.deepRunning,
+                        deep = active.deep, onDeep = { vm.activePane.setDeep(!active.deep) },
+                        fuzzy = settings.fuzzySearch, onFuzzy = { vm.setFuzzySearch(!settings.fuzzySearch) },
                     )
-                    // Two halves, as wide together as the search field above them.
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                        SearchChip("Subfolders", active.deep, Modifier.weight(1f)) { vm.activePane.setDeep(!active.deep) }
-                        SearchChip(
-                            androidx.compose.ui.res.stringResource(com.filex.app.R.string.search_fuzzy_chip), settings.fuzzySearch, Modifier.weight(1f),
-                        ) { vm.setFuzzySearch(!settings.fuzzySearch) }
-                    }
                 }
                 if (dual) {
                     Row(Modifier.fillMaxSize()) {
@@ -593,18 +571,6 @@ private fun TaskList(vm: BrowserViewModel, onHide: () -> Unit) {
     )
 }
 
-/** One of the switches under the search field; its name stays in the middle, with or without the tick. */
-@Composable
-private fun SearchChip(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) = androidx.compose.material3.FilterChip(
-    on, onClick, modifier = modifier,
-    label = {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            if (on) Icon(Icons.Rounded.Check, null, Modifier.padding(end = 6.dp).size(18.dp))
-            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    },
-)
-
 /**
  * Over whatever page is open: what a task needs to know (a file that's already there) always comes up, and the progress of
  * the one that was just started stays until it's done or sent to the background.
@@ -702,10 +668,10 @@ private fun MainTopBar(
         title = {
             var jump by remember { mutableStateOf(false) }
             // Tap the title area: "Jump to path".
-            Column(Modifier.clip(MaterialTheme.shapes.small).clickable { jump = true }) {
+            Column(Modifier.clip(MaterialTheme.shapes.small).clickable { jump = true }, horizontalAlignment = com.filex.app.ui.common.barSide()) {
                 Text(
                     com.filex.app.core.fs.RemotePaths.title(state.path) ?: StorageRoots.friendlyName(state.path),
-                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = com.filex.app.ui.common.barTitle(), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 // No "0 folders, 0 files" while loading or after an error.
                 val counts = when {
@@ -781,6 +747,7 @@ private fun SelectionTopBar(count: Int, allSelected: Boolean, onClose: () -> Uni
 @Composable
 private fun MainBottomBar(
     dual: Boolean,
+    place: Any,
     onUp: () -> Unit,
     onHome: () -> Unit,
     onNew: () -> Unit,
@@ -796,7 +763,7 @@ private fun MainBottomBar(
             if (dual) TrayItem(Icons.Rounded.SyncAlt, "Open same folder in other pane", onClick = onSyncOrSwap)
             else TrayItem(Icons.Rounded.SwapHoriz, "Switch to other pane", onClick = onSyncOrSwap),
         ),
-        names = false,
+        names = false, place = place,
     )
 }
 

@@ -54,7 +54,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.filex.app.ui.common.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -211,8 +211,8 @@ private fun DocTopBar(path: String, subtitle: String?, onClose: () -> Unit, web:
         TopAppBar(
             navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
             title = {
-                Column {
-                    Text(PathUtils.name(path), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                Column(horizontalAlignment = com.filex.app.ui.common.barSide()) {
+                    Text(PathUtils.name(path), maxLines = 1, overflow = TextOverflow.Ellipsis, style = com.filex.app.ui.common.barTitle())
                     Text(subtitle ?: com.filex.app.core.fs.StorageRoots.shown(PathUtils.parent(path) ?: ""), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall)
                 }
             },
