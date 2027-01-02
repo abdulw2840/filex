@@ -97,7 +97,7 @@ private fun WindowTitle(icon: (@Composable () -> Unit)?, title: @Composable () -
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) { icon() }
         }
         Spacer(Modifier.width(14.dp))
-        Box(Modifier.weight(1f)) { title() }
+        Box(Modifier.weight(1f, fill = false)) { title() }
     }
 }
 
