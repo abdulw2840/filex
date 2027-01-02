@@ -79,6 +79,8 @@ fun SettingsScreen(vm: BrowserViewModel, onBack: () -> Unit) {
                 com.filex.app.ui.common.FxLabel("Theme")
                 com.filex.app.ui.common.OptionGrid(ThemeMode.entries.map { it to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }, s.themeMode) { vm.setTheme(it) }
                 Toggle("Pure black", "True black backgrounds in dark mode, for AMOLED screens", s.pureBlack, vm::setPureBlack)
+                com.filex.app.ui.common.FxLabel("Tools in the side menu")
+                com.filex.app.ui.common.OptionGrid(com.filex.app.data.ToolsLayout.entries.map { it to it.label }, s.toolsLayout, columns = 3) { vm.setToolsLayout(it) }
                 Toggle("Theme button in the side menu", "Switches between light and dark, beside Settings", s.themeButton, vm::setThemeButton)
                 Toggle("Opening animation", "The folder opens and filex appears through it when you start the app", s.openingAnimation, vm::setOpeningAnimation)
                 Toggle("Animations", "Screens slide, folders glide, rows move into place. Off: everything switches instantly.", s.animations, vm::setAnimations)

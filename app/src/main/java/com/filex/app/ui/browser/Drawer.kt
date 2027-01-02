@@ -125,6 +125,7 @@ fun BrowserDrawer(
     onToggleTheme: (androidx.compose.ui.geometry.Offset) -> Unit = {},
     /** Settings → Theme button: light/dark beside Settings. */
     themeButton: Boolean = false,
+    toolsLayout: com.filex.app.data.ToolsLayout = com.filex.app.data.ToolsLayout.TILES,
     onRemoveFolder: (String) -> Unit = {},
 ) {
     var confirmRemove by rememberSaveable { mutableStateOf<String?>(null) }
@@ -141,14 +142,14 @@ fun BrowserDrawer(
         }
     }
 
+    // The sheet stays composed while closed: only look at what changes (ROOT/SHIZUKU, running tools) while it's on screen.
+    var drawerVisible by remember { mutableStateOf(false) }
     ModalDrawerSheet(
         modifier = Modifier.widthIn(max = 320.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)).wallpaper(),
         drawerContainerColor = com.filex.app.ui.common.wallpaperContainer(MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                // The sheet stays composed while closed: only poll for ROOT/SHIZUKU while it's on screen.
-                var drawerVisible by remember { mutableStateOf(false) }
                 Column(
                     Modifier.padding(start = 16.dp).weight(1f).onGloballyPositioned { c ->
                         val on = c.positionInWindow().x + c.size.width > 0f
@@ -247,29 +248,28 @@ fun BrowserDrawer(
                 )
             }
 
-            Section("Tools")
-            ToolGroups(
-                listOf(
-                    ToolGroup("make", Icons.Rounded.Brush, "Create and edit", listOf(
-                        Tool("pdf", Icons.Rounded.PictureAsPdf, "PDF tools", onPdfTools),
-                        Tool("media", Icons.Rounded.PhotoLibrary, "Media tools", onMediaTools),
-                        Tool("editor", Icons.Rounded.EditNote, "Text editor", onTextEditor),
-                        Tool("qr", Icons.Rounded.QrCode2, "QR studio", onQr),
-                        Tool("recorder", Icons.Rounded.Mic, "Voice recorder", onRecorder),
-                    )),
-                    ToolGroup("send", Icons.Rounded.Hub, "Send and connect", listOf(
-                        Tool("localsend", Icons.Rounded.SendToMobile, "LocalSend", onLocalSend),
-                        Tool("downloader", Icons.Rounded.Download, "filex downloader", onDownloader),
-                        Tool("net", Icons.Rounded.Lan, "FTP & SFTP", onNet),
-                        Tool("wifidns", Icons.Rounded.Wifi, "Wi-Fi & DNS", onWifiDns),
-                    )),
-                    ToolGroup("phone", Icons.Rounded.PhoneAndroid, "Phone", listOf(
-                        Tool("apps", Icons.Rounded.Apps, "App manager", onAppManager),
-                        Tool("analyzer", Icons.Rounded.DonutLarge, "Storage analyzer", onCleaner),
-                        Tool("terminal", Icons.Rounded.Terminal, "Terminal", onTerminal),
-                    )),
-                ),
+            val groups = listOf(
+                ToolGroup("make", Icons.Rounded.Brush, "Create and edit", listOf(
+                    Tool("pdf", Icons.Rounded.PictureAsPdf, "PDF tools", "PDF", "Merge, edit, sign", onPdfTools),
+                    Tool("media", Icons.Rounded.PhotoLibrary, "Media tools", "Media", "Photos, video, audio", onMediaTools),
+                    Tool("editor", Icons.Rounded.EditNote, "Text editor", "Editor", "Notes and code", onTextEditor),
+                    Tool("qr", Icons.Rounded.QrCode2, "QR studio", "QR", "Scan or make one", onQr),
+                    Tool("recorder", Icons.Rounded.Mic, "Voice recorder", "Recorder", "Record the microphone", onRecorder),
+                )),
+                ToolGroup("send", Icons.Rounded.Hub, "Send and connect", listOf(
+                    Tool("localsend", Icons.Rounded.SendToMobile, "LocalSend", "LocalSend", "To devices nearby", onLocalSend),
+                    Tool("downloader", Icons.Rounded.Download, "filex downloader", "Downloads", "Files from the web", onDownloader),
+                    Tool("net", Icons.Rounded.Lan, "FTP & SFTP", "FTP", "Servers and sharing", onNet),
+                    Tool("wifidns", Icons.Rounded.Wifi, "Wi-Fi & DNS", "Wi-Fi", "Passwords and DNS", onWifiDns),
+                )),
+                ToolGroup("phone", Icons.Rounded.PhoneAndroid, "Phone", listOf(
+                    Tool("apps", Icons.Rounded.Apps, "App manager", "Apps", "Freeze, hide, clean", onAppManager),
+                    Tool("analyzer", Icons.Rounded.DonutLarge, "Storage analyzer", "Storage", "What fills the phone", onCleaner),
+                    Tool("terminal", Icons.Rounded.Terminal, "Terminal", "Terminal", "Command line", onTerminal),
+                )),
             )
+            if (toolsLayout == com.filex.app.data.ToolsLayout.GROUPS) { Section("Tools"); ToolGroups(groups) }
+            else ToolBoard(groups.flatMap { it.tools }, toolsLayout, roots, drawerVisible)
 
             Spacer(Modifier.height(16.dp))
         }
@@ -497,7 +497,11 @@ private fun Section(title: String) {
 }
 
 // The same tool is the same one each time the menu is drawn anew: otherwise that would end a drag halfway.
-private class Tool(val id: String, val icon: ImageVector, val label: String, val onClick: () -> Unit) {
+internal class Tool(
+    val id: String, val icon: ImageVector, val label: String,
+    /** A name that fits a small tile, and a few words for a bigger one. */
+    val short: String, val hint: String, val onClick: () -> Unit,
+) {
     override fun equals(other: Any?) = other is Tool && other.id == id
     override fun hashCode() = id.hashCode()
 }

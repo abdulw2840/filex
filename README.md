@@ -84,6 +84,7 @@ Single or dual pane, switched in one tap. With two panes, whatever you copy, mov
 <details>
 <summary><b>Everyday</b></summary>
 
+- Tools in the side menu as tiles you move and resize like quick settings, or as folding groups
 - Light, dark and pure black themes, your own wallpaper, Material 3 Expressive animations you can turn off, and a themed icon
 - Updates arrive in the app: once a day it reads the newest version number from GitHub, and downloads and installs a new version only when you tap Update. The daily check can be turned off
 - Settings backup to a single file, without vault, saved servers, logins or passwords

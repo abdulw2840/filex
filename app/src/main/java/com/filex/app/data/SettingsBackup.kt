@@ -31,7 +31,7 @@ object SettingsBackup {
     private val PREFS: Map<String, Map<String, Char>> = mapOf(
         "zip" to mapOf("format" to 's', "level" to 's', "levelValue" to 'i', "zipEnc" to 's', "solid" to 'b', "splitValue" to 's', "splitUnit" to 's'),
         "trash" to mapOf("enabled" to 'b', "days" to 'i'),
-        "drawer" to mapOf("tools" to 's', "toolGroups" to 's', "toolsOpen" to 's'),
+        "drawer" to mapOf("tools" to 's', "toolGroups" to 's', "toolsOpen" to 's', "tilesLive" to 's', "tilesBoard" to 's'),
         "downloader" to mapOf("dir" to 's', "conns" to 'i'),
         "adblock" to mapOf("enabled" to 'b', "auto" to 'b', "allow" to 'S'),
         "recorder" to mapOf("format" to 'i', "quality" to 'i'),

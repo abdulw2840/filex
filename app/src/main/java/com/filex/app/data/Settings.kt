@@ -18,6 +18,8 @@ private val DEFAULT_FOLDERS: Set<String> = android.os.Environment.getExternalSto
 }
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
+/** The tools in the side menu: live tiles in three columns, one board of round tiles, or folding groups. */
+enum class ToolsLayout(val label: String) { TILES("Live tiles"), BOARD("One board"), GROUPS("Groups") }
 enum class SortBy { NAME, SIZE, DATE, TYPE }
 
 data class SortOptions(val by: SortBy = SortBy.NAME, val ascending: Boolean = true, val foldersFirst: Boolean = true)
@@ -34,6 +36,7 @@ data class Settings(
     val openingAnimation: Boolean = false,
     /** A light/dark button beside Settings in the side menu. */
     val themeButton: Boolean = false,
+    val toolsLayout: ToolsLayout = ToolsLayout.TILES,
     val dualPane: Boolean = true,
     val showHidden: Boolean = false,
     val thumbnails: Boolean = true,
@@ -74,6 +77,7 @@ class SettingsRepository(private val context: Context) {
         val animations = booleanPreferencesKey("animations")
         val opening = booleanPreferencesKey("opening_animation")
         val themeButton = booleanPreferencesKey("theme_button")
+        val toolsLayout = stringPreferencesKey("tools_layout")
         val dual = booleanPreferencesKey("dual_pane")
         val hidden = booleanPreferencesKey("show_hidden")
         val thumbs = booleanPreferencesKey("thumbnails")
@@ -104,6 +108,7 @@ class SettingsRepository(private val context: Context) {
         animations = this[K.animations] ?: true,
         openingAnimation = this[K.opening] ?: false,
         themeButton = this[K.themeButton] ?: false,
+        toolsLayout = enumOr(this[K.toolsLayout], ToolsLayout.TILES),
         dualPane = this[K.dual] ?: true,
         showHidden = this[K.hidden] ?: false,
         thumbnails = this[K.thumbs] ?: true,
@@ -167,7 +172,7 @@ class SettingsRepository(private val context: Context) {
             "theme" to 's', "dynamic_color" to 'b', "dual_pane" to 'b', "show_hidden" to 'b', "thumbnails" to 'b',
             "confirm_delete" to 'b', "remember_folders" to 'b', "colors_from_picture" to 'b', "wallpaper_alpha" to 'f',
             "sort_by" to 's', "sort_asc" to 'b', "folders_first" to 'b', "bookmarks" to 'S', "fuzzy_search" to 'b',
-            "pure_black" to 'b', "animations" to 'b', "opening_animation" to 'b', "theme_button" to 'b',
+            "pure_black" to 'b', "animations" to 'b', "opening_animation" to 'b', "theme_button" to 'b', "tools_layout" to 's',
         )
     }
 
@@ -179,6 +184,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setPureBlack(v: Boolean) = context.store.edit { it[K.pureBlack] = v }
     suspend fun setAnimations(v: Boolean) = context.store.edit { it[K.animations] = v }
     suspend fun setOpeningAnimation(v: Boolean) = context.store.edit { it[K.opening] = v }
+    suspend fun setToolsLayout(v: ToolsLayout) = context.store.edit { it[K.toolsLayout] = v.name }
     suspend fun setThemeButton(v: Boolean) = context.store.edit { it[K.themeButton] = v }
     suspend fun setDualPane(v: Boolean) = context.store.edit { it[K.dual] = v }
     suspend fun setShowHidden(v: Boolean) = context.store.edit { it[K.hidden] = v }
