@@ -51,7 +51,7 @@ import kotlin.concurrent.thread
 
 /**
  * Pictures of every page, in the looks people can choose: for looking at, nothing is checked here. Only when it's asked for:
- * `-e looks dark,black-glass-fog`, and `-e pages main` for the few pages that say the most.
+ * `-e looks dark,black-glass-fog`, and `-e pages main` for the few pages that say the most, or `-e pages video,music` for just those.
  */
 @RunWith(AndroidJUnit4::class)
 class LooksTour {
@@ -84,6 +84,7 @@ class LooksTour {
     private fun settle(ms: Long = 900) { for (i in 0 until ms / 50) { Thread.sleep(50); rule.mainClock.advanceTimeBy(50) } }
     private fun ui(what: () -> Unit) = rule.runOnUiThread(what)
 
+    private val only = args.getString("pages")?.takeIf { it != "all" && it != "main" }?.split(',')?.toSet()
     private var look = ""
     private var number = 0
     private fun shot(name: String) {
@@ -110,6 +111,7 @@ class LooksTour {
 
     /** One page that can't be shown doesn't keep the others from being shown. */
     private fun page(name: String, body: () -> Unit) {
+        if (only != null && name !in only) return
         val lines = if (log.isFile) log.readLines() else emptyList()
         if ("$name done" in lines || lines.count { it == name } > 1) return
         log.appendText("$name\n")

@@ -1,10 +1,10 @@
 name: Pictures of every page
 
 # Opens filex's pages on an emulator, in the looks people can choose, and keeps pictures of them.
-# looks-check only builds and runs the unit tests.
+# looks-check only builds and runs the unit tests; looks-quick/video,music takes a few pictures of those pages.
 on:
   push:
-    branches: [looks, looks-check]
+    branches: [looks, looks-check, 'looks-quick/**']
   workflow_dispatch:
 
 permissions:
@@ -18,8 +18,17 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      sets: ${{ steps.sets.outputs.sets }}
     steps:
       - uses: actions/checkout@v4
+      - name: Which pictures to take
+        id: sets
+        run: |
+          case "$GITHUB_REF_NAME" in
+            looks-quick/*) echo "sets=[{\"name\":\"quick\",\"looks\":\"dark,light-glass-fog\",\"pages\":\"${GITHUB_REF_NAME#looks-quick/}\"}]" ;;
+            *) echo "sets=$(jq -c . .github/looks.json)" ;;
+          esac >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4
         with:
           distribution: zulu
@@ -41,24 +50,13 @@ jobs:
 
   pictures:
     needs: build
-    if: github.ref_name == 'looks'
+    if: github.ref_name == 'looks' || startsWith(github.ref_name, 'looks-quick/')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: dark, looks: "dark", pages: all }
-          - { name: light, looks: "light", pages: all }
-          - { name: black-glass-fog, looks: "black-glass-fog", pages: all }
-          - { name: glass, looks: "dark-glass,light-glass,black-glass", pages: main }
-          - { name: pictures, looks: "light-glass-fog,dark-glass-sun,black-fog", pages: main }
-          - { name: hard, looks: "light-glass-night-strong,dark-glass-paper-strong,black-glass-sun-strong", pages: main }
-          - { name: floating, looks: "dark-floating,light-glass-sun-floating-names,black-glass-floating", pages: main }
-          - { name: big-text, looks: "dark-glass,light", pages: main, font: "1.3" }
-          - { name: small, looks: "light-glass,dark-floating-names", pages: main, size: "1080x1920", density: "480" }
-          - { name: sideways, looks: "dark-glass-sun,light-floating", pages: main, size: "2400x1080", density: "420" }
-          - { name: tablet, looks: "light-glass,dark", pages: main, size: "1600x2560", density: "320" }
+        include: ${{ fromJSON(needs.build.outputs.sets) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
