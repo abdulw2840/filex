@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.HeroButton
 import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.AlertDialog
@@ -278,26 +279,17 @@ private fun Now(active: List<Download>, task: (Download) -> TaskState?, onPauseA
                 }
                 if (low && buttons) {
                     Spacer(Modifier.width(12.dp))
-                    if (canPause) HeroButton(Icons.Rounded.Pause, "Pause all", Modifier.width(140.dp), onPauseAll)
+                    if (canPause) HeroButton(Icons.Rounded.Pause, "Pause all", Modifier.width(140.dp), RoundedCornerShape(18.dp), onPauseAll)
                     if (canPause && paused > 0) Spacer(Modifier.width(8.dp))
-                    if (paused > 0) HeroButton(Icons.Rounded.PlayArrow, "Resume all", Modifier.width(140.dp), onResumeAll)
+                    if (paused > 0) HeroButton(Icons.Rounded.PlayArrow, "Resume all", Modifier.width(140.dp), RoundedCornerShape(18.dp), onResumeAll)
                 }
             }
             if (!low && buttons) BalancedGrid(columns = 2) {
-                if (canPause) HeroButton(Icons.Rounded.Pause, "Pause all", Modifier.fillMaxWidth(), onPauseAll)
-                if (paused > 0) HeroButton(Icons.Rounded.PlayArrow, "Resume all", Modifier.fillMaxWidth(), onResumeAll)
+                if (canPause) HeroButton(Icons.Rounded.Pause, "Pause all", Modifier.fillMaxWidth(), RoundedCornerShape(18.dp), onPauseAll)
+                if (paused > 0) HeroButton(Icons.Rounded.PlayArrow, "Resume all", Modifier.fillMaxWidth(), RoundedCornerShape(18.dp), onResumeAll)
             }
         }
     }
-}
-
-@Composable
-private fun HeroButton(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Button(
-        onClick, modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(18.dp), contentPadding = PaddingValues(horizontal = 12.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = cs.onPrimaryContainer.copy(alpha = 0.12f), contentColor = cs.onPrimaryContainer),
-    ) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); com.filex.app.ui.common.WholeText(label, MaterialTheme.typography.labelLarge, Modifier.weight(1f, fill = false)) }
 }
 
 /** Nothing under way: what has come in, and the room that's left for more. */

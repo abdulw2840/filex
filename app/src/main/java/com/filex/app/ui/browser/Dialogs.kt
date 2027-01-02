@@ -142,7 +142,7 @@ fun DeleteDialog(items: List<FileItem>, toBin: Boolean, canBin: (String) -> Bool
                             if (!permanent && toBin) " (Android/data, system or root folders can't go to the recycle bin.)" else ""
                         forGood == null -> "Checking…"
                         forGood > 0 -> "$forGood of ${items.size} will be deleted permanently (Android/data, system or root folders can't go to the recycle bin). The rest are moved to the recycle bin."
-                        else -> "Moved to the recycle bin. You can restore them from there."
+                        else -> if (items.size == 1) "It goes to the recycle bin. You can restore it from there." else "They go to the recycle bin. You can restore them from there."
                     },
                 )
                 if (toBin && forGood != items.size) JoinedRow(

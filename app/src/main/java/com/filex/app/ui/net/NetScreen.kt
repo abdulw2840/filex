@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.HeroButton
 import com.filex.app.ui.common.JoinedChoice
 import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.SecretField
@@ -160,9 +161,7 @@ fun NetScreen(page: com.filex.app.ui.Screen.Net, onClose: () -> Unit, onOpenServ
                         Button(onClick = { editing = Edit(null, null) }, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("Add a server")
                         }
-                        FilledTonalButton(onClick = { editing = Edit(null, null, scan = true) }, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Rounded.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("Scan another phone's code")
-                        }
+                        HeroButton(Icons.Rounded.QrCodeScanner, "Scan another phone's code", Modifier.fillMaxWidth()) { editing = Edit(null, null, scan = true) }
                     }
                 }
                 items(servers, key = { it.id }) { s ->
@@ -743,9 +742,8 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
                 tone = if (state.running) com.filex.app.ui.common.TileTone.TERTIARY else com.filex.app.ui.common.TileTone.PRIMARY,
             ) {
                 state.error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodyMedium) }
-                if (state.running) FilledTonalButton(onClick = { share.stop() }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.Stop, null); Spacer(Modifier.width(8.dp)); Text("Stop sharing")
-                } else Button(
+                if (state.running) HeroButton(Icons.Rounded.Stop, "Stop sharing", Modifier.fillMaxWidth()) { share.stop() }
+                else Button(
                     onClick = {
                         // What's typed right now counts, not the last value that was valid.
                         val typed = when {

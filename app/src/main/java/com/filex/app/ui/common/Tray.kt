@@ -62,7 +62,8 @@ import com.filex.app.ui.theme.motionFastSpatial
 /** How much of the bottom of a list a floating bar (and the system's own) covers. */
 val LocalTrayRoom = compositionLocalOf { 0.dp }
 
-enum class TrayTone { PLAIN, MAIN, DANGER }
+/** [ON]: switched on, as shuffle can be. */
+enum class TrayTone { PLAIN, MAIN, DANGER, ON }
 
 /** A button of a [Tray]. [label] is also what a screen reader says; [short] is what's written under the icon. */
 class TrayItem(
@@ -143,9 +144,9 @@ private fun LoneButton(item: TrayItem, names: Boolean, modifier: Modifier) {
     val pressed by source.collectIsPressedAsState()
     val corner by animateDpAsState(if (pressed) 12.dp else if (main) 20.dp else 28.dp, motionFastSpatial(), label = "corner")
     val shape = RoundedCornerShape(corner.coerceAtLeast(0.dp))
-    if (!main && LocalLook.current.glass) Box(modifier.glass(shape)) { TrayFace(item, names, source, inkOf(item), Modifier.height(56.dp)) }
+    if (!main && item.tone != TrayTone.ON && LocalLook.current.glass) Box(modifier.glass(shape)) { TrayFace(item, names, source, inkOf(item), Modifier.height(56.dp)) }
     else Surface(
-        shape = shape, color = if (main) cs.primary else cs.surfaceContainerHigh, shadowElevation = 6.dp, modifier = modifier,
+        shape = shape, color = if (main) cs.primary else if (item.tone == TrayTone.ON) cs.primaryContainer else cs.surfaceContainerHigh, shadowElevation = 6.dp, modifier = modifier,
     ) { TrayFace(item, names, source, if (main) cs.onPrimary else inkOf(item), Modifier.height(56.dp)) }
 }
 
@@ -158,7 +159,7 @@ private fun TrayButton(item: TrayItem, names: Boolean, modifier: Modifier, stron
     // Squares off under the finger, like the other buttons.
     val corner by animateDpAsState(if (pressed) 12.dp else 23.dp, motionFastSpatial(), label = "corner")
     val bg by animateColorAsState(
-        when { main && strong -> cs.primary; main -> cs.primaryContainer; pressed -> cs.surfaceContainerHighest; else -> cs.surfaceContainerHighest.copy(alpha = 0f) },
+        when { main && strong -> cs.primary; main || item.tone == TrayTone.ON -> cs.primaryContainer; pressed -> cs.surfaceContainerHighest; else -> cs.surfaceContainerHighest.copy(alpha = 0f) },
         motionFastEffects(), label = "bg",
     )
     TrayFace(
@@ -170,7 +171,7 @@ private fun TrayButton(item: TrayItem, names: Boolean, modifier: Modifier, stron
 @Composable
 private fun inkOf(item: TrayItem): Color {
     val cs = MaterialTheme.colorScheme
-    return when { !item.enabled -> cs.onSurface.copy(alpha = 0.35f); item.tone == TrayTone.MAIN -> cs.onPrimaryContainer; item.tone == TrayTone.DANGER -> cs.error; else -> cs.onSurface }
+    return when { !item.enabled -> cs.onSurface.copy(alpha = 0.35f); item.tone == TrayTone.MAIN || item.tone == TrayTone.ON -> cs.onPrimaryContainer; item.tone == TrayTone.DANGER -> cs.error; else -> cs.onSurface }
 }
 
 @Composable

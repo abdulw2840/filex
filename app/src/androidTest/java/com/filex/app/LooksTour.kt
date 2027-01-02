@@ -215,7 +215,7 @@ class LooksTour {
             page("search") { tap("Filter"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("img"); settle(900); shot("search"); tap("Filter") }
             page("batch") { pick("IMG_0001.jpg", "IMG_0002.jpg", "IMG_0003.jpg"); tap("Batch rename"); shot("batch"); back() }
             page("delete") { pick("notes.txt"); tap("Delete"); shot("delete"); back() }
-            page("extract") { pick("backup.zip"); tap("More"); tap("Extract"); shot("extract"); back() }
+            page("extract") { pick("backup.zip"); tap("More"); tap("Extract…"); shot("extract"); back() }
             page("conflict") {
                 File(home, "Documents/notes.txt").apply { writeText("Older.\n"); setLastModified(1_780_000_000_000L) }
                 pick("notes.txt"); ui { vm.transferTo(false, File(home, "Documents").path) }; settle(1500); shot("conflict"); tap("Stop")

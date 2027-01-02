@@ -60,11 +60,12 @@ internal fun ColorScheme.glass(dark: Boolean): ColorScheme {
 }
 
 /**
- * What lies on a pane. In the dark a second layer lightens once more, so nothing changes there. A light pane is white already,
- * and white on white can't be seen: there, fields and tiles are a breath of ink instead, and tinted glass is stronger.
+ * What lies on a pane. In the dark a second layer lightens once more; only second buttons and small icon tiles need a color that does
+ * so too, their own is darker than most panes. A light pane is white already, and white on white can't be seen: there, fields and
+ * tiles are a breath of ink instead, and tinted glass is stronger.
  */
 internal fun ColorScheme.onPane(dark: Boolean): ColorScheme {
-    if (dark) return this
+    if (dark) return copy(secondaryContainer = lerp(Color.White, secondary, 0.4f).copy(alpha = 0.21f), onSecondaryContainer = lerp(onSecondaryContainer, Color.White, 0.5f))
     val ink = lerp(onSurface, primary, 0.45f)
     fun Color.stronger() = copy(alpha = maxOf(alpha, 0.92f))
     return copy(

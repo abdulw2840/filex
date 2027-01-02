@@ -21,6 +21,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.size
+import com.filex.app.ui.theme.Unfold
 import kotlinx.coroutines.flow.first
 import com.filex.app.ui.common.wallpaper
 import androidx.activity.compose.BackHandler
@@ -91,12 +92,13 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
     // Unsaved name / PIN edits live here, so switching tabs doesn't wipe them.
     var aliasDraft by remember { mutableStateOf(settings.alias) }
     var pinDraft by remember { mutableStateOf(settings.pin) }
-    var showPin by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val scanning by ls.scanning.collectAsState()
     val refused by ls.refused.collectAsState()
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(scanning) { if (!scanning) pulled = false }
     fun scanNow() {
         if (scanning) return
         ls.scan()
@@ -171,8 +173,9 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                 },
                 actions = {
                     when (tab) {
-                        // The pull-down bubble is the one spinner while scanning; this button just starts it.
-                        1 -> IconButton(onClick = ::scanNow, enabled = !scanning) { Icon(Icons.Rounded.Refresh, "Scan for devices") }
+                        // It turns into the sign that it's at it. The bubble of a pull would lie on the cards, so that's there only after one.
+                        1 -> if (scanning) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { LoadingIndicator(Modifier.size(32.dp)) }
+                        else IconButton(onClick = ::scanNow) { Icon(Icons.Rounded.Refresh, "Scan for devices") }
                     }
                 },
             )
@@ -187,7 +190,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
           tab, { tab = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp), fill = true,
       )
       // Pull down on the Send tab to look for devices again.
-      com.filex.app.ui.common.FxPullToRefresh(isRefreshing = tab == 1 && scanning, onRefresh = { if (tab == 1) scanNow() }, modifier = Modifier.weight(1f).fillMaxWidth()) {
+      com.filex.app.ui.common.FxPullToRefresh(isRefreshing = tab == 1 && pulled && scanning, onRefresh = { if (tab == 1) { pulled = true; scanNow() } }, modifier = Modifier.weight(1f).fillMaxWidth()) {
         PageList(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp + LocalTrayRoom.current),
@@ -383,11 +386,10 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                             com.filex.app.ui.common.FxSwitchRow("Receive server", "Port ${com.filex.app.core.localsend.LocalSend.PORT} · " + if (encrypted) "encrypted (HTTPS)" else "not encrypted", running) { on ->
                                 if (on) LocalSendService.start(context) else LocalSendService.stop(context)
                             }
-                            FilledField(pinDraft, { pinDraft = it.take(12) }, singleLine = true, label = { Text("PIN for senders (optional)") }, modifier = Modifier.fillMaxWidth(),
-                                visualTransformation = if (showPin) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                                leadingIcon = { IconButton(onClick = { showPin = !showPin }) { Icon(if (showPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showPin) "Hide the PIN" else "Show the PIN") } },
-                                trailingIcon = { if (pinDraft != settings.pin) TextButton(onClick = { save(settings.copy(pin = pinDraft.trim())) }) { Text("Save") } },
-                                supportingText = { Text("If set, others must type it before sending to you") })
+                            SecretField(pinDraft, "PIN for senders (optional)", { pinDraft = it.take(12) }, hint = "If set, others must type it before sending to you")
+                            Unfold(pinDraft.trim() != settings.pin) {
+                                FilledTonalButton(onClick = { save(settings.copy(pin = pinDraft.trim())) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (pinDraft.isBlank()) "Remove the PIN" else "Save the PIN") }
+                            }
                             if (identity.isNotEmpty()) Text("This phone's fingerprint: #${identity.take(16).uppercase()}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                         }
                     }

@@ -141,7 +141,7 @@ fun WifiDnsScreen(onClose: () -> Unit) {
                     when (mode) {
                         "off" -> "Off: your network's own DNS, not encrypted"
                         "hostname" -> "$host · encrypted on Wi-Fi and mobile data"
-                        else -> "Encrypted whenever the network supports it"
+                        else -> "Encrypted when the network supports it"
                     },
                     tone = if (mode == "off") com.filex.app.ui.common.TileTone.NEUTRAL else com.filex.app.ui.common.TileTone.PRIMARY,
                 ) {

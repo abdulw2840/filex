@@ -598,7 +598,7 @@ private fun ToolGroups(groups: List<ToolGroup>) {
                                 // Closed, it says what's inside.
                                 if (!isOpen) Text(
                                     sorted.joinToString(", ") { it.label }, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    maxLines = 3, overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Spacer(Modifier.width(8.dp))

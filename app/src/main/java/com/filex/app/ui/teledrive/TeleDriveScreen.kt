@@ -152,13 +152,8 @@ private fun SetupFlow(auth: DriveAuth) {
                 when (auth) {
                     DriveAuth.NeedsKeys -> {
                         StepTitle("Get your Telegram app keys")
-                        Text(
-                            "Telegram requires every app to have its own keys. It takes a minute:\n" +
-                                "• Open my.telegram.org and sign in with your number\n" +
-                                "• Tap \"API development tools\" and create an app (any name works)\n" +
-                                "• Copy App api_id and App api_hash below",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        Text("Telegram wants every app to have its own keys. It takes a minute:", style = MaterialTheme.typography.bodyMedium)
+                        HowTo("Open my.telegram.org and sign in with your number", "Tap \"API development tools\" and create an app, any name works", "Copy App api_id and App api_hash into the fields here")
                         FilledTonalButton(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = {
                             com.filex.app.util.Intents.start(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://my.telegram.org/apps")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }) { Icon(Icons.Rounded.OpenInNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Open my.telegram.org") }
@@ -233,6 +228,21 @@ private fun SetupFlow(auth: DriveAuth) {
 
 @Composable
 private fun StepTitle(t: String) = Text(t, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+
+/** What to do, one after the other. */
+@Composable
+private fun HowTo(vararg steps: String) = Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val cs = MaterialTheme.colorScheme
+    steps.forEachIndexed { i, step ->
+        Row {
+            Box(Modifier.size(24.dp).background(cs.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                Text("${i + 1}", style = MaterialTheme.typography.labelMedium, color = cs.onPrimaryContainer)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(step, Modifier.weight(1f).padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
 
 /** App keys, phone number, code: how far along signing in is. */
 @Composable

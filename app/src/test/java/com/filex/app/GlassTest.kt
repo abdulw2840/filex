@@ -91,7 +91,10 @@ class GlassTest {
                     assertTrue("$what: a tile looks like its card, ${contrast(tile, card)}", contrast(tile, card) >= 1.07f)
                 }
                 assertReads("$what, the chosen one", cs.onPrimaryContainer, inner.primaryContainer.compositeOver(card), READABLE)
-                assertReads("$what, a button", cs.onSecondaryContainer, inner.secondaryContainer.compositeOver(card), READABLE)
+                val button = inner.secondaryContainer.compositeOver(card)
+                assertReads("$what, a button", inner.onSecondaryContainer, button, if (t.dark) STRONG else READABLE)
+                // In the dark nothing on a card may be darker than the card.
+                if (t.dark) assertTrue("$what: a button is darker than its card", button.luminance() > card.luminance() && contrast(button, card) >= 1.2f)
             }
         }
     }

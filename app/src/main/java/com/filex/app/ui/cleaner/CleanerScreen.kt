@@ -169,7 +169,7 @@ class CleanerViewModel(app: Application) : AndroidViewModel(app) {
         job?.cancel()
         _ui.value = _ui.value.copy(scanning = true, results = null, selected = emptySet(), analysis = null, progress = "Starting…", error = null)
         job = viewModelScope.launch(failed) {
-            val cleaner = Cleaner(getApplication())
+            val cleaner = Cleaner(getApplication(), graph.downloads.items.value.mapTo(HashSet()) { it.part.path })
             val res = withContext(Dispatchers.IO) {
                 cleaner.scan { p -> _ui.update { it.copy(progress = p) } }
             }

@@ -6,7 +6,10 @@ import com.filex.app.ui.common.GridAction
 import com.filex.app.ui.common.InfoSheet
 import com.filex.app.ui.common.JoinedAction
 import com.filex.app.ui.common.JoinedRow
+import com.filex.app.ui.common.SheetActions
 import com.filex.app.ui.common.TaskSheet
+import com.filex.app.ui.common.fieldColor
+import com.filex.app.ui.common.joinedShape
 import com.filex.app.ui.common.pane
 import com.filex.app.ui.common.showSaved
 import androidx.compose.ui.focus.onFocusChanged
@@ -24,7 +27,6 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,7 +40,6 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.DropdownMenu
-import com.filex.app.ui.common.ModalBottomSheet
 import com.filex.app.ui.common.AlertDialog
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.filex.app.FilexApp
+import com.filex.app.util.Format
 import com.filex.app.util.Intents
 import kotlinx.coroutines.launch
 
@@ -1023,33 +1025,28 @@ private fun HistorySheet(entries: List<String>, onOpen: (String) -> Unit, onRemo
     val cs = MaterialTheme.colorScheme
     var q by remember { mutableStateOf("") }
     val shown = entries.filter { q.isBlank() || it.contains(q, ignoreCase = true) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("History", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            if (entries.isNotEmpty()) TextButton(onClick = onClearAll) { Text("Clear all") }
-        }
-        FilledField(
-            q, { q = it }, singleLine = true, placeholder = { Text("Search history") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+    TaskSheet("History", if (entries.isEmpty()) "Pages you open are listed here" else Format.count(entries.size, "page"), onDismiss) {
+        if (entries.isNotEmpty()) FilledField(
+            q, { q = it }, singleLine = true, placeholder = { Text("Search") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
         )
-        if (shown.isEmpty()) Text(if (entries.isEmpty()) "No history yet" else "Nothing matches", color = cs.onSurfaceVariant, modifier = Modifier.padding(24.dp))
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-            items(shown, key = { it }) { e ->
+        if (shown.isEmpty() && entries.isNotEmpty()) Text("Nothing matches", color = cs.onSurfaceVariant, modifier = Modifier.padding(vertical = 20.dp))
+        LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            itemsIndexed(shown, key = { _, e -> e }) { i, e ->
                 val (time, url, title) = e.split('|', limit = 3)
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onOpen(url) }.padding(start = 10.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(title.ifBlank { url }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        Text((Uri.parse(url).host ?: url) + " · " + com.filex.app.util.Format.date(time.toLongOrNull() ?: 0L),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Surface(onClick = { onOpen(url) }, shape = joinedShape(i == 0, i == shown.lastIndex), color = fieldColor(), modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.heightIn(min = 60.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            Text(title.ifBlank { url }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                            Text((Uri.parse(url).host ?: url) + " · " + Format.date(time.toLongOrNull() ?: 0L),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { onRemove(e) }) { Icon(Icons.Rounded.Close, "Remove", Modifier.size(18.dp), tint = cs.onSurfaceVariant) }
                     }
-                    IconButton(onClick = { onRemove(e) }) { Icon(Icons.Rounded.Close, "Remove", Modifier.size(18.dp)) }
                 }
             }
         }
-        Spacer(Modifier.navigationBarsPadding().height(8.dp))
+        if (entries.isNotEmpty()) FilledTonalButton(onClick = onClearAll, modifier = Modifier.fillMaxWidth().padding(top = 14.dp).heightIn(min = 52.dp)) { Text("Clear history") }
     }
 }
 
@@ -1060,31 +1057,27 @@ private fun TabsSheet(
     onNew: () -> Unit, onCloseAll: () -> Unit, onDismiss: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${tabs.size} ${if (tabs.size == 1) "tab" else "tabs"}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = onCloseAll) { Text("Close all") }
-            FilledTonalButton(onClick = onNew) { Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("New tab") }
-        }
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    TaskSheet(Format.count(tabs.size, "tab"), null, onDismiss) {
+        LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             items(tabs.size, key = { tabs[it].id }) { i ->
                 val t = tabs[i]
+                val here = i == current
                 Surface(
-                    onClick = { onPick(i) }, shape = RoundedCornerShape(18.dp),
-                    color = if (i == current) cs.secondaryContainer else cs.surfaceContainerHigh,
+                    onClick = { onPick(i) }, shape = joinedShape(i == 0, i == tabs.lastIndex), color = if (here) cs.primaryContainer else fieldColor(),
+                    contentColor = if (here) cs.onPrimaryContainer else cs.onSurface, modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (t.home) Icons.Rounded.Home else Icons.Rounded.Language, null, tint = cs.primary)
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(if (t.home) "Home" else t.title.ifEmpty { Uri.parse(t.url).host ?: t.url }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                            if (!t.home) Text(Uri.parse(t.url).host ?: t.url, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Row(Modifier.heightIn(min = 60.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (t.home) Icons.Rounded.Home else Icons.Rounded.Language, null, Modifier.size(22.dp), tint = if (here) cs.onPrimaryContainer else cs.primary)
+                        Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(if (t.home) "Home" else t.title.ifEmpty { Uri.parse(t.url).host ?: t.url }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                            if (!t.home) Text(Uri.parse(t.url).host ?: t.url, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = if (here) cs.onPrimaryContainer else cs.onSurfaceVariant)
                         }
                         IconButton(onClick = { onClose(t) }) { Icon(Icons.Rounded.Close, "Close tab") }
                     }
                 }
             }
         }
-        Spacer(Modifier.navigationBarsPadding().height(8.dp))
+        SheetActions("New tab", enabled = true, onCancel = onCloseAll, cancel = "Close all", onAction = onNew)
     }
 }
 

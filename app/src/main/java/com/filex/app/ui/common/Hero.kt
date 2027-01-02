@@ -1,14 +1,13 @@
 package com.filex.app.ui.common
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +68,18 @@ fun HeroCard(
             content()
         }
     }
+}
+
+/** A second button on a card in a strong color: a shade of that card's own ink, so it can be seen on all of them. */
+@Composable
+fun HeroButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, shape: Shape = ButtonDefaults.shape, onClick: () -> Unit) = Button(
+    onClick, modifier.heightIn(min = 48.dp), shape = shape, contentPadding = PaddingValues(horizontal = 12.dp), colors = heroButtonColors(),
+) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); WholeText(label, MaterialTheme.typography.labelLarge, Modifier.weight(1f, fill = false)) }
+
+/** The colors of a [HeroButton]. */
+@Composable
+fun heroButtonColors() = LocalContentColor.current.let { ink ->
+    ButtonDefaults.buttonColors(containerColor = ink.copy(alpha = 0.12f), contentColor = ink, disabledContainerColor = ink.copy(alpha = 0.06f), disabledContentColor = ink.copy(alpha = 0.38f))
 }
 
 /** One choice shown as a tile. */

@@ -97,7 +97,7 @@ fun FilexTheme(themeMode: ThemeMode, dynamicColor: Boolean, picture: String? = n
     val solid = androidx.compose.runtime.remember(scheme, tone, wish) {
         if (look.glass) scheme.solidOn(scheme.ground(tone, scheme.pictureStrength(wish, tone, glass = true))) else plain
     }
-    val layers = androidx.compose.runtime.remember(scheme, look.glass, dark) { if (look.glass && !dark) Layers(scheme, scheme.onPane(dark)) else null }
+    val layers = androidx.compose.runtime.remember(scheme, look.glass, dark) { if (look.glass) Layers(scheme, scheme.onPane(dark)) else null }
     MaterialExpressiveTheme(
         colorScheme = scheme,
         motionScheme = MotionScheme.expressive(),

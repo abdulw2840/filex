@@ -180,6 +180,9 @@ fun TaskDialog(t: TaskState, onBackground: () -> Unit, onCancel: () -> Unit) {
     )
 }
 
+/** The day and the time below each other: side by side there's no room for both. */
+private fun dayAndTime(ms: Long) = Format.date(ms).replaceFirst(' ', '\n').ifEmpty { null }
+
 /** Two files or folders want the same name: both side by side, and what can be done about it. */
 @Composable
 fun ConflictDialog(
@@ -195,13 +198,13 @@ fun ConflictDialog(
     val age = if (files && req.sourceModified > 0 && req.targetModified > 0) req.sourceModified - req.targetModified else 0L
     AlertDialog(
         onDismissRequest = {},
-        title = { Text("“${req.name}” already exists", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        title = { Text("\"${req.name}\" already exists", maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("in " + StorageRoots.shown(req.targetDir), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 FactPair(
-                    Fact("Coming in", if (req.sourceIsDir) "Folder" else Format.size(req.sourceSize), Format.date(req.sourceModified).ifEmpty { null }, mark = if (age > 2000) "Newer" else null),
-                    Fact("Already there", if (req.targetIsDir) "Folder" else Format.size(req.targetSize), Format.date(req.targetModified).ifEmpty { null }, mark = if (age < -2000) "Newer" else null),
+                    Fact("Coming in", if (req.sourceIsDir) "Folder" else Format.size(req.sourceSize), dayAndTime(req.sourceModified), mark = if (age > 2000) "Newer" else null),
+                    Fact("Already there", if (req.targetIsDir) "Folder" else Format.size(req.targetSize), dayAndTime(req.targetModified), mark = if (age < -2000) "Newer" else null),
                 )
                 if (folders) Text("Merging puts both together. Files with the same name are asked about.", style = MaterialTheme.typography.bodySmall)
                 JoinedRow(

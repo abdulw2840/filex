@@ -1,13 +1,19 @@
 package com.filex.app.ui.viewer
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.GraphicEq
-import com.filex.app.ui.common.FxChip
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.filex.app.ui.common.OptionGrid
 import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.TaskSheet
+import com.filex.app.ui.common.TopAppBar
+import com.filex.app.ui.common.Tray
+import com.filex.app.ui.common.TrayItem
+import com.filex.app.ui.common.TrayTone
 import com.filex.app.ui.common.fieldColor
 import com.filex.app.ui.common.joinedShape
 import com.filex.app.ui.common.scrolls
@@ -31,12 +37,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -59,11 +63,9 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import com.filex.app.ui.common.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -96,6 +98,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.media.PlaybackService
+import com.filex.app.ui.theme.motionFastSpatial
 import com.filex.app.util.Intents
 import kotlinx.coroutines.delay
 import java.io.File
@@ -196,50 +199,52 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
     var showQueue by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var speedMenu by remember { mutableStateOf(false) }
+    var showSpeed by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(count) { if (count == 0) onClose() }
 
-    Column(Modifier.fillMaxSize().background(cs.surface).wallpaper().statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back (keeps playing)") }
-            Column(Modifier.weight(1f)) {
-                Text("Now playing", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (count > 1) Text("${index + 1} of $count", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1)
-            }
-            com.filex.app.ui.common.MediaToolButton(path)
-            com.filex.app.ui.common.LocateButton(path)
-            // Sleep timer lives in the chip under the controls (it shows the time left), so the title has room here.
-            IconButton(onClick = { showQueue = true }) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Queue") }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (path != null) DropdownMenuItem(
-                        text = { Text("Share") }, leadingIcon = { Icon(Icons.Rounded.Share, null) },
-                        onClick = { menu = false; runCatching { Intents.share(context, listOf(path)) } },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Equalizer") }, leadingIcon = { Icon(Icons.Rounded.Equalizer, null) },
-                        onClick = {
-                            menu = false
-                            val i = android.content.Intent(android.media.audiofx.AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
-                                .putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
-                                .putExtra(android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE, android.media.audiofx.AudioEffect.CONTENT_TYPE_MUSIC)
-                            runCatching { context.startActivity(i) }.onFailure {
-                                android.widget.Toast.makeText(context, "No equalizer app on this phone", android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text("Stop and close") }, leadingIcon = { Icon(Icons.Rounded.Close, null) },
-                        onClick = { menu = false; PlaybackService.sleepAt.value = null; PlaybackService.stopAfterTrack.value = false; c.stop(); c.clearMediaItems(); onClose() },
-                    )
+    Column(Modifier.fillMaxSize().background(cs.surface).wallpaper().navigationBarsPadding()) {
+        TopAppBar(
+            navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back (keeps playing)") } },
+            title = {
+                Column {
+                    Text("Now playing", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (count > 1) Text("${index + 1} of $count", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1)
                 }
-            }
-        }
+            },
+            actions = {
+                com.filex.app.ui.common.MediaToolButton(path)
+                com.filex.app.ui.common.LocateButton(path)
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (path != null) DropdownMenuItem(
+                            text = { Text("Share") }, leadingIcon = { Icon(Icons.Rounded.Share, null) },
+                            onClick = { menu = false; runCatching { Intents.share(context, listOf(path)) } },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Equalizer") }, leadingIcon = { Icon(Icons.Rounded.Equalizer, null) },
+                            onClick = {
+                                menu = false
+                                val i = android.content.Intent(android.media.audiofx.AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
+                                    .putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+                                    .putExtra(android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE, android.media.audiofx.AudioEffect.CONTENT_TYPE_MUSIC)
+                                runCatching { context.startActivity(i) }.onFailure {
+                                    android.widget.Toast.makeText(context, "No equalizer app on this phone", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Stop and close") }, leadingIcon = { Icon(Icons.Rounded.Close, null) },
+                            onClick = { menu = false; PlaybackService.sleepAt.value = null; PlaybackService.stopAfterTrack.value = false; c.stop(); c.clearMediaItems(); onClose() },
+                        )
+                    }
+                }
+            },
+        )
 
         // Decoded off the main thread and scaled to ~1000 px: embedded covers can be 3000 px (36 MB), which
         // stuttered every song change.
@@ -301,82 +306,79 @@ private fun PlayerContent(c: MediaController, onClose: () -> Unit) {
                 }
             }
 
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { c.shuffleModeEnabled = !c.shuffleModeEnabled }) {
-                    Icon(Icons.Rounded.Shuffle, if (c.shuffleModeEnabled) "Shuffle on" else "Shuffle off", tint = if (c.shuffleModeEnabled) cs.primary else cs.onSurfaceVariant)
-                }
-                IconButton(onClick = { c.seekToPrevious() }, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(36.dp))
-                }
-                FilledIconButton(
-                    onClick = { if (playing) c.pause() else { if (c.playbackState == Player.STATE_ENDED) c.seekTo(0); if (c.playbackState == Player.STATE_IDLE) c.prepare(); c.play() } },
-                    modifier = Modifier.size(80.dp),
-                    shape = if (playing) RoundedCornerShape(24.dp) else CircleShape,
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = cs.primaryContainer, contentColor = cs.onPrimaryContainer),
-                ) {
-                    Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", Modifier.size(40.dp))
-                }
-                IconButton(onClick = { c.seekToNext() }, enabled = c.hasNextMediaItem() || duration > 0, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Rounded.SkipNext, "Next", Modifier.size(36.dp))
-                }
-                IconButton(onClick = {
-                    c.repeatMode = when (c.repeatMode) {
-                        Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                        Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                        else -> Player.REPEAT_MODE_OFF
-                    }
-                }) {
-                    Icon(
-                        if (c.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        when (c.repeatMode) { Player.REPEAT_MODE_ONE -> "Repeats this track"; Player.REPEAT_MODE_ALL -> "Repeats the queue"; else -> "Repeat off" },
-                        tint = if (c.repeatMode != Player.REPEAT_MODE_OFF) cs.primary else cs.onSurfaceVariant,
-                    )
-                }
-            }
-
-            // Wraps to a second line on narrow (320-360 dp) screens instead of clipping the chips.
-            androidx.compose.foundation.layout.FlowRow(
-                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalArrangement = Arrangement.Center,
-            ) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { c.seekTo((c.currentPosition - 10_000).coerceAtLeast(0)) }) { Icon(Icons.Rounded.Replay10, "Back 10 seconds") }
-                Box {
-                    FxChip(speedLabel(c.playbackParameters.speed), leading = { Icon(Icons.Rounded.Speed, null, Modifier.size(18.dp)) }) { speedMenu = true }
-                    DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
-                        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { s ->
-                            DropdownMenuItem(text = { Text(speedLabel(s)) }, onClick = { speedMenu = false; c.setPlaybackSpeed(s) })
-                        }
+                Step(Icons.Rounded.SkipPrevious, "Previous", Modifier.weight(1f)) { c.seekToPrevious() }
+                // Round while it waits, squarer while it plays.
+                val corner by animateDpAsState(if (playing) 22.dp else 36.dp, motionFastSpatial(), label = "corner")
+                Surface(
+                    onClick = { if (playing) c.pause() else { if (c.playbackState == Player.STATE_ENDED) c.seekTo(0); if (c.playbackState == Player.STATE_IDLE) c.prepare(); c.play() } },
+                    shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = Modifier.weight(1.5f),
+                ) {
+                    Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
+                        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", Modifier.size(40.dp))
                     }
                 }
-                FxChip(
-                    when {
-                        stopAfterTrack -> "End of track"
-                        sleepAt != null -> time(((sleepAt ?: 0L) - System.currentTimeMillis()).coerceAtLeast(0) + position * 0)
-                        else -> "Sleep"
-                    },
-                    leading = { Icon(Icons.Rounded.Bedtime, null, Modifier.size(18.dp)) },
-                ) { showSleep = true }
+                Step(Icons.Rounded.SkipNext, "Next", Modifier.weight(1f), enabled = c.hasNextMediaItem() || duration > 0) { c.seekToNext() }
                 IconButton(onClick = { c.seekTo(c.currentPosition + 10_000) }) { Icon(Icons.Rounded.Forward10, "Forward 10 seconds") }
             }
         }
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 28.dp)) {
-            if (maxWidth > maxHeight) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
+        // How it plays: shuffled, again, faster, until when, and what's next.
+        val ways: @Composable () -> Unit = {
+            fun lit(on: Boolean) = if (on) TrayTone.ON else TrayTone.PLAIN
+            val speed = c.playbackParameters.speed
+            val repeat = c.repeatMode
+            Tray(
+                listOf(
+                    TrayItem(Icons.Rounded.Shuffle, if (c.shuffleModeEnabled) "Shuffle is on" else "Shuffle is off", "Shuffle", lit(c.shuffleModeEnabled)) { c.shuffleModeEnabled = !c.shuffleModeEnabled },
+                    TrayItem(
+                        if (repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        when (repeat) { Player.REPEAT_MODE_ONE -> "Repeats this track"; Player.REPEAT_MODE_ALL -> "Repeats the queue"; else -> "Repeat is off" },
+                        if (repeat == Player.REPEAT_MODE_ONE) "One track" else "Repeat", lit(repeat != Player.REPEAT_MODE_OFF),
+                    ) {
+                        c.repeatMode = when (c.repeatMode) { Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL; Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE; else -> Player.REPEAT_MODE_OFF }
+                    },
+                    TrayItem(Icons.Rounded.Speed, "Speed, ${speedLabel(speed)}", speedLabel(speed), lit(speed != 1f)) { showSpeed = true },
+                    TrayItem(
+                        Icons.Rounded.Bedtime, "Sleep timer",
+                        when {
+                            stopAfterTrack -> "This track"
+                            sleepAt != null -> time(((sleepAt ?: 0L) - System.currentTimeMillis()).coerceAtLeast(0) + position * 0)
+                            else -> "Sleep"
+                        }, lit(stopAfterTrack || sleepAt != null),
+                    ) { showSleep = true },
+                    TrayItem(Icons.AutoMirrored.Rounded.QueueMusic, "Queue") { showQueue = true },
+                ), names = true,
+            )
+        }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            if (maxWidth > maxHeight) Row(Modifier.fillMaxSize().padding(horizontal = 28.dp), horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
                 cover(Modifier.weight(0.8f).fillMaxHeight().padding(vertical = 12.dp))
-                Column(Modifier.weight(1.2f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) { controls() }
-            } else Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
-                cover(Modifier.weight(1f, fill = false).fillMaxWidth())
-                controls()
+                Column(Modifier.weight(1.2f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) { controls(); ways() }
+            } else Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.weight(1f).widthIn(max = 600.dp).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
+                    cover(Modifier.weight(1f, fill = false).fillMaxWidth())
+                    controls()
+                }
+                ways()
             }
         }
     }
 
+    if (showSpeed) TaskSheet("Speed", "Voices keep their pitch", { showSpeed = false }) {
+        OptionGrid(listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f).map { it to speedLabel(it) }, c.playbackParameters.speed, columns = 4) { showSpeed = false; c.setPlaybackSpeed(it) }
+    }
     if (showQueue) QueueSheet(c, tick, onDismiss = { showQueue = false })
     if (showSleep) SleepSheet(sleepAt, stopAfterTrack, onDismiss = { showSleep = false })
+}
+
+@Composable
+private fun Step(icon: ImageVector, name: String, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(22.dp), color = cs.surfaceContainerHigh,
+        contentColor = if (enabled) cs.onSurface else cs.onSurface.copy(alpha = 0.38f), modifier = modifier,
+    ) { Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) { Icon(icon, name, Modifier.size(32.dp)) } }
 }
 
 /** What's playing and what comes next. A tap plays it. */

@@ -2,23 +2,32 @@ package com.filex.app.ui.common
 
 import android.view.View
 import android.view.WindowManager
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -79,6 +88,19 @@ fun BlurBehindWindow() {
     }
 }
 
+/** The title of a dialog, in the letters a sheet has, with what it's about on a tile beside it. */
+@Composable
+private fun WindowTitle(icon: (@Composable () -> Unit)?, title: @Composable () -> Unit) = ProvideTextStyle(MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold)) {
+    if (icon == null) title()
+    else Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).pane(RoundedCornerShape(16.dp), fieldColor()), contentAlignment = Alignment.Center) {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) { icon() }
+        }
+        Spacer(Modifier.width(14.dp))
+        Box(Modifier.weight(1f)) { title() }
+    }
+}
+
 @Composable
 fun AlertDialog(
     onDismissRequest: () -> Unit,
@@ -91,7 +113,7 @@ fun AlertDialog(
     properties: DialogProperties = DialogProperties(),
 ) = PlainAlertDialog(
     onDismissRequest = onDismissRequest, confirmButton = { BlurBehindWindow(); confirmButton() }, modifier = modifier, dismissButton = dismissButton,
-    icon = icon, title = title,
+    icon = icon.takeIf { title == null }, title = title?.let { { OwnWindow { InDialog { WindowTitle(icon, it) } } } },
     text = text?.let { { OwnWindow { InDialog(it) } } }, containerColor = dialogColor(), properties = properties,
 )
 

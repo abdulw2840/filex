@@ -62,7 +62,8 @@ data class Analysis(
     val root: String,
 )
 
-class Cleaner(private val context: Context) {
+/** [inUse]: files of downloads that aren't finished. */
+class Cleaner(private val context: Context, private val inUse: Set<String> = emptySet()) {
     private val byKind = HashMap<com.filex.app.core.fs.FileKind, Long>()
     private val countByKind = HashMap<com.filex.app.core.fs.FileKind, Int>()
     private val dirSizes = HashMap<String, Long>()
@@ -231,6 +232,12 @@ class Cleaner(private val context: Context) {
                 val kind = com.filex.app.core.fs.FileTypes.kindOf(com.filex.app.core.fs.FileItem(c.path, c.name, false, len, 0))
                 byKind.merge(kind, len, Long::plus)
                 countByKind.merge(kind, 1, Int::plus)
+                // Something filex is still writing takes up space, but it's nothing to delete. What a stopped one left behind is, if the user says so.
+                if (unfinished(c.name)) {
+                    if (c.path !in inUse && System.currentTimeMillis() - mod > DAY)
+                        out.getValue(CleanCategory.JUNK) += CleanItem(c.path, len, CleanCategory.JUNK, c.path.removePrefix(home.path + "/"), modified = mod, review = true)
+                    continue
+                }
                 largest += c.path to len
                 if (largest.size > 40) largest.poll()
                 largestKind.getOrPut(kind) { java.util.PriorityQueue(compareBy { it.second }) }.let { q -> q += c.path to len; if (q.size > 20) q.poll() }
@@ -317,6 +324,11 @@ class Cleaner(private val context: Context) {
     }
 
     companion object {
+        private const val DAY = 24 * 60 * 60 * 1000L
+
+        /** A file filex hasn't finished yet: a download, a copy, an archive or an edited video on its way to its real name. */
+        fun unfinished(name: String) = name.startsWith(".") && (name.endsWith(".filex-download") || ".filex-part" in name || name.startsWith(".filex-") && name.endsWith(".tar-part"))
+
         /** Marker path of the one "clear every app's cache" item (Shizuku). */
         const val TRIM_ALL = "pm:trim-caches"
 

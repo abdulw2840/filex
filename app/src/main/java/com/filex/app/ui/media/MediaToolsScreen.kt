@@ -288,7 +288,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                     }
                 }
             }
-            FilledTonalButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Rounded.AddPhotoAlternate, null); Spacer(Modifier.width(8.dp)); Text("Add images") }
+            com.filex.app.ui.common.HeroButton(Icons.Rounded.AddPhotoAlternate, "Add images", Modifier.fillMaxWidth()) { picking = true }
         }
         Card("What to do") {
             com.filex.app.ui.common.ActionTiles(listOf(
@@ -576,7 +576,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     info?.let { Text("${time(it.durationMs)} · ${it.width}×${it.height} · ${Format.size(fileSize)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
-            FilledTonalButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Rounded.VideoLibrary, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose video" else "Choose another") }
+            com.filex.app.ui.common.HeroButton(Icons.Rounded.VideoLibrary, if (f == null) "Choose video" else "Choose another", Modifier.fillMaxWidth()) { picking = true }
         }
         Card("What to do") {
             com.filex.app.ui.common.ActionTiles(listOf(
@@ -893,7 +893,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
             val f = file
             if (f == null) Text("Pick a sound file to work on", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
                 }
                 Spacer(Modifier.width(12.dp))
@@ -903,7 +903,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     info?.let { Text("${time(it.durationMs)} · ${Format.size(fileSize)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
-            FilledTonalButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Rounded.LibraryMusic, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose audio" else "Choose another") }
+            com.filex.app.ui.common.HeroButton(Icons.Rounded.LibraryMusic, if (f == null) "Choose audio" else "Choose another", Modifier.fillMaxWidth()) { picking = true }
         }
         Card("What to do") {
             com.filex.app.ui.common.ActionTiles(listOf(
