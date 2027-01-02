@@ -104,7 +104,7 @@ private fun ColumnScope.TextStyle(s: LiveSession, m: LiveText) {
         FilledTonalIconButton(onClick = { s.typing = m.id }, modifier = Modifier.size(48.dp)) { Icon(Icons.Rounded.Edit, "Change the text") }
         FilledTonalIconToggleButton(m.bold, { s.replace(m.copy(bold = it)) }, Modifier.size(48.dp),
             // Filled only when it's on, like the choices next to it.
-            colors = IconButtonDefaults.filledTonalIconToggleButtonColors(cs.surfaceContainerLowest, cs.onSurfaceVariant, checkedContainerColor = cs.secondaryContainer, checkedContentColor = cs.onSecondaryContainer)) { Icon(Icons.Rounded.FormatBold, "Bold") }
+            colors = IconButtonDefaults.filledTonalIconToggleButtonColors(trackColor(), cs.onSurfaceVariant, checkedContainerColor = cs.primaryContainer, checkedContentColor = cs.onPrimaryContainer)) { Icon(Icons.Rounded.FormatBold, "Bold") }
         Segments(sides, m.align, Modifier.weight(1f)) { s.replace(m.copy(align = it)) }
     }
     if (LiveFonts.available.size > 1) Segments(LiveFonts.available.map { Part(it, it.label) }, m.face) { s.textFace = it; s.replace(m.copy(face = it)) }

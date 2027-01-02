@@ -422,15 +422,15 @@ private fun NumberPlace(s: LiveSession, n: LiveNumbers) {
 @Composable
 private fun Spots(number: String, value: Anchor?, onPick: (Anchor) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().pane(RoundedCornerShape(16.dp), cs.surfaceContainerLowest).padding(3.dp).selectableGroup()) {
+    Column(Modifier.fillMaxWidth().pane(RoundedCornerShape(16.dp), trackColor()).padding(3.dp).selectableGroup()) {
         for (row in listOf(listOf(Anchor.TOP_LEFT, Anchor.TOP_CENTER, Anchor.TOP_RIGHT), listOf(Anchor.BOTTOM_LEFT, Anchor.BOTTOM_CENTER, Anchor.BOTTOM_RIGHT))) Row {
             for (a in row) {
                 val on = a == value
                 Box(
-                    Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(13.dp)).background(if (on) cs.secondaryContainer else Color.Transparent)
+                    Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(13.dp)).background(if (on) cs.primaryContainer else Color.Transparent)
                         .selectable(on, role = Role.RadioButton) { onPick(a) }.semantics { contentDescription = a.label }.padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center,
-                ) { OneLine(number, if (on) cs.onSecondaryContainer else cs.onSurfaceVariant, size = 13.sp, strong = on) }
+                ) { OneLine(number, if (on) cs.onPrimaryContainer else cs.onSurfaceVariant, size = 13.sp, strong = on) }
             }
         }
     }

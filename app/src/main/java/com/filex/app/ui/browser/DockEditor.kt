@@ -65,7 +65,6 @@ import com.filex.app.ui.common.Dock
 import com.filex.app.ui.common.JoinedRow
 import com.filex.app.ui.common.TaskSheet
 import com.filex.app.ui.common.TrayItem
-import com.filex.app.ui.common.pane
 import com.filex.app.ui.theme.motionFastSpatial
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
@@ -115,7 +114,7 @@ internal fun DockSheet(s: Settings, vm: BrowserViewModel, onDismiss: () -> Unit)
         ) {
             val wide: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
             item(key = "picture", span = wide) {
-                Box(Modifier.fillMaxWidth().pane(RoundedCornerShape(20.dp), cs.surfaceContainerLowest).heightIn(min = 76.dp).padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
                     if (held.isEmpty()) Text("Nothing picked, so no dock is shown", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                     else Dock(held.map { TrayItem(it.icon, it.label) { } }, s.dockNames)
                 }

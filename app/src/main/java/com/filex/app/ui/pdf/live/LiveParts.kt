@@ -56,6 +56,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -91,6 +92,10 @@ internal fun Hint(text: String, modifier: Modifier = Modifier) = Text(text, modi
 /** One of a few choices. With an [icon] only that is seen, and [label] is what's read out. */
 internal class Part<T>(val value: T, val label: String, val icon: ImageVector? = null)
 
+/** What a few choices lie on: lighter than the panel around them in both themes, never a dark hole in it. */
+@Composable
+internal fun trackColor(): Color = MaterialTheme.colorScheme.let { if (it.surface.luminance() < 0.5f) it.surfaceContainerHighest else it.surfaceContainerLowest }
+
 /** A few choices in one piece: equally wide, the chosen one filled. */
 @Composable
 internal fun <T> Segments(parts: List<Part<T>>, value: T, modifier: Modifier = Modifier, onPick: (T) -> Unit) {
@@ -99,16 +104,16 @@ internal fun <T> Segments(parts: List<Part<T>>, value: T, modifier: Modifier = M
     val place by animateFloatAsState(at.coerceAtLeast(0).toFloat(), motionFastSpatial(), label = "place")
     val seen by animateFloatAsState(if (at < 0) 0f else 1f, motionFastEffects(), label = "seen")
     Row(
-        modifier.fillMaxWidth().height(48.dp).pane(CircleShape, cs.surfaceContainerLowest).drawBehind {
+        modifier.fillMaxWidth().height(48.dp).pane(CircleShape, trackColor()).drawBehind {
             val pad = 4.dp.toPx()
             val w = (size.width - 2 * pad) / parts.size
             val h = size.height - 2 * pad
-            drawRoundRect(cs.secondaryContainer, Offset(pad + w * place, pad), Size(w, h), CornerRadius(h / 2), alpha = seen.coerceIn(0f, 1f))
+            drawRoundRect(cs.primaryContainer, Offset(pad + w * place, pad), Size(w, h), CornerRadius(h / 2), alpha = seen.coerceIn(0f, 1f))
         }.padding(4.dp).selectableGroup(),
     ) {
         parts.forEachIndexed { i, p ->
             val on = i == at
-            val tint by animateColorAsState(if (on) cs.onSecondaryContainer else cs.onSurfaceVariant, motionFastEffects(), label = "tint")
+            val tint by animateColorAsState(if (on) cs.onPrimaryContainer else cs.onSurfaceVariant, motionFastEffects(), label = "tint")
             Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).selectable(on, role = Role.RadioButton) { onPick(p.value) }.padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
                 if (p.icon != null) Icon(p.icon, p.label, Modifier.size(22.dp), tint = tint) else OneLine(p.label, tint, strong = on)
             }
