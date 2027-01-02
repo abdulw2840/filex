@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -121,9 +122,16 @@ private fun Pill(items: List<TrayItem>, names: Boolean, style: TrayStyle) {
             items.forEach { TrayButton(it, names, Modifier.weight(if (it.tone == TrayTone.MAIN) 1.4f else 1f), strong = style == TrayStyle.SMALL) }
         }
     }
+    BarPane(shape, row)
+}
+
+/** The face of the button bar, and of what floats with it. */
+@Composable
+internal fun BarPane(shape: Shape, content: @Composable () -> Unit) {
+    val look = LocalLook.current
     // Touches between the buttons must not reach the files behind.
-    if (style == TrayStyle.GLASS || LocalLook.current.glass) Box(Modifier.fillMaxWidth().glass(shape).pointerInput(Unit) { }) { row() }
-    else Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth()) { row() }
+    if (look.tray == TrayStyle.GLASS || look.glass) Box(Modifier.fillMaxWidth().glass(shape).pointerInput(Unit) { }) { content() }
+    else Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth(), content = content)
 }
 
 /** A button that floats by itself. */

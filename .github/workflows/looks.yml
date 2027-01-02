@@ -43,7 +43,7 @@ jobs:
     needs: build
     if: github.ref_name == 'looks'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +78,7 @@ jobs:
           FONT: ${{ matrix.font }}
           SIZE: ${{ matrix.size }}
           DENSITY: ${{ matrix.density }}
+          FLAGS: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
         with:
           api-level: "34"
           target: google_apis

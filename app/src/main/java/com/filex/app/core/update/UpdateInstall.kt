@@ -212,7 +212,7 @@ object UpdateInstall {
             val other = app.graph.operations.tasks.value.firstOrNull { it.origin != ORIGIN && it.isActive }
             val page = unsaved()
             val (why, user) = when {
-                other != null -> "Downloaded. Waiting for this to finish: ${other.kind.ing.replaceFirstChar { it.lowercase() }} ${other.title}" to false
+                other != null -> "Downloaded. Waiting for this to finish: ${other.headline}" to false
                 RecorderService.state.value.recording -> "Downloaded. Waiting for your recording to end" to false
                 force.value -> null to false
                 page != null -> "Downloaded. \"$page\" isn't saved yet, and filex has to close to update" to true

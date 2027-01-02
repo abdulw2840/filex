@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -55,7 +54,6 @@ import androidx.compose.material.icons.rounded.SendToMobile
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EditNote
@@ -73,9 +71,7 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.runtime.collectAsState
 import com.filex.app.ui.common.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -409,13 +405,15 @@ private fun VolumeItem(
     ) {
         PlaceIcon(icon, selected, 40.dp)
         Spacer(Modifier.width(12.dp))
+        val large = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     label, style = MaterialTheme.typography.titleSmall, fontWeight = if (selected) FontWeight.Bold else null,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
-                if (total > 0) Text("${Format.size(free)} free", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                // With large letters the name needs the whole line, and what's free stands below.
+                if (total > 0 && !large) Text("${Format.size(free)} free", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             }
             if (total > 0) {
                 val used = ((total - free).toFloat() / total).coerceIn(0f, 1f)
@@ -428,7 +426,7 @@ private fun VolumeItem(
                     drawStopIndicator = {},
                 )
                 Text(
-                    "${Format.size(total - free)} of ${Format.size(total)} used",
+                    if (large) "${Format.size(free)} free of ${Format.size(total)}" else "${Format.size(total - free)} of ${Format.size(total)} used",
                     style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp),
                 )
             }
@@ -512,7 +510,7 @@ private fun HalfPlace(icon: ImageVector, label: String, hint: String, selected: 
         PlaceIcon(icon, selected, 36.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = if (selected) FontWeight.Bold else null, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            com.filex.app.ui.common.WholeText(label, MaterialTheme.typography.labelLarge.let { if (selected) it.copy(fontWeight = FontWeight.Bold) else it })
             Text(hint, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

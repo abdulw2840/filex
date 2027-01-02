@@ -12,7 +12,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.ui.graphics.compositeOver
 import android.app.Application
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -66,10 +65,7 @@ import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.material3.LinearWavyProgressIndicator
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.mutableIntStateOf
 import com.filex.app.ui.common.FloatingActions
@@ -623,9 +619,14 @@ private fun CleanUpList(
                         TriStateCheckbox(state, onClick = { vm.toggleCategory(cat, state != ToggleableState.On) })
                         Column(Modifier.weight(1f)) {
                             Text(cat.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text("${list.size} · ${cat.description}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 2)
+                            Text(cat.description, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                         }
-                        Text(Format.size(list.sumOf { it.size }), style = MaterialTheme.typography.labelLarge, color = cs.primary)
+                        Spacer(Modifier.width(14.dp))
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(Format.size(list.sumOf { it.size }), style = MaterialTheme.typography.labelLarge, color = cs.primary, maxLines = 1, softWrap = false)
+                            Text(Format.count(list.size, "item"), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        }
+                        Spacer(Modifier.width(6.dp))
                         Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (open) "Close" else "Show the files")
                     }
                 }

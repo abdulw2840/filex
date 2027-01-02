@@ -32,13 +32,13 @@ class OperationService : LifecycleService() {
 
     private fun postResult(t: TaskState) {
         val (title, text) = when (val s = t.status) {
-            is TaskStatus.Failed -> "${t.kind.verb} failed: ${t.title}" to s.message
+            is TaskStatus.Failed -> "Failed: ${t.headline}" to s.message
             is TaskStatus.Cancelled -> return
             // Plain successes of ordinary file work don't need a notification; uploads/downloads do.
             // Opening a file (no destination: downloaded only to view it) doesn't need a "done" notice either.
             else -> if (t.errors.isEmpty() && (t.destination == null || (t.kind != OpKind.UPLOAD && t.kind != OpKind.DOWNLOAD && t.kind != OpKind.SEND && t.kind != OpKind.RECEIVE))) return
-            else if (t.errors.isEmpty()) "${t.kind.verb} done: ${t.title}" to (t.destination?.let { "to ${com.filex.app.core.fs.StorageRoots.shown(it)}" } ?: "Finished")
-            else "${t.kind.verb} finished with ${t.errors.size} problem${if (t.errors.size == 1) "" else "s"}" to t.errors.first()
+            else if (t.errors.isEmpty()) "Done: ${t.headline}" to (t.destination?.let { "to ${com.filex.app.core.fs.StorageRoots.shown(it)}" } ?: "Finished")
+            else "${t.headline}: ${com.filex.app.util.Format.count(t.errors.size, "problem")}" to t.errors.first()
         }
         val n = NotificationCompat.Builder(this, RESULTS)
             .setSmallIcon(if (t.status is TaskStatus.Done && t.errors.isEmpty()) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
@@ -104,7 +104,7 @@ class OperationService : LifecycleService() {
                 if (asking == null && now - lastNotify < 500) return@collect
                 lastNotify = now
                 val t = asking ?: active.first()
-                val title = "${t.kind.ing} ${t.title}"
+                val title = t.headline
                 val text = buildString {
                     if (t.totalBytes > 0 && t.kind != OpKind.DELETE) {
                         append(com.filex.app.util.Format.size(t.doneBytes)).append(" of ").append(com.filex.app.util.Format.size(t.totalBytes))
@@ -122,7 +122,7 @@ class OperationService : LifecycleService() {
     /**
      * Swiped away from recents. With work running the service (and so the process) carries on until it's
      * done — it stops by itself once idle. Idle: nothing is held. Some phones kill the app anyway on a swipe;
-     * anything left over is offered again on the next start (see InterruptedWorkDialog).
+     * anything left over is offered again on the next start (see InterruptedWorkSheet).
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
         val busy = (application as FilexApp).graph.operations.tasks.value.any { it.isActive }

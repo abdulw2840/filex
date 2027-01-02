@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import com.filex.app.ui.common.JoinedChoice
 import com.filex.app.ui.common.PageList
+import com.filex.app.ui.common.SecretField
 import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.DropdownMenu
 import com.filex.app.ui.common.AlertDialog
@@ -40,8 +41,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filex.app.FilexApp
@@ -59,8 +58,6 @@ import com.filex.app.ui.common.FxCard
 import com.filex.app.ui.common.FxLabel
 import com.filex.app.ui.common.FxSwitchRow
 import com.filex.app.ui.common.HeroCard
-import com.filex.app.ui.common.OptionButton
-import com.filex.app.ui.common.BalancedGrid
 import com.filex.app.ui.common.pageScroll
 import com.filex.app.ui.common.wallpaper
 import com.filex.app.util.Intents
@@ -287,7 +284,6 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
     var dropKey by remember { mutableStateOf(false) }
     var passphrase by remember { mutableStateOf(initial?.keyPassphrase ?: "") }
     var keyError by remember { mutableStateOf<String?>(null) }
-    var showPassword by remember { mutableStateOf(false) }
     var advanced by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var test by remember { mutableStateOf<TestResult?>(null) }
@@ -569,19 +565,9 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                             user, { user = it.filterNot { c -> c == '\n' || c == '\r' }; test = null }, label = { Text("User name") }, singleLine = true,
                             isError = tried && userError != null, supportingText = if (tried && userError != null) ({ Text(userError) }) else null,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false),
-                            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        FilledField(
-                            password, { password = it; test = null }, label = { Text(if (protocol == RemoteProtocol.SFTP) "Password (optional with a key)" else "Password") }, singleLine = true,
-                            visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                            trailingIcon = {
-                                IconButton(onClick = { showPassword = !showPassword }) {
-                                    Icon(if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showPassword) "Hide" else "Show")
-                                }
-                            },
-                            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
-                        )
+                        SecretField(password, if (protocol == RemoteProtocol.SFTP) "Password (optional with a key)" else "Password", { password = it; test = null })
                         FxSwitchRow("Remember the password", if (savePassword) "Kept encrypted on this phone" else "Asked each time", savePassword) { savePassword = it }
                     }
                 }
@@ -601,11 +587,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                     }
                     keyError?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall) }
                     com.filex.app.ui.theme.Unfold(shownKey != null) {
-                        FilledField(
-                            passphrase, { passphrase = it; keyError = null; test = null }, label = { Text("Key passphrase (if it has one)") }, singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
-                        )
+                        SecretField(passphrase, "Key passphrase (if it has one)", { passphrase = it; keyError = null; test = null })
                     }
                 }
             }
@@ -625,12 +607,12 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         FilledField(
                             name, { name = it }, label = { Text("Name (optional)") }, placeholder = { Text(host.ifBlank { "My NAS" }) }, singleLine = true,
-                            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         FilledField(
                             startPath, { startPath = it.filterNot { c -> c == '\n' || c == '\r' } }, label = { Text("Open in folder (optional)") }, placeholder = { Text("The server's home folder") },
                             singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-                            shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         if (isFtp) {
                             FxSwitchRow("Passive mode", "Works through routers. Turn off only if the server needs active mode.", passive) { passive = it; test = null }
@@ -843,7 +825,7 @@ private fun SharePage(modifier: Modifier, say: (String) -> Unit) {
                 FxLabel("Login")
                 FilledField(
                     userText, { v -> userText = v.trim(); if (userText.isNotEmpty()) change(config.copy(user = userText)) }, enabled = !locked,
-                    label = { Text("User name") }, singleLine = true, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("User name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (showPassword) config.password else "•".repeat(config.password.length.coerceAtMost(12)), Modifier.weight(1f),
@@ -930,6 +912,6 @@ private fun PortField(text: String, enabled: Boolean, onChange: (String) -> Unit
         text, { v -> onChange(v.filter { it.isDigit() }.take(5)) }, enabled = enabled, label = { Text("Port") }, singleLine = true,
         isError = bad, supportingText = if (bad) ({ Text("1024 to 65535") }) else null,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
     )
 }

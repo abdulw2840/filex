@@ -400,7 +400,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                 if (m == ImgMode.STITCH) {
                     val folder = File(dir ?: File(list.first()).parent ?: StorageRoots.internal)
                     val dest = DriveTasks.freeName(folder, File(list.first()).nameWithoutExtension + sfx + ".jpg")
-                    val id = app.graph.operations.custom(OpKind.MEDIA, "Stitch ${list.size} images", folder.path, origin = "media") {
+                    val id = app.graph.operations.custom(OpKind.TOOL, "Stitch ${list.size} images", folder.path, origin = "media") {
                         setTotals(1, 0)
                         runInterruptible(Dispatchers.IO) { com.filex.app.core.media.MediaEdits.stitch(list.map(::File), dest, vt, gp) }
                         com.filex.app.core.media.RecentEdits.add(app, dest.path)

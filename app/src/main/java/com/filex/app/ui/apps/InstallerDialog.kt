@@ -16,18 +16,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Android
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import com.filex.app.ui.common.Surface
-import androidx.compose.material3.Switch
+import androidx.compose.ui.graphics.Shape
+import com.filex.app.ui.common.DialogPane
+import com.filex.app.ui.common.GridAction
+import com.filex.app.ui.common.JoinedRow
+import com.filex.app.ui.common.SheetActions
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,6 +58,9 @@ import com.filex.app.core.apps.Installer
 import com.filex.app.core.apps.RootShell
 import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.ops.OpKind
+import com.filex.app.ui.common.fieldColor
+import com.filex.app.ui.common.joinedShape
+import com.filex.app.ui.common.scrolls
 import com.filex.app.util.Format
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -94,13 +99,8 @@ fun InstallerDialog(path: String, onClose: () -> Unit) {
     }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = com.filex.app.ui.common.windowColor(com.filex.app.ui.theme.LocalSolid.current.surfaceContainerHigh),
-            modifier = Modifier.fillMaxWidth(0.9f).widthIn(max = 440.dp),
-        ) {
-            com.filex.app.ui.common.BlurBehindWindow()
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        DialogPane(Modifier.fillMaxWidth(0.9f).widthIn(max = 440.dp)) {
+            Column(Modifier.scrolls().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 val b = bundle
                 val m = meta
                 when {
@@ -112,69 +112,56 @@ fun InstallerDialog(path: String, onClose: () -> Unit) {
                     b == null || m == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
                     else -> {
                         Header(m, b)
-                        if (b.isBundle) {
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                    .clickable { showParts = !showParts }.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "Install ${selected.size} of ${b.parts.size} parts · ${Format.size(selected.sumOf { it.size })}",
-                                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
-                                )
-                                Icon(if (showParts) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, "Parts")
-                            }
-                            // Plain (non-animated) list: animating a dialog's height re-lays out the whole window every frame and stutters.
-                            if (showParts) PartsList(b, selected, recommended = remember(b) { b.defaultSelection() }) { selected = it }
-                        }
-                        if (root) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("Install silently", style = MaterialTheme.typography.bodyMedium)
-                                    Text("Uses root or Shizuku, no system prompts", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Switch(useRoot, { useRoot = it })
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        if (b.isBundle || root) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             if (b.isBundle) {
-                                TextButton(onClick = {
-                                    val parts = b.parts.filter { it in selected && it.isApk }
-                                    // Next to the bundle, unless that's our cache (opened from an archive) or read-only.
-                                    val dir = File(path).parentFile?.takeIf { it.canWrite() && !it.path.startsWith(context.cacheDir.path) }
-                                        ?: File(com.filex.app.core.fs.StorageRoots.internal, "filex/apks").apply { mkdirs() }
-                                    val base = "${m.label}_${m.versionName}".replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                                    var out = File(dir, "$base.apk"); var i = 1
-                                    while (out.exists()) out = File(dir, "$base (${i++}).apk")
-                                    val target = out
-                                    graph.operations.show(graph.operations.custom(OpKind.CONVERT, m.label, target.path) {
-                                        ApksToApk.convert(b, parts, File(context.cacheDir, "antisplit_${System.nanoTime()}"), target, this)
-                                        touched(dir.path)
-                                    })
-                                    onClose()
-                                }) { Text("Save as APK") }
+                                JoinedRow(
+                                    Icons.Rounded.Extension, "Parts", "${selected.size} of ${b.parts.size} · ${Format.size(selected.sumOf { it.size })}",
+                                    first = true, last = !root && !showParts, open = showParts, onClick = { showParts = !showParts },
+                                )
+                                // Plain (non-animated) list: animating a dialog's height re-lays out the whole window every frame and stutters.
+                                if (showParts) PartsList(b, selected, recommended = remember(b) { b.defaultSelection() }, joinedShape(first = false, last = !root)) { selected = it }
                             }
-                            Spacer(Modifier.weight(1f))
-                            TextButton(onClick = onClose) { Text("Cancel") }
-                            Spacer(Modifier.width(4.dp))
-                            Button(
-                                onClick = {
-                                    val parts = b.parts.filter { it in selected }
-                                    val r = useRoot && root
-                                    graph.operations.show(graph.operations.custom(OpKind.INSTALL, m.label, null) {
-                                        Installer.install(context.applicationContext, b, parts, m.pkg, m.label, r, this)
-                                    })
-                                    onClose()
-                                },
-                                enabled = selected.any { it.kind == BundlePart.Kind.BASE },
-                            ) { Text(if (m.installedVersion != null) "Update" else "Install") }
+                            if (root) JoinedRow(
+                                Icons.Rounded.AdminPanelSettings, "Install silently", "Uses root or Shizuku, no system prompts", first = !b.isBundle, last = true, on = useRoot,
+                                onClick = { useRoot = !useRoot },
+                            )
+                        }
+                        if (b.isBundle) GridAction("Save as one APK", {
+                            val parts = b.parts.filter { it in selected && it.isApk }
+                            // Next to the bundle, unless that's our cache (opened from an archive) or read-only.
+                            val dir = File(path).parentFile?.takeIf { it.canWrite() && !it.path.startsWith(context.cacheDir.path) }
+                                ?: File(com.filex.app.core.fs.StorageRoots.internal, "filex/apks").apply { mkdirs() }
+                            val base = "${m.label}_${m.versionName}".replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                            var out = File(dir, "$base.apk"); var i = 1
+                            while (out.exists()) out = File(dir, "$base (${i++}).apk")
+                            val target = out
+                            graph.operations.show(graph.operations.custom(OpKind.CONVERT, m.label, target.path) {
+                                ApksToApk.convert(b, parts, File(context.cacheDir, "antisplit_${System.nanoTime()}"), target, this)
+                                touched(dir.path)
+                            })
+                            onClose()
+                        }, Modifier.fillMaxWidth(), icon = Icons.Rounded.SaveAlt)
+                        SheetActions(m.step(), enabled = selected.any { it.kind == BundlePart.Kind.BASE }, onCancel = onClose) {
+                            val parts = b.parts.filter { it in selected }
+                            val r = useRoot && root
+                            graph.operations.show(graph.operations.custom(OpKind.INSTALL, m.label, null) {
+                                Installer.install(context.applicationContext, b, parts, m.pkg, m.label, r, this)
+                            })
+                            onClose()
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** What installing this file does to what's on the phone. */
+private fun ApkMeta.step(): String = when {
+    installedVersion == null -> "Install"
+    installedCode == versionCode -> "Reinstall"
+    (installedCode ?: 0) > versionCode -> "Downgrade"
+    else -> "Update"
 }
 
 @Composable
@@ -187,13 +174,11 @@ private fun Header(m: ApkMeta, b: ApkBundle) {
         Column(Modifier.weight(1f)) {
             Text(m.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(m.pkg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val status = m.installedVersion?.let { iv ->
-                when {
-                    m.installedCode == m.versionCode -> "Reinstall ${m.versionName}"
-                    (m.installedCode ?: 0) > m.versionCode -> "Downgrade $iv → ${m.versionName}"
-                    else -> "Update $iv → ${m.versionName}"
-                }
-            } ?: "New install · ${m.versionName}"
+            val status = when {
+                m.installedVersion == null -> "New install · ${m.versionName}"
+                m.installedCode == m.versionCode -> "${m.step()} ${m.versionName}"
+                else -> "${m.step()} ${m.installedVersion} → ${m.versionName}"
+            }
             Text(
                 status + if (b.isBundle) " · bundle" else " · ${Format.size(b.file.length())}",
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
@@ -218,17 +203,16 @@ private fun friendly(part: BundlePart): String =
     else part.name.substringAfterLast('/').removeSuffix(".apk").removePrefix("split_config.").removePrefix("config.").removePrefix("split_")
 
 @Composable
-private fun PartsList(b: ApkBundle, selected: Set<BundlePart>, recommended: Set<BundlePart>, onChange: (Set<BundlePart>) -> Unit) {
+private fun PartsList(b: ApkBundle, selected: Set<BundlePart>, recommended: Set<BundlePart>, shape: Shape, onChange: (Set<BundlePart>) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val groups = remember(b) { b.parts.groupBy { it.kind }.toSortedMap(compareBy { kindLabels.keys.indexOf(it) }) }
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+    Column(Modifier.fillMaxWidth().clip(shape).background(fieldColor())) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { onChange(recommended) }) { Text("Recommended") }
             TextButton(onClick = { onChange(b.parts.toSet()) }) { Text("All") }
         }
         Column(
-            Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(RoundedCornerShape(14.dp))
-                .background(cs.surfaceContainer).verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+            Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState()).padding(bottom = 8.dp),
         ) {
             groups.forEach { (kind, parts) ->
                 Text(

@@ -1,5 +1,6 @@
 package com.filex.app.ui.browser
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import com.filex.app.ui.common.JoinedRow
 import com.filex.app.ui.common.scrolls
@@ -69,7 +70,6 @@ import androidx.compose.material3.ModalNavigationDrawer
 import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
-import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.filex.app.ui.common.TopAppBar
@@ -102,7 +102,6 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.ButtonDefaults
 import com.filex.app.core.fs.FileKind
 import com.filex.app.data.DockAction
 import com.filex.app.ui.common.Dock
@@ -488,7 +487,7 @@ fun BrowserScreen(vm: BrowserViewModel, onOpenSettings: () -> Unit) {
     when (val d = dialog) {
         null -> Unit
         is BrowserDialog.Checksum -> ChecksumSheet(d.item.path) { dialog = null }
-        is BrowserDialog.Tools -> ToolsDialog(d.items, vm) { dialog = null }
+        is BrowserDialog.Tools -> ToolsSheet(d.items, vm) { dialog = null }
         is BrowserDialog.BatchRename -> BatchRenameDialog(d.items.map { it.path }, { dialog = null }) { dialog = null; vm.batchRename(it) }
         BrowserDialog.New -> NewItemDialog({ dialog = null }, onFolder = { vm.createFolder(it); dialog = null }, onFile = { vm.createFile(it); dialog = null })
         is BrowserDialog.ExtractTo -> ExtractSheet(
@@ -665,9 +664,10 @@ private fun MainTopBar(
                         Format.count(state.folderCount, "folder").takeIf { state.folderCount > 0 }, Format.count(state.fileCount, "file").takeIf { state.fileCount > 0 },
                     ).joinToString(", ").ifEmpty { "Empty" }
                 }
-                // Three lines don't fit a floating bar, nor any bar with large fonts: what's free stands behind the counts there
+                // Three lines don't fit a floating bar, nor any bar with large fonts or on a phone held sideways: what's free stands behind the counts there
                 // if there's room for it (the side menu shows it too).
-                val two = com.filex.app.ui.theme.LocalLook.current.top == com.filex.app.data.TopStyle.FLOATING || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f
+                val two = com.filex.app.ui.theme.LocalLook.current.top == com.filex.app.data.TopStyle.FLOATING || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f ||
+                    com.filex.app.ui.common.lowWindow()
                 val free = if (state.total > 0) "${Format.size(state.free)} free" else null
                 @Composable fun line(vararg texts: String) = com.filex.app.ui.common.FitText(
                     texts.toList(), MaterialTheme.typography.labelSmall, MaterialTheme.colorScheme.onSurfaceVariant,
@@ -797,20 +797,23 @@ private fun SelectionBottomBar(
     )
 }
 
+/** What was copied or cut, until it's pasted. */
 @Composable
 private fun PasteBar(clip: Clip, onCancel: () -> Unit, onPaste: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp), contentAlignment = Alignment.Center) {
-        Surface(shape = RoundedCornerShape(28.dp), color = cs.tertiaryContainer, contentColor = cs.onTertiaryContainer, shadowElevation = 6.dp, modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
-            Row(Modifier.padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (clip.cut) Icons.Rounded.ContentCut else Icons.Rounded.ContentCopy, null, Modifier.size(20.dp))
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    "${com.filex.app.util.Format.count(clip.paths.size, "item")} to ${if (clip.cut) "move" else "copy"}",
-                    style = MaterialTheme.typography.titleSmall, maxLines = 2, modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onCancel, colors = ButtonDefaults.textButtonColors(contentColor = cs.onTertiaryContainer)) { Text("Cancel") }
-                Button(onClick = onPaste, colors = ButtonDefaults.buttonColors(containerColor = cs.tertiary, contentColor = cs.onTertiary)) { Text("Paste here") }
+        Box(Modifier.widthIn(max = 560.dp)) {
+            com.filex.app.ui.common.BarPane(RoundedCornerShape(28.dp)) {
+                Row(Modifier.padding(start = 6.dp, end = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onCancel) { Icon(Icons.Rounded.Close, "Don't paste", tint = cs.onSurfaceVariant) }
+                    Spacer(Modifier.width(4.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("${Format.count(clip.paths.size, "item")} ${if (clip.cut) "cut" else "copied"}", style = MaterialTheme.typography.titleSmall, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Open a folder, then paste", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = onPaste, contentPadding = PaddingValues(horizontal = 18.dp)) { Text("Paste here", maxLines = 1) }
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.filex.app.ui.net
 
+import com.filex.app.ui.common.SecretField
 import com.filex.app.ui.common.scrolls
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,13 +16,10 @@ import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import com.filex.app.ui.common.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.FilledField
 import com.filex.app.ui.common.Surface
@@ -115,7 +113,6 @@ private fun TrustDialog(a: RemotePrompt.Ask.Trust) {
 @Composable
 private fun PasswordDialog(a: RemotePrompt.Ask.Password) {
     var text by remember(a) { mutableStateOf("") }
-    var shown by remember(a) { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(a) { runCatching { focus.requestFocus() } }
     val submit = { a.answer.complete(text) }
@@ -127,17 +124,7 @@ private fun PasswordDialog(a: RemotePrompt.Ask.Password) {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (a.user.isNotEmpty()) "Password for ${a.user}" else "Password", style = MaterialTheme.typography.bodyMedium)
                 if (a.wrong) Text("Wrong user name or password. Try again.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                FilledField(
-                    text, { text = it }, singleLine = true, label = { Text("Password") },
-                    visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { submit() }),
-                    trailingIcon = {
-                        IconButton(onClick = { shown = !shown }) { Icon(if (shown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (shown) "Hide" else "Show") }
-                    },
-                    shape = MaterialTheme.shapes.large,
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                )
+                SecretField(text, "Password", { text = it }, Modifier.focusRequester(focus), action = ImeAction.Go, onAction = { submit() })
             }
         },
         confirmButton = { Button(onClick = { submit() }) { Text("Connect") } },
@@ -162,7 +149,6 @@ private fun QuestionDialog(a: RemotePrompt.Ask.Question) {
                     visualTransformation = if (a.echo) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = if (a.echo) KeyboardType.Text else KeyboardType.Password, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { a.answer.complete(text) }),
-                    shape = MaterialTheme.shapes.large,
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
             }

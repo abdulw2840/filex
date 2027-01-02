@@ -5,6 +5,7 @@ import android.view.WindowManager
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetState
@@ -39,6 +40,29 @@ fun windowColor(solid: Color): Color {
     return solid.copy(alpha = if (!blurs) 0.97f else if (solid.luminance() < 0.5f) 0.76f else 0.90f)
 }
 
+/** Light colors without glass. The usual color of a dialog is so close to what lies in it there that a text field hardly shows. */
+@Composable
+private fun plainLight() = !LocalLook.current.glass && MaterialTheme.colorScheme.surface.luminance() >= 0.5f
+
+/** What a dialog is filled with. */
+@Composable
+internal fun dialogColor(): Color = LocalSolid.current.let { windowColor(if (plainLight()) it.surfaceContainerLow else it.surfaceContainerHigh) }
+
+/** What lies in a dialog: its text fields, rows and buttons are a step further than the dialog itself. */
+@Composable
+internal fun InDialog(content: @Composable () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    CompositionLocalProvider(LocalFieldColor provides if (plainLight()) cs.surfaceContainerHigh else cs.surfaceContainerHighest, content = content)
+}
+
+/** The face of a dialog that's put together by hand. */
+@Composable
+fun DialogPane(modifier: Modifier = Modifier, content: @Composable () -> Unit) =
+    Surface(shape = RoundedCornerShape(28.dp), color = dialogColor(), contentColor = MaterialTheme.colorScheme.onSurface, modifier = modifier) {
+        BlurBehindWindow()
+        OwnWindow { InDialog(content) }
+    }
+
 /** Inside a dialog or a sheet: has Android blur what's behind that window. Does nothing without the glass theme. */
 @Composable
 fun BlurBehindWindow() {
@@ -68,7 +92,7 @@ fun AlertDialog(
 ) = PlainAlertDialog(
     onDismissRequest = onDismissRequest, confirmButton = { BlurBehindWindow(); confirmButton() }, modifier = modifier, dismissButton = dismissButton,
     icon = icon, title = title,
-    text = text?.let { { OwnWindow { CompositionLocalProvider(LocalFieldColor provides MaterialTheme.colorScheme.surfaceContainerHighest, content = it) } } }, containerColor = windowColor(LocalSolid.current.surfaceContainerHigh), properties = properties,
+    text = text?.let { { OwnWindow { InDialog(it) } } }, containerColor = dialogColor(), properties = properties,
 )
 
 /**

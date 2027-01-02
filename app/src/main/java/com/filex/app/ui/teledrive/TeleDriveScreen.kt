@@ -4,7 +4,6 @@ import com.filex.app.ui.common.PageList
 import com.filex.app.ui.common.pageScroll
 import com.filex.app.ui.common.scrolls
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import com.filex.app.ui.common.wallpaper
 import android.content.Intent
 import android.net.Uri
@@ -30,7 +29,6 @@ import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.DropdownMenu
 import com.filex.app.ui.common.AlertDialog
 import com.filex.app.ui.common.TopAppBar
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -39,7 +37,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -197,9 +194,7 @@ private fun SetupFlow(auth: DriveAuth) {
                     is DriveAuth.WaitPassword -> {
                         StepTitle("Two-step verification")
                         Text("Your account has a cloud password." + if (auth.hint.isNotBlank()) " Hint: ${auth.hint}" else "", style = MaterialTheme.typography.bodyMedium)
-                        FilledField(input, { input = it }, label = { Text("Password") }, singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                        com.filex.app.ui.common.SecretField(input, "Password", { input = it })
                         Button(onClick = { run { drive.submitPassword(input) } }, enabled = !busy && input.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Sign in") }
                     }
                     DriveAuth.WaitEmail -> {

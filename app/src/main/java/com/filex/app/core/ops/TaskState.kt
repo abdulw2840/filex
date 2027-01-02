@@ -81,6 +81,10 @@ data class TaskState(
     val isActive: Boolean
         get() = status is TaskStatus.Preparing || status is TaskStatus.Running || status is TaskStatus.Conflict
 
+    /** What it is, in a line. Tools and PDF work say what they do in their own title. */
+    val headline: String
+        get() = if (kind == OpKind.TOOL || kind == OpKind.PDF) title else "${if (isActive) kind.ing else kind.verb} $title"
+
     /** 0..1, or null while still counting. Bytes for transfers, items for delete. */
     val progress: Float?
         get() = when {

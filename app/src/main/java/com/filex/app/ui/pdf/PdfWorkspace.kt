@@ -2,7 +2,6 @@ package com.filex.app.ui.pdf
 
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.animation.animateContentSize
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -13,13 +12,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Icon
@@ -27,7 +23,6 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilledTonalButton
 import com.filex.app.ui.common.FilledField
-import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,8 +39,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -211,13 +204,8 @@ fun SingleInputCard(ws: PdfWorkspace, onPick: () -> Unit) {
 
 /** [next]: another field follows, and the keyboard goes on to it (it may well cover that one). */
 @Composable
-fun PasswordField(value: String, label: String, next: Boolean = false, onChange: (String) -> Unit) {
-    FilledField(
-        value, onChange, singleLine = true, label = { Text(label) },
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (next) ImeAction.Next else ImeAction.Done), modifier = Modifier.fillMaxWidth(),
-    )
-}
+fun PasswordField(value: String, label: String, next: Boolean = false, onChange: (String) -> Unit) =
+    com.filex.app.ui.common.SecretField(value, label, onChange, action = if (next) ImeAction.Next else ImeAction.Done)
 
 /** Output name + folder with Browse (used inside the Save-as dialog). */
 @Composable

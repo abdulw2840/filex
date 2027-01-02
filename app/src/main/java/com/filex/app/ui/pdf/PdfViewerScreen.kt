@@ -528,7 +528,6 @@ internal fun SelectionHandle(at: Offset, color: Color, onStart: () -> Unit, onDr
 @Composable
 internal fun PdfPasswordDialog(name: String, error: String?, checking: Boolean, onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
     var pw by remember { mutableStateOf("") }
-    var show by remember { mutableStateOf(false) }
     // What was wrong with the last one says nothing about what's typed now.
     var typed by remember(error, checking) { mutableStateOf(false) }
     val wrong = error.takeIf { !typed }
@@ -539,14 +538,9 @@ internal fun PdfPasswordDialog(name: String, error: String?, checking: Boolean, 
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("\"$name\" is protected. Enter its password to open it.", style = MaterialTheme.typography.bodyMedium)
-                com.filex.app.ui.common.FilledField(
-                    pw, { pw = it; typed = true }, singleLine = true, label = { Text("Password") }, isError = wrong != null,
-                    supportingText = wrong?.let { { Text(it) } },
-                    visualTransformation = if (show) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    trailingIcon = { androidx.compose.material3.TextButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Show") } },
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (pw.isNotEmpty() && !checking) onSubmit(pw) }),
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                com.filex.app.ui.common.SecretField(
+                    pw, "Password", { pw = it; typed = true }, Modifier.padding(top = 12.dp), hint = wrong, error = wrong != null,
+                    onAction = { if (pw.isNotEmpty() && !checking) onSubmit(pw) },
                 )
             }
         },

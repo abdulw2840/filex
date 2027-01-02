@@ -25,10 +25,12 @@ import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.filex.app.core.ops.OpKind
 import com.filex.app.core.teledrive.DriveAuth
 import com.filex.app.core.teledrive.DriveChat
 import com.filex.app.core.teledrive.DriveFile
 import com.filex.app.core.teledrive.DriveIndex
+import com.filex.app.core.teledrive.PendingUploads
 import com.filex.app.data.ThemeMode
 import com.filex.app.ui.Screen
 import com.filex.app.ui.browser.BrowserViewModel
@@ -67,6 +69,10 @@ class LooksTour {
             ctx.getSharedPreferences("filex_motion", 0).edit().putBoolean("opening", false).commit()
             ctx.getSharedPreferences("updates", 0).edit().putBoolean("auto", false).putBoolean("asked", true).commit()
             graph.recycleBin.enabled = true
+            // What the look before this one left behind would be asked about over every page.
+            graph.downloads.items.value.forEach { graph.downloads.remove(it.id, true) }
+            graph.downloads.forgetInterrupted()
+            PendingUploads.forget(ctx, PendingUploads.all(ctx))
             files()
         }
     }
@@ -99,8 +105,19 @@ class LooksTour {
         File(dir, "%02d-%s.jpg".format(++number, name)).outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 90, it) }
     }
 
+    /** Pages that were begun and finished in this look. An emulator that died goes on after them, and tries the one it died at once more. */
+    private val log get() = File(Samples.shots, look).apply { mkdirs() }.let { File(it, "pages.txt") }
+
     /** One page that can't be shown doesn't keep the others from being shown. */
     private fun page(name: String, body: () -> Unit) {
+        val lines = if (log.isFile) log.readLines() else emptyList()
+        if ("$name done" in lines || lines.count { it == name } > 1) return
+        log.appendText("$name\n")
+        photograph(name, body)
+        log.appendText("$name done\n")
+    }
+
+    private fun photograph(name: String, body: () -> Unit) {
         try { body() } catch (e: Throwable) { android.util.Log.w("LooksTour", "$look: $name", e); runCatching { shot("$name-stuck") } }
         home()
     }
@@ -116,12 +133,17 @@ class LooksTour {
     private fun back() { shell("input keyevent 4"); settle(700) }
     private fun shell(c: String) { InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(c).use { fd -> android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).readBytes() } }
     private fun open(s: Screen, ms: Long = 1400) { ui { vm.openScreen(s) }; settle(ms) }
+    /** Scrolls the page, or the window over it: a finger drawn across a slow emulator can arrive as a tap. */
     private fun swipeUp() {
-        val d = rule.activity.resources.displayMetrics
-        shell("input swipe ${d.widthPixels / 2} ${d.heightPixels * 7 / 10} ${d.widthPixels / 2} ${d.heightPixels * 3 / 10} 250"); settle(900)
+        val high = rule.activity.resources.displayMetrics.heightPixels
+        val lists = rule.onAllNodes(SemanticsMatcher("scrolls up and down") { SemanticsActions.ScrollBy in it.config && SemanticsProperties.VerticalScrollAxisRange in it.config })
+        val at = lists.fetchSemanticsNodes().indexOfLast { it.size.height > high / 5 }
+        if (at >= 0) lists[at].performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, high * 0.45f) }
+        settle(900)
     }
 
-    private fun tap(label: String, ms: Long = 900) {
+    /** [over]: the one in the menu or window over the page, if the page has one of that name too. */
+    private fun tap(label: String, ms: Long = 900, over: Boolean = false) {
         // A tab says its name and how many there are.
         val tab = SemanticsMatcher("is the tab $label") { n -> n.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.any { it.startsWith("$label, ") } }
         val m = (hasContentDescription(label) or hasText(label) or tab) and hasClickAction()
@@ -130,7 +152,7 @@ class LooksTour {
             val inside = rule.onAllNodes(hasClickAction() and SemanticsMatcher("has $label in it") { n -> says(n, label) })
             inside.onFirst().performSemanticsAction(SemanticsActions.OnClick)
         } else {
-            rule.onAllNodes(m).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+            rule.onAllNodes(m)[if (over) all.lastIndex else 0].performSemanticsAction(SemanticsActions.OnClick)
         }
         settle(ms)
     }
@@ -153,7 +175,7 @@ class LooksTour {
         vaultAndDrive()
         val all = args.getString("pages") != "main"
         for (l in args.getString("looks")!!.split(',')) {
-            look = l; number = 0
+            look = l; number = File(Samples.shots, l).list().orEmpty().count { it.endsWith(".jpg") }
             dress(l)
             pages(all)
         }
@@ -170,6 +192,8 @@ class LooksTour {
             graph.settings.setWallpaperAlpha(if ("strong" in p) 0.6f else 0.35f)
             graph.settings.setTopStyle(if ("floating" in p) com.filex.app.data.TopStyle.FLOATING else com.filex.app.data.TopStyle.FLAT)
             graph.settings.setDockNames("names" in p)
+            graph.settings.setTrayStyle(com.filex.app.data.TrayStyle.PILL)
+            graph.settings.setToolsLayout(com.filex.app.data.ToolsLayout.TILES)
             graph.settings.setFuzzySearch(true)
             graph.settings.setDualPane(true)
         }
@@ -188,7 +212,7 @@ class LooksTour {
         page("dock-edit") { open(Screen.Settings); tap("Quick actions dock", 1400); shot("dock-edit"); back() }
         page("menu-more") { tap("More"); shot("menu-more"); back() }
         if (all) {
-            page("search") { tap("Filter"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("img"); settle(900); shot("search"); back(); back() }
+            page("search") { tap("Filter"); rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("img"); settle(900); shot("search"); tap("Filter") }
             page("batch") { pick("IMG_0001.jpg", "IMG_0002.jpg", "IMG_0003.jpg"); tap("Batch rename"); shot("batch"); back() }
             page("delete") { pick("notes.txt"); tap("Delete"); shot("delete"); back() }
             page("extract") { pick("backup.zip"); tap("More"); tap("Extract"); shot("extract"); back() }
@@ -199,7 +223,8 @@ class LooksTour {
             page("properties") { pick("IMG_0001.jpg"); tap("Properties"); shot("properties"); tap("Change"); shot("permissions"); back(); back() }
             page("properties-folder") { pick("Documents"); tap("More"); tap("Properties"); shot("properties-folder"); back() }
             page("checksum") { pick("notes.txt"); tap("More"); tap("Checksum"); shot("checksum"); back() }
-            page("tools") { pick("notes.txt"); tap("More tools"); shot("tools"); back() }
+            page("tools") { pick("notes.txt"); tap("More tools"); shot("tools"); tap("Encrypt"); shot("tools-encrypt"); back() }
+            page("split") { pick("filex.apk"); tap("More tools"); tap("Split file"); shot("split"); back() }
             page("dock-names") { runBlocking { graph.settings.setDockNames(true) }; pick("Camera", "backup.zip"); shot("dock-names"); runBlocking { graph.settings.setDockNames(false) } }
             page("dock-dual") { runBlocking { graph.settings.setDualPane(true) }; settle(700); pick("IMG_0001.jpg"); shot("dock-dual"); runBlocking { graph.settings.setDualPane(false) } }
             page("bars-all") {
@@ -282,7 +307,18 @@ class LooksTour {
         page("terminal") { open(Screen.Terminal(home.path), 2500); shot("terminal") }
         page("browser") { open(Screen.Browser, 2500); shot("browser") }
         page("installer") { open(Screen.Installer(File(home, "filex.apk").path), 3500); shot("installer"); ui { vm.stack.back() } }
-        page("tasks") { tap("More"); tap("Tasks"); shot("tasks"); back() }
+        page("choose-folder") { open(Screen.Qr()); tap("Save"); tap("Change"); shot("choose-folder"); back() }
+        page("choose-file") { open(Screen.Qr()); tap("Read a picture"); shot("choose-file"); back() }
+        page("tasks-none") { tap("More"); tap("Tasks"); shot("tasks-none"); back() }
+        page("tasks") {
+            val id = tasks(); settle(1500)
+            tap("More"); tap("Tasks", over = true); shot("tasks"); back()
+            ui { graph.operations.show(id) }; settle(1500); shot("task-window"); ui { graph.operations.show(null); graph.operations.cancel(id) }; settle(); ui { graph.operations.clearFinished() }
+        }
+        page("unfinished") {
+            downloads(); settle(1500); unfinished()
+            ui { rule.activity.recreate() }; settle(3500); shot("unfinished"); tap("Dismiss")
+        }
     }
 
     // ------------------------------------------------------------------ something to look at
@@ -357,7 +393,7 @@ class LooksTour {
         runCatching {
             if (!graph.vault.exists()) graph.vault.create("123456") else graph.vault.unlock("123456")
             graph.vault.recoveryOffered = true
-            listOf("IMG_0001.jpg", "IMG_0002.jpg", "notes.txt", "Annual report 2026.pdf").forEach { n ->
+            if (graph.vault.items.value.isEmpty()) listOf("IMG_0001.jpg", "IMG_0002.jpg", "notes.txt", "Annual report 2026.pdf").forEach { n ->
                 graph.vault.add(File(ctx.cacheDir, n).also { File(home, n).copyTo(it, true) }) {}
             }
         }
@@ -373,7 +409,7 @@ class LooksTour {
         }
         set("_auth", if (signedIn) DriveAuth.Ready("Jane Example", "jane", false) else DriveAuth.NeedsKeys)
         set("_chat", if (signedIn) DriveChat(1, "Saved Messages", true) else null)
-        fun f(id: Long, name: String, folder: String, size: Long, mime: String) = id to DriveFile(id, id.toInt(), name, folder, size, 1_790_000_000L - id * 90_000, mime, null, name)
+        fun f(id: Long, name: String, folder: String, size: Long, mime: String) = id to DriveFile(id, id.toInt(), name, folder, size, (1_790_000_000L - id * 90_000) * 1000, mime, null, name)
         set("_index", if (signedIn) DriveIndex(mapOf(
             f(1, "Family video.mp4", "/", 734_003_200, "video/mp4"), f(2, "Tax papers 2026.pdf", "/", 2_411_724, "application/pdf"),
             f(3, "Backup of the laptop.zip", "/", 1_610_612_736, "application/zip"), f(4, "Mountains.jpg", "/Photos", 4_194_304, "image/jpeg"),
@@ -395,6 +431,30 @@ class LooksTour {
             }
         }
         settle(1500)
+    }
+
+    /** One that's under way, and two that are over but not well. Returns the first. */
+    private fun tasks(): Long {
+        val o = graph.operations
+        o.custom(OpKind.MOVE, "3 items", home.path) { throw java.io.IOException("Not enough free space: needs 2.10 GB, 1.40 GB free") }
+        o.custom(OpKind.COPY, "Camera", home.path) { setTotals(5, 0); for (i in 1..5) warn("IMG_000$i.jpg: can't be read"); step("Camera") }
+        return o.custom(OpKind.COPY, "24 items", File(sd, "Movies").path) {
+            setTotals(24, 1_900_000_000)
+            for (i in 1..7) { progressBytes(80_000_000); step("IMG_000$i.jpg") }
+            status("Mountain film 1080p.mp4")
+            while (true) { progressBytes(900_000); kotlinx.coroutines.delay(100) }
+        }
+    }
+
+    /** As if filex had been closed in the middle of this: two uploads, and the downloads that are there. */
+    private fun unfinished() {
+        val d = graph.downloads
+        d.items.value.filter { it.active }.forEach { d.pause(it.id) }
+        settle(1500)
+        @Suppress("UNCHECKED_CAST")
+        val stopped = d.javaClass.getDeclaredField("stoppedEarlier").apply { isAccessible = true }.get(d) as MutableList<Long>
+        stopped.clear(); stopped.addAll(d.items.value.filter { it.state == com.filex.app.core.download.DlState.PAUSED }.map { it.id })
+        PendingUploads.add(ctx, listOf(PendingUploads.Item(1, "IMG_0001.jpg", File(home, "IMG_0001.jpg").path, "/Photos"), PendingUploads.Item(1, "Scan.pdf", null, "/")))
     }
 
     /** A web server on the phone itself: the first part of a big file comes quickly, the rest slowly. */

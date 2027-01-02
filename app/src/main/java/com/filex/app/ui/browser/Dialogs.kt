@@ -2,6 +2,7 @@ package com.filex.app.ui.browser
 
 import androidx.compose.material.icons.rounded.DeleteForever
 import com.filex.app.ui.common.JoinedRow
+import com.filex.app.ui.common.SecretField
 import com.filex.app.ui.common.scrolls
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,8 +30,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.PathUtils
@@ -223,15 +222,9 @@ fun PasswordDialog(archive: String, error: String?, checking: Boolean, onDismiss
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(PathUtils.name(archive), style = MaterialTheme.typography.bodyMedium)
-                FilledField(
-                    value = password, onValueChange = { password = it }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { if (password.isNotEmpty() && !checking) onConfirm(password) }),
-                    isError = error != null,
-                    supportingText = { Text(error ?: if (checking) "Checking…" else "") },
-                    enabled = !checking,
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                SecretField(
+                    password, "Password", { password = it }, Modifier.focusRequester(focus), hint = error ?: if (checking) "Checking…" else "", error = error != null,
+                    enabled = !checking, onAction = { if (password.isNotEmpty() && !checking) onConfirm(password) },
                 )
             }
         },

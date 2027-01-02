@@ -3,9 +3,7 @@ package com.filex.app.ui.common
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -67,6 +65,14 @@ fun Modifier.sheetSides(): Modifier {
     val free = ((window - BottomSheetDefaults.SheetMaxWidth) / 2).coerceAtLeast(0.dp)
     return windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).exclude(WindowInsets(left = free, right = free)))
 }
+
+/** A phone held sideways: much width and little height. */
+@Composable
+fun lowWindow(): Boolean = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.let { it.height.toDp() < 480.dp && it.width.toDp() >= 560.dp } }
+
+/** Room for two columns side by side. */
+@Composable
+fun wideWindow(): Boolean = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() >= 600.dp }
 
 @Composable
 fun FxCard(title: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {

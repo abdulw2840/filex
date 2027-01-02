@@ -19,6 +19,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.filex.app.data.TopStyle
 import com.filex.app.ui.theme.LocalLook
@@ -37,10 +38,12 @@ fun TopAppBar(
     val own = colors.containerColor
     when (LocalLook.current.top) {
         TopStyle.FLAT -> {
-            // The page shows through the bar in the glass theme. One that says files are selected keeps its colour.
-            val clear = LocalLook.current.glass && (own == cs.surface || own == cs.surfaceContainer)
+            // What's behind the page goes on behind its bar: a picture, or the colors of the glass theme. The bar of the files has a
+            // color of its own without glass, and one that says files are selected keeps it always.
+            val clear = own == cs.surface && WallpaperState.on || own == cs.surfaceContainer && LocalLook.current.glass
             FlatTopAppBar(
                 title = title, modifier = modifier, navigationIcon = navigationIcon, actions = actions,
+                expandedHeight = if (lowWindow() && LocalDensity.current.fontScale <= 1.15f) 54.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
                 colors = if (clear) colors.copy(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent) else colors,
             )
         }

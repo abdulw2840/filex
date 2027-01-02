@@ -132,10 +132,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 panes.forEach { it.refresh() }
                 refreshRoots()
                 when (val st = task.status) {
-                    is TaskStatus.Failed -> say("${task.kind.verb} failed: ${st.message}")
-                    is TaskStatus.Cancelled -> say("${task.kind.verb} cancelled")
+                    is TaskStatus.Failed -> say("${task.headline} failed: ${st.message}")
+                    is TaskStatus.Cancelled -> say("${task.headline}: cancelled")
                     is TaskStatus.Done -> if (task.errors.isNotEmpty()) {
-                        say("${task.kind.verb} finished with ${com.filex.app.util.Format.count(task.errors.size, "problem")}. See Tasks")
+                        say("${task.headline}: ${com.filex.app.util.Format.count(task.errors.size, "problem")}. See Tasks")
                     } else {
                         // "Save as APK" from the installer: its window is long gone, so this is the only word that it's done.
                         if (task.kind == com.filex.app.core.ops.OpKind.CONVERT) task.destination?.let { _savedFile.tryEmit(it) }
@@ -1373,7 +1373,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if ((cut && readOnlyGuard(*paths.toTypedArray())) || serverListGuard(null, paths)) return
         _clip.value = Clip(paths, cut)
         activePane.clearSelection()
-        say("${com.filex.app.util.Format.count(paths.size, "item")} ${if (cut) "cut" else "copied"}. Open a folder and tap Paste")
     }
 
     fun clearClip() { _clip.value = null }

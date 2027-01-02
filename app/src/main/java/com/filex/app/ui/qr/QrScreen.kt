@@ -1,7 +1,9 @@
 package com.filex.app.ui.qr
 
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
 import com.filex.app.ui.common.pageScroll
 import com.filex.app.ui.common.showSaved
 import com.filex.app.ui.common.wallpaper
@@ -11,7 +13,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Interests
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Event
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LocationOn
@@ -58,10 +57,8 @@ import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import com.filex.app.ui.common.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.filex.app.ui.common.TopAppBar
@@ -252,11 +249,10 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
             )
         },
     ) { padding -> com.filex.app.ui.common.UnderTray(padding) { rest ->
-        Column(
-            Modifier.padding(rest).consumeWindowInsets(rest).imePadding().fillMaxSize().pageScroll()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + com.filex.app.ui.common.LocalTrayRoom.current),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        val wide = com.filex.app.ui.common.wideWindow()
+        // Beside the rest the code is no larger than what's on the screen at once.
+        val tall = with(androidx.compose.ui.platform.LocalDensity.current) { (androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp() - 300.dp).coerceIn(150.dp, 420.dp) }
+        val code: @Composable ColumnScope.() -> Unit = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ReadButton(Icons.Rounded.QrCodeScanner, "Scan a code", "With the camera", Modifier.weight(1f)) { scanning = true }
                 ReadButton(Icons.Rounded.Image, "Read a picture", "From a file", Modifier.weight(1f)) { picker = Picker.CODE }
@@ -270,7 +266,9 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                     onDismiss = { scan = null }, say = ::say,
                 )
             }
-            PreviewCard(preview, payload, style, type, problem, onSave = { svg -> export(svg = svg, share = false) }, onShare = { export(svg = false, share = true) })
+            PreviewCard(preview, payload, style, type, problem, if (wide) tall else null, onSave = { svg -> export(svg = svg, share = false) }, onShare = { export(svg = false, share = true) })
+        }
+        val form: @Composable ColumnScope.() -> Unit = {
             val current = palettes.firstOrNull { it.fg.toArgb() == style.fg && it.bg.toArgb() == style.bg && style.eye == null }
             com.filex.app.ui.common.MorphTabs(
                 listOf(
@@ -342,8 +340,13 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                 com.filex.app.ui.common.FolderRow(StorageRoots.shown(outDir), { picker = Picker.FOLDER })
                 Text("SVG leaves out the center logo and draws Liquid and Leaf shapes as dots and rounded corners. Use PNG for the exact look.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Spacer(Modifier.height(24.dp))
         }
+        val frame = Modifier.padding(rest).consumeWindowInsets(rest).imePadding().fillMaxSize()
+        val end = 40.dp + com.filex.app.ui.common.LocalTrayRoom.current
+        if (wide) Row(frame.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f).pageScroll().padding(top = 8.dp, bottom = end), verticalArrangement = Arrangement.spacedBy(12.dp), content = code)
+            Column(Modifier.weight(1.15f).pageScroll().padding(top = 8.dp, bottom = end), verticalArrangement = Arrangement.spacedBy(12.dp), content = form)
+        } else Column(frame.pageScroll().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = end), verticalArrangement = Arrangement.spacedBy(12.dp)) { code(); form() }
     } }
 
     when (picker) {
@@ -367,7 +370,7 @@ private fun ReadButton(icon: ImageVector, title: String, hint: String, modifier:
             Icon(icon, null, Modifier.size(26.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                com.filex.app.ui.common.WholeText(title, MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
                 Text(hint, style = MaterialTheme.typography.labelSmall, color = cs.onSecondaryContainer.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -375,7 +378,7 @@ private fun ReadButton(icon: ImageVector, title: String, hint: String, modifier:
 }
 
 @Composable
-private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrStyle, type: QrType, problem: String?, onSave: (Boolean) -> Unit, onShare: () -> Unit) {
+private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrStyle, type: QrType, problem: String?, most: androidx.compose.ui.unit.Dp?, onSave: (Boolean) -> Unit, onShare: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     // Hero: the code on its own card, what kind it is, and the save buttons right under it.
     Surface(shape = RoundedCornerShape(32.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = Modifier.fillMaxWidth()) {
@@ -398,7 +401,7 @@ private fun PreviewCard(preview: Result<Bitmap>?, payload: String?, style: QrSty
             val errorText = if (lightBox) Color(0xFFB3261E) else Color(0xFFF2B8B5)
             val hintText = if (lightBox) Color(0xFF4B5563) else Color(0xFFD1D5DB)
             Box(
-                Modifier.fillMaxWidth(0.78f).aspectRatio(if (bmp != null) bmp.width.toFloat() / bmp.height else 1f)
+                (if (most != null) Modifier.widthIn(max = most).fillMaxWidth() else Modifier.fillMaxWidth(0.78f)).aspectRatio(if (bmp != null) bmp.width.toFloat() / bmp.height else 1f)
                     .clip(RoundedCornerShape(24.dp)).background(boxBg),
                 contentAlignment = Alignment.Center,
             ) {

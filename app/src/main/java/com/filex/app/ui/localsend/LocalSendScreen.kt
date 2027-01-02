@@ -197,7 +197,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (t.kind == com.filex.app.core.ops.OpKind.RECEIVE) Icons.Rounded.Download else Icons.Rounded.Upload, null, tint = cs.onPrimaryContainer)
                             Spacer(Modifier.width(10.dp))
-                            Text("${t.kind.ing} ${t.title}", style = MaterialTheme.typography.titleSmall, color = cs.onPrimaryContainer,
+                            Text(t.headline, style = MaterialTheme.typography.titleSmall, color = cs.onPrimaryContainer,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             TextButton(onClick = { graph.operations.cancel(t.id) }) { Text("Cancel", maxLines = 1, softWrap = false) }
                         }

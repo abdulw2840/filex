@@ -61,7 +61,8 @@ internal fun SearchBar(
             placeholder = { Text(if (deep) "Search here and in subfolders" else "Filter this folder", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             // A subfolder search still running shows here, where the eyes are.
             leadingIcon = { if (running) BusyIndicator(Modifier.size(24.dp)) else Icon(Icons.Rounded.Search, null) },
-            suffix = found?.let { { Text(it, style = MaterialTheme.typography.labelMedium, color = cs.primary, maxLines = 1) } },
+            // Always there, if empty: the field never shows one that's only given to it later.
+            suffix = { if (found != null) Text(found, style = MaterialTheme.typography.labelMedium, color = cs.primary, maxLines = 1) },
             trailingIcon = if (text.isEmpty()) null else ({ IconButton(onClick = { onText("") }) { Icon(Icons.Rounded.Close, "Clear") } }),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 8.dp, bottomEnd = 8.dp),
         )

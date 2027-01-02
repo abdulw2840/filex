@@ -246,21 +246,25 @@ private fun Now(active: List<Download>, task: (Download) -> TaskState?, onPauseA
     val known = active.all { it.total > 0 }
     val part by animateFloatAsState(if (known && total > 0) (got.toFloat() / total).coerceIn(0f, 1f) else 0f, motionSpatial(), label = "part")
     val left = if (known && speed > 0) running.sumOf { (it.total - (task(it)?.doneBytes ?: it.done)).coerceAtLeast(0) } / speed else null
+    val canPause = waiting > 0 || running.any { it.resumable }
+    val buttons = active.size > 1 && (canPause || paused > 0)
+    val low = com.filex.app.ui.common.lowWindow()
     Surface(shape = RoundedCornerShape(32.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Column(Modifier.padding(if (low) 14.dp else 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
+                val ring = if (low) 68.dp else 92.dp
+                Box(Modifier.size(ring), contentAlignment = Alignment.Center) {
                     val track = cs.onPrimaryContainer.copy(alpha = 0.16f)
-                    if (known) CircularWavyProgressIndicator(progress = { part.coerceIn(0f, 1f) }, modifier = Modifier.size(92.dp), color = cs.primary, trackColor = track)
-                    else if (running.isNotEmpty()) CircularWavyProgressIndicator(modifier = Modifier.size(92.dp), color = cs.primary, trackColor = track)
-                    if (known) Text("${(part.coerceIn(0f, 1f) * 100).toInt()}%", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-                    else Icon(Icons.Rounded.Download, null, Modifier.size(32.dp))
+                    if (known) CircularWavyProgressIndicator(progress = { part.coerceIn(0f, 1f) }, modifier = Modifier.size(ring), color = cs.primary, trackColor = track)
+                    else if (running.isNotEmpty()) CircularWavyProgressIndicator(modifier = Modifier.size(ring), color = cs.primary, trackColor = track)
+                    if (known) Text("${(part.coerceIn(0f, 1f) * 100).toInt()}%", style = if (low) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                    else Icon(Icons.Rounded.Download, null, Modifier.size(if (low) 24.dp else 32.dp))
                 }
                 Spacer(Modifier.width(18.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         when { running.isEmpty() && waiting == 0 -> "Paused"; speed > 0 -> "${Format.size(speed)}/s"; running.isEmpty() -> "Waiting"; else -> "Connecting…" },
-                        style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = if (low) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         listOfNotNull("${running.size} downloading".takeIf { running.isNotEmpty() }, "$waiting waiting".takeIf { waiting > 0 }, "$paused paused".takeIf { paused > 0 })
@@ -272,23 +276,28 @@ private fun Now(active: List<Download>, task: (Download) -> TaskState?, onPauseA
                         style = MaterialTheme.typography.bodySmall, color = cs.onPrimaryContainer.copy(alpha = 0.75f),
                     )
                 }
+                if (low && buttons) {
+                    Spacer(Modifier.width(12.dp))
+                    if (canPause) HeroButton(Icons.Rounded.Pause, "Pause all", Modifier.width(140.dp), onPauseAll)
+                    if (canPause && paused > 0) Spacer(Modifier.width(8.dp))
+                    if (paused > 0) HeroButton(Icons.Rounded.PlayArrow, "Resume all", Modifier.width(140.dp), onResumeAll)
+                }
             }
-            val canPause = waiting > 0 || running.any { it.resumable }
-            if (active.size > 1 && (canPause || paused > 0)) BalancedGrid(columns = 2) {
-                if (canPause) HeroButton(Icons.Rounded.Pause, "Pause all", onPauseAll)
-                if (paused > 0) HeroButton(Icons.Rounded.PlayArrow, "Resume all", onResumeAll)
+            if (!low && buttons) BalancedGrid(columns = 2) {
+                if (canPause) HeroButton(Icons.Rounded.Pause, "Pause all", Modifier.fillMaxWidth(), onPauseAll)
+                if (paused > 0) HeroButton(Icons.Rounded.PlayArrow, "Resume all", Modifier.fillMaxWidth(), onResumeAll)
             }
         }
     }
 }
 
 @Composable
-private fun HeroButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun HeroButton(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Button(
-        onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(18.dp),
+        onClick, modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(18.dp), contentPadding = PaddingValues(horizontal = 12.dp),
         colors = ButtonDefaults.buttonColors(containerColor = cs.onPrimaryContainer.copy(alpha = 0.12f), contentColor = cs.onPrimaryContainer),
-    ) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(label, maxLines = 1) }
+    ) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); com.filex.app.ui.common.WholeText(label, MaterialTheme.typography.labelLarge, Modifier.weight(1f, fill = false)) }
 }
 
 /** Nothing under way: what has come in, and the room that's left for more. */

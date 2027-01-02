@@ -47,8 +47,13 @@ import com.filex.app.ui.theme.motionFastSpatial
  */
 @Composable
 fun FloatingActions(modifier: Modifier = Modifier, above: (@Composable ColumnScope.() -> Unit)? = null, buttons: @Composable RowScope.() -> Unit) {
-    Box(modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp), contentAlignment = Alignment.Center) {
-        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // A phone held sideways shows little of the page as it is: the buttons leave its start free.
+    val low = lowWindow()
+    Box(
+        modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+        contentAlignment = if (low) Alignment.CenterEnd else Alignment.Center,
+    ) {
+        Column(Modifier.widthIn(max = if (low) 420.dp else 560.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             above?.invoke(this)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = buttons)
         }

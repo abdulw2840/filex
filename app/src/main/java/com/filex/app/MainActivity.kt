@@ -292,7 +292,7 @@ class MainActivity : ComponentActivity() {
                 } else androidx.compose.runtime.CompositionLocalProvider(com.filex.app.ui.common.LocalLocate provides locate, com.filex.app.ui.common.LocalOpenInTool provides openInTool,
                     com.filex.app.ui.common.LocalReadQr provides { p -> push(Screen.Qr(p)) },
                     com.filex.app.ui.common.LocalShowTask provides vm.operations::show) {
-                    com.filex.app.ui.common.InterruptedWorkDialog()
+                    com.filex.app.ui.common.InterruptedWorkSheet()
                     // A script was opened, from whatever screen: run it or edit it?
                     com.filex.app.ui.browser.ScriptPrompt(vm)
                     com.filex.app.ui.browser.TaskDialogs(vm)

@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Message
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
-import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -22,7 +21,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -618,9 +616,10 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
     if (adDialog) AdBlockDialog(adBlock, tab.host, { adDialog = false }) { tab.web?.reload() }
     // The address bar sits at the top with the tab counter and the menu; nothing else on screen.
     Scaffold(
+        modifier = if (tab.home) Modifier.wallpaper() else Modifier, containerColor = if (tab.home) com.filex.app.ui.common.wallpaperContainer() else cs.background,
         snackbarHost = { com.filex.app.ui.common.FxSnackbarHost(snackbar) },
         topBar = {
-            Surface(color = cs.background) {
+            Surface(color = if (tab.home) com.filex.app.ui.common.wallpaperContainer() else cs.background) {
                 Column(Modifier.statusBarsPadding()) {
                     Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         // Compact pill: a BasicTextField so the text is never clipped by the field's minimum height.
@@ -656,9 +655,7 @@ fun WebBrowserScreen(onClose: () -> Unit, onDownloads: () -> Unit) {
                         }
                         var menu by remember { mutableStateOf(false) }
                         Box {
-                            BadgedBox(badge = { if (running > 0) Badge() }) {
-                                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Menu") }
-                            }
+                            IconButton(onClick = { menu = true }) { BadgedBox(badge = { if (running > 0) Badge() }) { Icon(Icons.Rounded.MoreVert, "Menu") } }
                             DropdownMenu(menu, { menu = false }) {
                                 // Navigation row, like Firefox's menu.
                                 Row(Modifier.padding(horizontal = 8.dp)) {
@@ -1013,11 +1010,12 @@ private fun PageNote(title: String, text: String, modifier: Modifier, buttons: @
     }
 }
 
-/** New tab: an empty page (with the background picture, if one is set). Search from the address bar. */
+/** New tab: an empty page (over the background picture, if one is set). Search from the address bar. */
 @Composable
 private fun HomePage() {
-    Box(Modifier.fillMaxSize().wallpaper(), contentAlignment = Alignment.Center) {
-        Text("filex", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val faint = if (com.filex.app.ui.common.WallpaperState.path.isEmpty()) 0.12f else 0.45f
+        Text("filex", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = faint))
     }
 }
 

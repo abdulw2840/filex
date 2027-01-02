@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.draw.drawBehind
 import com.filex.app.ui.common.drawCropped
 import com.filex.app.ui.common.wallpaper
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Typeface
@@ -203,8 +202,8 @@ fun TerminalScreen(page: com.filex.app.ui.Screen.Terminal, onClose: () -> Unit) 
         val t = current
         val wp = com.filex.app.ui.common.WallpaperState.path
         val wpPainter = if (wp.isNotEmpty()) com.filex.app.ui.common.rememberWallpaperPainter(wp) else null
-        // A card of its own where the page around it isn't black too.
-        val card = MaterialTheme.colorScheme.background != Color.Black || com.filex.app.ui.theme.LocalLook.current.glass
+        // A card of its own, unless it's black and the page around it too. With a picture in it, its end has to be seen.
+        val card = MaterialTheme.colorScheme.background != Color.Black || com.filex.app.ui.theme.LocalLook.current.glass || wpPainter != null
         Box(
             Modifier.padding(pad).fillMaxSize().then(if (card) Modifier.padding(horizontal = 10.dp).clip(RoundedCornerShape(20.dp)) else Modifier).background(Color.Black).then(
                 // Dimmer than elsewhere so text stays readable.

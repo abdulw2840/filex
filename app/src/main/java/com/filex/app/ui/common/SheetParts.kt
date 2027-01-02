@@ -21,21 +21,32 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import com.filex.app.ui.common.ModalBottomSheet
 import androidx.compose.material3.Switch
@@ -96,9 +107,9 @@ fun InfoSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit
 
 /** Cancel and the one thing the sheet is for. */
 @Composable
-fun SheetActions(action: String, enabled: Boolean, onCancel: () -> Unit, onAction: () -> Unit) {
+fun SheetActions(action: String, enabled: Boolean, onCancel: () -> Unit, cancel: String = "Cancel", onAction: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onCancel, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("Cancel", maxLines = 1) }
+        TextButton(onClick = onCancel, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(cancel, maxLines = 1) }
         Button(onClick = onAction, enabled = enabled, modifier = Modifier.weight(2f).heightIn(min = 52.dp)) { Text(action, maxLines = 1) }
     }
 }
@@ -115,6 +126,24 @@ fun FxField(
     suffix = suffix?.let { { Text(it, color = MaterialTheme.colorScheme.primary) } }, supportingText = hint?.let { { Text(it) } }, trailingIcon = trailing,
     visualTransformation = hidden, keyboardOptions = KeyboardOptions(keyboardType = keyboard),
 )
+
+/** A password: hidden, until the eye beside it is tapped. [onAction]: what the keyboard's own button does. */
+@Composable
+fun SecretField(
+    value: String, label: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, hint: String? = null, error: Boolean = false, enabled: Boolean = true,
+    action: ImeAction = ImeAction.Done, onAction: (() -> Unit)? = null,
+) {
+    var shown by remember { mutableStateOf(false) }
+    FilledField(
+        value, onChange, modifier.fillMaxWidth(), enabled = enabled, singleLine = true, label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        isError = error, supportingText = hint?.let { { Text(it) } }, visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = action),
+        keyboardActions = if (onAction == null) KeyboardActions.Default else KeyboardActions(onAny = { onAction() }),
+        trailingIcon = {
+            IconButton(onClick = { shown = !shown }) { Icon(if (shown) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (shown) "Hide the password" else "Show the password") }
+        },
+    )
+}
 
 /** What a text field is filled with in a window that has the usual color itself: a step further. */
 internal val LocalFieldColor = compositionLocalOf<Color?> { null }
@@ -313,6 +342,47 @@ fun JoinedRow(
             if (content != null) Unfold(open) {
                 Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
             }
+        }
+    }
+}
+
+/** A row of a joined list that does something or leads on. While it can't ([enabled] off), [hint] says what it needs. */
+@Composable
+fun JoinedAction(icon: ImageVector, title: String, hint: String?, first: Boolean, last: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(onClick = onClick, enabled = enabled, shape = joinedShape(first, last), color = fieldColor(), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.heightIn(min = 60.dp).padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(22.dp), tint = if (enabled) cs.primary else cs.onSurface.copy(alpha = 0.38f))
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) cs.onSurface else cs.onSurface.copy(alpha = 0.5f))
+                if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(12.dp))
+            if (enabled) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = cs.onSurfaceVariant)
+        }
+    }
+}
+
+/** A row of a joined list that's ticked or not. [icon]: what stands at its start. */
+@Composable
+fun JoinedTick(
+    title: String, hint: String?, on: Boolean, first: Boolean, last: Boolean, enabled: Boolean = true, icon: (@Composable () -> Unit)? = null, onChange: (Boolean) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(shape = joinedShape(first, last), color = fieldColor(), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().toggleable(on, enabled = enabled, role = Role.Checkbox, onValueChange = onChange).heightIn(min = 60.dp)
+                .padding(start = 12.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) { icon(); Spacer(Modifier.width(14.dp)) }
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, color = if (enabled) cs.onSurface else cs.onSurfaceVariant)
+                if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(12.dp))
+            Checkbox(on, onCheckedChange = null, enabled = enabled)
         }
     }
 }
