@@ -38,8 +38,6 @@ import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
@@ -241,16 +239,11 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
 
     Column(modifier.fillMaxSize()) {
         AnimatedVisibility(r.finding && !r.alone, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                OutlinedTextField(
-                    r.query, { r.query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("Find in document") },
-                    trailingIcon = if (r.query.isEmpty()) null else ({ IconButton(onClick = { r.query = "" }) { Icon(Icons.Rounded.Close, "Clear") } }), shape = MaterialTheme.shapes.extraLarge,
-                    supportingText = { Text(r.searching ?: if (r.query.trim().length < 2) "Type at least 2 letters" else if (r.found.isEmpty()) "No matches" else "${r.at + 1} of ${r.found.size} · page ${s.doc.indexOf(r.found[r.at].page) + 1}") },
-                )
-                // Beside the field, not beside the line under it.
-                IconButton(onClick = { next(-1) }, enabled = r.found.isNotEmpty(), modifier = Modifier.padding(top = 4.dp)) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous match") }
-                IconButton(onClick = { next(1) }, enabled = r.found.isNotEmpty(), modifier = Modifier.padding(top = 4.dp)) { Icon(Icons.Rounded.KeyboardArrowDown, "Next match") }
-            }
+            com.filex.app.ui.common.FindBar(
+                r.query, { r.query = it }, "Find in document", onClose = { r.finding = false; r.query = "" },
+                says = r.searching ?: if (r.query.trim().length < 2) "Type at least 2 letters" else if (r.found.isEmpty()) "No matches" else "${r.at + 1} of ${r.found.size} · page ${s.doc.indexOf(r.found[r.at].page) + 1}",
+                found = r.found.isNotEmpty(), onMove = { next(it) },
+            )
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
@@ -285,8 +278,8 @@ internal fun LiveRead(s: LiveSession, r: LiveReading, list: LazyListState, modif
             }
         }
         AnimatedVisibility(!r.alone, enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
-            Surface(color = cs.surfaceContainer) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            com.filex.app.ui.common.ToolPill {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { contents = true }) { Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, "Bookmarks") }
                     val n = s.doc.pages.size
                     var drag by remember { mutableStateOf<Float?>(null) }

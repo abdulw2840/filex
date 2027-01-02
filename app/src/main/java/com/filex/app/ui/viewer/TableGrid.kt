@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,6 +43,7 @@ fun TableGrid(
     query: String,
     searching: Boolean,
     onQuery: (String) -> Unit,
+    onClose: () -> Unit,
     summary: String,
     modifier: Modifier = Modifier,
 ) {
@@ -67,9 +67,9 @@ fun TableGrid(
     val numW = with(density) { 12.sp.toDp() } * (labelChars + 2)
     val cs = MaterialTheme.colorScheme
     Column(modifier) {
-        if (searching) OutlinedTextField(query, onQuery, singleLine = true, placeholder = { Text("Filter rows") }, modifier = Modifier.fillMaxWidth().padding(8.dp))
+        if (searching) com.filex.app.ui.common.FindBar(query, onQuery, "Filter rows", onClose)
         Text(
-            summary + if (query.isNotBlank()) " · ${shown.size} match" else "",
+            summary + if (query.isNotBlank()) " · ${if (shown.size == 1) "1 match" else "${shown.size} matches"}" else "",
             style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
         )
@@ -81,7 +81,7 @@ fun TableGrid(
         LazyColumn(Modifier.fillMaxSize()) {
             itemsIndexed(shown, key = { _, i -> i }) { pos, i ->
                 val r = rows.getOrNull(i) ?: return@itemsIndexed
-                Row(Modifier.background(if (pos % 2 == 1) cs.surfaceContainerLow else cs.surface)) {
+                Row(Modifier.background(if (pos % 2 == 1) cs.surfaceContainerLow else androidx.compose.ui.graphics.Color.Transparent)) {
                     GridCell(rowLabel(i), numW, dim = true)
                     Row(Modifier.horizontalScroll(h)) { (0 until columns).forEach { c -> GridCell(r.getOrElse(c) { "" }, widths[c]) } }
                 }

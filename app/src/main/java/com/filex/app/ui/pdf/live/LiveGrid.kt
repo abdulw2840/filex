@@ -117,8 +117,8 @@ internal fun LiveGrid(s: LiveSession, modifier: Modifier = Modifier, onSavePages
             LiveNotices(s, Modifier.align(Alignment.BottomCenter).padding(bottom = under))
         }
         AnimatedVisibility(picked.isNotEmpty(), enter = expandVertically(motionSpatial()) + fadeIn(motionEffects()), exit = shrinkVertically(motionSpatial()) + fadeOut(motionEffects())) {
-            Surface(color = cs.surfaceContainer) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).navigationBarsPadding()) {
+            com.filex.app.ui.common.ToolPill {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp)) {
                     LabelIcon(Icons.AutoMirrored.Rounded.RotateRight, "Rotate", Modifier.weight(1f)) { s.turnPages(picked) }
                     LabelIcon(Icons.Rounded.LibraryAdd, "Copy", Modifier.weight(1f)) { s.duplicatePages(picked) }
                     LabelIcon(Icons.Rounded.Save, "Save as PDF", Modifier.weight(1f)) { onSavePages(picked) }

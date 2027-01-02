@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import com.filex.app.ui.common.TopAppBar
+import com.filex.app.ui.common.softWallpaper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,8 +49,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -300,6 +299,7 @@ private fun Viewer(path: String, onClose: () -> Unit, onLive: (page: Int) -> Uni
     }
 
     Scaffold(
+        modifier = Modifier.softWallpaper(), containerColor = com.filex.app.ui.common.softWallpaperContainer(),
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
@@ -322,20 +322,11 @@ private fun Viewer(path: String, onClose: () -> Unit, onLive: (page: Int) -> Uni
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-        if (finding) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.OutlinedTextField(
-                query, { query = it }, singleLine = true, placeholder = { Text("Find in document") },
-                shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.weight(1f),
-                trailingIcon = if (query.isEmpty()) null else ({ IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear") } }),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { go(1) }),
-                supportingText = {
-                    Text(searching ?: if (query.trim().length < 2) "Type at least 2 letters" else if (hits.isEmpty()) "No matches" else "${current + 1} of ${hits.size} · page ${hits[current].page + 1}")
-                },
-            )
-            IconButton(onClick = { go(-1) }, enabled = hits.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous match") }
-            IconButton(onClick = { go(1) }, enabled = hits.isNotEmpty()) { Icon(Icons.Rounded.KeyboardArrowDown, "Next match") }
-        }
+        if (finding) com.filex.app.ui.common.FindBar(
+            query, { query = it }, "Find in document", onClose = { finding = false; query = "" },
+            says = searching ?: if (query.trim().length < 2) "Type at least 2 letters" else if (hits.isEmpty()) "No matches" else "${current + 1} of ${hits.size} · page ${hits[current].page + 1}",
+            found = hits.isNotEmpty(), onMove = ::go,
+        )
         Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
             val d = doc
             when {

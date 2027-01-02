@@ -83,6 +83,17 @@ fun FloatingButton(label: String, modifier: Modifier = Modifier, icon: ImageVect
     }
 }
 
+/**
+ * The tools of a page that has to end above them: a text that's typed in, a terminal, a book. The same pill as the button
+ * bar, with the page's own colour around it instead of a strip from edge to edge.
+ */
+@Composable
+fun ToolPill(modifier: Modifier = Modifier, widest: androidx.compose.ui.unit.Dp = 560.dp, content: @Composable () -> Unit) {
+    Box(modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.widthIn(max = widest).fillMaxWidth(), content = content)
+    }
+}
+
 /** A card over the end of a page, above its buttons. */
 @Composable
 fun FloatingCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =

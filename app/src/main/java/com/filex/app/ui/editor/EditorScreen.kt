@@ -1,6 +1,10 @@
 package com.filex.app.ui.editor
 
 import com.filex.app.ui.common.scrolls
+import com.filex.app.ui.common.FindBar
+import com.filex.app.ui.common.pane
+import com.filex.app.ui.common.softWallpaper
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarDuration
 import android.graphics.Typeface
@@ -11,16 +15,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
@@ -39,7 +39,6 @@ import androidx.compose.material3.SnackbarHostState
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material3.TextButton
@@ -66,7 +65,7 @@ import com.filex.app.core.text.TextFiles
 import com.filex.app.ui.Screen
 import com.filex.app.ui.common.FolderPickerDialog
 import io.github.rosemoe.sora.event.ContentChangeEvent
-import io.github.rosemoe.sora.langs.textmate.TextMateColorScheme
+import io.github.rosemoe.sora.event.PublishSearchResultEvent
 import io.github.rosemoe.sora.langs.textmate.registry.ThemeRegistry
 import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.widget.CodeEditor
@@ -125,6 +124,8 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var replacement by remember { mutableStateOf("") }
+    // How many places the words were found at; null while that isn't known.
+    var matches by remember { mutableStateOf<Int?>(null) }
     var menu by remember { mutableStateOf(false) }
     var showSaveAs by remember { mutableStateOf(false) }
     // What to do once "Save as" finishes (closing, when it was started from the unsaved-changes dialog).
@@ -139,6 +140,8 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
             // Back from under another page: the same text, there before anything can be tapped.
             work.text?.let { setText(it, true, null); post { runCatching { ensureSelectionVisible() } } }
             subscribeEvent(ContentChangeEvent::class.java) { _, _ -> if (!ignoreChanges) { modified = true; edits++ } }
+            // Also comes when a search is stopped: then there's nothing to count.
+            subscribeEvent(PublishSearchResultEvent::class.java) { _, _ -> matches = if (searcher.hasQuery()) runCatching { searcher.matchedPositionCount }.getOrNull() else null }
         }
     }
     DisposableEffect(Unit) {
@@ -151,10 +154,15 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
     // What decides whether this page may be replaced when another file is opened.
     val (file, unsaved) = path to modified
     SideEffect { page.work = work; page.file = file; page.unsaved = unsaved }
-    LaunchedEffect(dark) {
+    val cs = MaterialTheme.colorScheme
+    val solid = com.filex.app.ui.theme.LocalSolid.current
+    val glass = com.filex.app.ui.theme.LocalLook.current.glass
+    // In the glass theme a card of its own over the picture, but a solid one: the colours of the words are made for one ground.
+    val paper = if (glass) solid.surfaceContainerLow else cs.background
+    LaunchedEffect(cs, solid, paper) {
         withContext(Dispatchers.IO) { runCatching { SoraSetup.init(context) } }
         SoraSetup.setTheme(dark)
-        runCatching { editor.colorScheme = TextMateColorScheme.create(ThemeRegistry.getInstance()) }
+        runCatching { editor.colorScheme = EditorColors(ThemeRegistry.getInstance().currentThemeModel, paper, cs, solid) }
     }
     LaunchedEffect(path) {
         withContext(Dispatchers.IO) { runCatching { SoraSetup.init(context) } }
@@ -268,9 +276,11 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
     }
 
     fun requestClose() { if (modified) confirmExit = true else onClose() }
-    BackHandler { if (searching) searching = false else requestClose() }
+    fun closeFind() { searching = false; query = ""; runCatching { editor.searcher.stopSearch() } }
+    BackHandler { if (searching) closeFind() else requestClose() }
 
     Scaffold(
+        modifier = Modifier.softWallpaper(), containerColor = com.filex.app.ui.common.softWallpaperContainer(),
         snackbarHost = { com.filex.app.ui.common.FxSnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
@@ -302,14 +312,14 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
             )
         },
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+            com.filex.app.ui.common.ToolPill {
                 Row(
-                    Modifier.fillMaxWidth().navigationBarsPadding().imePadding().height(48.dp),
+                    Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = { editor.undo() }) { Icon(Icons.AutoMirrored.Rounded.Undo, "Undo") }
                     IconButton(onClick = { editor.redo() }) { Icon(Icons.AutoMirrored.Rounded.Redo, "Redo") }
-                    IconButton(onClick = { searching = !searching; if (!searching) runCatching { editor.searcher.stopSearch() } }) {
+                    IconButton(onClick = { if (searching) closeFind() else searching = true }) {
                         Icon(Icons.Rounded.Search, "Find")
                     }
                     IconButton(onClick = { wrap = !wrap; editor.isWordwrap = wrap }) {
@@ -321,34 +331,35 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().consumeWindowInsets(padding)) {
-            if (searching) SearchBar(
-                query = query, replacement = replacement,
-                onQuery = {
+            if (searching) FindBar(
+                query, {
                     query = it
                     runCatching {
                         if (it.isEmpty()) editor.searcher.stopSearch()
                         else editor.searcher.search(it, EditorSearcher.SearchOptions(true, false))
                     }
                 },
-                onReplacement = { replacement = it },
-                onPrev = { runCatching { editor.searcher.gotoPrevious() } },
-                onNext = { runCatching { editor.searcher.gotoNext() } },
-                onReplace = { runCatching { editor.searcher.replaceCurrentMatch(replacement) } },
-                onReplaceAll = {
+                "Find in this file", onClose = ::closeFind,
+                says = if (query.isEmpty()) null else when (matches) { null -> "Searching…"; 0 -> "No matches"; 1 -> "1 match"; else -> "$matches matches" }, found = (matches ?: 0) > 0,
+                onMove = { runCatching { if (it > 0) editor.searcher.gotoNext() else editor.searcher.gotoPrevious() } },
+                replacement = replacement, onReplacement = { replacement = it },
+                onReplace = { all ->
                     fun say(what: String) { scope.launch { snackbar.showSnackbar(what) } }
                     runCatching {
-                        val n = if (query.isEmpty()) 0 else editor.searcher.matchedPositionCount
-                        if (n == 0) say("Nothing to replace")
-                        else editor.searcher.replaceAll(replacement) { say("Replaced ${com.filex.app.util.Format.count(n, "place")}") }
+                        if (!all) editor.searcher.replaceCurrentMatch(replacement)
+                        else {
+                            val n = editor.searcher.matchedPositionCount
+                            if (n == 0) say("Nothing to replace")
+                            else editor.searcher.replaceAll(replacement) { say("Replaced ${com.filex.app.util.Format.count(n, "place")}") }
+                        }
                     }.onFailure { say("Couldn't replace: ${it.message}") }
                 },
-                onClose = { searching = false; runCatching { editor.searcher.stopSearch() } },
             )
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(Modifier.weight(1f).fillMaxWidth().then(if (glass) Modifier.padding(horizontal = 12.dp).pane(RoundedCornerShape(20.dp), paper) else Modifier)) {
                 AndroidView(factory = { editor }, modifier = Modifier.fillMaxSize())
                 when {
                     loading -> LoadingIndicator(Modifier.align(Alignment.Center))
-                    loadError != null -> Surface(Modifier.fillMaxSize()) {
+                    loadError != null -> Surface(Modifier.fillMaxSize(), color = paper) {
                         Box(contentAlignment = Alignment.Center) { Text(loadError!!, color = MaterialTheme.colorScheme.error) }
                     }
                 }
@@ -387,33 +398,6 @@ fun EditorScreen(fs: FileSystem, page: Screen.Editor, onClose: () -> Unit) {
 }
 
 @Composable
-private fun SearchBar(
-    query: String, replacement: String,
-    onQuery: (String) -> Unit, onReplacement: (String) -> Unit,
-    onPrev: () -> Unit, onNext: () -> Unit, onReplace: () -> Unit, onReplaceAll: () -> Unit, onClose: () -> Unit,
-) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    query, onQuery, Modifier.weight(1f), singleLine = true, placeholder = { Text("Find") },
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onNext() }),
-                )
-                IconButton(onClick = onPrev) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous") }
-                IconButton(onClick = onNext) { Icon(Icons.Rounded.KeyboardArrowDown, "Next") }
-                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Close") }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                OutlinedTextField(replacement, onReplacement, Modifier.weight(1f), singleLine = true, placeholder = { Text("Replace") })
-                TextButton(onClick = onReplace) { Text("Replace") }
-                TextButton(onClick = onReplaceAll) { Text("All") }
-            }
-        }
-    }
-}
-
-@Composable
 private fun SaveAsDialog(fs: FileSystem, initialName: String, initialDir: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var name by remember { mutableStateOf(initialName) }
     var dir by remember { mutableStateOf(initialDir) }
@@ -430,7 +414,7 @@ private fun SaveAsDialog(fs: FileSystem, initialName: String, initialDir: String
                     name, { name = it; existsWarned = null }, singleLine = true,
                     label = { Text("File name (any extension)") },
                     isError = error != null || existsWarned != null,
-                    supportingText = { Text(error ?: existsWarned?.let { "Already exists — tap Save again to replace" } ?: "e.g. script.py, Main.kt, notes.md") },
+                    supportingText = { Text(error ?: existsWarned?.let { "That name is taken. Tap Save again to replace the file" } ?: "e.g. script.py, Main.kt, notes.md") },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text("Folder", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)

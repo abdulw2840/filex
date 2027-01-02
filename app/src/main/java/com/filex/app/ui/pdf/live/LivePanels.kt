@@ -109,11 +109,16 @@ internal fun LiveBottom(s: LiveSession, stage: LiveStage, does: LiveActions, sid
     // The keyboard only pushes this up for a field in here.
     var writing by remember { mutableStateOf(false) }
     val motion = LocalMotion.current
-    Surface(if (side) Modifier.width(340.dp).fillMaxHeight() else Modifier, color = MaterialTheme.colorScheme.surfaceContainer) {
+    // A card with the table around it, not a strip: it grows from the row of tools to a tool's options and back.
+    Surface(
+        Modifier.onFocusChanged { writing = it.hasFocus }.navigationBarsPadding().then(if (writing) Modifier.imePadding() else Modifier)
+            .padding(start = if (side) 0.dp else 10.dp, end = 10.dp, top = if (side) 10.dp else 4.dp, bottom = 8.dp)
+            .then(if (side) Modifier.width(340.dp).fillMaxHeight() else Modifier.fillMaxWidth()),
+        shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
         AnimatedContent(
             what,
-            (if (side) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).onFocusChanged { writing = it.hasFocus }.navigationBarsPadding()
-                .then(if (writing) Modifier.imePadding() else Modifier).then(if (side) Modifier else Modifier.animateContentSize(motionSpatial())),
+            if (side) Modifier.fillMaxSize() else Modifier.fillMaxWidth().animateContentSize(motionSpatial()),
             transitionSpec = { fadeIn(if (motion) EnterFade else snap()) togetherWith fadeOut(if (motion) ExitFade else snap()) }, contentKey = { it }, label = "panel",
         ) { now ->
             when (now) {

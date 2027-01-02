@@ -34,20 +34,16 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TextFields
 import com.filex.app.ui.common.AlertDialog
-import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -55,6 +51,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.filex.app.ui.common.TopAppBar
+import com.filex.app.ui.common.softWallpaper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -225,16 +223,10 @@ private fun DocTopBar(path: String, subtitle: String?, onClose: () -> Unit, web:
                 ))
             },
         )
-        if (finding && web != null) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                query, { query = it; if (it.isEmpty()) { web.clearMatches(); matches = null } else web.findAllAsync(it) },
-                singleLine = true, placeholder = { Text("Find in document") }, modifier = Modifier.weight(1f),
-                supportingText = { matches?.let { (a, n) -> Text(if (n == 0) "No matches" else "$a of $n") } },
-            )
-            IconButton(onClick = { web.findNext(false) }, enabled = (matches?.second ?: 0) > 0) { Icon(Icons.Rounded.KeyboardArrowUp, "Previous match") }
-            IconButton(onClick = { web.findNext(true) }, enabled = (matches?.second ?: 0) > 0) { Icon(Icons.Rounded.KeyboardArrowDown, "Next match") }
-            IconButton(onClick = { closeFind() }) { Icon(Icons.Rounded.Close, "Close find") }
-        }
+        if (finding && web != null) com.filex.app.ui.common.FindBar(
+            query, { query = it; if (it.isEmpty()) { web.clearMatches(); matches = null } else web.findAllAsync(it) }, "Find in document", onClose = ::closeFind,
+            says = matches?.let { (a, n) -> if (n == 0) "No matches" else "$a of $n" }, found = (matches?.second ?: 0) > 0, onMove = { web.findNext(it > 0) },
+        )
     }
 }
 
@@ -283,7 +275,9 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
             try { Result.success(EpubBook.open(File(path), DocCache.dirFor(context, path, "epub"))) } catch (t: Throwable) { Result.failure(t) }
         }
     }
-    var theme by remember { mutableStateOf(runCatching { ReaderTheme.valueOf(prefs.getString("theme", "LIGHT")!!) }.getOrDefault(ReaderTheme.LIGHT)) }
+    // As bright as the rest of filex, until something else is chosen for books.
+    val usual = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) ReaderTheme.DARK else ReaderTheme.LIGHT
+    var theme by remember { mutableStateOf(prefs.getString("theme", null)?.let { n -> ReaderTheme.entries.firstOrNull { it.name == n } } ?: usual) }
     var zoom by remember { mutableIntStateOf(prefs.getInt("zoom", 100)) }
     var chapter by remember { mutableIntStateOf(prefs.getInt(bookKey, 0).coerceAtLeast(0)) }
     var fragment by remember { mutableStateOf<String?>(null) }
@@ -307,6 +301,7 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
     LaunchedEffect(book) { if (book != null) chapter = chapter.coerceIn(0, book.chapters.lastIndex) }
 
     Scaffold(
+        modifier = Modifier.softWallpaper(), containerColor = com.filex.app.ui.common.softWallpaperContainer(),
         topBar = {
             DocTopBar(path, book?.let { listOfNotNull(it.title, it.author).joinToString(" · ") }, onClose, web) {
                 if (book != null) {
@@ -316,14 +311,16 @@ private fun EpubScreen(path: String, onClose: () -> Unit) {
             }
         },
         bottomBar = {
-            if (book != null) BottomAppBar {
-                IconButton(onClick = { fragment = null; chapter-- }, enabled = chapter > 0) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous chapter") }
-                val title = book.toc.lastOrNull { it.chapter <= chapter }?.title
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("${chapter + 1} / ${book.chapters.size}", style = MaterialTheme.typography.labelLarge)
-                    if (title != null) Text(title, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (book != null) com.filex.app.ui.common.ToolPill {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { fragment = null; chapter-- }, enabled = chapter > 0) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous chapter") }
+                    val title = book.toc.lastOrNull { it.chapter <= chapter }?.title
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${chapter + 1} of ${book.chapters.size}", style = MaterialTheme.typography.labelLarge)
+                        if (title != null) Text(title, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { fragment = null; chapter++ }, enabled = chapter < book.chapters.lastIndex) { Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next chapter") }
                 }
-                IconButton(onClick = { fragment = null; chapter++ }, enabled = chapter < book.chapters.lastIndex) { Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next chapter") }
             }
         },
     ) { pad ->

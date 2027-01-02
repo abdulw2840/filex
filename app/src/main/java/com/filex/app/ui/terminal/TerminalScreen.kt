@@ -28,6 +28,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.filex.app.ui.common.fadesAtEnds
+import com.filex.app.ui.common.softWallpaper
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -112,8 +116,9 @@ fun TerminalScreen(page: com.filex.app.ui.Screen.Terminal, onClose: () -> Unit) 
     }
 
     Scaffold(
+        modifier = Modifier.softWallpaper(), containerColor = com.filex.app.ui.common.softWallpaperContainer(),
         topBar = {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+            Box {
                 Row(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back (keeps running)") }
                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -165,16 +170,17 @@ fun TerminalScreen(page: com.filex.app.ui.Screen.Terminal, onClose: () -> Unit) 
             }
         },
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-                Column(Modifier.navigationBarsPadding().imePadding()) {
+            com.filex.app.ui.common.ToolPill {
+                Column {
                     current?.exit?.value?.let { code ->
                         Text(
                             "Finished · exit code $code",
                             color = if (code == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp),
                         )
                     }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val keys = rememberScrollState()
+                    Row(Modifier.fillMaxWidth().fadesAtEnds(keys).horizontalScroll(keys).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Key("ESC") { send("\u001b") }
                         Key("TAB") { send("\t") }
                         Key("CTRL", on = ctrl) { ctrl = !ctrl }
@@ -198,14 +204,17 @@ fun TerminalScreen(page: com.filex.app.ui.Screen.Terminal, onClose: () -> Unit) 
         val t = current
         val wp = com.filex.app.ui.common.WallpaperState.path
         val wpPainter = if (wp.isNotEmpty()) com.filex.app.ui.common.rememberWallpaperPainter(wp) else null
+        // A card of its own where the page around it isn't black too.
+        val card = MaterialTheme.colorScheme.background != Color.Black || com.filex.app.ui.theme.LocalLook.current.glass
         Box(
-            Modifier.padding(pad).fillMaxSize().background(Color.Black).then(
+            Modifier.padding(pad).fillMaxSize().then(if (card) Modifier.padding(horizontal = 10.dp).clip(RoundedCornerShape(20.dp)) else Modifier).background(Color.Black).then(
                 // Dimmer than elsewhere so text stays readable.
                 if (wpPainter != null) Modifier.drawBehind { with(com.filex.app.ui.common.WallpaperState) { drawCropped(wpPainter, alpha * 0.6f) } } else Modifier,
             ),
         ) {
             if (t != null) AndroidView(
-                modifier = Modifier.fillMaxSize(),
+                // Clear of the round corners.
+                modifier = Modifier.fillMaxSize().then(if (card) Modifier.padding(8.dp) else Modifier),
                 factory = { ctx ->
                     TerminalView(ctx, null).apply {
                         layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
@@ -285,7 +294,7 @@ fun TerminalScreen(page: com.filex.app.ui.Screen.Terminal, onClose: () -> Unit) 
 private fun Key(label: String, on: Boolean = false, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        onClick = onClick, shape = MaterialTheme.shapes.small,
+        onClick = onClick, shape = RoundedCornerShape(if (on) 24.dp else 16.dp),
         color = if (on) cs.primary else cs.surfaceContainerHighest, contentColor = if (on) cs.onPrimary else cs.onSurface,
         modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp),
     ) {

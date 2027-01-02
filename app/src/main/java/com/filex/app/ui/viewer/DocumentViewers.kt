@@ -28,10 +28,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import com.filex.app.ui.common.TopAppBar
+import com.filex.app.ui.common.softWallpaper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +52,7 @@ import com.filex.app.core.fs.PathUtils
 import com.filex.app.core.text.Csv
 import com.filex.app.core.text.MarkdownChunks
 import com.filex.app.core.text.TextFiles
+import com.filex.app.util.Format
 import com.filex.app.util.Intents
 import com.mikepenz.markdown.m3.Markdown
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +72,7 @@ private fun ViewerFrame(path: String, onClose: () -> Unit, onEdit: () -> Unit, a
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     Scaffold(
+        modifier = Modifier.softWallpaper(), containerColor = com.filex.app.ui.common.softWallpaperContainer(),
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
@@ -167,8 +169,8 @@ fun TableViewerScreen(path: String, onClose: () -> Unit, onEdit: () -> Unit) {
             val body = remember(rows) { rows.drop(1) }
             TableGrid(
                 header = rows.first(), rows = body, rowLabel = { "${it + 1}" }, columns = cols,
-                query = query, searching = searching, onQuery = { query = it },
-                summary = "${body.size} rows · $cols columns", modifier = m,
+                query = query, searching = searching, onQuery = { query = it }, onClose = { searching = false },
+                summary = "${Format.count(body.size, "row")} · ${Format.count(cols, "column")}", modifier = m,
             )
         }
     }

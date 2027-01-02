@@ -59,6 +59,7 @@ import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.filex.app.ui.common.TopAppBar
+import com.filex.app.ui.common.softWallpaper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -157,7 +158,7 @@ private fun LiveScreen(screen: Screen.PdfLive, isOpen: () -> Boolean, onClose: (
     val low = side && window.height < with(LocalDensity.current) { 600.dp.toPx() }
     // The table the pages lie on: paper has to stand out from it, in daylight too.
     val table = if (!s.loaded) MaterialTheme.colorScheme.surface else if (s.view == LiveView.PAGES) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerHighest
-    Surface(Modifier.fillMaxSize(), color = table) {
+    Surface(Modifier.fillMaxSize().softWallpaper(), color = table) {
         // What takes a while belongs to the session: it goes on when another screen covers this one.
         if (!s.loaded) StartPage(s, onClose, onPdf = { pick = Pick.OPEN_PDF }, onPictures = { pick = Pick.OPEN_PICTURES })
         else Column(Modifier.fillMaxSize()) {

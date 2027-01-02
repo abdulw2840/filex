@@ -53,6 +53,14 @@ fun Modifier.wallpaper(): Modifier {
     return this.drawBehind { back(size) }
 }
 
+/** [wallpaper] for a page that's read or written on: in the glass theme only. A sharp picture right under a text is hard on the eyes. */
+@Composable
+fun Modifier.softWallpaper(): Modifier = if (LocalLook.current.glass) wallpaper() else this
+
+/** The Scaffold color that goes with [softWallpaper]. */
+@Composable
+fun softWallpaperContainer(): Color = if (LocalLook.current.glass) Color.Transparent else MaterialTheme.colorScheme.background
+
 /** How strongly the picture shows right now: what the user chose, or as much of it as still lets everything be read. */
 @Composable
 internal fun pictureStrength(): Float {
