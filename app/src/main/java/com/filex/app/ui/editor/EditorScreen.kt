@@ -417,9 +417,7 @@ private fun SaveAsDialog(fs: FileSystem, initialName: String, initialDir: String
                     supportingText = { Text(error ?: existsWarned?.let { "That name is taken. Tap Save again to replace the file" } ?: "e.g. script.py, Main.kt, notes.md") },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("Folder", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                Text(com.filex.app.core.fs.StorageRoots.shown(dir), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-                TextButton(onClick = { picking = true }) { Text("Change folder") }
+                com.filex.app.ui.common.FolderRow(com.filex.app.core.fs.StorageRoots.shown(dir), { picking = true })
             }
         },
         confirmButton = {

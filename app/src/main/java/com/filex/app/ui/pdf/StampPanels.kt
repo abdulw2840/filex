@@ -97,7 +97,7 @@ fun WatermarkPanel(ws: PdfWorkspace, onPickImage: () -> Unit) {
     val count = ws.info?.pages ?: 0
     val image = StampPick.image
 
-    SectionCard("Preview — drag the stamp to move it") {
+    SectionCard("Preview: drag the stamp to move it") {
         val bmp = PagePreview(ws.preview, page)
         val stampBmp by produceState<Bitmap?>(null, image) { value = image?.let { withContext(Dispatchers.IO) { PdfTools.decodeSampled(it, 800) } } }
         BoxWithConstraints(

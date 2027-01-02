@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.JoinedChoice
 import com.filex.app.ui.common.Surface
 import com.filex.app.ui.common.DropdownMenu
 import com.filex.app.ui.common.AlertDialog
@@ -525,22 +526,12 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                 }
             }
             FxCard("Server") {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    val kinds = listOf("SFTP" to RemoteProtocol.SFTP, "FTP" to RemoteProtocol.FTP, "FTPS" to RemoteProtocol.FTPS)
-                    kinds.forEachIndexed { i, (label, p) ->
-                        val on = if (p == RemoteProtocol.FTPS) protocol.isTls else protocol == p
-                        SegmentedButton(
-                            selected = on, onClick = { if (!on) setProtocol(p) },
-                            shape = SegmentedButtonDefaults.itemShape(i, kinds.size),
-                        ) { Text(label) }
-                    }
-                }
+                JoinedChoice(
+                    listOf(RemoteProtocol.SFTP to "SFTP", RemoteProtocol.FTP to "FTP", RemoteProtocol.FTPS to "FTPS"),
+                    if (protocol.isTls) RemoteProtocol.FTPS else protocol, onPick = ::setProtocol,
+                )
                 com.filex.app.ui.theme.Unfold(protocol.isTls) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("TLS", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                        FilterChip(protocol == RemoteProtocol.FTPS, { setProtocol(RemoteProtocol.FTPS) }, label = { Text("Explicit · 21") })
-                        FilterChip(protocol == RemoteProtocol.FTPS_IMPLICIT, { setProtocol(RemoteProtocol.FTPS_IMPLICIT) }, label = { Text("Implicit · 990") })
-                    }
+                    JoinedChoice(listOf(RemoteProtocol.FTPS to "Explicit · 21", RemoteProtocol.FTPS_IMPLICIT to "Implicit · 990"), protocol, onPick = ::setProtocol)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledField(
@@ -644,7 +635,7 @@ private fun ServerEditor(edit: Edit, onClose: (saved: RemoteServer?) -> Unit) {
                             FxSwitchRow("Passive mode", "Works through routers. Turn off only if the server needs active mode.", passive) { passive = it; test = null }
                             var open by remember { mutableStateOf(false) }
                             Box {
-                                OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+                                FilledTonalButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                                     Text("Names: $encoding", Modifier.weight(1f)); Icon(Icons.Rounded.ArrowDropDown, null)
                                 }
                                 DropdownMenu(open, { open = false }) {

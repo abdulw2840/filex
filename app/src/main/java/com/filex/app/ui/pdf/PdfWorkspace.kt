@@ -232,23 +232,7 @@ fun OutputFields(ws: PdfWorkspace, onBrowse: () -> Unit) {
             isError = err != null, supportingText = err?.let { { Text(it) } },
             modifier = Modifier.fillMaxWidth(),
         )
-        com.filex.app.ui.common.Surface(
-            onClick = onBrowse, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.FolderOpen, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Save to", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        com.filex.app.core.fs.StorageRoots.shown(ws.outDir), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2, overflow = TextOverflow.MiddleEllipsis,
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Text("Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            }
-        }
+        com.filex.app.ui.common.FolderRow(com.filex.app.core.fs.StorageRoots.shown(ws.outDir), onBrowse)
         if (ws.folderMode) Text("Several files will be created, named after this.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

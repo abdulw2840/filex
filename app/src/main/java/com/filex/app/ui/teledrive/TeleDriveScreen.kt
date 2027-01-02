@@ -228,7 +228,7 @@ private fun SetupFlow(auth: DriveAuth) {
             }
         }
         Text(
-            "Your session stays on this phone. filex talks only to Telegram — no other servers.",
+            "Your session stays on this phone. filex talks only to Telegram, no other servers.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
     }
@@ -416,7 +416,7 @@ private fun DriveBrowser(
                     onDelete = { dialog = DriveDialog.Delete },
                 )
                 uploading -> UploadHereBar(request, folder, preparing, onCancel = onClose) {
-                    val toast = { android.widget.Toast.makeText(context, "Uploading to TeleDrive — progress is in the notification", android.widget.Toast.LENGTH_SHORT).show() }
+                    val toast = { android.widget.Toast.makeText(context, "Uploading to TeleDrive. Progress is in the notification", android.widget.Toast.LENGTH_SHORT).show() }
                     when (request) {
                         is DriveRequest.UploadPaths -> {
                             afterUpload = { id -> began(id) { toast() }; onClose() }
@@ -507,7 +507,7 @@ private fun DriveBrowser(
                             Icon(Icons.Rounded.CloudQueue, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                if (filter.isNullOrBlank()) (if (uploading) "Empty folder — upload here or open another" else "Nothing here yet. Tap Upload to add files.") else "No matches",
+                                if (filter.isNullOrBlank()) (if (uploading) "Empty folder. Upload here or open another" else "Nothing here yet. Tap Upload to add files.") else "No matches",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                             )
                         }
@@ -590,7 +590,7 @@ private fun DriveBrowser(
                 text = {
                     Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Telegram stores files up to $limitGb GB each${if (me.premium) "" else " (4 GB with Premium)"}. These will be skipped:")
-                        d.big.forEach { (n, size) -> Text("• $n — ${Format.size(size)}", style = MaterialTheme.typography.bodySmall) }
+                        d.big.forEach { (n, size) -> Text("• $n · ${Format.size(size)}", style = MaterialTheme.typography.bodySmall) }
                         Text(
                             "Tip: split it into parts smaller than the limit first, then upload the parts.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

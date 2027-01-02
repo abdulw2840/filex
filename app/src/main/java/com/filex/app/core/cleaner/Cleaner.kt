@@ -20,7 +20,7 @@ enum class CleanCategory(val title: String, val description: String, val selectB
     JUNK("Junk files", "Logs, temp files, thumbnail caches, LOST.DIR", true),
     EMPTY_DIRS("Empty folders", "Folders with nothing inside", true),
     LEFTOVERS("Leftovers", "Data of apps that are no longer installed", true),
-    DUPLICATES("Duplicates", "Identical files — one copy of each is kept unticked", false),
+    DUPLICATES("Duplicates", "Identical files. One copy of each is kept unticked", false),
     LARGE("Large files", "Files over 100 MB, for review", false),
 }
 

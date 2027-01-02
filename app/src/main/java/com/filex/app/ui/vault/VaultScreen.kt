@@ -100,7 +100,7 @@ private fun PinScreen(create: Boolean, importing: Int, onClose: () -> Unit) {
         if (busy || pin.length < minLength || waitMs > 0) return
         if (create && first == null) { first = pin; pin = ""; return }
         if (create && first != pin) {
-            error = "PINs didn't match — start again"; first = null; pin = ""
+            error = "The PINs didn't match. Start again"; first = null; pin = ""
             scope.launch { repeat(3) { shake.animateTo(14f, tween(40)); shake.animateTo(-14f, tween(40)) }; shake.animateTo(0f) }
             return
         }
@@ -283,7 +283,7 @@ private fun RecoverySetupDialog(current: String?, onDismiss: () -> Unit, onDone:
         text = {
             Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "If you forget your PIN, answering this resets it. Pick something only you know — anyone who can answer it can open the vault.",
+                    "If you forget your PIN, answering this resets it. Pick something only you know: anyone who can answer it can open the vault.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Box {

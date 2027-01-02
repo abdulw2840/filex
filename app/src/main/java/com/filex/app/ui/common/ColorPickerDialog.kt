@@ -120,7 +120,7 @@ val CLASSIC_COLORS: List<Int> = listOf(
 @Composable
 fun ColorButton(label: String, color: Int, modifier: Modifier = Modifier, showAlpha: Boolean = false, presets: List<Int> = CLASSIC_COLORS, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    androidx.compose.material3.OutlinedButton(
+    androidx.compose.material3.FilledTonalButton(
         onClick = { open = true }, modifier = modifier,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {

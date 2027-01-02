@@ -165,15 +165,8 @@ private fun <T> Choices(options: List<Pair<T, String>>, value: T, onPick: (T) ->
 }
 
 @Composable
-private fun OutputRow(dir: String?, onPick: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.width(10.dp))
-        Text(dir?.let(StorageRoots::shown) ?: "Same folder as each file",
-            style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
-        TextButton(onClick = onPick) { Text("Change") }
-    }
-}
+private fun OutputRow(dir: String?, onPick: () -> Unit) =
+    com.filex.app.ui.common.FolderRow(dir?.let(StorageRoots::shown) ?: "Same folder as each file", onPick, title = "Folder")
 
 /** Waits for a task and reports how it went, with a "Show" action. */
 private suspend fun report(id: Long, snackbar: SnackbarHostState, folder: String?, ok: String, onShowFolder: (String) -> Unit, ctxApp: FilexApp, file: String? = null, locate: ((String) -> Unit)? = null) =
@@ -299,7 +292,7 @@ private fun ImageTab(initial: List<String>, snackbar: SnackbarHostState, onShowF
                     }
                 }
             }
-            OutlinedButton(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Icon(Icons.Rounded.AddPhotoAlternate, null); Spacer(Modifier.width(8.dp)); Text("Add images") }
+            FilledTonalButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Rounded.AddPhotoAlternate, null); Spacer(Modifier.width(8.dp)); Text("Add images") }
         }
         Card("What to do") {
             com.filex.app.ui.common.ActionTiles(listOf(
@@ -587,7 +580,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     info?.let { Text("${time(it.durationMs)} · ${it.width}×${it.height} · ${Format.size(fileSize)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
-            OutlinedButton(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Icon(Icons.Rounded.VideoLibrary, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose video" else "Choose another") }
+            FilledTonalButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Rounded.VideoLibrary, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose video" else "Choose another") }
         }
         Card("What to do") {
             com.filex.app.ui.common.ActionTiles(listOf(
@@ -696,7 +689,7 @@ private fun VideoTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                             if (k > 0) IconButton(onClick = { clips = clips - p }) { Icon(Icons.Rounded.Close, "Remove") }
                         }
                     }
-                    OutlinedButton(onClick = { pickingClips = true }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("Add clips") }
+                    FilledTonalButton(onClick = { pickingClips = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("Add clips") }
                     Text("Played in this order. Every clip is fitted to the first one's size.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 VideoAction.MUTE -> if (i != null && !i.hasAudio) Text("This video already has no sound", color = MaterialTheme.colorScheme.error)
@@ -914,7 +907,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                     info?.let { Text("${time(it.durationMs)} · ${Format.size(fileSize)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
-            OutlinedButton(onClick = { picking = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Icon(Icons.Rounded.LibraryMusic, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose audio" else "Choose another") }
+            FilledTonalButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Rounded.LibraryMusic, null); Spacer(Modifier.width(8.dp)); Text(if (f == null) "Choose audio" else "Choose another") }
         }
         Card("What to do") {
             com.filex.app.ui.common.ActionTiles(listOf(
@@ -969,7 +962,7 @@ private fun AudioTab(initial: String?, snackbar: SnackbarHostState, onShowFolder
                             if (k > 0) IconButton(onClick = { clips = clips - p }) { Icon(Icons.Rounded.Close, "Remove") }
                         }
                     }
-                    OutlinedButton(onClick = { pickingClips = true }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("Add files") }
+                    FilledTonalButton(onClick = { pickingClips = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("Add files") }
                     Text("Played in this order, one after the other.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 AudioAction.VOLUME -> {

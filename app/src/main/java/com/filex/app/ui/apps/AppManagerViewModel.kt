@@ -235,7 +235,7 @@ class AppManagerViewModel(app: Application) : AndroidViewModel(app) {
             _busy.value = false
             _messages.tryEmit(
                 if (results.size == 1) "${results[0].first}: ${results[0].second}"
-                else "$name: ${results.size} apps — ${results.groupingBy { it.second }.eachCount().entries.joinToString { "${it.value}× ${it.key}" }}",
+                else "$name, ${results.size} apps: ${results.groupingBy { it.second }.eachCount().entries.joinToString { "${it.value}× ${it.key}" }}",
             )
             clearSelection()
             refreshOnly(apps.map { it.pkg })

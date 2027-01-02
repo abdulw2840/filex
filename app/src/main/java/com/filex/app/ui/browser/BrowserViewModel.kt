@@ -135,7 +135,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     is TaskStatus.Failed -> say("${task.kind.verb} failed: ${st.message}")
                     is TaskStatus.Cancelled -> say("${task.kind.verb} cancelled")
                     is TaskStatus.Done -> if (task.errors.isNotEmpty()) {
-                        say("${task.kind.verb} finished with ${com.filex.app.util.Format.count(task.errors.size, "problem")} — see Tasks")
+                        say("${task.kind.verb} finished with ${com.filex.app.util.Format.count(task.errors.size, "problem")}. See Tasks")
                     } else {
                         // "Save as APK" from the installer: its window is long gone, so this is the only word that it's done.
                         if (task.kind == com.filex.app.core.ops.OpKind.CONVERT) task.destination?.let { _savedFile.tryEmit(it) }
@@ -769,7 +769,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             if (mode == IncomingMode.LOCATE) {
                 val real = withContext(Dispatchers.IO) { realPath(ctx, uri, search = true) ?: uri.takeIf { it.scheme == "file" }?.path }
                 if (real != null) { front(Front.FILES); locate(real); return@launch }
-                Intents.toast(ctx, "That app didn't share where the file is stored — opening it instead")
+                Intents.toast(ctx, "That app didn't share where the file is stored. Opening it instead")
             }
             var failure: String? = null
             val path = withContext(Dispatchers.IO) {
@@ -999,7 +999,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun readOnlyGuard(vararg paths: String): Boolean {
         if (paths.any { ArchivePaths.isInside(it) }) {
-            say("Archives are read-only — copy or extract files out instead")
+            say("Archives are read-only. Copy or extract files out instead")
             return true
         }
         return false
@@ -1373,7 +1373,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if ((cut && readOnlyGuard(*paths.toTypedArray())) || serverListGuard(null, paths)) return
         _clip.value = Clip(paths, cut)
         activePane.clearSelection()
-        say("${com.filex.app.util.Format.count(paths.size, "item")} ${if (cut) "cut" else "copied"} — open a folder and tap Paste")
+        say("${com.filex.app.util.Format.count(paths.size, "item")} ${if (cut) "cut" else "copied"}. Open a folder and tap Paste")
     }
 
     fun clearClip() { _clip.value = null }
@@ -1599,7 +1599,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             "localsend" -> go(Screen.LocalSend())
             else -> {
                 front(Front.FILES)
-                if (operations.tasks.value.any { it.id == id && it.isActive }) showTask(id) else say("That task has finished — see Tasks")
+                if (operations.tasks.value.any { it.id == id && it.isActive }) showTask(id) else say("That task has finished. See Tasks")
             }
         }
     }

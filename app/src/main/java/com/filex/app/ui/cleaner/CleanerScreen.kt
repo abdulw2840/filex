@@ -1,6 +1,7 @@
 package com.filex.app.ui.cleaner
 
 import android.content.Intent
+import androidx.compose.material3.FilledTonalButton
 import com.filex.app.ui.common.wallpaper
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -55,7 +56,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
@@ -305,7 +305,7 @@ fun CleanerScreen(onClose: () -> Unit, onLocate: (String) -> Unit = {}, onShowFo
                     LinearProgressIndicator(progress = { (t.doneItems.toFloat() / t.totalItems).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     Text("${t.doneItems} of ${t.totalItems}", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
                 }
-                OutlinedButton(onClick = vm::stopCleaning) { Text("Stop") }
+                FilledTonalButton(onClick = vm::stopCleaning) { Text("Stop") }
             }
             ui.done != null -> CleanDone(ui.done!!, Modifier.padding(padding), onScan = backToOverview, onClose = backToOverview)
             else -> UnderTray(padding) { rest -> Column(Modifier.padding(rest).fillMaxSize()) {
@@ -434,7 +434,7 @@ private fun IdleCleaner(ui: CleanerUi, modifier: Modifier, onScan: () -> Unit) {
                             "Without root or Shizuku, filex can't delete other apps' caches. Android can do it itself: it opens its own screen, and filex can't see how much it frees.",
                             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                         )
-                        OutlinedButton(onClick = {
+                        FilledTonalButton(onClick = {
                             val clear = Intent("android.os.storage.action.CLEAR_APP_CACHE")
                             val ok = runCatching { context.startActivity(clear.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
                             if (!ok) com.filex.app.util.Intents.start(context, Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), "Couldn't open Android's storage settings")
@@ -954,7 +954,7 @@ private fun AnalyzerOverview(
         // Re-reads storage from scratch (after deleting or moving files) and jumps back up to show the progress.
         item {
             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                OutlinedButton(onClick = { scope.launch { listState.animateScrollToItem(0) }; onRescan() }, enabled = !ui.scanning) {
+                FilledTonalButton(onClick = { scope.launch { listState.animateScrollToItem(0) }; onRescan() }, enabled = !ui.scanning) {
                     Icon(Icons.Rounded.Refresh, null); Spacer(Modifier.width(6.dp)); Text("Rescan storage")
                 }
                 Text("Updates these numbers after you delete or move files", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))

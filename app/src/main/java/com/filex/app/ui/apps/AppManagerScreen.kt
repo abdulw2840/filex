@@ -426,7 +426,7 @@ fun AppManagerScreen(onClose: () -> Unit) {
                 title = { Text("Uninstall ${names(c.apps)}?", maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center) },
                 text = {
                     Column(Modifier.scrolls(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (c.apps.any { it.system }) Text("System apps are removed for your user only — restore them any time from \"Hidden\".")
+                        if (c.apps.any { it.system }) Text("System apps are removed for your user only. Restore them any time from \"Hidden\".")
                         if (!ui.root) Text("Without root or Shizuku, Android asks to confirm each app.")
                         if (!ui.root && c.apps.any { it.system }) Text(
                             if (c.apps.all { it.system }) "System apps can't be removed without root or Shizuku." else "System apps are skipped: they need root or Shizuku.",

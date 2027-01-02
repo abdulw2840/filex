@@ -198,7 +198,7 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
 
     private fun friendly(e: TdApi.Error): String = when {
         e.message.contains("PHONE_CODE_INVALID") -> "Wrong code"
-        e.message.contains("PHONE_CODE_EXPIRED") -> "The code expired — request a new one"
+        e.message.contains("PHONE_CODE_EXPIRED") -> "The code expired. Request a new one"
         e.message.contains("PASSWORD_HASH_INVALID") -> "Wrong password"
         e.message.contains("PHONE_NUMBER_INVALID") -> "That phone number isn't valid (include the country code, e.g. +91…)"
         e.message.contains("API_ID_INVALID") || e.message.contains("API_ID_PUBLISHED_FLOOD") -> "Telegram rejected the API ID / hash"
@@ -530,7 +530,7 @@ class TeleDrive(context: Context, private val scope: CoroutineScope) {
         val chatId = requireChat()
         if (!local.isFile) throw TdException(0, "Can't read ${local.name}")
         if (local.length() > maxFileSize) throw TdException(0, "${local.name} is larger than Telegram's ${if (premium) "4" else "2"} GB limit")
-        if (local.length() == 0L) throw TdException(0, "${local.name} is empty — Telegram can't store empty files")
+        if (local.length() == 0L) throw TdException(0, "${local.name} is empty: Telegram can't store empty files")
         val name = DrivePaths.cleanName(displayName)
         val caption = DrivePaths.format(folder, name.takeIf { it != local.name }, null)
         val content = TdApi.InputMessageDocument(TdApi.InputFileLocal(local.path), null, true, TdApi.FormattedText(caption, emptyArray()))

@@ -57,9 +57,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -341,10 +338,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                 Label("PNG size")
                 com.filex.app.ui.common.OptionGrid(listOf(512 to "Small · 512 px", 1024 to "Medium · 1024 px", 2048 to "Large · 2048 px"), sizePx) { sizePx = it }
                 FilledField(outName, { outName = it }, singleLine = true, label = { Text("File name") }, modifier = Modifier.fillMaxWidth())
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(StorageRoots.shown(outDir), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-                    FilledTonalButton(onClick = { picker = Picker.FOLDER }) { Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Browse") }
-                }
+                com.filex.app.ui.common.FolderRow(StorageRoots.shown(outDir), { picker = Picker.FOLDER })
                 Text("SVG leaves out the center logo and draws Liquid and Leaf shapes as dots and rounded corners. Use PNG for the exact look.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(24.dp))

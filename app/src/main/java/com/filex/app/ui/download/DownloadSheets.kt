@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.filex.app.ui.common.FolderRow
 import com.filex.app.ui.common.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -96,18 +97,7 @@ internal fun AddDownloadDialog(
             }
             FxField(name, "File name", { name = it; nameEdited = it.isNotBlank() })
             Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Surface(onClick = { picking = true }, shape = joinedShape(true, false), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.heightIn(min = 60.dp).padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Folder, null, Modifier.size(22.dp), tint = cs.onSurfaceVariant)
-                        Spacer(Modifier.width(16.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Save to", style = MaterialTheme.typography.bodyLarge)
-                            Text(StorageRoots.shown(dir), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Text("Change", style = MaterialTheme.typography.labelLarge, color = cs.primary)
-                    }
-                }
+                FolderRow(StorageRoots.shown(dir), { picking = true }, shape = joinedShape(true, false))
                 JoinedRow(
                     Icons.Rounded.Speed, "Speed", "${Format.count(conns, "connection")} at once", first = false, last = true, open = tuning, onClick = { tuning = !tuning },
                 ) {

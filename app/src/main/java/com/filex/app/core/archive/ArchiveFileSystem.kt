@@ -728,7 +728,7 @@ class ArchiveFileSystem(private val tempDir: () -> File) : FileSystem {
         }
     }
 
-    private fun readOnly(): Nothing = throw FsException("Archives are read-only — extract first")
+    private fun readOnly(): Nothing = throw FsException("Archives are read-only. Extract first")
     override fun mkdirs(path: String) = readOnly()
     override fun createFile(path: String) = readOnly()
     override fun deleteSingle(path: String) = readOnly()

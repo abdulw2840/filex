@@ -281,13 +281,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                     }
                     item {
                         Card("Saving to") {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Folder, null, tint = cs.primary)
-                                Spacer(Modifier.width(10.dp))
-                                Text(StorageRoots.shown(settings.dir), style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1, overflow = TextOverflow.MiddleEllipsis, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { pickDir = true }) { Text("Change", maxLines = 1, softWrap = false) }
-                            }
+                            com.filex.app.ui.common.FolderRow(StorageRoots.shown(settings.dir), { pickDir = true }, title = "Folder")
                         }
                     }
                 }
@@ -336,7 +330,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                                 Text("filex knows this device with encryption. Now something at ${r.ip} answers in its name without proving it, so it could be somebody else. " +
                                     "If you turned encryption off on that device yourself, forget what filex knew about it.",
                                     style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                                OutlinedButton(onClick = { ls.forget(r); settings = ls.settings }, modifier = Modifier.fillMaxWidth()) { Text("Forget and show it") }
+                                FilledTonalButton(onClick = { ls.forget(r); settings = ls.settings }, modifier = Modifier.fillMaxWidth()) { Text("Forget and show it") }
                             }
                         }
                     }
@@ -376,10 +370,7 @@ fun LocalSendScreen(initial: List<String>, onClose: () -> Unit, onOpen: (String)
                         Card("General") {
                             FilledField(aliasDraft, { aliasDraft = it.take(40) }, singleLine = true, label = { Text("Device name") }, modifier = Modifier.fillMaxWidth(),
                                 trailingIcon = { if (aliasDraft != settings.alias && aliasDraft.isNotBlank()) TextButton(onClick = { save(settings.copy(alias = aliasDraft.trim())); ls.announce() }) { Text("Save") } })
-                            OutlinedButton(onClick = { pickDir = true }, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Rounded.Folder, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-                                Text(StorageRoots.shown(settings.dir), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                            }
+                            com.filex.app.ui.common.FolderRow(StorageRoots.shown(settings.dir), { pickDir = true })
                         }
                     }
                     item {

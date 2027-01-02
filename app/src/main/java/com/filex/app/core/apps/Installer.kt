@@ -210,7 +210,7 @@ class InstallResultReceiver : BroadcastReceiver() {
                 }
                 Installer.report(
                     if (msg.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") || msg.contains("signatures do not match", true))
-                        "Install failed: signature differs from the installed app — uninstall it first"
+                        "Install failed: signature differs from the installed app. Uninstall it first"
                     else "Install failed: $msg",
                 )
             }

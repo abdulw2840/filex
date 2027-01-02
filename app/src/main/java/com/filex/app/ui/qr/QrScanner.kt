@@ -1,5 +1,6 @@
 package com.filex.app.ui.qr
 
+import androidx.compose.material3.FilledTonalButton
 import com.filex.app.ui.common.wallpaper
 import android.Manifest
 import android.content.Intent
@@ -42,7 +43,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import com.filex.app.ui.common.Surface
 import androidx.compose.material3.Text
@@ -193,7 +193,7 @@ fun QrScanner(title: String, hint: String, onClose: () -> Unit, accept: (String)
                             com.filex.app.util.Intents.start(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
                         } else request()
                     }) { Text("Allow the camera") }
-                    OutlinedButton(onClick = { picking = true }) { Icon(Icons.Rounded.Image, null); Spacer(Modifier.width(8.dp)); Text("Use a picture instead") }
+                    FilledTonalButton(onClick = { picking = true }) { Icon(Icons.Rounded.Image, null); Spacer(Modifier.width(8.dp)); Text("Use a picture instead") }
                     problem?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
                 }
             }

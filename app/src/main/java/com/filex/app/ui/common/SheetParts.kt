@@ -1,8 +1,12 @@
 package com.filex.app.ui.common
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -13,15 +17,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import com.filex.app.ui.common.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -47,6 +57,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.filex.app.ui.theme.Unfold
+import com.filex.app.ui.theme.motionFastEffects
+import com.filex.app.ui.theme.motionFastSpatial
 import com.filex.app.ui.theme.motionSpatial
 
 /**
@@ -139,6 +151,45 @@ fun <T> ChipRow(options: List<Pair<T, String>>, value: T, onPick: (T) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { (v, label) ->
             FilterChip(v == value, { onPick(v) }, label = { Text(label, maxLines = 1) }, shape = RoundedCornerShape(if (v == value) 18.dp else 12.dp))
+        }
+    }
+}
+
+/** One of two to four that belong together, as joined buttons. The chosen one takes color and rounds off all around. */
+@Composable
+fun <T> JoinedChoice(options: List<Pair<T, String>>, value: T, modifier: Modifier = Modifier, onPick: (T) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        options.forEachIndexed { i, (v, label) ->
+            val on = v == value
+            val bg by animateColorAsState(if (on) cs.primaryContainer else cs.surfaceContainerHigh, motionFastEffects(), label = "bg")
+            val ink by animateColorAsState(if (on) cs.onPrimaryContainer else cs.onSurfaceVariant, motionFastEffects(), label = "ink")
+            val start by animateDpAsState(if (on || i == 0) 22.dp else 8.dp, motionFastSpatial(), label = "start")
+            val end by animateDpAsState(if (on || i == options.lastIndex) 22.dp else 8.dp, motionFastSpatial(), label = "end")
+            val s = start.coerceAtLeast(0.dp); val e = end.coerceAtLeast(0.dp)
+            Box(
+                Modifier.weight(1f).clip(RoundedCornerShape(topStart = s, bottomStart = s, topEnd = e, bottomEnd = e)).background(bg)
+                    .selectable(on, role = Role.RadioButton) { if (!on) onPick(v) }.heightIn(min = 44.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(label, color = ink, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+/** Where files are saved; a tap picks another folder. */
+@Composable
+fun FolderRow(path: String, onPick: () -> Unit, modifier: Modifier = Modifier, title: String = "Save to", shape: Shape = RoundedCornerShape(18.dp)) {
+    val cs = MaterialTheme.colorScheme
+    Surface(onClick = onPick, shape = shape, color = LocalFieldColor.current ?: cs.surfaceContainerHigh, modifier = modifier.fillMaxWidth()) {
+        Row(Modifier.heightIn(min = 60.dp).padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Folder, null, Modifier.size(22.dp), tint = cs.onSurfaceVariant)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(path, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text("Change", style = MaterialTheme.typography.labelLarge, color = cs.primary, maxLines = 1)
         }
     }
 }
