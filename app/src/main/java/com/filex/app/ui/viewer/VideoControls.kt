@@ -118,7 +118,8 @@ internal fun VideoControls(
 
     fun toggle() {
         when {
-            player.isPlaying -> player.pause()
+            // Also while it's still loading: what counts is that it's meant to play.
+            player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE -> player.pause()
             else -> {
                 if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
                 if (player.playbackState == Player.STATE_IDLE) player.prepare()
