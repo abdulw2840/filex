@@ -25,8 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.FilledTonalButton
+import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -143,9 +143,9 @@ fun WatermarkPanel(ws: PdfWorkspace, onPickImage: () -> Unit) {
         com.filex.app.ui.common.OptionGrid(listOf(false to "Text", true to "Image / logo"), imageMode) { imageMode = it; if (it && StampPick.image == null) onPickImage() }
         if (imageMode) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(image?.name ?: "No image chosen", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = onPickImage) { Text(if (image == null) "Choose" else "Change") }
+            FilledTonalButton(onClick = onPickImage) { Text(if (image == null) "Choose" else "Change") }
         } else {
-            OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("Watermark text") }, modifier = Modifier.fillMaxWidth())
+            FilledField(text, { text = it }, singleLine = true, label = { Text("Watermark text") }, modifier = Modifier.fillMaxWidth())
             com.filex.app.ui.common.ColorButton("Text colour", color.toArgb(), Modifier.fillMaxWidth()) { color = Color(it) }
         }
         Text("Quick positions", style = MaterialTheme.typography.labelMedium)
@@ -165,7 +165,7 @@ fun WatermarkPanel(ws: PdfWorkspace, onPickImage: () -> Unit) {
         Text("Size ${"%.1f".format(scale)}×", style = MaterialTheme.typography.labelMedium)
         Slider(scale, { scale = it }, valueRange = 0.3f..3f)
         val err = if (count > 0 && pages.isNotBlank()) runCatching { PdfTools.parsePages(pages, count); null }.getOrElse { it.message } else null
-        OutlinedTextField(pages, { pages = it }, singleLine = true, label = { Text("Pages (empty = all)") }, isError = err != null,
+        FilledField(pages, { pages = it }, singleLine = true, label = { Text("Pages (empty = all)") }, isError = err != null,
             supportingText = err?.let { { Text(it) } }, modifier = Modifier.fillMaxWidth())
     }
     SideEffect {
@@ -238,7 +238,7 @@ fun SignPanel(ws: PdfWorkspace) {
             TextButton(enabled = strokes.isNotEmpty(), onClick = { strokes.removeAt(strokes.lastIndex) }) { Text("Undo") }
             Spacer(Modifier.width(8.dp))
             val pageNum = pageText.toIntOrNull()
-            OutlinedTextField(pageText, { pageText = it.filter(Char::isDigit).take(5) }, singleLine = true,
+            FilledField(pageText, { pageText = it.filter(Char::isDigit).take(5) }, singleLine = true,
                 isError = pageNum == null || pageNum < 1 || (count > 0 && pageNum > count),
                 label = { Text(if (count > 0) "Page (1-$count)" else "Page") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.weight(1f))

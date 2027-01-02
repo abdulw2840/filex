@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -77,21 +78,32 @@ fun FxField(
     value: String, label: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, hint: String? = null, placeholder: String? = null,
     suffix: String? = null, error: Boolean = false, enabled: Boolean = true, keyboard: KeyboardType = KeyboardType.Text,
     hidden: VisualTransformation = VisualTransformation.None, trailing: (@Composable () -> Unit)? = null,
-) {
-    val cs = MaterialTheme.colorScheme
-    TextField(
-        value, onChange, modifier = modifier.fillMaxWidth(), singleLine = true, enabled = enabled, isError = error,
-        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, placeholder = placeholder?.let { { Text(it) } },
-        suffix = suffix?.let { { Text(it, color = cs.primary) } }, supportingText = hint?.let { { Text(it) } }, trailingIcon = trailing,
-        visualTransformation = hidden, keyboardOptions = KeyboardOptions(keyboardType = keyboard), shape = RoundedCornerShape(18.dp),
-        colors = TextFieldDefaults.colors(
-            focusedContainerColor = cs.surfaceContainerHigh, unfocusedContainerColor = cs.surfaceContainerHigh,
-            disabledContainerColor = cs.surfaceContainerHigh, errorContainerColor = cs.surfaceContainerHigh,
-            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-            disabledIndicatorColor = Color.Transparent, errorIndicatorColor = Color.Transparent,
-        ),
-    )
-}
+) = FilledField(
+    value, onChange, modifier.fillMaxWidth(), singleLine = true, enabled = enabled, isError = error,
+    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, placeholder = placeholder?.let { { Text(it) } },
+    suffix = suffix?.let { { Text(it, color = MaterialTheme.colorScheme.primary) } }, supportingText = hint?.let { { Text(it) } }, trailingIcon = trailing,
+    visualTransformation = hidden, keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+)
+
+/** The look of [FxField] with everything a text field can do. [container]: a step lighter than what it lies on. */
+@Composable
+fun FilledField(
+    value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, singleLine: Boolean = false,
+    label: (@Composable () -> Unit)? = null, placeholder: (@Composable () -> Unit)? = null, leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null, suffix: (@Composable () -> Unit)? = null, supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false, visualTransformation: VisualTransformation = VisualTransformation.None, keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default, minLines: Int = 1, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    shape: Shape = RoundedCornerShape(18.dp), container: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+) = TextField(
+    value, onValueChange, modifier = modifier, enabled = enabled, singleLine = singleLine, label = label, placeholder = placeholder, leadingIcon = leadingIcon,
+    trailingIcon = trailingIcon, suffix = suffix, supportingText = supportingText, isError = isError, visualTransformation = visualTransformation,
+    keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, minLines = minLines, maxLines = maxLines, shape = shape,
+    colors = TextFieldDefaults.colors(
+        focusedContainerColor = container, unfocusedContainerColor = container, disabledContainerColor = container, errorContainerColor = container,
+        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+        disabledIndicatorColor = Color.Transparent, errorIndicatorColor = Color.Transparent,
+    ),
+)
 
 /** One choice out of a few, as chips in a row that scrolls sideways when they don't fit. */
 @Composable

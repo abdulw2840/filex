@@ -25,8 +25,8 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.FilledTonalButton
+import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -197,7 +197,7 @@ fun SingleInputCard(ws: PdfWorkspace, onPick: () -> Unit) {
                     color = if (ws.infoError != null && ws.info == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (f != null) OutlinedButton(onClick = onPick) { Text("Change") }
+            if (f != null) FilledTonalButton(onClick = onPick) { Text("Change") }
         }
         if (f == null) androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             androidx.compose.material3.FilledTonalButton(onClick = onPick, modifier = Modifier.height(48.dp)) {
@@ -212,7 +212,7 @@ fun SingleInputCard(ws: PdfWorkspace, onPick: () -> Unit) {
 /** [next]: another field follows, and the keyboard goes on to it (it may well cover that one). */
 @Composable
 fun PasswordField(value: String, label: String, next: Boolean = false, onChange: (String) -> Unit) {
-    OutlinedTextField(
+    FilledField(
         value, onChange, singleLine = true, label = { Text(label) },
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (next) ImeAction.Next else ImeAction.Done), modifier = Modifier.fillMaxWidth(),
@@ -225,19 +225,28 @@ fun OutputFields(ws: PdfWorkspace, onBrowse: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val ext = ws.ext
         val err = ws.nameError()
-        OutlinedTextField(
+        FilledField(
             ws.outName, { ws.outName = it }, singleLine = true,
             label = { Text(if (ws.folderMode) "Base name" else "File name") },
             suffix = { if (!ws.folderMode && ext.isNotEmpty()) Text(".$ext") },
             isError = err != null, supportingText = err?.let { { Text(it) } },
             modifier = Modifier.fillMaxWidth(),
         )
-        Text("Folder", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(ws.outDir, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.MiddleEllipsis)
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = onBrowse) {
-                Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Browse")
+        androidx.compose.material3.Surface(
+            onClick = onBrowse, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.FolderOpen, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Save to", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        com.filex.app.core.fs.StorageRoots.shown(ws.outDir), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.MiddleEllipsis,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Text("Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
         }
         if (ws.folderMode) Text("Several files will be created, named after this.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

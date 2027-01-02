@@ -31,6 +31,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Message
 import androidx.compose.material.icons.rounded.ContactPhone
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Interests
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -52,8 +55,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -132,6 +134,9 @@ internal fun QrType.icon(): ImageVector = when (this) {
 
 private enum class Picker { LOGO, FOLDER, CODE }
 
+/** The studio's pages, under the preview. */
+private enum class Part { CONTENT, COLOURS, SHAPE, SAVE }
+
 /** The studio as it was left, for when another page (the server form) covers it for a while. */
 private class Draft(
     val type: QrType, val fields: QrFields, val style: QrStyle, val logo: File?, val sizePx: Int, val outDir: String, val outName: String,
@@ -161,6 +166,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
     var scanning by remember { mutableStateOf(false) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { page.draft = Draft(type, f, style, logo, sizePx, outDir, outName, scan, asForm) } }
     var picker by remember { mutableStateOf<Picker?>(null) }
+    var part by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Part.CONTENT) }
 
     val payload = QrPayload.build(type, f)
     val problem = QrPayload.problem(type, f)
@@ -253,9 +259,9 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            com.filex.app.ui.common.BalancedGrid {
-                com.filex.app.ui.common.GridAction("Scan a code", { scanning = true }, icon = Icons.Rounded.QrCodeScanner)
-                com.filex.app.ui.common.GridAction("Read a picture", { picker = Picker.CODE }, icon = Icons.Rounded.Image)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ReadButton(Icons.Rounded.QrCodeScanner, "Scan a code", "With the camera", Modifier.weight(1f)) { scanning = true }
+                ReadButton(Icons.Rounded.Image, "Read a picture", "From a file", Modifier.weight(1f)) { picker = Picker.CODE }
             }
             scan?.let { s ->
                 ScannedCard(
@@ -267,14 +273,23 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                 )
             }
             PreviewCard(preview, payload, style, type, problem, onSave = { svg -> export(svg = svg, share = false) }, onShare = { export(svg = false, share = true) })
-            Card("What it holds") {
+            val current = palettes.firstOrNull { it.fg.toArgb() == style.fg && it.bg.toArgb() == style.bg && style.eye == null }
+            com.filex.app.ui.common.MorphTabs(
+                listOf(
+                    com.filex.app.ui.common.MorphTab(Part.CONTENT, Icons.Rounded.EditNote, "Content", type.label),
+                    com.filex.app.ui.common.MorphTab(Part.COLOURS, Icons.Rounded.Palette, "Colours", current?.name ?: "Custom"),
+                    com.filex.app.ui.common.MorphTab(Part.SHAPE, Icons.Rounded.Interests, "Shape", style.module.label),
+                    com.filex.app.ui.common.MorphTab(Part.SAVE, Icons.Rounded.Save, "Save", "$sizePx px"),
+                ),
+                part, { part = it }, fill = true,
+            )
+            if (part == Part.CONTENT) Card("What it holds") {
                 // Nine kinds as an even 3 × 3 of tiles.
                 com.filex.app.ui.common.ActionTiles(QrType.entries.map { t -> com.filex.app.ui.common.TileOption(t, t.icon(), t.label) }, type, columns = 3) { type = it }
                 ContentForm(type, f) { f = it }
             }
-            Card("Colours") {
+            if (part == Part.COLOURS) Card("Colours") {
                 // Ready-made pairs as two even rows; the one in use is outlined and named below.
-                val current = palettes.firstOrNull { it.fg.toArgb() == style.fg && it.bg.toArgb() == style.bg && style.eye == null }
                 com.filex.app.ui.common.BalancedGrid(columns = (palettes.size + 1) / 2) {
                     palettes.forEach { p ->
                         val sel = p == current
@@ -298,7 +313,7 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                 }
                 com.filex.app.ui.common.FxSwitchRow("Transparent background", "PNG and SVG", style.transparentBg) { style = style.copy(transparentBg = it) }
             }
-            Card("Shape") {
+            if (part == Part.SHAPE) Card("Shape") {
                 Label("Dots")
                 com.filex.app.ui.common.OptionGrid(ModuleShape.entries.map { it to it.label }, style.module) { style = style.copy(module = it) }
                 Label("Corner eyes")
@@ -311,33 +326,24 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
                 Label("Border around the code: ${style.quiet}")
                 Slider(style.quiet.toFloat(), { style = style.copy(quiet = kotlin.math.round(it).toInt()) }, valueRange = 0f..6f, steps = 5)
             }
-            Card("Logo & caption") {
+            if (part == Part.SHAPE) Card("Logo & caption") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Image, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(10.dp))
                     Text(logo?.name ?: "No centre logo", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     if (logo != null) TextButton(onClick = { logo = null }) { Text("Remove") }
-                    OutlinedButton(onClick = { picker = Picker.LOGO }) { Text(if (logo == null) "Add" else "Change") }
+                    FilledTonalButton(onClick = { picker = Picker.LOGO }) { Text(if (logo == null) "Add" else "Change") }
                 }
                 if (logo != null) Text("A logo needs Max scan reliability, so it is switched on automatically.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(style.caption, { style = style.copy(caption = it.take(48)) }, singleLine = true, label = { Text("Caption under the code (optional)") }, modifier = Modifier.fillMaxWidth())
+                FilledField(style.caption, { style = style.copy(caption = it.take(48)) }, singleLine = true, label = { Text("Caption under the code (optional)") }, modifier = Modifier.fillMaxWidth())
             }
-            Card("Save") {
+            if (part == Part.SAVE) Card("Where and how big") {
                 Label("PNG size")
                 com.filex.app.ui.common.OptionGrid(listOf(512 to "Small · 512 px", 1024 to "Medium · 1024 px", 2048 to "Large · 2048 px"), sizePx) { sizePx = it }
-                OutlinedTextField(outName, { outName = it }, singleLine = true, label = { Text("File name") }, modifier = Modifier.fillMaxWidth())
+                FilledField(outName, { outName = it }, singleLine = true, label = { Text("File name") }, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(StorageRoots.shown(outDir), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-                    OutlinedButton(onClick = { picker = Picker.FOLDER }) { Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Browse") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(enabled = payload != null && preview?.isSuccess == true, onClick = { export(svg = false, share = false) }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Save, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Save PNG", maxLines = 1)
-                    }
-                    FilledTonalButton(enabled = payload != null && preview?.isSuccess == true, onClick = { export(svg = true, share = false) }, modifier = Modifier.weight(1f)) { Text("Save SVG", maxLines = 1) }
-                }
-                OutlinedButton(enabled = payload != null && preview?.isSuccess == true, onClick = { export(svg = false, share = true) }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Share image", maxLines = 1)
+                    FilledTonalButton(onClick = { picker = Picker.FOLDER }) { Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Browse") }
                 }
                 Text("SVG leaves out the centre logo and draws Liquid and Leaf shapes as dots and rounded corners. Use PNG for the exact look.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -354,6 +360,22 @@ fun QrScreen(page: com.filex.app.ui.Screen.Qr, onServer: (String) -> Unit, onClo
             picker = null; it.firstOrNull()?.let { p -> readPicture(File(p)) }
         }
         null -> Unit
+    }
+}
+
+/** The two ways to read a code that already exists. */
+@Composable
+private fun ReadButton(icon: ImageVector, title: String, hint: String, modifier: Modifier, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(onClick = onClick, shape = RoundedCornerShape(24.dp), color = cs.secondaryContainer, contentColor = cs.onSecondaryContainer, modifier = modifier) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(26.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(hint, style = MaterialTheme.typography.labelSmall, color = cs.onSecondaryContainer.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 
@@ -412,7 +434,7 @@ private fun ContentForm(type: QrType, f: QrFields, set: (QrFields) -> Unit) {
     var reveal by remember { mutableStateOf(false) }
     @Composable
     fun field(value: String, label: String, kb: KeyboardType = KeyboardType.Text, lines: Int = 1, password: Boolean = false, on: (String) -> Unit) =
-        OutlinedTextField(
+        FilledField(
             value, on, label = { Text(label) }, singleLine = lines == 1,
             // Starts as one line and grows with the text (up to a limit, then scrolls).
             minLines = 1, maxLines = if (lines == 1) 1 else 10,

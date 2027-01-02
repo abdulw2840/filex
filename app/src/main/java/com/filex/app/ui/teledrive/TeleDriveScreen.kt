@@ -12,6 +12,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -42,9 +47,16 @@ import com.filex.app.core.teledrive.DriveChat
 import com.filex.app.core.teledrive.DriveFile
 import com.filex.app.core.teledrive.DriveIndex
 import com.filex.app.core.teledrive.DrivePaths
-import com.filex.app.ui.browser.FileRow
+import com.filex.app.ui.browser.FileIcon
 import com.filex.app.ui.browser.NameDialog
 import com.filex.app.ui.common.FilePickerDialog
+import com.filex.app.ui.common.FilledField
+import com.filex.app.ui.common.SheetActions
+import com.filex.app.ui.common.TaskSheet
+import com.filex.app.ui.common.Tray
+import com.filex.app.ui.common.TrayItem
+import com.filex.app.ui.common.TrayTone
+import com.filex.app.ui.common.joinedShape
 import com.filex.app.ui.common.FolderPickerDialog
 import com.filex.app.util.Format
 import com.filex.app.util.Intents
@@ -118,19 +130,25 @@ private fun SetupFlow(auth: DriveAuth) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(
-            Modifier.size(84.dp).clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+            Modifier.padding(top = 12.dp).size(104.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(MaterialTheme.colorScheme.primary),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.CloudQueue, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer) }
-        Text("TeleDrive", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        ) { Icon(Icons.Rounded.CloudQueue, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onPrimary) }
+        Text("Your files in Telegram", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Text(
             "Use your Telegram account as free cloud storage. Files go to your Saved Messages (or a private channel you choose), up to 2 GB each.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
-        ElevatedCard(Modifier.fillMaxWidth().widthIn(max = 480.dp)) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth()) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (auth) {
+                    DriveAuth.NeedsKeys -> 1
+                    DriveAuth.WaitPhone -> 2
+                    is DriveAuth.WaitCode, is DriveAuth.WaitPassword, DriveAuth.WaitEmail, is DriveAuth.WaitEmailCode -> 3
+                    else -> null
+                }?.let { Steps(it) }
                 when (auth) {
                     DriveAuth.NeedsKeys -> {
-                        StepTitle("1. Get your Telegram app keys")
+                        StepTitle("Get your Telegram app keys")
                         Text(
                             "Telegram requires every app to have its own keys. It takes a minute:\n" +
                                 "• Open my.telegram.org and sign in with your number\n" +
@@ -138,35 +156,35 @@ private fun SetupFlow(auth: DriveAuth) {
                                 "• Copy App api_id and App api_hash below",
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        OutlinedButton(onClick = {
+                        FilledTonalButton(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = {
                             com.filex.app.util.Intents.start(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://my.telegram.org/apps")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }) { Icon(Icons.Rounded.OpenInNew, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Open my.telegram.org") }
-                        OutlinedTextField(input, { input = it.filter(Char::isDigit) }, label = { Text("api_id") }, singleLine = true,
+                        FilledField(input, { input = it.filter(Char::isDigit) }, label = { Text("api_id") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(input2, { input2 = it.trim() }, label = { Text("api_hash") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        FilledField(input2, { input2 = it.trim() }, label = { Text("api_hash") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         val ok = input.toIntOrNull() != null && input2.length >= 16
                         Button(onClick = {
                             val id = input.toIntOrNull() ?: 0
                             if (id <= 0) error = "api_id must be a number above 0" else { error = null; drive.saveKeys(id, input2) }
-                        }, enabled = ok, modifier = Modifier.fillMaxWidth()) { Text("Continue") }
+                        }, enabled = ok, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Continue") }
                     }
                     DriveAuth.Starting -> Row(verticalAlignment = Alignment.CenterVertically) {
                         LoadingIndicator(Modifier.size(40.dp)); Spacer(Modifier.width(12.dp)); Text("Connecting to Telegram…")
                     }
                     DriveAuth.WaitPhone -> {
-                        StepTitle("2. Sign in to Telegram")
+                        StepTitle("Sign in to Telegram")
                         Text("Enter your phone number with the country code.", style = MaterialTheme.typography.bodyMedium)
-                        OutlinedTextField(input, { input = it.filter { c -> c.isDigit() || c == '+' || c == ' ' } }, label = { Text("Phone number") },
+                        FilledField(input, { input = it.filter { c -> c.isDigit() || c == '+' || c == ' ' } }, label = { Text("Phone number") },
                             placeholder = { Text("+91 98765 43210") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
-                        Button(onClick = { run { drive.submitPhone(input.replace(" ", "")) } }, enabled = !busy && input.count(Char::isDigit) >= 7, modifier = Modifier.fillMaxWidth()) { Text("Send code") }
+                        Button(onClick = { run { drive.submitPhone(input.replace(" ", "")) } }, enabled = !busy && input.count(Char::isDigit) >= 7, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Send code") }
                     }
                     is DriveAuth.WaitCode -> {
-                        StepTitle("3. Enter the code")
+                        StepTitle("Enter the code")
                         Text("Telegram sent a code ${auth.via} to ${auth.phone}.", style = MaterialTheme.typography.bodyMedium)
-                        OutlinedTextField(input, { input = it.filter(Char::isDigit).take(8) }, label = { Text("Code") }, singleLine = true,
+                        FilledField(input, { input = it.filter(Char::isDigit).take(8) }, label = { Text("Code") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
-                        Button(onClick = { run { drive.submitCode(input) } }, enabled = !busy && input.length >= 4, modifier = Modifier.fillMaxWidth()) { Text("Sign in") }
+                        Button(onClick = { run { drive.submitCode(input) } }, enabled = !busy && input.length >= 4, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Sign in") }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             TextButton(onClick = { drive.startOver() }) { Text("Wrong number?") }
                             TextButton(onClick = { run { drive.resendCode() } }, enabled = !busy) { Text("Send again") }
@@ -175,23 +193,23 @@ private fun SetupFlow(auth: DriveAuth) {
                     is DriveAuth.WaitPassword -> {
                         StepTitle("Two-step verification")
                         Text("Your account has a cloud password." + if (auth.hint.isNotBlank()) " Hint: ${auth.hint}" else "", style = MaterialTheme.typography.bodyMedium)
-                        OutlinedTextField(input, { input = it }, label = { Text("Password") }, singleLine = true,
+                        FilledField(input, { input = it }, label = { Text("Password") }, singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
-                        Button(onClick = { run { drive.submitPassword(input) } }, enabled = !busy && input.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Sign in") }
+                        Button(onClick = { run { drive.submitPassword(input) } }, enabled = !busy && input.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Sign in") }
                     }
                     DriveAuth.WaitEmail -> {
                         StepTitle("Email for sign-in codes")
                         Text("Telegram asks for an email address to send sign-in codes to.", style = MaterialTheme.typography.bodyMedium)
-                        OutlinedTextField(input, { input = it.trim() }, label = { Text("Email") }, singleLine = true,
+                        FilledField(input, { input = it.trim() }, label = { Text("Email") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
-                        Button(onClick = { run { drive.submitEmail(input) } }, enabled = !busy && input.contains('@'), modifier = Modifier.fillMaxWidth()) { Text("Continue") }
+                        Button(onClick = { run { drive.submitEmail(input) } }, enabled = !busy && input.contains('@'), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Continue") }
                     }
                     is DriveAuth.WaitEmailCode -> {
                         StepTitle("Check your email")
                         Text("Enter the code sent to ${auth.pattern.ifBlank { "your email" }}.", style = MaterialTheme.typography.bodyMedium)
-                        OutlinedTextField(input, { input = it.trim() }, label = { Text("Code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Button(onClick = { run { drive.submitEmailCode(input) } }, enabled = !busy && input.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Continue") }
+                        FilledField(input, { input = it.trim() }, label = { Text("Code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Button(onClick = { run { drive.submitEmailCode(input) } }, enabled = !busy && input.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Continue") }
                     }
                     is DriveAuth.Failed -> {
                         StepTitle("Couldn't connect")
@@ -213,7 +231,18 @@ private fun SetupFlow(auth: DriveAuth) {
 }
 
 @Composable
-private fun StepTitle(t: String) = Text(t, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+private fun StepTitle(t: String) = Text(t, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+
+/** App keys, phone number, code: how far along signing in is. */
+@Composable
+private fun Steps(at: Int) {
+    val cs = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (i in 1..3) Box(Modifier.size(if (i == at) 28.dp else 8.dp, 8.dp).background(if (i <= at) cs.primary else cs.outlineVariant, RoundedCornerShape(4.dp)))
+        Spacer(Modifier.width(4.dp))
+        Text("Step $at of 3", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+    }
+}
 
 // ---------------------------------------------------------------------------------------- browser
 
@@ -333,17 +362,8 @@ private fun DriveBrowser(
                     title = {
                         Column {
                             Text(if (folder == "/") "TeleDrive" else DrivePaths.name(folder), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            // Tap to change where files are kept (Saved Messages or a channel).
-                            Row(
-                                Modifier.clip(RoundedCornerShape(8.dp)).clickable { dialog = DriveDialog.Storage },
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "${chat?.title ?: "…"} · ${me.name}",
-                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                                )
-                                Icon(Icons.Rounded.ArrowDropDown, "Change location", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                            if (folder != "/") chat?.let {
+                                Text(it.title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     },
@@ -416,14 +436,14 @@ private fun DriveBrowser(
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            DriveCrumbs(folder) { folder = it; filter = null; clearSel() }
+            if (folder != "/") DriveCrumbs(folder) { folder = it; filter = null; clearSel() }
             filter?.let { q ->
-                OutlinedTextField(
+                FilledField(
                     q, { filter = it }, singleLine = true, placeholder = { Text("Search this folder") },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     trailingIcon = { IconButton(onClick = { filter = null }) { Icon(Icons.Rounded.Close, "Close search") } },
-                    shape = MaterialTheme.shapes.extraLarge,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 )
             }
             if (index == null || scanning != null) {
@@ -440,58 +460,52 @@ private fun DriveBrowser(
                 onRefresh = { if (!refreshing) scope.launch { refreshing = true; runCatching { drive.rescan() }.onFailure { say(it.message ?: "Couldn't refresh") }; refreshing = false } },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-                    if (folder != "/") item(key = "..") {
-                        Row(
-                            Modifier.fillMaxWidth().clickable { folder = DrivePaths.parent(folder) ?: "/"; filter = null; clearSel() }.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.ArrowUpward, "Up", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.width(16.dp)); Text("..")
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (folder == "/" && filter == null && !selecting) item(key = "cloud") { CloudCard(chat, me.name, idx, known = index != null) { dialog = DriveDialog.Storage } }
+                    if (folder != "/" && !selecting) item(key = "..") {
+                        DriveRow(null, "Up", DrivePaths.parent(folder)?.let { if (it == "/") "TeleDrive" else DrivePaths.name(it) } ?: "TeleDrive", true, true, false, {}) {
+                            folder = DrivePaths.parent(folder) ?: "/"; filter = null
                         }
                     }
-                    items(subfolders, key = { "d:$it" }) { name ->
+                    if (subfolders.isNotEmpty()) item(key = "h:folders") { DriveHead("Folders") }
+                    itemsIndexed(subfolders, key = { _, name -> "d:$name" }) { i, name ->
                         val path = DrivePaths.join(folder, name)
                         val count = remember(idx, path) { idx.list(path).let { it.first.size + it.second.size } }
-                        FileRow(
-                            item = FileItem(path, name, true, 0, 0, childCount = count),
-                            selected = path in selFolders, compact = false, thumbnails = false,
-                            onClick = {
-                                if (selecting) selFolders = if (path in selFolders) selFolders - path else selFolders + path
-                                else { folder = path; filter = null }
-                            },
-                            onLongClick = { selFolders = if (path in selFolders) selFolders - path else selFolders + path },
-                        )
+                        val toggle = { selFolders = if (path in selFolders) selFolders - path else selFolders + path }
+                        DriveRow(
+                            FileItem(path, name, true, 0, 0, childCount = count), name, if (count == 0) "Empty" else Format.count(count, "item"),
+                            i == 0, i == subfolders.lastIndex, path in selFolders, onLong = toggle,
+                        ) { if (selecting) toggle() else { folder = path; filter = null } }
                     }
-                    items(files, key = { "f:${it.messageId}" }) { f ->
-                        FileRow(
-                            item = FileItem("/teledrive${f.path}", f.name, false, f.size, f.date),
-                            selected = f.messageId in selFiles, compact = false, thumbnails = false,
-                            onClick = {
-                                if (selecting) selFiles = if (f.messageId in selFiles) selFiles - f.messageId else selFiles + f.messageId
-                                else if (onOpenLocal != null) {
-                                    if (!opening) {
-                                        opening = true
-                                        scope.launch {
-                                            try {
-                                                // Cache checks and trimming touch the disk: keep them off the main thread.
-                                                val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                    tasks.fetchForViewing(f) { local -> scope.launch { onOpenLocal(local) } }
-                                                }
-                                                if (id != null) began(id) { say("Downloading ${f.name}…") }
-                                            } catch (e: Exception) {
-                                                if (e is CancellationException) throw e
-                                                say(e.message ?: "Couldn't open ${f.name}")
-                                            } finally { opening = false }
-                                        }
+                    if (files.isNotEmpty()) item(key = "h:files") { DriveHead("Files") }
+                    itemsIndexed(files, key = { _, f -> "f:${f.messageId}" }) { i, f ->
+                        val toggle = { selFiles = if (f.messageId in selFiles) selFiles - f.messageId else selFiles + f.messageId }
+                        DriveRow(
+                            FileItem("/teledrive${f.path}", f.name, false, f.size, f.date), f.name, listOf(Format.size(f.size), Format.date(f.date)).filter { it.isNotEmpty() }.joinToString(" · "),
+                            i == 0, i == files.lastIndex, f.messageId in selFiles, onLong = toggle,
+                        ) {
+                            if (selecting) toggle()
+                            else if (onOpenLocal != null) {
+                                if (!opening) {
+                                    opening = true
+                                    scope.launch {
+                                        try {
+                                            // Cache checks and trimming touch the disk: keep them off the main thread.
+                                            val id = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                tasks.fetchForViewing(f) { local -> scope.launch { onOpenLocal(local) } }
+                                            }
+                                            if (id != null) began(id) { say("Downloading ${f.name}…") }
+                                        } catch (e: Exception) {
+                                            if (e is CancellationException) throw e
+                                            say(e.message ?: "Couldn't open ${f.name}")
+                                        } finally { opening = false }
                                     }
-                                } else say("Open filex to view files")
-                            },
-                            onLongClick = { selFiles = if (f.messageId in selFiles) selFiles - f.messageId else selFiles + f.messageId },
-                        )
+                                }
+                            } else say("Open filex to view files")
+                        }
                     }
                     if (index != null && subfolders.isEmpty() && files.isEmpty()) item(key = "empty") {
-                        Column(Modifier.fillMaxWidth().padding(top = 64.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.fillMaxWidth().padding(top = 56.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(Icons.Rounded.CloudQueue, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(8.dp))
                             Text(
@@ -602,6 +616,63 @@ private fun DriveBrowser(
     }
 }
 
+/** The storage itself: where it is, how much is in it. A tap changes where files are kept. */
+@Composable
+private fun CloudCard(chat: DriveChat?, account: String, idx: DriveIndex, known: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val size = remember(idx) { idx.files.values.sumOf { it.size.coerceAtLeast(0) } }
+    Surface(onClick = onClick, shape = RoundedCornerShape(32.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(64.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(cs.primary), contentAlignment = Alignment.Center) {
+                Icon(if (chat?.savedMessages == false) Icons.Rounded.Campaign else Icons.Rounded.CloudQueue, null, Modifier.size(32.dp), tint = cs.onPrimary)
+            }
+            Spacer(Modifier.width(18.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (!known) "Reading your files…" else if (idx.files.isEmpty()) "Empty" else Format.size(size),
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    listOfNotNull(Format.count(idx.files.size, "file").takeIf { known && idx.files.isNotEmpty() }, chat?.title).joinToString(" · "),
+                    style = MaterialTheme.typography.labelLarge, color = cs.onPrimaryContainer.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(account, style = MaterialTheme.typography.bodySmall, color = cs.onPrimaryContainer.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.Rounded.ExpandMore, "Change where files are kept")
+        }
+    }
+}
+
+@Composable
+private fun DriveHead(t: String) =
+    Text(t, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp, top = 14.dp, bottom = 6.dp))
+
+/** A folder or file as a row of a joined list; [item] null = the way up. */
+@Composable
+private fun DriveRow(item: FileItem?, title: String, hint: String, first: Boolean, last: Boolean, selected: Boolean, onLong: () -> Unit, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(shape = joinedShape(first, last), color = if (selected) cs.secondaryContainer else cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.combinedClickable(onClick = onClick, onLongClick = onLong).semantics { this.selected = selected }.heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                when {
+                    selected -> Box(Modifier.size(40.dp).background(cs.primary, CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Check, null, tint = cs.onPrimary) }
+                    item == null -> Icon(Icons.Rounded.ArrowUpward, null, tint = cs.onSurfaceVariant)
+                    else -> FileIcon(item, 42.dp, false)
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                if (hint.isNotEmpty()) Text(hint, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** The way to the open folder, as chips: a tap goes back to that one. */
 @Composable
 private fun DriveCrumbs(folder: String, onGo: (String) -> Unit) {
     val parts = remember(folder) {
@@ -614,19 +685,18 @@ private fun DriveCrumbs(folder: String, onGo: (String) -> Unit) {
     val state = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(folder) { state.scrollToItem((parts.size - 1).coerceAtLeast(0)) }
     androidx.compose.foundation.lazy.LazyRow(
-        state = state,
-        modifier = Modifier.fillMaxWidth().height(36.dp).background(cs.surfaceContainer).padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        state = state, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         items(parts.size) { i ->
             val (label, path) = parts[i]
             val last = i == parts.lastIndex
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    label, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                    fontWeight = if (last) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (last) cs.onSurface else cs.onSurfaceVariant,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onGo(path) }.padding(horizontal = 6.dp, vertical = 4.dp),
+                    label, style = MaterialTheme.typography.labelLarge, maxLines = 1, fontWeight = if (last) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (last) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                    modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (last) cs.secondaryContainer else cs.surfaceContainerHigh)
+                        .clickable { onGo(path) }.padding(horizontal = 14.dp, vertical = 8.dp),
                 )
                 if (!last) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(16.dp), tint = cs.onSurfaceVariant)
             }
@@ -643,17 +713,16 @@ private fun SelectionBar(
     onMove: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
-) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(56.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onDownload) { Icon(Icons.Rounded.Download, "Download") }
-            IconButton(onClick = onShare, enabled = hasFiles) { Icon(Icons.Rounded.Share, "Share") }
-            IconButton(onClick = onMove) { Icon(Icons.Rounded.DriveFileMove, "Move") }
-            IconButton(onClick = onRename, enabled = single) { Icon(Icons.Rounded.DriveFileRenameOutline, "Rename") }
-            IconButton(onClick = onDelete) { Icon(Icons.Rounded.Delete, "Delete") }
-        }
-    }
-}
+) = Tray(
+    listOf(
+        TrayItem(Icons.Rounded.Download, "Download", onClick = onDownload),
+        TrayItem(Icons.Rounded.Share, "Share", enabled = hasFiles, onClick = onShare),
+        TrayItem(Icons.Rounded.DriveFileMove, "Move", onClick = onMove),
+        TrayItem(Icons.Rounded.DriveFileRenameOutline, "Rename", enabled = single, onClick = onRename),
+        TrayItem(Icons.Rounded.Delete, "Delete", tone = TrayTone.DANGER, onClick = onDelete),
+    ),
+    names = true,
+)
 
 @Composable
 private fun UploadHereBar(request: DriveRequest, folder: String, preparing: Boolean, onCancel: () -> Unit, onUpload: () -> Unit) {
@@ -662,17 +731,20 @@ private fun UploadHereBar(request: DriveRequest, folder: String, preparing: Bool
         is DriveRequest.UploadShared -> request.uris.size.coerceAtLeast(if (request.text != null) 1 else 0)
         DriveRequest.Browse -> 0
     }
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Upload $count item${if (count == 1) "" else "s"}", style = MaterialTheme.typography.titleSmall)
-                Text("to ${if (folder == "/") "TeleDrive" else folder}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-            }
-            if (preparing) {
-                LoadingIndicator(Modifier.size(36.dp)); Spacer(Modifier.width(8.dp)); Text("Preparing…")
-            } else {
-                TextButton(onClick = onCancel) { Text("Cancel") }
-                Button(onClick = onUpload, enabled = count > 0) { Text("Upload here") }
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = RoundedCornerShape(28.dp), color = cs.secondaryContainer, contentColor = cs.onSecondaryContainer, modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+            Row(Modifier.padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Upload ${Format.count(count, "item")}", style = MaterialTheme.typography.titleSmall)
+                    Text("to ${if (folder == "/") "TeleDrive" else folder}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                }
+                if (preparing) {
+                    LoadingIndicator(Modifier.size(36.dp)); Spacer(Modifier.width(8.dp)); Text("Preparing…"); Spacer(Modifier.width(8.dp))
+                } else {
+                    TextButton(onClick = onCancel) { Text("Cancel") }
+                    Button(onClick = onUpload, enabled = count > 0) { Text("Upload here") }
+                }
             }
         }
     }
@@ -684,35 +756,23 @@ private fun DriveFolderPicker(idx: DriveIndex, start: String, confirm: String, o
     var at by remember { mutableStateOf(start) }
     val drive = (LocalContext.current.applicationContext as FilexApp).graph.teleDrive
     val scope = rememberCoroutineScope()
+    val cs = MaterialTheme.colorScheme
     var naming by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf<String?>(null) }
     val subs = remember(idx, at) { idx.list(at).first }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (at == "/") "TeleDrive" else DrivePaths.name(at), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-        text = {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-                if (at != "/") item {
-                    Row(Modifier.fillMaxWidth().clickable { at = DrivePaths.parent(at) ?: "/" }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.ArrowUpward, null); Spacer(Modifier.width(12.dp)); Text("..")
-                    }
-                }
-                items(subs) { name ->
-                    Row(Modifier.fillMaxWidth().clickable { at = DrivePaths.join(at, name) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Folder, null, tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(12.dp))
-                        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (subs.isEmpty()) item { Text("No folders here", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 10.dp)) }
-                item {
-                    TextButton(onClick = { naming = true }) { Icon(Icons.Rounded.CreateNewFolder, null); Spacer(Modifier.width(8.dp)); Text("New folder") }
-                    failed?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                }
+    TaskSheet(if (at == "/") "TeleDrive" else DrivePaths.name(at), "Open the folder it should go to", onDismiss) {
+        LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val up = at != "/"
+            if (up) item(key = "..") { DriveRow(null, "Up", "", true, subs.isEmpty(), false, {}) { at = DrivePaths.parent(at) ?: "/" } }
+            itemsIndexed(subs, key = { _, n -> "d:$n" }) { i, name ->
+                DriveRow(FileItem(DrivePaths.join(at, name), name, true, 0, 0), name, "", i == 0 && !up, i == subs.lastIndex, false, {}) { at = DrivePaths.join(at, name) }
             }
-        },
-        confirmButton = { TextButton(onClick = { onPick(at) }) { Text(confirm) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+            if (subs.isEmpty()) item(key = "none") { Text("No folders in here", color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp)) }
+        }
+        TextButton(onClick = { naming = true }, modifier = Modifier.padding(top = 6.dp)) { Icon(Icons.Rounded.CreateNewFolder, null); Spacer(Modifier.width(8.dp)); Text("New folder") }
+        failed?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.error) }
+        SheetActions(confirm, true, onDismiss) { onPick(at) }
+    }
     if (naming) NameDialog("New folder", "", "Create", { naming = false }) { name ->
         naming = false; failed = null
         scope.launch { runCatching { drive.createFolder(at, name) }.onSuccess { at = it }.onFailure { failed = it.message ?: "Couldn't create the folder" } }
@@ -723,45 +783,39 @@ private fun DriveFolderPicker(idx: DriveIndex, start: String, confirm: String, o
 private fun StorageDialog(current: DriveChat?, onDismiss: () -> Unit, onPick: (DriveChat) -> Unit) {
     val drive = (LocalContext.current.applicationContext as FilexApp).graph.teleDrive
     val scope = rememberCoroutineScope()
+    val cs = MaterialTheme.colorScheme
     var choices by remember { mutableStateOf<List<DriveChat>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var creating by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { runCatching { drive.storageChoices() }.onSuccess { choices = it }.onFailure { error = it.message } }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Where to keep files") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    "Saved Messages is private to you. A private channel keeps TeleDrive separate from your notes.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val list = choices
-                when {
-                    error != null -> Text(error!!, color = MaterialTheme.colorScheme.error)
-                    list == null -> LoadingIndicator(Modifier.align(Alignment.CenterHorizontally))
-                    else -> LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                        items(list, key = { it.id }) { c ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onPick(c) }.padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(selected = current?.id == c.id, onClick = { onPick(c) })
-                                Icon(if (c.savedMessages) Icons.Rounded.Bookmark else Icons.Rounded.Campaign, null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(10.dp))
-                                Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+    LaunchedEffect(Unit) { runCatching { drive.storageChoices() }.onSuccess { choices = it }.onFailure { error = it.message ?: "Couldn't read your channels" } }
+    TaskSheet("Where to keep files", "Saved Messages is private to you. A private channel keeps TeleDrive separate from your notes.", onDismiss) {
+        val list = choices
+        when {
+            list == null && error == null -> LoadingIndicator(Modifier.align(Alignment.CenterHorizontally))
+            list != null -> LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                itemsIndexed(list, key = { _, c -> c.id }) { i, c ->
+                    val on = current?.id == c.id
+                    Surface(
+                        onClick = { onPick(c) }, shape = joinedShape(i == 0, i == list.lastIndex), color = if (on) cs.secondaryContainer else cs.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(if (c.savedMessages) Icons.Rounded.Bookmark else Icons.Rounded.Campaign, null, tint = cs.primary)
+                            Spacer(Modifier.width(16.dp))
+                            Text(c.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (on) Icon(Icons.Rounded.CheckCircle, "In use now", tint = cs.primary)
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(enabled = !creating, onClick = {
-                creating = true
-                scope.launch { runCatching { drive.createChannel("filex drive") }.onSuccess { onPick(it) }.onFailure { error = it.message }; creating = false }
-            }) { Text("New private channel") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+        }
+        error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) }
+        FilledTonalButton(
+            enabled = !creating, modifier = Modifier.fillMaxWidth().padding(top = 14.dp).heightIn(min = 52.dp),
+            onClick = {
+                creating = true; error = null
+                scope.launch { runCatching { drive.createChannel("filex drive") }.onSuccess { onPick(it) }.onFailure { error = it.message ?: "Couldn't create the channel" }; creating = false }
+            },
+        ) { Icon(Icons.Rounded.Add, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(if (creating) "Creating…" else "New private channel", maxLines = 1) }
+    }
 }

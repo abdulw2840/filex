@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Reorder
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,6 +71,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -125,6 +127,13 @@ private fun PdfTool.icon(): ImageVector = when (this) {
     PdfTool.TEXT_TO_PDF -> Icons.Rounded.Article
 }
 
+private fun categoryIcon(category: String): ImageVector = when (category) {
+    "Edit" -> Icons.Rounded.EditNote
+    "Optimize" -> Icons.Rounded.Compress
+    "Secure" -> Icons.Rounded.Lock
+    else -> Icons.Rounded.SwapHoriz
+}
+
 private enum class Pick { PRIMARY, MORE, STAMP, EXTRA, FOLDER }
 
 private val textExt = setOf("txt", "md", "markdown", "log", "csv", "json", "xml", "ini", "conf", "yaml", "yml")
@@ -138,6 +147,8 @@ fun PdfToolsScreen(
     preselected: List<String>, startDir: String, onClose: () -> Unit, onShowFolder: (String) -> Unit = {},
     onOpen: (List<String>, Int) -> Unit = { _, _ -> }, onLocate: (String) -> Unit = {}, onLive: () -> Unit = {},
 ) {
+    /** Which tools are shown; null = all of them, in their groups. */
+    var group by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var homeTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
     val context = LocalContext.current
     val graph = (context.applicationContext as FilexApp).graph
@@ -186,8 +197,8 @@ fun PdfToolsScreen(
             )
         },
         bottomBar = { ws?.let { w ->
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-                Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+                Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
                     // The finished job's result, right above the button that started it.
                     PdfResult(
                         finished?.takeIf { it.id == runId && shownResult != it.id && !(running?.isActive ?: false) }, results, context,
@@ -206,7 +217,7 @@ fun PdfToolsScreen(
                             TextButton(onClick = { graph.operations.cancel(r.id) }) { Text("Cancel") }
                         }
                     } else Button(
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(20.dp),
                         onClick = {
                             error = null
                             // Validate the options first (same factory, throwaway target), then ask where to save.
@@ -243,8 +254,18 @@ fun PdfToolsScreen(
                         }
                     }
                 }
-                PdfTool.entries.groupBy { it.category }.forEach { (cat, tools) ->
-                    item(span = { GridItemSpan(2) }) { Text(cat, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 4.dp, top = 6.dp)) }
+                val groups = PdfTool.entries.groupBy { it.category }
+                item(span = { GridItemSpan(2) }) {
+                    com.filex.app.ui.common.MorphTabs(
+                        listOf(com.filex.app.ui.common.MorphTab<String?>(null, Icons.Rounded.GridView, "All", "${PdfTool.entries.size}")) +
+                            groups.map { (cat, tools) -> com.filex.app.ui.common.MorphTab<String?>(cat, categoryIcon(cat), cat, "${tools.size}") },
+                        group, { group = it }, fill = true,
+                    )
+                }
+                groups.filterKeys { group == null || it == group }.forEach { (cat, tools) ->
+                    if (group == null) item(span = { GridItemSpan(2) }) {
+                        Text(cat, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
+                    }
                     items(tools) { t -> ToolCard(t) { open(t) } }
                 }
             }
@@ -319,9 +340,9 @@ fun PdfToolsScreen(
 @Composable
 private fun LiveCard(onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Surface(onClick = onClick, shape = RoundedCornerShape(28.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = Modifier.fillMaxWidth()) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(32.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(20.dp)).background(cs.primary), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.AutoAwesomeMotion, null, Modifier.size(30.dp), tint = cs.onPrimary) }
+            Box(Modifier.size(64.dp).clip(androidx.compose.material3.MaterialShapes.Cookie9Sided.toShape()).background(cs.primary), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.AutoAwesomeMotion, null, Modifier.size(30.dp), tint = cs.onPrimary) }
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text("Live editing", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -404,11 +425,8 @@ private class ResultFacts(val files: List<File>, val firstIsDir: Boolean, val fi
 /** Name + folder, asked after the user taps the action (not buried under the options). */
 @Composable
 private fun SaveAsDialog(ws: PdfWorkspace, onBrowse: () -> Unit, onDismiss: () -> Unit, onSave: () -> Unit) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Save as") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) { OutputFields(ws, onBrowse) } },
-        confirmButton = { TextButton(enabled = ws.nameError() == null, onClick = onSave) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+    com.filex.app.ui.common.TaskSheet("Save as", ws.tool.title, onDismiss) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { OutputFields(ws, onBrowse) }
+        com.filex.app.ui.common.SheetActions("Save", ws.nameError() == null, onDismiss, onSave)
+    }
 }

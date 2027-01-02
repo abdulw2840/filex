@@ -75,7 +75,7 @@ fun <T> MorphTabs(tabs: List<MorphTab<T>>, selected: T, onPick: (T) -> Unit, mod
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(t.icon, null, Modifier.size(22.dp), tint = fg)
-                    if (!on) Text(t.count, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.75f), maxLines = 1)
+                    if (!on) Text(t.count, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 AnimatedVisibility(
                     on, enter = fadeIn(motionFastEffects()) + expandHorizontally(motionSpatial()),
@@ -83,7 +83,7 @@ fun <T> MorphTabs(tabs: List<MorphTab<T>>, selected: T, onPick: (T) -> Unit, mod
                 ) {
                     Column(Modifier.padding(start = 10.dp)) {
                         Text(t.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(t.count, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.8f), maxLines = 1)
+                        Text(t.count, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

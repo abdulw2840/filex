@@ -47,8 +47,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.FilledTonalButton
+import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -224,10 +224,10 @@ private fun SplitPanel(ws: PdfWorkspace) {
         com.filex.app.ui.common.OptionGrid(listOf(true to "Page ranges → one PDF", false to "Every N pages → many PDFs"), ranges) { ranges = it; ws.folderMode = !it }
         if (ranges) {
             val err = if (count != null && spec.isNotBlank()) runCatching { PdfTools.parsePages(spec, count); null }.getOrElse { it.message } else null
-            OutlinedTextField(spec, { spec = it }, singleLine = true, label = { Text("Pages, e.g. 1-3, 5, 8-") }, isError = err != null,
+            FilledField(spec, { spec = it }, singleLine = true, label = { Text("Pages, e.g. 1-3, 5, 8-") }, isError = err != null,
                 supportingText = { Text(err ?: count?.let { "Document has ${com.filex.app.util.Format.count(it, "page")}" } ?: "") }, modifier = Modifier.fillMaxWidth())
         } else {
-            OutlinedTextField(every, { every = it.filter(Char::isDigit).take(4) }, singleLine = true, label = { Text("Pages per file") },
+            FilledField(every, { every = it.filter(Char::isDigit).take(4) }, singleLine = true, label = { Text("Pages per file") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 supportingText = { val n = every.toIntOrNull(); if (count != null && n != null && n > 0) Text("Makes ${(count + n - 1) / n} files") }, modifier = Modifier.fillMaxWidth())
         }
@@ -312,7 +312,7 @@ private fun PageNumbersPanel(ws: PdfWorkspace) {
     var skipFirst by remember { mutableStateOf(false) }
     SectionCard("Format") {
         com.filex.app.ui.common.OptionGrid(listOf("{n}", "{n} / {total}", "Page {n} of {total}", "- {n} -").map { it to it.replace("{n}", "3").replace("{total}", "12") }, format) { format = it }
-        OutlinedTextField(format, { format = it }, singleLine = true, label = { Text("Custom ({n} = page, {total} = count)") }, modifier = Modifier.fillMaxWidth())
+        FilledField(format, { format = it }, singleLine = true, label = { Text("Custom ({n} = page, {total} = count)") }, modifier = Modifier.fillMaxWidth())
         Text("Position", style = MaterialTheme.typography.labelMedium)
         AnchorPicker(anchor) { anchor = it }
         Text("Size: ${size.toInt()} pt", style = MaterialTheme.typography.labelMedium)
@@ -428,10 +428,10 @@ private fun MetadataPanel(ws: PdfWorkspace) {
     var subject by remember(ws.info) { mutableStateOf(ws.info?.subject.orEmpty()) }
     var keywords by remember(ws.info) { mutableStateOf(ws.info?.keywords.orEmpty()) }
     SectionCard("Document properties") {
-        OutlinedTextField(title, { title = it }, singleLine = true, label = { Text("Title") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(author, { author = it }, singleLine = true, label = { Text("Author") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(subject, { subject = it }, singleLine = true, label = { Text("Subject") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(keywords, { keywords = it }, singleLine = true, label = { Text("Keywords") }, modifier = Modifier.fillMaxWidth())
+        FilledField(title, { title = it }, singleLine = true, label = { Text("Title") }, modifier = Modifier.fillMaxWidth())
+        FilledField(author, { author = it }, singleLine = true, label = { Text("Author") }, modifier = Modifier.fillMaxWidth())
+        FilledField(subject, { subject = it }, singleLine = true, label = { Text("Subject") }, modifier = Modifier.fillMaxWidth())
+        FilledField(keywords, { keywords = it }, singleLine = true, label = { Text("Keywords") }, modifier = Modifier.fillMaxWidth())
         Text("Saving also rewrites the file, which repairs many slightly broken PDFs.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     SideEffect { ws.factory = { o, _, _ -> PdfJob.Metadata(req(ws), title, author, subject, keywords, o, ws.password.ifEmpty { null }) } }
@@ -454,7 +454,7 @@ private fun ToImagesPanel(ws: PdfWorkspace) {
         com.filex.app.ui.common.OptionGrid(listOf(false to "Folder of images", true to "One ZIP file"), zip) { zip = it; ws.folderMode = !it; ws.ext = if (it) "zip" else "" }
         val count = ws.info?.pages
         val err = if (count != null && pages.isNotBlank()) runCatching { PdfTools.parsePages(pages, count); null }.getOrElse { it.message } else null
-        OutlinedTextField(pages, { pages = it }, singleLine = true, label = { Text("Pages (empty = all)") }, isError = err != null,
+        FilledField(pages, { pages = it }, singleLine = true, label = { Text("Pages (empty = all)") }, isError = err != null,
             supportingText = { Text(err ?: count?.let { "Document has ${com.filex.app.util.Format.count(it, "page")}" } ?: "") }, modifier = Modifier.fillMaxWidth())
     }
     SideEffect { ws.factory = { _, dir, base -> PdfJob.ToImages(req(ws), dpi, jpeg, zip, pages, dir, base, ws.password.ifEmpty { null }) } }

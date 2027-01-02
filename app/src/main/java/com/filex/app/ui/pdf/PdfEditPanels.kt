@@ -39,8 +39,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.FilledTonalButton
+import com.filex.app.ui.common.FilledField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -119,7 +119,7 @@ private fun SwitchRow(title: String, value: Boolean, onChange: (Boolean) -> Unit
 @Composable
 private fun pageField(value: String, onChange: (String) -> Unit, label: String, count: Int, modifier: Modifier = Modifier) {
     val n = value.toIntOrNull()
-    OutlinedTextField(
+    FilledField(
         value, { onChange(it.filter(Char::isDigit).take(5)) }, singleLine = true,
         isError = n == null || n < 1 || (count > 0 && n > count), label = { Text(label) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = modifier,
@@ -152,7 +152,7 @@ fun InsertPagesPanel(ws: PdfWorkspace, onPickPdf: () -> Unit) {
                 Hint(if (extra == null) "Optional: all its pages go in after the blank ones" else "All its pages go in after the blank ones")
             }
             if (extra != null) IconButton(onClick = { ExtraPdf.file = null }) { Icon(Icons.Rounded.Close, "Don't insert this PDF") }
-            OutlinedButton(onClick = onPickPdf) { Text(if (extra == null) "Choose" else "Change") }
+            FilledTonalButton(onClick = onPickPdf) { Text(if (extra == null) "Choose" else "Change") }
         }
         Hint("Blank pages take the size of the page next to them.")
     }
@@ -236,11 +236,11 @@ fun HeaderFooterPanel(ws: PdfWorkspace) {
     var skipFirst by remember { mutableStateOf(false) }
     val aligns = listOf(0 to "Left", 1 to "Centre", 2 to "Right")
     SectionCard("Header") {
-        OutlinedTextField(header, { header = it }, singleLine = true, label = { Text("Header (empty = none)") }, modifier = Modifier.fillMaxWidth())
+        FilledField(header, { header = it }, singleLine = true, label = { Text("Header (empty = none)") }, modifier = Modifier.fillMaxWidth())
         com.filex.app.ui.common.OptionGrid(aligns, headerAlign) { headerAlign = it }
     }
     SectionCard("Footer") {
-        OutlinedTextField(footer, { footer = it }, singleLine = true, label = { Text("Footer (empty = none)") }, modifier = Modifier.fillMaxWidth())
+        FilledField(footer, { footer = it }, singleLine = true, label = { Text("Footer (empty = none)") }, modifier = Modifier.fillMaxWidth())
         com.filex.app.ui.common.OptionGrid(aligns, footerAlign) { footerAlign = it }
     }
     SectionCard("Style") {
@@ -289,9 +289,9 @@ fun ComparePanel(ws: PdfWorkspace, onPick: () -> Unit) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (b == null) OutlinedButton(onClick = onPick) { Text(if (a == null) "Choose PDFs" else "Choose PDF B") }
+            if (b == null) FilledTonalButton(onClick = onPick) { Text(if (a == null) "Choose PDFs" else "Choose PDF B") }
             else {
-                OutlinedButton(onClick = { val pa = ws.password; ws.inputs = listOf(b, a!!); ws.password = ws.passwordB; ws.passwordB = pa }) { Text("Swap") }
+                FilledTonalButton(onClick = { val pa = ws.password; ws.inputs = listOf(b, a!!); ws.password = ws.passwordB; ws.passwordB = pa }) { Text("Swap") }
                 TextButton(onClick = { ws.replaceB = true; onPick() }) { Text("Change B") }
             }
         }
@@ -333,7 +333,7 @@ fun BookmarksPanel(ws: PdfWorkspace) {
         items.forEachIndexed { i, e ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.width((e.level.coerceAtMost(4) * 14).dp))
-                OutlinedTextField(e.title, { items[i] = e.copy(title = it) }, singleLine = true, label = { Text("Title") }, modifier = Modifier.weight(1f))
+                FilledField(e.title, { items[i] = e.copy(title = it) }, singleLine = true, label = { Text("Title") }, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(6.dp))
                 // Its own text, so the box can be emptied while a new number is typed.
                 var pageText by remember(i, e.page) { mutableStateOf(if (e.page < 0) "" else "${e.page + 1}") }
@@ -357,7 +357,7 @@ fun BookmarksPanel(ws: PdfWorkspace) {
             }
         }
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
+            FilledTonalButton(onClick = {
                 val page = ((items.lastOrNull()?.page ?: -1) + 1).coerceAtMost((count - 1).coerceAtLeast(0))
                 items.add(BookmarkEntry("Page ${page + 1}", page, 0))
             }) { Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Add") }
@@ -400,7 +400,7 @@ fun FillFormPanel(ws: PdfWorkspace) {
         }
         fields.forEach { f ->
             when (f.kind) {
-                FieldKind.TEXT -> OutlinedTextField(
+                FieldKind.TEXT -> FilledField(
                     values[f.name] ?: "", { values[f.name] = it }, label = { Text(f.label) }, singleLine = !f.multiline,
                     minLines = if (f.multiline) 3 else 1, modifier = Modifier.fillMaxWidth(),
                 )
@@ -494,7 +494,7 @@ fun RedactPanel(ws: PdfWorkspace) {
     val boxes = remember(ws.primary) { mutableStateMapOf<Int, List<PdfBox>>() }
     var drag by remember(ws.primary, page) { mutableStateOf<PdfBox?>(null) }
     SectionCard("Words to black out") {
-        OutlinedTextField(terms, { terms = it }, label = { Text("Words or phrases, separated by commas") }, modifier = Modifier.fillMaxWidth())
+        FilledField(terms, { terms = it }, label = { Text("Words or phrases, separated by commas") }, modifier = Modifier.fillMaxWidth())
         Hint("Every place they appear is blacked out: in the text, comments, form answers and bookmarks. Capitals, accents, spaces and hyphens don't matter.")
     }
     SectionCard("Areas to black out") {
@@ -627,7 +627,7 @@ fun AnnotatePanel(ws: PdfWorkspace) {
         AlertDialog(
             onDismissRequest = { noteAt = null },
             title = { Text("Add text") },
-            text = { OutlinedTextField(text, { text = it }, minLines = 2, modifier = Modifier.fillMaxWidth()) },
+            text = { FilledField(text, { text = it }, minLines = 2, modifier = Modifier.fillMaxWidth(), container = MaterialTheme.colorScheme.surfaceContainerHighest) },
             confirmButton = {
                 TextButton(enabled = text.isNotBlank(), onClick = {
                     marks[page] = marks[page].orEmpty() + NoteMark(text.trimEnd(), at.x, at.y, color, textSize)
