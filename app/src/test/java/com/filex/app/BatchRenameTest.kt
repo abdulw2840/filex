@@ -47,4 +47,9 @@ class BatchRenameTest {
         val r = BatchRename.apply(dir("x.txt"), RenameRule(find = "(", regex = true))
         assertNull(null); assertNotNull(r[0].error)
     }
+
+    @Test fun aNameThatStaysIsNotCountedAsAChange() {
+        val r = BatchRename.apply(dir("Music", "FileX"), RenameRule(find = "Music", replace = "w"))
+        assertEquals(listOf(true, false), r.map { it.changed })
+    }
 }

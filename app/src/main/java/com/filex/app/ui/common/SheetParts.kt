@@ -1,0 +1,146 @@
+package com.filex.app.ui.common
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.filex.app.ui.theme.Unfold
+import com.filex.app.ui.theme.motionSpatial
+
+/**
+ * A task with a few choices, as a sheet no taller than what's in it: [content] may scroll (give it weight(1f, fill = false)),
+ * the buttons stay below it. Everything inside is lighter than the sheet, never darker.
+ */
+@Composable
+fun TaskSheet(title: String, subtitle: String?, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = cs.surfaceContainerLow) {
+        Column(Modifier.sheetSides().padding(horizontal = 20.dp).padding(bottom = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            Spacer(Modifier.size(14.dp))
+            content()
+        }
+    }
+}
+
+/** Cancel and the one thing the sheet is for. */
+@Composable
+fun SheetActions(action: String, enabled: Boolean, onCancel: () -> Unit, onAction: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onCancel, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text("Cancel", maxLines = 1) }
+        Button(onClick = onAction, enabled = enabled, modifier = Modifier.weight(2f).heightIn(min = 52.dp)) { Text(action, maxLines = 1) }
+    }
+}
+
+/** A filled text field without an outline. */
+@Composable
+fun FxField(
+    value: String, label: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, hint: String? = null, placeholder: String? = null,
+    suffix: String? = null, error: Boolean = false, enabled: Boolean = true, keyboard: KeyboardType = KeyboardType.Text,
+    hidden: VisualTransformation = VisualTransformation.None, trailing: (@Composable () -> Unit)? = null,
+) {
+    val cs = MaterialTheme.colorScheme
+    TextField(
+        value, onChange, modifier = modifier.fillMaxWidth(), singleLine = true, enabled = enabled, isError = error,
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }, placeholder = placeholder?.let { { Text(it) } },
+        suffix = suffix?.let { { Text(it, color = cs.primary) } }, supportingText = hint?.let { { Text(it) } }, trailingIcon = trailing,
+        visualTransformation = hidden, keyboardOptions = KeyboardOptions(keyboardType = keyboard), shape = RoundedCornerShape(18.dp),
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = cs.surfaceContainerHigh, unfocusedContainerColor = cs.surfaceContainerHigh,
+            disabledContainerColor = cs.surfaceContainerHigh, errorContainerColor = cs.surfaceContainerHigh,
+            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent, errorIndicatorColor = Color.Transparent,
+        ),
+    )
+}
+
+/** One choice out of a few, as chips in a row that scrolls sideways when they don't fit. */
+@Composable
+fun <T> ChipRow(options: List<Pair<T, String>>, value: T, onPick: (T) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (v, label) ->
+            FilterChip(v == value, { onPick(v) }, label = { Text(label, maxLines = 1) }, shape = RoundedCornerShape(if (v == value) 18.dp else 12.dp))
+        }
+    }
+}
+
+/** The corners of a row in a joined list: round at the two ends, nearly square in between. Rows sit 2 dp apart. */
+fun joinedShape(first: Boolean, last: Boolean): Shape {
+    val top = if (first) 20.dp else 5.dp; val bottom = if (last) 20.dp else 5.dp
+    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+}
+
+/**
+ * A row of a joined list: icon, title, a line that explains it, and a switch ([on] given) or an arrow. What belongs to it
+ * ([content]) opens right below while [open].
+ */
+@Composable
+fun JoinedRow(
+    icon: ImageVector, title: String, hint: String?, first: Boolean, last: Boolean, on: Boolean? = null, open: Boolean = on == true,
+    onClick: () -> Unit, content: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(shape = joinedShape(first, last), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 60.dp).padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(icon, null, Modifier.size(22.dp), tint = if (on == true) cs.primary else cs.onSurfaceVariant)
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.bodyLarge)
+                    if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(12.dp))
+                if (on != null) Switch(on, { onClick() })
+                else {
+                    val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, motionSpatial(), label = "turn")
+                    Icon(Icons.Rounded.ExpandMore, null, Modifier.graphicsLayer { rotationZ = turn }, tint = cs.onSurfaceVariant)
+                }
+            }
+            if (content != null) Unfold(open) {
+                Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+            }
+        }
+    }
+}

@@ -37,8 +37,9 @@ data class RenameRule(
     val extension: String? = null,
 )
 
+/** [from] is the whole path, [to] only the new name. */
 data class RenamePreview(val from: String, val to: String, val error: String?) {
-    val changed get() = from != to
+    val changed get() = PathUtils.name(from) != to
 }
 
 /** What a template can read from an APK. */

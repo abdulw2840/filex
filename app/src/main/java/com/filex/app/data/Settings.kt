@@ -18,8 +18,8 @@ private val DEFAULT_FOLDERS: Set<String> = android.os.Environment.getExternalSto
 }
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
-/** The tools in the side menu: live tiles in three columns, one board of round tiles, or folding groups. */
-enum class ToolsLayout(val label: String) { TILES("Live tiles"), BOARD("One board"), GROUPS("Groups") }
+/** The tools in the side menu: live tiles in three columns, one board of round tiles, or groups that drop down. */
+enum class ToolsLayout(val label: String) { TILES("Live tiles"), BOARD("One board"), GROUPS("Drop-down") }
 enum class SortBy { NAME, SIZE, DATE, TYPE }
 
 data class SortOptions(val by: SortBy = SortBy.NAME, val ascending: Boolean = true, val foldersFirst: Boolean = true)

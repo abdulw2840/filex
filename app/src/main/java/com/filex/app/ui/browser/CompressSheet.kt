@@ -2,49 +2,32 @@ package com.filex.app.ui.browser
 
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Compress
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Inventory2
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -64,22 +46,24 @@ import com.filex.app.core.archive.ZipEncryption
 import com.filex.app.core.archive.ZipLevel
 import com.filex.app.core.fs.FileItem
 import com.filex.app.core.fs.PathUtils
-import com.filex.app.ui.common.ActionTiles
-import com.filex.app.ui.common.BalancedGrid
 import com.filex.app.ui.common.FolderPickerDialog
-import com.filex.app.ui.common.FxCard
 import com.filex.app.ui.common.FxLabel
 import com.filex.app.ui.common.FxSwitchRow
-import com.filex.app.ui.common.GridAction
-import com.filex.app.ui.common.HeroCard
 import com.filex.app.ui.common.OptionGrid
-import com.filex.app.ui.common.TileOption
-import com.filex.app.ui.common.TileTone
 import com.filex.app.util.Format
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Tune
+import com.filex.app.ui.common.ChipRow
+import com.filex.app.ui.common.FxField
+import com.filex.app.ui.common.JoinedRow
+import com.filex.app.ui.common.SheetActions
+import com.filex.app.ui.common.TaskSheet
 
 private enum class SplitUnit(val label: String, val bytes: Long) {
     KB("KB", 1024L), MB("MB", 1024L * 1024), GB("GB", 1024L * 1024 * 1024)
@@ -140,30 +124,9 @@ private fun <T> Pick(caption: String, value: String, options: List<Triple<T, Str
     }
 }
 
-/** A folded section: one line (title + short summary) that opens to show its settings. */
-@Composable
-private fun Fold(title: String, summary: String, open: Boolean, onToggle: () -> Unit, content: @Composable () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(18.dp), color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-        Column {
-            Row(
-                Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                Text(summary, style = MaterialTheme.typography.labelMedium, color = cs.primary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp).padding(end = 4.dp))
-                Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
-            }
-            com.filex.app.ui.theme.Unfold(open) {
-                Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
-            }
-        }
-    }
-}
-
 /**
- * Compress pop-up: name + format + compression level on top; everything else (password, parts, fine
- * settings, extras, destination) is folded away until it is needed.
+ * Compress: name, format and compression on top, each with a line that explains the choice; below them one list with the
+ * rest (password, parts, fine settings, extras, destination), where a switch opens what belongs to it.
  */
 @Composable
 fun CompressSheet(
@@ -207,8 +170,7 @@ fun CompressSheet(
     var toOther by remember { mutableStateOf(otherPane != null) }
     var outputDir by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
-    var openFold by remember { mutableStateOf<String?>(null) }
-    fun fold(k: String) { openFold = if (openFold == k) null else k }
+    var fine by remember { mutableStateOf(false) }
 
     val maxLevel = sliderMax(format)
     val levelMatters = format != ArchiveFormat.TAR && format != ArchiveFormat.TAR_LZ4
@@ -283,186 +245,150 @@ fun CompressSheet(
         onDismiss = { picking = false }, memoryKey = "compress",
     ) { picked -> outputDir = picked; toOther = false; picking = false }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 640.dp),
-        ) {
-            Column(Modifier.padding(top = 20.dp)) {
-                Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Inventory2, null, tint = cs.primary)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(if (items.size == 1) "Compress “${items[0].name}”" else "Compress ${items.size} items", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                        Text(totalNow?.let { "${Format.size(it)} to pack" } ?: if (items.any { com.filex.app.core.fs.RemotePaths.isInside(it.path) }) "On a server" else "Measuring…", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                    }
+    // ---- what the list holds (its first and last row are the round ones)
+    val here = PathUtils.parent(items.firstOrNull()?.path ?: "").orEmpty()
+    val whereLabel = when {
+        outputDir != null -> "Folder · " + com.filex.app.core.fs.StorageRoots.friendlyName(outputDir!!)
+        toOther && otherPane != null -> "Other pane · " + com.filex.app.core.fs.StorageRoots.friendlyName(otherPane)
+        else -> "Same folder · " + com.filex.app.core.fs.StorageRoots.friendlyName(here)
+    }
+    val hasFine = levelMatters && (maxLevel != null || is7z)
+    val size = when {
+        totalNow == null -> if (items.any { com.filex.app.core.fs.RemotePaths.isInside(it.path) }) "On a server" else "Measuring…"
+        totalNow == 0L -> "Looks empty"
+        else -> "${Format.size(totalNow)} to pack"
+    }
+
+    TaskSheet(if (items.size == 1) "Compress “${items[0].name}”" else "Compress ${Format.count(items.size, "item")}", size, onDismiss) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!separate) FxField(base, "Name", { base = it }, suffix = ".${format.ext}", error = nameError != null, hint = nameError)
+            else Text("Each item gets its own archive, named after it.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+
+            Choice("Format", FORMATS.first { it.first == format }.third) {
+                ChipRow(FORMATS.map { it.first to it.second }, format) { f ->
+                    format = f
+                    if (f == ArchiveFormat.ZIP) preset = zipPreset(preset)
+                    if (sliderMax(f) != null) levelValue = levelValue.coerceAtMost(sliderMax(f)!!)
                 }
-                Column(
-                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+            }
+            if (levelMatters) Choice(
+                "Compression",
+                if (mostlyPacked && effPreset != ZipLevel.STORE) "Most of these files (photos, videos, music) are already compressed, so the archive will be about the same size. That's normal."
+                else effPreset.hint,
+            ) { ChipRow(presets.map { it to if (it == ZipLevel.STORE) "Store" else it.label }, effPreset) { pickPreset(it) } }
+
+            Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (format.password) JoinedRow(
+                    Icons.Rounded.Lock, "Password", if (is7z) "AES-256: needed to open it" else "Needed to open the archive", true, false, on = usePassword,
+                    onClick = { usePassword = !usePassword },
                 ) {
-                    if (!separate) OutlinedTextField(
-                        value = base, onValueChange = { base = it }, singleLine = true, label = { Text("Name") },
-                        suffix = { Text(".${format.ext}", color = cs.primary) },
-                        isError = nameError != null, supportingText = nameError?.let { { Text(it) } },
-                        shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
-                    ) else Text("Each item gets its own archive, named after it.", style = MaterialTheme.typography.bodySmall)
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Pick("Format", FORMATS.first { it.first == format }.second, FORMATS, Modifier.weight(1f)) { f ->
-                            format = f
-                            if (f == ArchiveFormat.ZIP) preset = zipPreset(preset)
-                            if (sliderMax(f) != null) levelValue = levelValue.coerceAtMost(sliderMax(f)!!)
-                        }
-                        if (levelMatters) Pick(
-                            "Compression", if (effPreset == ZipLevel.STORE) "Store" else effPreset.label,
-                            presets.map { Triple(it, if (it == ZipLevel.STORE) "Store" else it.label, it.hint) }, Modifier.weight(1f),
-                        ) { pickPreset(it) }
-                    }
-                    Text(
-                        if (mostlyPacked && levelMatters && effPreset != ZipLevel.STORE)
-                            "Most of these files (photos, videos, music) are already compressed, so the archive will be about the same size. That's normal."
-                        else FORMATS.first { it.first == format }.third + if (levelMatters) ". " + effPreset.hint else "",
-                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                    )
-
-                    if (format.password) Fold("Password", if (protect) "On" else "Off", openFold == "pw", { fold("pw") }) {
-                        FxSwitchRow("Protect with a password", if (is7z) "AES-256: needed to open it" else "Needed to open the archive", usePassword) { usePassword = it }
-                        if (usePassword) {
-                            val shown = if (showPassword) VisualTransformation.None else PasswordVisualTransformation()
-                            OutlinedTextField(
-                                value = password, onValueChange = { password = it }, singleLine = true, label = { Text("Password") },
-                                visualTransformation = shown, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), shape = MaterialTheme.shapes.large,
-                                trailingIcon = {
-                                    IconButton(onClick = { showPassword = !showPassword }) {
-                                        Icon(if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showPassword) "Hide password" else "Show password")
-                                    }
-                                },
-                                supportingText = { Text(if (password.isNotEmpty() && password.length < 8) "Short: 8 or more characters are safer" else "") },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = again, onValueChange = { again = it }, singleLine = true, label = { Text("Repeat the password") },
-                                visualTransformation = shown, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), shape = MaterialTheme.shapes.large,
-                                isError = again.isNotEmpty() && password != again,
-                                supportingText = { if (again.isNotEmpty() && password != again) Text("The two passwords differ") },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            if (isZip) Pick("Lock type", zipEnc.label, ZipEncryption.entries.map { Triple(it, it.label, it.hint) }) { zipEnc = it }
-                            if (is7z) FxSwitchRow("Hide file names too", "Without the password even the list of files stays hidden", headerEnc) { headerEnc = it }
-                            FxLabel("A forgotten password can't be recovered.")
-                        }
-                    }
-
-                    Fold("Split into parts", if (split) "${splitText} ${splitUnit.label}" else "Off", openFold == "split", { fold("split") }) {
-                        FxSwitchRow("Cut into parts", if (format.ext.startsWith("tar")) "Cut into parts after packing" else "For FAT32 drives, email or chat limits", split) { split = it }
-                        if (split) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                                OutlinedTextField(
-                                    splitText, { splitText = it.filter(Char::isDigit).take(7) }, singleLine = true, label = { Text("Part size") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    isError = splitError != null, shape = MaterialTheme.shapes.large, modifier = Modifier.weight(1f),
-                                )
-                                Pick("Unit", splitUnit.label, SplitUnit.entries.map { Triple(it, it.label, "") }, Modifier.weight(1f).padding(top = 6.dp)) { splitUnit = it }
+                    val shown = if (showPassword) VisualTransformation.None else PasswordVisualTransformation()
+                    FxField(
+                        password, "Password", { password = it }, keyboard = KeyboardType.Password, hidden = shown,
+                        hint = "Short: 8 or more characters are safer".takeIf { password.isNotEmpty() && password.length < 8 },
+                        trailing = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (showPassword) "Hide password" else "Show password")
                             }
-                            if (splitError != null) Text(splitError, style = MaterialTheme.typography.labelMedium, color = cs.error)
-                            else if (parts != null) FxLabel(if (parts == 1L) "About 1 part" else "About $parts parts")
-                        }
+                        },
+                    )
+                    FxField(
+                        again, "Repeat the password", { again = it }, keyboard = KeyboardType.Password, hidden = shown, error = again.isNotEmpty() && password != again,
+                        hint = "The two passwords differ".takeIf { again.isNotEmpty() && password != again },
+                    )
+                    if (isZip) Pick("Lock type", zipEnc.label, ZipEncryption.entries.map { Triple(it, it.label, it.hint) }) { zipEnc = it }
+                    if (is7z) FxSwitchRow("Hide file names too", "Without the password even the list of files stays hidden", headerEnc) { headerEnc = it }
+                    FxLabel("A forgotten password can't be recovered.")
+                }
+                JoinedRow(
+                    Icons.Rounded.ContentCut, "Split into parts", if (format.ext.startsWith("tar")) "Cut into parts after packing" else "For FAT32 drives, email or chat limits",
+                    first = !format.password, last = false, on = split, onClick = { split = !split },
+                ) {
+                    FxField(splitText, "Size of a part", { splitText = it.filter(Char::isDigit).take(7) }, error = splitError != null, keyboard = KeyboardType.Number)
+                    OptionGrid(SplitUnit.entries.map { it to it.label }, splitUnit, columns = 3) { splitUnit = it }
+                    if (splitError != null) Text(splitError, style = MaterialTheme.typography.labelMedium, color = cs.error)
+                    else if (parts != null) FxLabel(if (parts == 1L) "About 1 part" else "About $parts parts")
+                }
+                if (items.size > 1) JoinedRow(
+                    Icons.Rounded.Inventory2, "A separate archive for each", "${items.size} archives instead of one", false, false, on = each, open = false, onClick = { each = !each },
+                )
+                JoinedRow(
+                    Icons.Rounded.DeleteOutline, "Delete the originals afterwards",
+                    when {
+                        permanent == 0 -> "They go to the recycle bin, only if compressing worked"
+                        permanent >= items.size -> "Deleted for good, only if compressing worked"
+                        else -> "$permanent of ${items.size} can't go to the recycle bin and are deleted for good; only if compressing worked"
+                    },
+                    false, false, on = deleteAfter, open = false, onClick = { deleteAfter = !deleteAfter },
+                )
+                if (hasFine) JoinedRow(Icons.Rounded.Tune, "Fine settings", if (maxLevel != null) "Level $lv" else null, false, false, open = fine, onClick = { fine = !fine }) {
+                    if (maxLevel != null) {
+                        Text("Level $lv: ${ZipLevel.fromValue(lv).hint}", style = MaterialTheme.typography.bodyMedium)
+                        Slider(
+                            value = lv.toFloat(),
+                            onValueChange = { levelValue = it.roundToInt().coerceIn(0, maxLevel); preset = ZipLevel.fromValue(levelValue) },
+                            valueRange = 0f..maxLevel.toFloat(), steps = maxLevel - 1,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        )
                     }
-
-                    if (levelMatters && (maxLevel != null || is7z)) Fold("Fine settings", if (maxLevel != null) "Level $lv" else "", openFold == "adv", { fold("adv") }) {
-                        if (maxLevel != null) {
-                            Text("Level $lv: ${ZipLevel.fromValue(lv).hint}", style = MaterialTheme.typography.bodyMedium)
-                            Slider(
-                                value = lv.toFloat(),
-                                onValueChange = { levelValue = it.roundToInt().coerceIn(0, maxLevel); preset = ZipLevel.fromValue(levelValue) },
-                                valueRange = 0f..maxLevel.toFloat(), steps = maxLevel - 1,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            )
-                        }
-                        if (is7z) {
-                            FxSwitchRow("Solid archive", "Smaller; one damaged byte can affect more files", solid) { solid = it }
-                            FxSwitchRow("Threads: automatic", "Uses what the phone can spare", autoThreads) { autoThreads = it }
-                            if (!autoThreads) OutlinedTextField(
-                                threadsText, { threadsText = it.filter(Char::isDigit).take(2) }, singleLine = true, label = { Text("Threads (1 to 16)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                isError = threadsError != null, supportingText = threadsError?.let { { Text(it) } },
-                                shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-
-                    val extras = listOfNotNull(
-                        if (each && items.size > 1) "Separate" else null, if (deleteAfter) "Delete originals" else null,
-                    ).joinToString(", ").ifEmpty { "Default" }
-                    Fold("More", extras, openFold == "more", { fold("more") }) {
-                        if (items.size > 1) FxSwitchRow("A separate archive for each item", "${items.size} archives instead of one", each) { each = it }
-                        FxSwitchRow(
-                            "Delete the originals afterwards",
-                            when {
-                                permanent == 0 -> "They go to the recycle bin, only if compressing worked"
-                                permanent >= items.size -> "Deleted for good, only if compressing worked"
-                                else -> "$permanent of ${items.size} can't go to the recycle bin and are deleted for good; only if compressing worked"
-                            },
-                            deleteAfter,
-                        ) { deleteAfter = it }
-                    }
-
-                    val here = PathUtils.parent(items.firstOrNull()?.path ?: "").orEmpty()
-                    val whereLabel = when {
-                        outputDir != null -> "Folder · " + com.filex.app.core.fs.StorageRoots.friendlyName(outputDir!!)
-                        toOther && otherPane != null -> "Other pane · " + com.filex.app.core.fs.StorageRoots.friendlyName(otherPane)
-                        else -> "Same folder · " + com.filex.app.core.fs.StorageRoots.friendlyName(here)
-                    }
-                    Pick(
-                        "Save to", whereLabel,
-                        listOfNotNull(
-                            Triple(0, "Same folder", com.filex.app.core.fs.StorageRoots.friendlyName(here)),
-                            if (otherPane != null) Triple(1, "Other pane", otherPane) else null,
-                            Triple(2, "Choose a folder…", ""),
-                        ),
-                    ) { w ->
-                        when (w) {
-                            0 -> { outputDir = null; toOther = false }
-                            1 -> { outputDir = null; toOther = true }
-                            else -> picking = true
-                        }
-                    }
-                    if (lowSpace && totalNow != null && free != null) Surface(shape = RoundedCornerShape(16.dp), color = cs.errorContainer, contentColor = cs.onErrorContainer) {
-                        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Top) {
-                            Icon(Icons.Rounded.WarningAmber, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "Free space (${Format.size(free)}) is less than the size of the files (${Format.size(totalNow)}). Compressing may fail.",
-                                style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
-                            )
-                        }
+                    if (is7z) {
+                        FxSwitchRow("Solid archive", "Smaller; one damaged byte can affect more files", solid) { solid = it }
+                        FxSwitchRow("Threads: automatic", "Uses what the phone can spare", autoThreads) { autoThreads = it }
+                        if (!autoThreads) FxField(
+                            threadsText, "Threads (1 to 16)", { threadsText = it.filter(Char::isDigit).take(2) }, error = threadsError != null, hint = threadsError, keyboard = KeyboardType.Number,
+                        )
                     }
                 }
-                problem?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = cs.error, modifier = Modifier.padding(horizontal = 20.dp)) }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDismiss) { Text("Cancel") }
-                    Spacer(Modifier.width(4.dp))
-                    Button(
-                        enabled = problem == null,
-                        onClick = {
-                            prefs.edit().putString("level", effPreset.name).putString("format", format.name).putInt("levelValue", lv)
-                                .putString("zipEnc", zipEnc.name).putBoolean("solid", solid)
-                                .putString("splitValue", splitText).putString("splitUnit", splitUnit.name).apply()
-                            onConfirm(
-                                CompressOptions(
-                                    name = fileName, format = format, level = if (levelMatters) effPreset else ZipLevel.STORE,
-                                    password = password.takeIf { protect },
-                                    splitBytes = partBytes, eachSeparately = separate, deleteAfter = deleteAfter,
-                                    toOtherPane = toOther && outputDir == null,
-                                    levelValue = if (levelMatters) lv else 0, zipEncryption = zipEnc, headerEncryption = header,
-                                    solid = solid, threads = if (is7z && !autoThreads) (threadsValue ?: 0) else 0, outputDir = outputDir,
-                                ),
-                            )
-                        },
-                    ) { Text("Compress") }
+                Box {
+                    var menu by remember { mutableStateOf(false) }
+                    JoinedRow(Icons.Rounded.Folder, "Save to", whereLabel, false, true, open = menu, onClick = { menu = true })
+                    DropdownMenu(menu, { menu = false }) {
+                        @Composable fun place(label: String, hint: String, onPick: () -> Unit) = DropdownMenuItem(
+                            text = { Column { Text(label); if (hint.isNotEmpty()) Text(hint, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant) } },
+                            onClick = { menu = false; onPick() },
+                        )
+                        place("Same folder", com.filex.app.core.fs.StorageRoots.friendlyName(here)) { outputDir = null; toOther = false }
+                        if (otherPane != null) place("Other pane", com.filex.app.core.fs.StorageRoots.shown(otherPane)) { outputDir = null; toOther = true }
+                        place("Choose a folder…", "") { picking = true }
+                    }
+                }
+            }
+            if (lowSpace && totalNow != null && free != null) Surface(shape = RoundedCornerShape(16.dp), color = cs.errorContainer, contentColor = cs.onErrorContainer) {
+                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Top) {
+                    Icon(Icons.Rounded.WarningAmber, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Free space (${Format.size(free)}) is less than the size of the files (${Format.size(totalNow)}). Compressing may fail.",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
+        problem?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = cs.error, modifier = Modifier.padding(top = 10.dp)) }
+        SheetActions("Compress", problem == null, onDismiss) {
+            prefs.edit().putString("level", effPreset.name).putString("format", format.name).putInt("levelValue", lv)
+                .putString("zipEnc", zipEnc.name).putBoolean("solid", solid)
+                .putString("splitValue", splitText).putString("splitUnit", splitUnit.name).apply()
+            onConfirm(
+                CompressOptions(
+                    name = fileName, format = format, level = if (levelMatters) effPreset else ZipLevel.STORE,
+                    password = password.takeIf { protect },
+                    splitBytes = partBytes, eachSeparately = separate, deleteAfter = deleteAfter,
+                    toOtherPane = toOther && outputDir == null,
+                    levelValue = if (levelMatters) lv else 0, zipEncryption = zipEnc, headerEncryption = header,
+                    solid = solid, threads = if (is7z && !autoThreads) (threadsValue ?: 0) else 0, outputDir = outputDir,
+                ),
+            )
+        }
+    }
+}
+
+/** A choice with its name above and, below, what the picked one means. */
+@Composable
+private fun Choice(title: String, hint: String, content: @Composable () -> Unit) {
+    Column(Modifier.padding(top = 8.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        content()
+        Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

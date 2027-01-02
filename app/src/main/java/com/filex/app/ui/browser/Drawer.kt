@@ -15,9 +15,6 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.Arrangement
@@ -70,6 +67,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -184,8 +182,13 @@ fun BrowserDrawer(
                         )
                     }
                 }
+                // Plain icons, no boxes around them.
+                val tint = MaterialTheme.colorScheme.onSurfaceVariant
+                IconButton(onClick = onRecycleBin) { Icon(Icons.Rounded.DeleteOutline, "Recycle bin", tint = tint) }
+                if (!vaultHidden) IconButton(onClick = onVault) { Icon(Icons.Rounded.Lock, "Vault", tint = tint) }
+                if (themeButton) ThemeButton(onToggleTheme)
+                IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Settings", tint = tint) }
             }
-            QuickButtons(onRecycleBin, onVault.takeIf { !vaultHidden }, onToggleTheme.takeIf { themeButton }, onSettings)
             // A newer filex is out: one quiet row until it's installed.
             val update by com.filex.app.core.update.Updates.available.collectAsState()
             update?.let { u ->
@@ -287,64 +290,32 @@ fun BrowserDrawer(
     }
 }
 
-/**
- * Recycle bin, vault, settings (and light/dark when it's switched on) as one connected group: round at the two ends,
- * and the one being pressed swells and rounds off while its neighbours make room.
- */
+/** Light/dark: sun in dark mode, moon in light mode; it spins as it changes. */
 @Composable
-private fun QuickButtons(onBin: () -> Unit, onVault: (() -> Unit)?, onTheme: ((androidx.compose.ui.geometry.Offset) -> Unit)?, onSettings: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        QuickButton("Bin", onBin, first = true) { Icon(Icons.Rounded.DeleteOutline, null) }
-        if (onVault != null) QuickButton("Vault", onVault) { Icon(Icons.Rounded.Lock, null) }
-        if (onTheme != null) {
-            // The real current look (follows "System" too). Sun in dark mode, moon in light mode; it spins as it changes.
-            val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-            var center by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-            QuickButton(
-                if (isDark) "Light" else "Dark", { onTheme(center) },
-                modifier = Modifier.onGloballyPositioned { c ->
-                    val p = c.positionInWindow(); center = androidx.compose.ui.geometry.Offset(p.x + c.size.width / 2f, p.y + c.size.height / 2f)
-                },
-            ) {
-                val fade = com.filex.app.ui.theme.motionEffects<Float>(); val grow = com.filex.app.ui.theme.motionSpatial<Float>()
-                androidx.compose.animation.AnimatedContent(
-                    targetState = isDark,
-                    transitionSpec = {
-                        (androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(grow, initialScale = 0.3f))
-                            .togetherWith(androidx.compose.animation.fadeOut(fade) + androidx.compose.animation.scaleOut(grow, targetScale = 0.3f))
-                    },
-                    label = "themeIcon",
-                ) { dark ->
-                    val spin by androidx.compose.animation.core.animateFloatAsState(if (dark) 360f else 0f, grow, label = "spin")
-                    Icon(if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, null, Modifier.graphicsLayer { rotationZ = spin })
-                }
-            }
-        }
-        QuickButton("Settings", onSettings, last = true) { Icon(Icons.Rounded.Settings, null) }
-    }
-}
-
-@Composable
-private fun RowScope.QuickButton(
-    label: String, onClick: () -> Unit, modifier: Modifier = Modifier, first: Boolean = false, last: Boolean = false, icon: @Composable () -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    val touch = remember { MutableInteractionSource() }
-    val pressed by touch.collectIsPressedAsState()
-    val spring = com.filex.app.ui.theme.motionFastSpatial<Float>()
-    val inner by androidx.compose.animation.core.animateFloatAsState(if (pressed) 28f else 8f, spring, label = "inner")
-    val share by androidx.compose.animation.core.animateFloatAsState(if (pressed) 1.18f else 1f, spring, label = "share")
-    val start = if (first) 28.dp else inner.coerceAtLeast(0f).dp
-    val end = if (last) 28.dp else inner.coerceAtLeast(0f).dp
-    Surface(
-        onClick = onClick, interactionSource = touch, color = cs.secondaryContainer, contentColor = cs.onSecondaryContainer,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = start, bottomStart = start, topEnd = end, bottomEnd = end),
-        modifier = modifier.weight(share.coerceAtLeast(0.5f)).heightIn(min = 62.dp),
+private fun ThemeButton(onToggle: (androidx.compose.ui.geometry.Offset) -> Unit) {
+    // The real current look (follows "System" too).
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    var center by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    IconButton(
+        onClick = { onToggle(center) },
+        modifier = Modifier.onGloballyPositioned { c ->
+            val p = c.positionInWindow(); center = androidx.compose.ui.geometry.Offset(p.x + c.size.width / 2f, p.y + c.size.height / 2f)
+        },
     ) {
-        Column(Modifier.padding(vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            icon()
-            Spacer(Modifier.height(3.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val fade = com.filex.app.ui.theme.motionEffects<Float>(); val grow = com.filex.app.ui.theme.motionSpatial<Float>()
+        androidx.compose.animation.AnimatedContent(
+            targetState = isDark,
+            transitionSpec = {
+                (androidx.compose.animation.fadeIn(fade) + androidx.compose.animation.scaleIn(grow, initialScale = 0.3f))
+                    .togetherWith(androidx.compose.animation.fadeOut(fade) + androidx.compose.animation.scaleOut(grow, targetScale = 0.3f))
+            },
+            label = "themeIcon",
+        ) { dark ->
+            val spin by androidx.compose.animation.core.animateFloatAsState(if (dark) 360f else 0f, grow, label = "spin")
+            Icon(
+                if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, if (dark) "Switch to light mode" else "Switch to dark mode",
+                Modifier.graphicsLayer { rotationZ = spin }, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
